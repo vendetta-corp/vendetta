@@ -108,16 +108,18 @@ enum FilePreparation {
 /// converted to MP4, smaller when it is too large; else sent as a document.
 enum VideoPreparation {
     static let maxBytes = FilePreparation.maxBytes
+    /// Sample entry types, as Muxscope's probe reads them: H.264 and HEVC, and AAC in `mp4a`.
     static let videoCodecs: Set<FourCharCode> = [code("avc1"), code("avc3"), code("hvc1"), code("hev1")]
-    /// AAC: low complexity, HE, and HE v2.
-    static let audioCodecs: Set<FourCharCode> = [code("aac "), code("aach"), code("aacp")]
+    static let audioCodecs: Set<FourCharCode> = [code("mp4a")]
+    /// A video track AVFoundation reads in a file that isn't MP4 or QuickTime.
+    static let unknown = code("????")
 
     static func code(_ text: String) -> FourCharCode { text.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
 
     /// What a video file is, as read from it.
     struct Facts: Equatable {
         var type: UTType?
-        /// Each video track's codec; empty when none could be read.
+        /// Each video track's sample entry type; empty when none could be read.
         var video: [FourCharCode]
         var audio: [FourCharCode]
         var bytes: Int
@@ -210,12 +212,13 @@ enum VideoPreparation {
     static func facts(_ asset: AVURLAsset, type: UTType, url: URL) async -> Facts {
         let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         var facts = Facts(type: type, video: [], audio: [], bytes: bytes)
-        guard let tracks = try? await asset.load(.tracks) else { return facts }
         facts.seconds = (try? await asset.load(.duration))?.seconds ?? 0
-        for track in tracks where track.mediaType == .video || track.mediaType == .audio {
-            // As one list, read at once: the async form isn't on every SDK this builds with.
-            let codecs = (track.formatDescriptions as? [CMFormatDescription] ?? []).map(CMFormatDescriptionGetMediaSubType)
-            if track.mediaType == .video { facts.video += codecs } else { facts.audio += codecs }
+        if let entries = MovieBoxes.sampleEntries(url) {
+            facts.video = entries.video
+            facts.audio = entries.audio
+        } else if let tracks = try? await asset.load(.tracks), tracks.contains(where: { $0.mediaType == .video }) {
+            // Another container AVFoundation reads: converted.
+            facts.video = [unknown]
         }
         return facts
     }
@@ -264,6 +267,88 @@ enum VideoPreparation {
         return .uploaded(
             kind: .video, file: url, mime: mime, fileName: url.lastPathComponent, width: width, height: height,
             durationMs: duration.flatMap { $0 > 0 ? $0 : nil })
+    }
+}
+
+/// An MP4 or QuickTime file's tracks, read from its boxes as Muxscope's
+/// probe reads them: each video and sound track's first sample entry type.
+enum MovieBoxes {
+    /// The largest `moov` read.
+    static let maxMoov = 64 * 1024 * 1024
+
+    static func sampleEntries(_ url: URL) -> (video: [FourCharCode], audio: [FourCharCode])? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return nil }
+        var offset: UInt64 = 0
+        var sawType = false
+        while offset + 8 <= end {
+            guard (try? handle.seek(toOffset: offset)) != nil, let header = try? handle.read(upToCount: 16), header.count >= 8
+            else { return nil }
+            var size = UInt64(be32(header, 0))
+            let type = be32(header, 4)
+            var body: UInt64 = 8
+            if size == 1 {
+                guard header.count == 16 else { return nil }
+                size = UInt64(be32(header, 8)) << 32 | UInt64(be32(header, 12))
+                body = 16
+            } else if size == 0 {
+                size = end - offset
+            }
+            guard size >= body, offset + size <= end else { return nil }
+            // `ftyp` comes first in every file Muxscope takes.
+            if !sawType {
+                guard type == VideoPreparation.code("ftyp") else { return nil }
+                sawType = true
+            }
+            if type == VideoPreparation.code("moov") {
+                guard size - body <= UInt64(maxMoov), (try? handle.seek(toOffset: offset + body)) != nil,
+                    let moov = try? handle.read(upToCount: Int(size - body))
+                else { return nil }
+                return entries(moov: moov)
+            }
+            offset += size
+        }
+        return nil
+    }
+
+    /// Each track's handler and first sample entry, from a `moov` box's body.
+    static func entries(moov: Data) -> (video: [FourCharCode], audio: [FourCharCode]) {
+        var video: [FourCharCode] = []
+        var audio: [FourCharCode] = []
+        for trak in children(moov) where trak.type == VideoPreparation.code("trak") {
+            guard let mdia = child(trak.body, "mdia"), let hdlr = child(mdia, "hdlr"), hdlr.count >= 12,
+                let stsd = child(mdia, "minf").flatMap({ child($0, "stbl") }).flatMap({ child($0, "stsd") }), stsd.count >= 16
+            else { continue }
+            let handler = be32(hdlr, 8)
+            let entry = be32(stsd, 12)
+            if handler == VideoPreparation.code("vide") { video.append(entry) }
+            if handler == VideoPreparation.code("soun") { audio.append(entry) }
+        }
+        return (video, audio)
+    }
+
+    private static func child(_ data: Data, _ type: String) -> Data? {
+        children(data).first { $0.type == VideoPreparation.code(type) }?.body
+    }
+
+    private static func children(_ data: Data) -> [(type: FourCharCode, body: Data)] {
+        var found: [(FourCharCode, Data)] = []
+        var offset = data.startIndex
+        while offset + 8 <= data.endIndex {
+            let size = Int(be32(data, offset - data.startIndex))
+            let type = be32(data, offset - data.startIndex + 4)
+            guard size >= 8, offset + size <= data.endIndex else { break }
+            found.append((type, data.subdata(in: offset + 8..<offset + size)))
+            offset += size
+        }
+        return found
+    }
+
+    private static func be32(_ data: Data, _ at: Int) -> UInt32 {
+        let start = data.startIndex + at
+        guard start >= data.startIndex, start + 4 <= data.endIndex else { return 0 }
+        return data[start..<start + 4].reduce(0) { $0 << 8 | UInt32($1) }
     }
 }
 
