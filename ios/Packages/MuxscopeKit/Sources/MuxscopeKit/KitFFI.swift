@@ -5830,6 +5830,79 @@ public func FfiConverterTypeKitWindow_lower(_ value: KitWindow) -> RustBuffer {
     return FfiConverterTypeKitWindow.lower(value)
 }
 
+
+/**
+ * One tool-call line's tool and what it was given.
+ */
+public struct ToolCallParts {
+    public var name: String
+    public var detail: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, detail: String?) {
+        self.name = name
+        self.detail = detail
+    }
+}
+
+#if compiler(>=6)
+extension ToolCallParts: Sendable {}
+#endif
+
+
+extension ToolCallParts: Equatable, Hashable {
+    public static func ==(lhs: ToolCallParts, rhs: ToolCallParts) -> Bool {
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.detail != rhs.detail {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(detail)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeToolCallParts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ToolCallParts {
+        return
+            try ToolCallParts(
+                name: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ToolCallParts, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.detail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolCallParts_lift(_ buf: RustBuffer) throws -> ToolCallParts {
+    return try FfiConverterTypeToolCallParts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolCallParts_lower(_ value: ToolCallParts) -> RustBuffer {
+    return FfiConverterTypeToolCallParts.lower(value)
+}
+
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
@@ -5964,6 +6037,142 @@ public func FfiConverterTypeBlock_lower(_ value: Block) -> RustBuffer {
 
 
 extension Block: Equatable, Hashable {}
+
+
+
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What a tool call does, for the icon the apps draw beside it.
+ */
+
+public enum ToolKind {
+    
+    /**
+     * Runs a command: Bash, Exec.
+     */
+    case terminal
+    /**
+     * Reads a file.
+     */
+    case read
+    /**
+     * Writes or edits a file.
+     */
+    case edit
+    /**
+     * Searches files or names: Grep, Glob.
+     */
+    case search
+    /**
+     * Fetches or searches the web.
+     */
+    case web
+    /**
+     * Hands work to another agent: Task.
+     */
+    case agent
+    /**
+     * Updates the todo list.
+     */
+    case todo
+    case other
+}
+
+
+#if compiler(>=6)
+extension ToolKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeToolKind: FfiConverterRustBuffer {
+    typealias SwiftType = ToolKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ToolKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .terminal
+        
+        case 2: return .read
+        
+        case 3: return .edit
+        
+        case 4: return .search
+        
+        case 5: return .web
+        
+        case 6: return .agent
+        
+        case 7: return .todo
+        
+        case 8: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ToolKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .terminal:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .read:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .edit:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .search:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .web:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .agent:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .todo:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .other:
+            writeInt(&buf, Int32(8))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolKind_lift(_ buf: RustBuffer) throws -> ToolKind {
+    return try FfiConverterTypeToolKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolKind_lower(_ value: ToolKind) -> RustBuffer {
+    return FfiConverterTypeToolKind.lower(value)
+}
+
+
+extension ToolKind: Equatable, Hashable {}
 
 
 
@@ -6325,6 +6534,30 @@ fileprivate struct FfiConverterOptionTypeKitTimer: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitTimer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeToolCallParts: FfiConverterRustBuffer {
+    typealias SwiftType = ToolCallParts?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeToolCallParts.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeToolCallParts.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8461,6 +8694,26 @@ public func timerWidest(seconds: Int64) -> String  {
 })
 }
 /**
+ * One tool-call line (`⏺ Bash(cargo test)`) as its parts; none for any other line.
+ */
+public func toolCallLine(line: String) -> ToolCallParts?  {
+    return try!  FfiConverterOptionTypeToolCallParts.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_tool_call_line(
+        FfiConverterString.lower(line),$0
+    )
+})
+}
+/**
+ * What a tool does, by its name, for its icon.
+ */
+public func toolKind(name: String) -> ToolKind  {
+    return try!  FfiConverterTypeToolKind_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_tool_kind(
+        FfiConverterString.lower(name),$0
+    )
+})
+}
+/**
  * Pinned projects and chats first; `ids` are the chats' IDs by the rows' indexes.
  */
 public func treeArrange(tree: KitTree, ids: [String], projects: [String], chats: [String]) -> KitTree  {
@@ -9062,6 +9315,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_timer_widest() != 7465) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_tool_call_line() != 2883) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_tool_kind() != 20136) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_tree_arrange() != 33465) {

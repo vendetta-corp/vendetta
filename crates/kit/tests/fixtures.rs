@@ -44,6 +44,48 @@ fn tool_call_lines_leave_the_rest() {
 }
 
 #[test]
+fn tool_calls_parse_and_name_their_kind() {
+    let cases = fixture("tool_kinds");
+    for (name, kind) in cases["kinds"].as_object().unwrap() {
+        assert_eq!(markdown::tool_kind(name).name(), str_of(kind), "{name}");
+    }
+    for case in cases["lines"].as_array().unwrap() {
+        let line = str_of(&case["line"]);
+        let parsed = markdown::tool_call(line);
+        assert_eq!(
+            parsed.as_ref().map(|(name, _)| name.as_str()),
+            case["name"].as_str(),
+            "{line:?}"
+        );
+        assert_eq!(
+            parsed.as_ref().and_then(|(_, detail)| detail.as_deref()),
+            case["detail"].as_str(),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+fn previews_never_show_tool_call_lines() {
+    for case in fixture("tool_previews").as_array().unwrap() {
+        let message = muxscope_kit::models::Message::from_json(case["wire"].clone()).unwrap();
+        let id = &case["wire"]["id"];
+        assert_eq!(message.preview(), str_of(&case["preview"]), "{id}");
+        for state in ["running", "idle"] {
+            let agent = muxscope_kit::models::AgentState::ALL
+                .iter()
+                .find(|s| s.name() == state)
+                .unwrap();
+            assert_eq!(
+                message.row_preview(*agent),
+                str_of(&case[state]),
+                "{id} {state}"
+            );
+        }
+    }
+}
+
+#[test]
 fn markdown_blocks_are_what_ios_made() {
     for case in fixture("markdown").as_array().unwrap() {
         let text = str_of(&case["text"]);

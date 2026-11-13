@@ -50,6 +50,25 @@ public enum ToolCalls {
         return cache
     }()
 
+    /// One tool-call line as its tool and what it was given; nil for any other line.
+    public static func parse(_ line: String) -> (name: String, detail: String?)? {
+        guard line.contains("\u{23FA}"), let parts = toolCallLine(line: line) else { return nil }
+        return (parts.name, parts.detail)
+    }
+
+    /// What a tool does, by its name, for its icon.
+    public static func kind(_ name: String) -> ToolKind {
+        toolKind(name: name)
+    }
+
+    /// The newest tool call in a text, without its line's mark: `Bash(cargo test)`.
+    public static func newest(in text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline).reversed() {
+            if let (name, detail) = parse(String(line)) { return detail.map { "\(name)(\($0))" } ?? name }
+        }
+        return nil
+    }
+
     /// The text without its tool-call lines; empty when it held only those.
     public static func without(_ text: String) -> String {
         guard text.contains("\u{23FA}") else { return text }

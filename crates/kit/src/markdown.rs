@@ -37,6 +37,87 @@ pub enum Block {
     },
 }
 
+/// What a tool call does, for the icon the apps draw beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ToolKind {
+    /// Runs a command: Bash, Exec.
+    Terminal,
+    /// Reads a file.
+    Read,
+    /// Writes or edits a file.
+    Edit,
+    /// Searches files or names: Grep, Glob.
+    Search,
+    /// Fetches or searches the web.
+    Web,
+    /// Hands work to another agent: Task.
+    Agent,
+    /// Updates the todo list.
+    Todo,
+    Other,
+}
+
+impl ToolKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Read => "read",
+            Self::Edit => "edit",
+            Self::Search => "search",
+            Self::Web => "web",
+            Self::Agent => "agent",
+            Self::Todo => "todo",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// The kind of a tool by its name, as Claude Code, Codex, OMP, and OpenCode name theirs.
+pub fn tool_kind(name: &str) -> ToolKind {
+    let key: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match key.as_str() {
+        "bash" | "exec" | "shell" | "run" | "command" | "execcommand" | "bashoutput"
+        | "killshell" | "killbash" | "terminal" | "python" => ToolKind::Terminal,
+        "read" | "view" | "cat" | "notebookread" | "readfile" | "open" => ToolKind::Read,
+        "edit" | "write" | "multiedit" | "notebookedit" | "update" | "create" | "patch"
+        | "applypatch" | "writefile" | "editfile" | "strreplace" | "replace" => ToolKind::Edit,
+        "grep" | "glob" | "search" | "find" | "ls" | "list" | "rg" | "codesearch" | "lsp" => {
+            ToolKind::Search
+        }
+        "webfetch" | "websearch" | "fetch" | "browser" | "browse" | "web" | "url" => ToolKind::Web,
+        "task" | "agent" | "subagent" | "delegate" => ToolKind::Agent,
+        "todowrite" | "todoread" | "todo" | "updateplan" | "plan" => ToolKind::Todo,
+        _ => ToolKind::Other,
+    }
+}
+
+/// One tool-call line, `⏺ Bash(cargo test)`, as its tool's name and what it was given.
+pub fn tool_call(line: &str) -> Option<(String, Option<String>)> {
+    match tool(trim_spaces(line))? {
+        Block::Tool { name, detail } => Some((name, detail)),
+        _ => None,
+    }
+}
+
+/// The newest tool call in a text, for a line that has nothing else to say.
+pub fn last_tool_call(text: &str) -> Option<(String, Option<String>)> {
+    text.lines().rev().find_map(tool_call)
+}
+
+/// A tool call as words, without the line's mark: `Bash(cargo test)`.
+pub fn tool_text(name: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!("{name}({detail})"),
+        None => name.to_owned(),
+    }
+}
+
 /// One list item: `•`, `3.`, or empty for a checkbox.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
