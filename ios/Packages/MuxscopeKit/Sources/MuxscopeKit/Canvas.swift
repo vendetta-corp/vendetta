@@ -9,19 +9,53 @@ public struct Board: Equatable, Sendable {
     public var windows: [WireCanvasWindow]
     public var frames: [WireCanvasFrame]
     public var notes: [WireCanvasNote]
+    /// Every project colour the server keeps, with a frame or without.
+    public var colors: [WireCanvasColor]
 
-    public init(asOfMs: Int64 = 0, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote] = []) {
+    public init(
+        asOfMs: Int64 = 0, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote] = [],
+        colors: [WireCanvasColor] = []
+    ) {
         self.asOfMs = asOfMs
         self.windows = windows
         self.frames = frames
         self.notes = notes
+        self.colors = colors
     }
 
     /// The `canvas` reply.
     public static func parse(_ value: JSON) -> Board? {
         (try? value.decode(WireCanvas.self)).map {
-            Board(asOfMs: $0.as_of_ms, windows: $0.windows, frames: $0.frames, notes: $0.notes ?? [])
+            Board(
+                asOfMs: $0.as_of_ms, windows: $0.windows, frames: $0.frames, notes: $0.notes ?? [],
+                colors: $0.colors ?? [])
         }
+    }
+
+    /// Each project's colour by the name the lists give it, a shared one's
+    /// `project@person`: every kept colour, a frame's where the two differ.
+    public var projectColors: [String: UInt32] {
+        var shown: [String: UInt32] = [:]
+        func key(_ project: String, _ person: String?) -> String { person.map { "\(project)@\($0)" } ?? project }
+        for kept in colors where kept.color < 12 { shown[key(kept.project, kept.person)] = kept.color }
+        for frame in frames { shown[key(frame.project, frame.person)] = frame.color }
+        return shown
+    }
+
+    /// The board with `project`'s colour (a shared one's with its `person`)
+    /// set as `canvas_color` keeps it: its frame and its kept colour, so
+    /// everything drawn in it changes before the server answers.
+    public func recolored(_ project: String, person: String? = nil, to color: UInt32) -> Board {
+        var board = self
+        board.frames = frames.map { frame in
+            guard frame.project == project && frame.person == person else { return frame }
+            return WireCanvasFrame(
+                project: frame.project, state: frame.state, color: color, parent: frame.parent, x: frame.x, y: frame.y,
+                w: frame.w, h: frame.h, person: frame.person, shared_by: frame.shared_by)
+        }
+        board.colors = colors.filter { !($0.project == project && $0.person == person) }
+            + [WireCanvasColor(project: project, person: person, color: color)]
+        return board
     }
 
     /// Board points per terminal cell: a cell is twice as tall as it is wide.
@@ -100,7 +134,7 @@ public struct Board: Equatable, Sendable {
         for project in moved where !frames.contains(where: { $0.project == project }) {
             if let frame = around(project, like: nil) { frames.append(frame) }
         }
-        return Board(asOfMs: asOfMs, windows: windows, frames: frames, notes: notes)
+        return Board(asOfMs: asOfMs, windows: windows, frames: frames, notes: notes, colors: colors)
     }
 
     /// Everything on the board, in board points.

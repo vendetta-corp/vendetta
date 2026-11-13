@@ -329,6 +329,12 @@ extension MockSocket {
             return .object(object)
         }
         let cleared = clear(shown, projects: projects)
+        var colors = Self.projectColors
+        let frames: [JSON] = projects.enumerated().map { index, project in
+            let color = Self.projectColors[project] ?? Self.colorOrder[index % Self.colorOrder.count]
+            colors[project] = color
+            return frame(project, cleared.filter { $0["project"].string == project }, color: color, parent: project == master ? nil : master)
+        }
         return [
             "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
             "windows": .array(cleared.filter { $0["note"] != true }),
@@ -338,12 +344,9 @@ extension MockSocket {
                 fields["rows"] = nil
                 return .object(fields)
             }),
-            "frames": .array(projects.enumerated().map { index, project in
-                frame(
-                    project, cleared.filter { $0["project"].string == project },
-                    color: Self.projectColors[project] ?? Self.colorOrder[index % Self.colorOrder.count],
-                    parent: project == master ? nil : master)
-            }),
+            "frames": .array(frames),
+            // Every kept colour, live or not.
+            "colors": .array(colors.sorted { $0.key < $1.key }.map { ["project": .string($0.key), "color": .number(Double($0.value))] }),
         ]
     }
 

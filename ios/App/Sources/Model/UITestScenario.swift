@@ -672,16 +672,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.canvasMoves += 1
                 value = [:]
             case "canvas_color":
-                // As the worker: a live project takes another of the 12 colors.
+                // As the worker: any project, live or not, takes another of the 12 colors.
                 let project = frame["args"]["project"].string ?? ""
                 guard let color = frame["args"]["color"].int, (0...11).contains(color) else {
                     push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
                           "message": "canvas_color needs a project and a color from 0 to 11"])
                     return
                 }
-                if canvasWindows().contains(where: { $0["project"].string == project && $0["exited"] != true }) {
-                    Self.projectColors[project] = UInt32(color)
-                }
+                if !project.isEmpty { Self.projectColors[project] = UInt32(color) }
                 value = [:]
             case "canvas_tidy":
                 Self.exitedSent["canvas_tidy"] = frame["args"]["exited"] == true

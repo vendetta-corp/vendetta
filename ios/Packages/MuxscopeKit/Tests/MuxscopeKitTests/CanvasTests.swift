@@ -110,6 +110,29 @@ final class CanvasFrameTests: XCTestCase {
         XCTAssertNil(Board.parse(["windows": []]))
     }
 
+    func testEveryKeptColorColorsItsProjectAndARecolorShowsAtOnce() throws {
+        let value: JSON = [
+            "as_of_ms": 5, "windows": [],
+            "frames": [["project": "p", "state": "ready", "color": 7, "x": 0, "y": 0, "w": 84, "h": 28]],
+            "colors": [
+                ["project": "p", "color": 7], ["project": "ended", "color": 2],
+                ["project": "theirs", "person": "ana", "color": 9],
+            ],
+        ]
+        let canvas = try XCTUnwrap(Board.parse(value))
+        XCTAssertEqual(canvas.projectColors, ["p": 7, "ended": 2, "theirs@ana": 9])
+        // A project with no live agent changes too, and only the one named.
+        let ended = canvas.recolored("ended", to: 4)
+        XCTAssertEqual(ended.projectColors, ["p": 7, "ended": 4, "theirs@ana": 9])
+        let live = canvas.recolored("p", to: 11)
+        XCTAssertEqual(live.frames[0].color, 11)
+        XCTAssertEqual(live.projectColors["p"], 11)
+        XCTAssertEqual(canvas.recolored("theirs", person: "ana", to: 0).projectColors["theirs@ana"], 0)
+        XCTAssertEqual(canvas.recolored("new", to: 3).projectColors["new"], 3)
+        // A board read without kept colours still has its frames'.
+        XCTAssertEqual(board([window("a", "solo", 0, 0)]).projectColors, ["solo": 0])
+    }
+
     func testReadsScheduleNotes() throws {
         let value: JSON = [
             "as_of_ms": 5,
