@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Read;
 
 fn headers(pairs: &[(&str, &str)]) -> Vec<(String, Vec<u8>)> {
     pairs
@@ -232,70 +233,6 @@ fn rewrite_swaps_credentials_and_keeps_everything_else() {
 }
 
 #[test]
-fn chunked_bodies_relay_raw_and_decode_for_the_tap() {
-    let raw = b"5\r\nhello\r\n6;x=y\r\n world\r\n0\r\nT: v\r\n\r\nNEXT";
-    let mut source = BufReader::new(&raw[..]);
-    let mut sink = Vec::new();
-    let mut seen = Vec::new();
-    let total = relay(Framing::Chunked, &mut source, &mut sink, None, &mut |b| {
-        seen.extend_from_slice(b)
-    })
-    .unwrap();
-    assert_eq!(total, 11);
-    assert_eq!(seen, b"hello world");
-    assert_eq!(sink, &raw[..raw.len() - 4]);
-    let mut rest = Vec::new();
-    source.read_to_end(&mut rest).unwrap();
-    assert_eq!(rest, b"NEXT");
-    let mut source = BufReader::new(&b"ff\r\n"[..]);
-    let error = relay(
-        Framing::Chunked,
-        &mut source,
-        &mut Vec::new(),
-        Some(10),
-        &mut |_| {},
-    )
-    .unwrap_err();
-    assert_eq!(error.to_string(), "TOO_LARGE");
-    let error = relay(
-        Framing::Length(11),
-        &mut BufReader::new(&b""[..]),
-        &mut Vec::new(),
-        Some(10),
-        &mut |_| {},
-    )
-    .unwrap_err();
-    assert_eq!(error.to_string(), "TOO_LARGE");
-}
-
-#[test]
-fn a_length_body_flushes_each_read() {
-    struct Counting(Vec<u8>, usize);
-    impl Write for Counting {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            self.1 += 1;
-            Ok(())
-        }
-    }
-    let mut sink = Counting(Vec::new(), 0);
-    let body = vec![7u8; 40 * 1024];
-    relay(
-        Framing::Length(body.len() as u64),
-        &mut BufReader::with_capacity(16, &body[..]),
-        &mut sink,
-        None,
-        &mut |_| {},
-    )
-    .unwrap();
-    assert_eq!(sink.0, body);
-    assert!(sink.1 >= 3, "flushed {} times", sink.1);
-}
-
-#[test]
 fn usage_comes_from_sse_events_split_anywhere_and_from_json() {
     let stream = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n\
                       event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100}}\n\n";
@@ -309,26 +246,4 @@ fn usage_comes_from_sse_events_split_anywhere_and_from_json() {
     usage.feed(br#"{"usage":{"input_tokens":3,"output_tokens":4}}"#);
     usage.finish();
     assert_eq!((usage.input, usage.output), (3, 4));
-}
-
-#[test]
-fn upstreams_are_https_or_loopback_http() {
-    let upstream = Upstream::parse("https://api.anthropic.com").unwrap();
-    assert_eq!(
-        (
-            upstream.host.as_str(),
-            upstream.port,
-            upstream.authority().as_str()
-        ),
-        ("api.anthropic.com", 443, "api.anthropic.com")
-    );
-    assert!(upstream.tls.is_some());
-    let local = Upstream::parse("http://127.0.0.1:8765").unwrap();
-    assert_eq!(
-        (local.port, local.authority().as_str()),
-        (8765, "127.0.0.1:8765")
-    );
-    assert!(Upstream::parse("http://example.com").is_err());
-    assert!(Upstream::parse("ftp://x").is_err());
-    assert!(Upstream::parse("https://a/b").is_err());
 }

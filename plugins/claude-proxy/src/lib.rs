@@ -1,8 +1,8 @@
-//! What the Claude proxy's binary is made of, and other plugins share: the
-//! HTTP relay (`forward`), the git proxy over a SOCKS socket (`git`), and the
-//! admin's Claude login (`token`).
+//! What the Claude proxy's binary is made of: the HTTP relay to the API
+//! (`forward`), the admin's Claude login (`token`), and their skills and MCP
+//! servers (`share`). The git proxy and its sockets are `muxscope-git-proxy`'s.
 pub mod forward;
-pub mod git;
-pub mod listen;
 pub mod share;
 pub mod token;
+
+pub use muxscope_git_proxy::{git, listen};

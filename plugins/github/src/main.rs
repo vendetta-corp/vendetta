@@ -1,16 +1,16 @@
 //! Each person's own GitHub, as a provider (docs/protocol.md, "Providers").
 //! It connects with GitHub's device flow, keeps the token in this person's
-//! state folder (`github.json`, 0600) and memory alone, lists their
-//! repositories for New project, and serves github.com git from that token on
+//! state folder (`github/account.json`, 0600) and memory alone, lists their
+//! repositories for New project, and serves the host's git from that token on
 //! a socket in each of the person's folders the worker names, as the admin's
 //! git proxy does: never inside a container, never to anyone else.
 mod api;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
-use muxscope_claude_proxy::{
-    forward::Upstream,
+use muxscope_git_proxy::{
     git::{self, Credential, Host},
+    http::Upstream,
     listen::{
         Handler, Limits, Listener, Slots, Spot, listen, quiet_error, remove_stale, stop_listener,
         write_gitconfig,
@@ -34,7 +34,7 @@ use std::{
 
 const ID: &str = "github";
 const HOST: &str = "github.com";
-const STORE: &str = "github.json";
+const STORE: &str = "github/account.json";
 const RESYNC: Duration = Duration::from_secs(10);
 /// A token this close to its expiry is refreshed first.
 const REFRESH_AHEAD_MS: u64 = 5 * 60 * 1000;
@@ -65,6 +65,8 @@ struct Settings {
     _command: Option<Vec<String>>,
     /// The OAuth App's client ID (public; device flow needs no secret).
     client_id: Option<String>,
+    /// `github.com`, or a GitHub Enterprise Server's host name.
+    host: Option<String>,
     /// Tests only: stand-ins for github.com, its API, and its git, on loopback.
     web: Option<String>,
     api: Option<String>,
@@ -110,13 +112,50 @@ fn store_path() -> PathBuf {
     muxscope_protocol::state_directory().join(STORE)
 }
 
+/// The GitHub this plugin serves: its host, web, API, and git addresses.
+/// GitHub Enterprise Server answers its API under `/api/v3`.
+struct Site {
+    host: String,
+    web: String,
+    api: String,
+    git: String,
+}
+
+impl Site {
+    fn new(settings: &Settings) -> Result<Self> {
+        let host = settings.host.as_deref().unwrap_or(HOST);
+        anyhow::ensure!(
+            git::valid_host(host),
+            "plugins.github.host is a host name, such as github.com"
+        );
+        let web = format!("https://{host}");
+        let api = if host == HOST {
+            "https://api.github.com".to_owned()
+        } else {
+            format!("{web}/api/v3")
+        };
+        Ok(Self {
+            host: host.to_owned(),
+            web: api::checked_base(settings.web.as_deref().unwrap_or(&web), "web")?,
+            api: api::checked_base(settings.api.as_deref().unwrap_or(&api), "api")?,
+            git: api::checked_base(settings.git.as_deref().unwrap_or(&web), "git")?,
+        })
+    }
+}
+
 fn read_store() -> Option<Stored> {
     serde_json::from_slice(&std::fs::read(store_path()).ok()?).ok()
 }
 
 fn write_store(stored: &Stored) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let path = store_path();
+    if let Some(folder) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)?;
+    }
     let temporary = path.with_extension("json.tmp");
     let _ = std::fs::remove_file(&temporary);
     let mut file = std::fs::OpenOptions::new()
@@ -145,6 +184,9 @@ enum Status {
 }
 
 struct Shared {
+    /// The host its git is served for, and its web address.
+    host: String,
+    web: String,
     api: Option<api::Api>,
     status: Mutex<(Status, Option<String>)>,
     stored: Mutex<Option<Stored>>,
@@ -165,7 +207,7 @@ impl Shared {
             "id": ID, "name": "GitHub", "description": "Your GitHub account, for your projects",
             "icon": {"symbol": "code"},
             "offers": [{"kind": "project_source", "label": "Copy from GitHub"},
-                       {"kind": "git_host", "hosts": [HOST]}],
+                       {"kind": "git_host", "hosts": [self.host]}],
         });
         let mut provider = base;
         if self.api.is_none() {
@@ -394,7 +436,10 @@ fn handle(shared: &Arc<Shared>, action: &str, args: &Value) -> Result<Value> {
             }
             shared.set(
                 Status::NotConnected,
-                Some("GitHub keeps the grant until you revoke it at github.com/settings/applications".into()),
+                Some(format!(
+                    "GitHub keeps the grant until you revoke it at {}/settings/applications",
+                    shared.web
+                )),
             );
             Ok(json!({}))
         }
@@ -504,7 +549,9 @@ impl Git {
             });
             let served =
                 listen(&spot, git::SOCKET, &self.slots, None, handler).and_then(|listener| {
-                    write_gitconfig(&spot, &[HOST.to_owned()])?;
+                    let names: Vec<String> =
+                        self.hosts.iter().map(|host| host.name.clone()).collect();
+                    write_gitconfig(&spot, &names)?;
                     Ok(listener)
                 });
             match served {
@@ -537,21 +584,17 @@ fn run() -> Result<()> {
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.github;
+    let site = Site::new(&settings)?;
     let api = match &settings.client_id {
-        Some(client_id) => Some(api::Api::new(
-            settings.web.as_deref().unwrap_or("https://github.com"),
-            settings.api.as_deref().unwrap_or("https://api.github.com"),
-            client_id,
-        )?),
+        Some(client_id) => Some(api::Api::new(&site.web, &site.api, client_id)?),
         None => None,
     };
-    let upstream = Upstream::parse(&api::checked_base(
-        settings.git.as_deref().unwrap_or("https://github.com"),
-        "git",
-    )?)?;
+    let upstream = Upstream::parse(&site.git)?;
     let stored = read_store();
     let connected = stored.is_some();
     let shared = Arc::new(Shared {
+        host: site.host.clone(),
+        web: site.web.clone(),
         api,
         status: Mutex::new((
             if connected {
@@ -578,7 +621,7 @@ fn run() -> Result<()> {
     let my_uid = unsafe { libc::getuid() };
     let mut git = Git {
         hosts: Arc::new(vec![Host::new(
-            HOST,
+            &site.host,
             true,
             upstream,
             Arc::new(OwnLogin(shared.clone())),
@@ -641,6 +684,8 @@ mod tests {
 
     fn shared(api: bool) -> Shared {
         Shared {
+            host: HOST.into(),
+            web: "https://github.com".into(),
             api: api.then(|| {
                 api::Api::new("http://127.0.0.1:1", "http://127.0.0.1:1", "Ov23liTest").unwrap()
             }),
@@ -681,5 +726,43 @@ mod tests {
         assert_eq!(connected["state"]["account"], "octocat");
         assert!(!connected.to_string().contains("SECRET-TOKEN"));
         assert_eq!(connected["offers"][1]["hosts"], json!(["github.com"]));
+    }
+
+    #[test]
+    fn the_host_names_its_web_api_and_git() {
+        let site = |text: &str| {
+            let config: Config = toml::from_str(text)?;
+            Site::new(&config.plugins.github)
+        };
+        let public = site("").unwrap();
+        assert_eq!(
+            (
+                public.host.as_str(),
+                public.web.as_str(),
+                public.api.as_str(),
+                public.git.as_str()
+            ),
+            (
+                "github.com",
+                "https://github.com",
+                "https://api.github.com",
+                "https://github.com"
+            )
+        );
+        let enterprise = site("[plugins.github]\nhost = \"git.example.com\"\n").unwrap();
+        assert_eq!(
+            (
+                enterprise.web.as_str(),
+                enterprise.api.as_str(),
+                enterprise.git.as_str()
+            ),
+            (
+                "https://git.example.com",
+                "https://git.example.com/api/v3",
+                "https://git.example.com"
+            )
+        );
+        assert!(site("[plugins.github]\nhost = \"https://github.com\"\n").is_err());
+        assert!(site("[plugins.github]\nhost = \"GitHub.com\"\n").is_err());
     }
 }

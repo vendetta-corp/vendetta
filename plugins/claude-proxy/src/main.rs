@@ -205,7 +205,7 @@ impl Live {
 }
 
 struct Shared {
-    upstream: forward::Upstream,
+    upstream: muxscope_git_proxy::http::Upstream,
     login: Arc<token::Login>,
     slots: Arc<Slots>,
     git_hosts: Arc<Vec<git::Host>>,
@@ -418,12 +418,13 @@ fn run() -> Result<()> {
         }
         return Ok(());
     }
-    let upstream = forward::Upstream::parse(
+    let upstream = muxscope_git_proxy::http::Upstream::parse(
         settings
             .upstream
             .as_deref()
             .unwrap_or("https://api.anthropic.com"),
-    )?;
+    )
+    .context("plugins.claude-proxy.upstream")?;
     let credentials = expand(
         settings
             .credentials
@@ -668,7 +669,7 @@ mod tests {
     fn shared(git: &str) -> Arc<Shared> {
         let settings: git::Settings = toml::from_str(git).unwrap();
         Arc::new(Shared {
-            upstream: forward::Upstream::parse("http://127.0.0.1:1").unwrap(),
+            upstream: muxscope_git_proxy::http::Upstream::parse("http://127.0.0.1:1").unwrap(),
             login: Arc::new(token::Login::new(
                 "/nonexistent".into(),
                 "/bin/false".into(),

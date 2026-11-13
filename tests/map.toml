@@ -488,7 +488,7 @@ needs = "Podman"
 
 [[test]]
 run = "python3 tests/machines.py"
-paths = ["src/machines/**", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/shared_tools.rs", "plugins/github/**", "src/remote.rs"]
+paths = ["src/machines/**", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/shared_tools.rs", "plugins/github/**", "crates/git-proxy/**", "src/remote.rs"]
 before = ["release"]
 needs = "Docker or Podman"
 
@@ -511,7 +511,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/github.py"
-paths = ["plugins/github/**"]
+paths = ["plugins/github/**", "crates/git-proxy/**"]
 before = ["release"]
 
 [[test]]
@@ -523,13 +523,13 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/claude_proxy.py"
-paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs"]
+paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs", "crates/git-proxy/src/http.rs"]
 before = ["release"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/git_proxy.py"
-paths = ["plugins/claude-proxy/src/git*.rs", "plugins/claude-proxy/src/listen*.rs"]
+paths = ["crates/git-proxy/**"]
 before = ["release"]
 
 [[test]]

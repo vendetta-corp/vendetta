@@ -5,7 +5,7 @@
 //! smart-HTTP requests to a configured host go on, with the admin's token, to
 //! `https://HOST`; the token never reaches the target.
 
-use crate::forward::{self, Framing, Upstream};
+use crate::http::{self as forward, Framing, Upstream};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use muxscope_credentials::TokenSource;
@@ -77,7 +77,8 @@ fn yes() -> bool {
     true
 }
 
-fn valid_host(host: &str) -> bool {
+/// A lowercase DNS name, as git and the config name hosts.
+pub fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 253
         && host
@@ -607,7 +608,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
     context
         .stats
         .last_used_ms
-        .store(crate::token::now_ms(), Ordering::Relaxed);
+        .store(crate::now_ms(), Ordering::Relaxed);
     let mut upstream = BufReader::with_capacity(64 * 1024, upstream);
     let headers = rewrite(
         &request.headers,
@@ -675,7 +676,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
     context
         .stats
         .last_used_ms
-        .store(crate::token::now_ms(), Ordering::Relaxed);
+        .store(crate::now_ms(), Ordering::Relaxed);
     log(status, bytes);
     Ok(())
 }

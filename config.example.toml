@@ -412,6 +412,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Your own GitHub, as a provider (docs/plugins.md#github); connect from Settings → Connections.
 # [plugins.github]
 # client_id = "Ov23li..." # Your GitHub OAuth App's client ID, Device Flow enabled; no secret.
+# host = "github.com" # Or a GitHub Enterprise Server's host name.
 
 # [plugins.tailscale]
 # admin = "muxscope" # "" serves yours by port only.

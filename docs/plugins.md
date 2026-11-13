@@ -187,6 +187,7 @@ ports work as before. Without the plugin, `instance add` and `remove` run
 ```toml
 [plugins.github]
 client_id = "Ov23li..."   # your GitHub OAuth App's client ID: public, no secret
+# host = "github.com"     # or a GitHub Enterprise Server's host name
 ```
 
 Make the OAuth App once at github.com/settings/developers → **New OAuth App** (any
@@ -196,12 +197,14 @@ their own account.
 
 Connect from Settings → Connections, or `muxscope providers connect github`, which prints
 GitHub's code and address. The token, with scope `repo`, stays in your state folder
-(`github.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
+(`github/account.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
 Muxscope. While connected, `https://github.com/`, `ssh://git@github.com/`, and
 `git@github.com:` remotes go through your token for your git and your machines' (the
 worker includes the plugin's `gitconfig`), New project lists your repositories, and a new
 machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
 here; GitHub keeps the grant until you revoke it at github.com/settings/applications.
+With `host` set, the same holds for that server: its web and git at `https://HOST`, its API
+at `https://HOST/api/v3`, and the OAuth App made there.
 
 ### Providers
 
