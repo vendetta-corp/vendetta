@@ -11,7 +11,8 @@ fn ranges_follow_rfc_9110() {
     assert_eq!(range(Some("bytes=-300"), 100), Range::Part(0, 99));
     assert_eq!(range(Some("bytes=100-"), 100), Range::Unsatisfiable);
     assert_eq!(range(Some("bytes=-0"), 100), Range::Unsatisfiable);
-    assert_eq!(range(Some("bytes=0-1,5-6"), 100), Range::Unsatisfiable);
+    // Several ranges get the whole file, never a refusal a player can't read.
+    assert_eq!(range(Some("bytes=0-1,5-6"), 100), Range::Whole);
     // Invalid ones are ignored, as the RFC says.
     for invalid in ["items=0-1", "bytes=x-1", "bytes=5-2", "bytes=-"] {
         assert_eq!(range(Some(invalid), 100), Range::Whole, "{invalid}");
@@ -69,6 +70,10 @@ struct Server {
 }
 
 fn server(bytes: &'static [u8]) -> Server {
+    server_within(bytes, Bounds::default())
+}
+
+fn server_within(bytes: &'static [u8], bounds: Bounds) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     thread::spawn(move || {
@@ -76,8 +81,9 @@ fn server(bytes: &'static [u8]) -> Server {
             let stream = stream.unwrap();
             thread::spawn(move || {
                 assert!(is_media(&stream).unwrap());
-                let _ = serve(
+                let served = serve_within(
                     stream,
+                    bounds,
                     |token| match token {
                         "good" => {
                             let dir = tempfile::tempdir().unwrap();
@@ -107,6 +113,7 @@ fn server(bytes: &'static [u8]) -> Server {
                     },
                     |token| token == "good",
                 );
+                let _ = served;
             });
         }
     });
@@ -335,4 +342,123 @@ fn tells_media_requests_from_the_rest() {
         server.peek(&mut first).unwrap();
         assert_eq!(&first, &request.as_bytes()[..3]);
     }
+}
+
+/// Reads one response's head and its first `take` body bytes.
+fn open_response(stream: &mut TcpStream, request: &str, take: usize) -> (String, Vec<u8>) {
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let mut body = vec![0; take];
+    stream.read_exact(&mut body).unwrap();
+    (String::from_utf8(head).unwrap(), body)
+}
+
+/// A client: one that stops reading soon fills the socket buffers, and the
+/// server then waits on it.
+fn reader(server: &Server) -> TcpStream {
+    let stream = TcpStream::connect(server.address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    stream
+}
+
+fn big(megabytes: usize) -> &'static [u8] {
+    let pattern: Vec<u8> = (0..=250).collect();
+    Box::leak(
+        pattern
+            .repeat(megabytes * 1024 * 1024 / pattern.len() + 1)
+            .into_boxed_slice(),
+    )
+}
+
+/// A player stops reading while paused or once its buffer is full, and reads
+/// on later: the response waits for it, then sends the rest.
+#[test]
+fn a_paused_reader_gets_the_rest_and_one_gone_quiet_is_ended() {
+    let bytes = big(24);
+    let bounds = Bounds {
+        stall: Duration::from_millis(2500),
+        revalidate: Duration::from_millis(50),
+        ..Bounds::default()
+    };
+    let server = server_within(bytes, bounds);
+    let request = "GET /media/good/v.mp4 HTTP/1.1\r\nRange: bytes=0-\r\n\r\n";
+
+    let mut paused = reader(&server);
+    let (head, first) = open_response(&mut paused, request, 1024 * 1024);
+    assert!(head.starts_with("HTTP/1.1 206"), "{head}");
+    // Far longer than a write's own wait, under the stall bound.
+    thread::sleep(Duration::from_millis(1500));
+    let mut rest = vec![0; bytes.len() - first.len()];
+    paused.read_exact(&mut rest).unwrap();
+    assert!(first == bytes[..first.len()] && rest == bytes[first.len()..]);
+
+    let mut quiet = reader(&server);
+    open_response(&mut quiet, request, 1024 * 1024);
+    thread::sleep(Duration::from_millis(4000));
+    let mut rest = Vec::new();
+    let _ = quiet.read_to_end(&mut rest);
+    assert!(
+        rest.len() < bytes.len() - 1024 * 1024,
+        "a reader quiet past the bound kept its response"
+    );
+}
+
+/// A connection past its lifetime finishes the response it is sending, at
+/// the reader's pace, and only then closes.
+#[test]
+fn a_long_response_outlives_the_connection_s_lifetime() {
+    let bytes = big(24);
+    let bounds = Bounds {
+        lifetime: Duration::from_millis(300),
+        revalidate: Duration::from_millis(50),
+        ..Bounds::default()
+    };
+    let server = server_within(bytes, bounds);
+    let mut stream = reader(&server);
+    let (head, mut body) = open_response(&mut stream, "GET /media/good/v.mp4 HTTP/1.1\r\n\r\n", 0);
+    assert!(head.starts_with("HTTP/1.1 200") && head.contains("Connection: keep-alive"));
+    let started = Instant::now();
+    let mut chunk = vec![0; 256 * 1024];
+    while body.len() < bytes.len() {
+        let read = stream.read(&mut chunk).unwrap();
+        assert!(read > 0, "cut after {} bytes", body.len());
+        body.extend_from_slice(&chunk[..read]);
+        if started.elapsed() < bounds.lifetime * 3 {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(started.elapsed() > bounds.lifetime * 2);
+    assert!(body == bytes);
+    // The next request is answered, and closes the connection.
+    let (head, body) = open_response(
+        &mut stream,
+        "GET /media/good/v.mp4 HTTP/1.1\r\nRange: bytes=0-1\r\n\r\n",
+        2,
+    );
+    assert!(head.contains("Connection: close"), "{head}");
+    assert_eq!(body, bytes[..2]);
+}
+
+#[test]
+fn a_connection_over_the_limit_is_told_to_retry() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    client
+        .write_all(b"GET /media/t/v.mp4 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    busy(server).unwrap();
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 503") && answer.contains("Retry-After: 1\r\n"),
+        "{answer}"
+    );
 }

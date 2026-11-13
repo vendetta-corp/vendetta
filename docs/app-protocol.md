@@ -380,15 +380,18 @@ shows twice or goes missing.
 device and blob only; revoking the device ends it at once, a response being
 sent included. Ask again whenever a player opens and
 within 5 minutes of expiry. It needs no headers or cookies, so `AVURLAsset`,
-`<video src>`, and `<audio src>` use it as is. `GET` and `HEAD` answer `200`, `206` for one byte
-range (the whole range asked for, open-ended ones included), or `416`, with
+`<video src>`, and `<audio src>` use it as is. `GET` and `HEAD` answer `200` (also for
+several ranges at once), `206` for one byte range (the whole range asked for, open-ended
+ones included), or `416`, with
 `Accept-Ranges: bytes`, the content type, and an `ETag`; `404` means the URL is
 unknown, expired, or revoked (ask again), `410` that the copy is gone. The same
 URL with `?download` (any value) answers alike with `Content-Disposition:
 attachment`, named as the blob's `file_name` (a track's with `.vtt`), so a browser's
 Save keeps the file under its name; without it the file is served inline. Media
-connections keep alive (15 s idle, 100 requests, 10 minutes), up to 8 at once
-beside the app's own.
+connections keep alive (15 s idle, 100 requests, no new request after 10 minutes),
+up to 32 at once beside the app's own; past that a connection gets `503` with
+`Retry-After`. A response goes on at its reader's pace for as long as its URL lasts,
+waiting up to 5 minutes for a reader that takes nothing, as a paused player does.
 
 ### Marks
 

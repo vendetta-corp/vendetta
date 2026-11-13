@@ -272,6 +272,11 @@ before = ["release"]
 needs = "omp"
 
 [[test]]
+run = "python3 tests/app_media_link.py"
+paths = ["plugins/messaging/src/app_media.rs", "plugins/messaging/src/app_media/**", "plugins/messaging/src/app_server.rs", "tests/app_media_link.py"]
+before = ["release"]
+
+[[test]]
 run = "python3 tests/app_jobs.py"
 paths = ["plugins/messaging/src/app_server.rs", "crates/app-wire/**"]
 before = ["release"]
