@@ -25,7 +25,7 @@ use std::{
 
 use muxscope_protocol::services::{
     DEFAULT_ARGS, DEFAULT_CALLS, DEFAULT_DEADLINE, DEFAULT_RESULT, MAX_CALLS, MAX_DEADLINE,
-    MAX_METHODS, MAX_PAYLOAD, MAX_PEOPLE_ARGS, MAX_SERVICES, RAISABLE_EVENTS,
+    MAX_LIMITS, MAX_METHODS, MAX_PAYLOAD, MAX_PEOPLE_ARGS, MAX_SERVICES, RAISABLE_EVENTS,
 };
 
 /// How often a waiting call checks whether its caller is still there.
@@ -41,6 +41,8 @@ struct Method {
     max_calls: usize,
     /// People's use of the admin's copy, `max_args` resolved.
     people: Option<PeopleDeclaration>,
+    /// The method's own bounds, listed for callers.
+    limits: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +151,18 @@ fn method(declared: &MethodDeclaration) -> Result<Method> {
             })
         })
         .transpose()?;
+    ensure!(
+        declared.limits.len() <= MAX_LIMITS
+            && declared.limits.keys().all(|name| {
+                !name.is_empty()
+                    && name.len() <= 32
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+            }),
+        "service method {}: at most {MAX_LIMITS} limits, named in snake_case",
+        declared.name
+    );
     Ok(Method {
         name: declared.name.clone(),
         callers,
@@ -157,6 +171,7 @@ fn method(declared: &MethodDeclaration) -> Result<Method> {
         max_result: bound(declared.max_result, DEFAULT_RESULT, "max_result")?,
         max_calls,
         people,
+        limits: declared.limits.clone(),
     })
 }
 
@@ -290,6 +305,7 @@ pub fn list() -> Value {
                         "max_result": method.max_result,
                         "max_calls": method.max_calls,
                         "people": method.people,
+                        "limits": method.limits,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -629,6 +645,9 @@ mod tests {
             json!([{"name": "b", "methods": [{"name": "x", "people": {"each": 0, "all": 1}}]}]),
             json!([{"name": "b", "methods": [{"name": "x", "people": {"each": 1, "all": 17}}]}]),
             json!([{"name": "b", "methods": [{"name": "x", "max_args": 1000, "people": {"each": 1, "all": 1, "max_args": 1001}}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "limits": {"Max": 1}}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "limits": {"max": -1}}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "limits": {"a": 1, "b": 1, "c": 1, "d": 1, "e": 1, "f": 1, "g": 1, "h": 1, "i": 1}}]}]),
         ] {
             assert!(set(other, "other", &bad).is_err(), "{bad}");
         }
@@ -650,10 +669,18 @@ mod tests {
             &json!([{"name": "shared-test", "methods": [
                 {"name": "offer", "people": {"each": 1, "all": 2, "fill": true}},
                 {"name": "big", "max_args": 40000000, "people": {"each": 1, "all": 1}},
-                {"name": "private"},
+                {"name": "private", "limits": {"max_seconds": 1800}},
             ]}]),
         )
         .unwrap();
+        let listed = list();
+        let private = &listed["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "shared-test")
+            .unwrap()["methods"][2];
+        assert_eq!(private["limits"], json!({"max_seconds": 1800}), "{private}");
         assert!(declares("shared-test", "private") && !declares("shared-test", "absent"));
         assert_eq!(
             people("shared-test", "offer"),

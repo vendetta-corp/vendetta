@@ -116,6 +116,7 @@ impl Speech {
                 max_args: None,
                 fill: false,
             }),
+            limits: Default::default(),
         };
         let configured = self.transcriber.is_some() || self.narration.is_some();
         let mut methods = vec![MethodDeclaration {
@@ -138,6 +139,7 @@ impl Speech {
                     max_args: Some(PERSON_AUDIO.div_ceil(3) * 4 + 1024),
                     fill: false,
                 }),
+                limits: [("max_seconds".to_owned(), u64::from(MAX_AUDIO_SECONDS))].into(),
                 ..method("transcribe", TRANSCRIBE_DEADLINE, 1, 4)
             });
         }
@@ -146,6 +148,7 @@ impl Speech {
                 method("narrate_start", PIECE_DEADLINE, PERSON_READINGS, 8),
                 MethodDeclaration {
                     max_result: Some(PIECE_RESULT),
+                    limits: [("max_chars".to_owned(), CHUNK_CHARS as u64)].into(),
                     ..method("narrate_piece", PIECE_DEADLINE, PERSON_READINGS, 8)
                 },
                 MethodDeclaration {
@@ -191,12 +194,25 @@ impl Speech {
         }
     }
 
-    /// `{transcription, narration}`: the transcription provider's name or
-    /// null, and whether a voice reads aloud.
+    /// `{transcription, narration, max_seconds, piece_chars}`: the
+    /// transcription provider's name or null, whether a voice reads aloud,
+    /// and the declared limits callers need, `transcribe`'s `max_seconds`
+    /// and `narrate_piece`'s `max_chars`, each null without its method.
+    /// They are offered too because a person's worker sees only the offer.
     fn offer(&self) -> Value {
+        let declared = self.declaration();
+        let limit = |method: &str, name: &str| {
+            declared
+                .methods
+                .iter()
+                .find(|declared| declared.name == method)
+                .and_then(|declared| declared.limits.get(name).copied())
+        };
         json!({
             "transcription": self.transcriber.as_ref().map(|(_, provider)| *provider),
             "narration": self.narration.is_some(),
+            "max_seconds": limit("transcribe", "max_seconds"),
+            "piece_chars": limit("narrate_piece", "max_chars"),
         })
     }
 
@@ -373,7 +389,7 @@ mod tests {
         let me = caller("messaging", None);
         assert_eq!(
             speech.handle("offer", json!({}), &me, &stop).unwrap(),
-            json!({"transcription": null, "narration": false})
+            json!({"transcription": null, "narration": false, "max_seconds": null, "piece_chars": null})
         );
         for (method, args) in [
             ("transcribe", json!({"audio": STANDARD.encode(wav())})),
@@ -392,10 +408,10 @@ mod tests {
         let speech = Speech::new(Some((Arc::new(Echo), "command")), None);
         let stop = AtomicBool::new(false);
         let me = caller("dictation", None);
-        assert_eq!(
-            speech.handle("offer", json!({}), &me, &stop).unwrap()["transcription"],
-            "command"
-        );
+        let offer = speech.handle("offer", json!({}), &me, &stop).unwrap();
+        assert_eq!(offer["transcription"], "command");
+        assert_eq!(offer["max_seconds"], MAX_AUDIO_SECONDS);
+        assert_eq!(offer["piece_chars"], Value::Null);
         let audio = wav();
         let heard = speech
             .handle(
@@ -455,6 +471,8 @@ mod tests {
         let (mine, ana) = (caller("messaging", None), caller("", Some("ana")));
         let offer = speech.handle("offer", json!({}), &mine, &stop).unwrap();
         assert_eq!(offer["narration"], true);
+        assert_eq!(offer["piece_chars"], CHUNK_CHARS);
+        assert_eq!(offer["max_seconds"], Value::Null);
         let id = speech
             .handle("narrate_start", json!({}), &mine, &stop)
             .unwrap()["reading"]

@@ -3,7 +3,7 @@
 //! admin's), piece by piece, so playback starts after the first sentences,
 //! after `[plugins.messaging.narration.rewrite]` rewrote them for listening.
 use anyhow::{Result, anyhow, bail, ensure};
-use muxscope_protocol::services::{SPEECH, SPEECH_PIECE_CHARS as CHUNK_CHARS};
+use muxscope_protocol::services::SPEECH;
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
@@ -393,6 +393,8 @@ impl Drop for Stream {
 pub(crate) struct Narrator {
     voice: Box<dyn Voice>,
     rewrite: Option<Rewrite>,
+    /// The longest piece the voice reads, as the speech service declares it.
+    piece_chars: usize,
     recent: Mutex<VecDeque<(String, Arc<Vec<Audio>>)>>,
     /// The voice's seconds per character, learned from earlier readings.
     pace: Mutex<f64>,
@@ -418,15 +420,18 @@ fn speech(
     )
 }
 
-/// Whether the speech service offers a voice now; false while no speech
+/// The longest piece the speech service's voice reads, its declared
+/// `narrate_piece` `max_chars`, while it offers a voice; none while no speech
 /// plugin runs.
-pub(crate) fn offered(control: &std::path::Path) -> bool {
-    let Ok(client) = muxscope_protocol::Client::connect(control, "messaging") else {
-        return false;
-    };
+pub(crate) fn offered(control: &std::path::Path) -> Option<usize> {
+    let client = muxscope_protocol::Client::connect(control, "messaging").ok()?;
     let offer = speech(&client, "offer", serde_json::json!({}), OFFER_TIME).ok();
     client.close();
-    offer.is_some_and(|offer| offer["narration"] == true)
+    let offer = offer.filter(|offer| offer["narration"] == true)?;
+    offer["piece_chars"]
+        .as_u64()
+        .and_then(|chars| usize::try_from(chars).ok())
+        .filter(|chars| *chars >= FIRST_PIECE_CHARS)
 }
 
 /// A narrator with the speech service's voice, after the rewrite when one is set.
@@ -434,6 +439,7 @@ pub(crate) fn narrator(
     control: &std::path::Path,
     directory: &std::path::Path,
     rewrite: Option<&RewriteSettings>,
+    piece_chars: usize,
 ) -> Narrator {
     let rewrite =
         rewrite.and_then(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")).ok());
@@ -442,6 +448,7 @@ pub(crate) fn narrator(
             control: control.to_owned(),
         }),
         rewrite,
+        piece_chars,
     )
 }
 
@@ -519,10 +526,11 @@ impl Drop for ServiceReading {
 }
 
 impl Narrator {
-    fn new(voice: Box<dyn Voice>, rewrite: Option<Rewrite>) -> Self {
+    fn new(voice: Box<dyn Voice>, rewrite: Option<Rewrite>, piece_chars: usize) -> Self {
         Self {
             voice,
             rewrite,
+            piece_chars,
             recent: Mutex::new(VecDeque::new()),
             pace: Mutex::new(DEFAULT_PACE),
         }
@@ -585,7 +593,7 @@ impl Narrator {
         } else {
             text.to_owned()
         };
-        let mut script = Script::new(stream, prose);
+        let mut script = Script::new(stream, prose, self.piece_chars);
         let prior = *self.pace.lock().unwrap_or_else(|p| p.into_inner());
         let mut length = Length::new(prior);
         loop {
@@ -622,11 +630,11 @@ struct Script {
 }
 
 impl Script {
-    fn new(rewrite: Option<Stream>, prose: String) -> Self {
+    fn new(rewrite: Option<Stream>, prose: String, piece_chars: usize) -> Self {
         let mut script = Self {
             expected: (prose.chars().count() as f64 * REWRITE_RATIO) as usize,
             rewrite,
-            pieces: Pieces::default(),
+            pieces: Pieces::new(piece_chars),
             queue: VecDeque::new(),
             prose,
             written: 0,
@@ -639,7 +647,7 @@ impl Script {
 
     fn read_prose(&mut self) {
         self.rewrite = None;
-        self.pieces = Pieces::default();
+        self.pieces = Pieces::new(self.pieces.most);
         self.queue = self.pieces.push(&self.prose).into();
         self.queue.extend(self.pieces.finish());
     }
@@ -722,8 +730,9 @@ impl Length {
 /// Text cut into pieces to read aloud as it is written: whole sentences, the
 /// first piece short so playback starts soon, later ones longer, none past
 /// what one request takes.
-#[derive(Default)]
 struct Pieces {
+    /// The longest piece the voice reads.
+    most: usize,
     /// Finished sentences not yet handed out.
     ready: String,
     ready_chars: usize,
@@ -733,10 +742,20 @@ struct Pieces {
 }
 
 impl Pieces {
+    fn new(most: usize) -> Self {
+        Self {
+            most,
+            ready: String::new(),
+            ready_chars: 0,
+            partial: String::new(),
+            given: 0,
+        }
+    }
+
     fn target(&self) -> usize {
         FIRST_PIECE_CHARS
             .saturating_mul(4usize.saturating_pow(self.given))
-            .min(CHUNK_CHARS)
+            .min(self.most)
     }
 
     fn is_empty(&self) -> bool {
@@ -769,7 +788,7 @@ impl Pieces {
     }
 
     fn sentence(&mut self, sentence: &str, pieces: &mut Vec<String>) {
-        if sentence.chars().count() > CHUNK_CHARS {
+        if sentence.chars().count() > self.most {
             // One overlong sentence splits at spaces.
             for word in sentence.split_inclusive(' ') {
                 self.append(word, pieces);
@@ -784,7 +803,7 @@ impl Pieces {
 
     fn append(&mut self, text: &str, pieces: &mut Vec<String>) {
         let length = text.chars().count();
-        if self.ready_chars + length > CHUNK_CHARS {
+        if self.ready_chars + length > self.most {
             self.flush(pieces);
         }
         self.ready.push_str(text);

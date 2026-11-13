@@ -567,6 +567,7 @@ struct Topic {
     #[serde(default)]
     final_reference: Option<muxscope_protocol::FinalReference>,
     /// Read from checkpoints written before read-aloud uploads were removed.
+    /// It goes once every checkpoint, people's included, has been saved again.
     #[serde(default, rename = "speech_intent", skip_serializing)]
     _speech_intent: serde::de::IgnoredAny,
     #[serde(default)]

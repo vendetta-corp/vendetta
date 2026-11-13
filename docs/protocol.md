@@ -788,14 +788,17 @@ call to the plugin. Types are `muxscope-protocol`'s `services` module.
 | Method | Caller | Result |
 |---|---|---|
 | `set_services {services}` | supervised plugins | Replaces this plugin's services (at most 8); they end with its connection. Publishes `services`. |
-| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people}]}]}`, by name. |
+| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people, limits}]}]}`, by name. |
 | `service_call {service, method, args?, deadline_ms?}` | whoever the method's `callers` name | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. |
 | `service_take {call}` | the serving plugin | `{call, service, method, args, caller, deadline_ms}`, once; `deadline_ms` is when the caller stops waiting, in ms since the epoch. |
 | `service_reply {call, result?, error?}` | the serving plugin | Answers a call it took. `error` reaches the caller, cut to 400 characters. |
 | `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised, by the [`tasks`](#tasks) service. |
 
 A service: `{name, methods, events?}`. A method: `{name, callers?, deadline_ms?, max_args?,
-max_result?, max_calls?, people?}`; `people` `{each, all, max_args?, fill?}` lets people under
+max_result?, max_calls?, people?, limits?}`; `limits` names the method's own bounds on what
+it takes, such as `{max_seconds: 1800}`, for callers to read: up to 8 whole numbers, each
+named in lowercase letters and `_`, listed by `services {}` and not checked otherwise.
+`people` `{each, all, max_args?, fill?}` lets people under
 the admin's account call the admin's copy ([Services for people](#services-for-people)):
 `each` calls of one person's and `all` of everyone's in flight (1 ≤ `each` ≤ `all` ≤ 16),
 `max_args` at most the method's and 23 MiB, the most a link carries, and `fill` for a
@@ -854,10 +857,10 @@ caller that finds none gets `service_unknown`.
 
 | Method | Result |
 |---|---|
-| `offer {}` | `{transcription, narration}`: the transcription provider's name or null, and whether a voice reads aloud. |
-| `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1–1800, default 1800) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Deadline 630 s; use a connection of its own, as closing it cancels the call and stops the service. |
+| `offer {}` | `{transcription, narration, max_seconds, piece_chars}`: the transcription provider's name or null, whether a voice reads aloud, and the limits `transcribe` and `narrate_piece` declare (`max_seconds`, `max_chars`), each null without its method. They are in the offer as well because a person's worker sees the admin's offer, never its declarations. |
+| `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1 to its declared `max_seconds`, 1800, the default) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Deadline 630 s; use a connection of its own, as closing it cancels the call and stops the service. |
 | `narrate_start {}` | `{reading}`, a string: a reading with the voice, its key loaded now and held only while the reading lasts. Four open per caller; one unused for two minutes ends. |
-| `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters, each piece carrying on from those before, one at a time per reading (`speech_busy`). |
+| `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to its declared `max_chars` (4,500) characters, each piece carrying on from those before, one at a time per reading (`speech_busy`). |
 | `narrate_end {reading}` | `{}`. |
 
 Readings are their caller's. People use the admin's copy of every method it declares
