@@ -246,7 +246,12 @@ impl Server {
     pub(crate) fn start(tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
         let server = Self::bind(muxscope_protocol::socket_path()?, tmux_socket, supervision)?;
         // The relay and schedules run here record their prompts with the rest.
-        crate::prompts::install(server.hub.lock().unwrap().prompts.clone());
+        let prompts = server.hub.lock().unwrap().prompts.clone();
+        prompts
+            .lock()
+            .unwrap()
+            .remember_in(muxscope_protocol::state_directory());
+        crate::prompts::install(prompts);
         // The worker's own service calls announce themselves here.
         crate::services::install(server.publisher());
         Ok(server)
@@ -965,11 +970,18 @@ fn serve(
                 "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
                 "prompts" => {
                     let prompts = hub.lock().unwrap().prompts.clone();
-                    let list = prompts.lock().unwrap().list();
-                    let mut listed = serde_json::to_value(list)?;
-                    if let Some(listed) = listed.as_array_mut() {
-                        listed.extend(crate::machines::route::machine_prompts());
-                    }
+                    let conversation = params["conversation_key"].as_str();
+                    let mut listed = match conversation {
+                        Some(key) => prompts.lock().unwrap().list_for(key),
+                        None => prompts.lock().unwrap().list(),
+                    };
+                    listed.extend(
+                        crate::machines::route::machine_prompts()
+                            .into_iter()
+                            .filter(|prompt| {
+                                conversation.is_none_or(|key| prompt["conversation_key"] == key)
+                            }),
+                    );
                     Ok(json!({ "prompts": listed }))
                 }
                 "canvas_move" | "canvas_tidy" | "canvas_color" => {
@@ -1609,6 +1621,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             if crate::prompts::refresh(&prompts) {
                 hub.lock().unwrap().publish(&Event::Prompts);
             }
+            crate::prompts::save(&prompts);
         }
         if hub.lock().unwrap().active() {
             if control.is_none() {

@@ -1,7 +1,8 @@
 //! What became of each prompt the worker accepted for an agent: waiting until
 //! it is in the agent's input, then read, or dropped when the agent will never
-//! read it; and who sent it. Kept in memory only, ids, states, and origins
-//! with no text: a hash stands in for a prompt a transcript must show.
+//! read it; and who sent it. Ids, states, and origins with no text: a hash
+//! stands in for a prompt a transcript must show. Deliveries are kept in
+//! memory; who sent the newest prompts others sent is saved across restarts.
 
 use crate::codex::Agent;
 use anyhow::Result;
@@ -19,6 +20,11 @@ const MAX_WAITING: usize = 256;
 const MAX_SETTLED: usize = 64;
 /// Prompts whose delivery is not followed, kept for their origin.
 const MAX_UNTRACKED: usize = 64;
+/// Origins of prompts others sent, remembered across restarts.
+const MAX_REMEMBERED: usize = 1024;
+/// The saved origins' file and its size limit.
+const REMEMBERED_FILE: &str = "prompt-origins.json";
+const MAX_REMEMBERED_BYTES: u64 = 2 * 1024 * 1024;
 /// Transcript bytes read past a waiting prompt's offset in one pass.
 const MAX_READ: u64 = 4 * 1024 * 1024;
 
@@ -171,12 +177,27 @@ impl Prompt {
     }
 }
 
+/// Who sent a prompt someone other than the owner sent, by its text's hash.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Remembered {
+    conversation_key: String,
+    text_hash: String,
+    origin: Origin,
+    changed_ms: i64,
+}
+
 #[derive(Default)]
 pub(crate) struct Prompts {
     prompts: VecDeque<Prompt>,
     next: u64,
     /// When this worker started, so ids are not reused across restarts.
     epoch: i64,
+    /// The newest origins of prompts others sent, oldest first.
+    remembered: VecDeque<Remembered>,
+    /// Where they are saved; none keeps them in memory only.
+    directory: Option<PathBuf>,
+    /// They changed since they were last saved.
+    unsaved: bool,
 }
 
 impl Prompts {
@@ -234,6 +255,14 @@ impl Prompts {
         if self.epoch == 0 {
             self.epoch = prompt.changed_ms;
         }
+        if prompt.origin.kind != OriginKind::Owner {
+            self.remember(Remembered {
+                conversation_key: prompt.conversation_key.clone(),
+                text_hash: prompt.text_hash.clone(),
+                origin: prompt.origin.clone(),
+                changed_ms: prompt.changed_ms,
+            });
+        }
         self.next += 1;
         prompt.id = format!("{:x}-{}", self.epoch, self.next);
         let id = prompt.id.clone();
@@ -265,6 +294,63 @@ impl Prompts {
             self.prompts.remove(index);
             count -= 1;
         }
+    }
+
+    fn remember(&mut self, remembered: Remembered) {
+        // The same prompt again is only newer.
+        self.remembered.retain(|kept| {
+            (&kept.conversation_key, &kept.text_hash, &kept.origin)
+                != (
+                    &remembered.conversation_key,
+                    &remembered.text_hash,
+                    &remembered.origin,
+                )
+        });
+        self.remembered.push_back(remembered);
+        while self.remembered.len() > MAX_REMEMBERED {
+            self.remembered.pop_front();
+        }
+        self.unsaved = true;
+    }
+
+    /// Saves who sent the prompts others send in `directory`, and reads back
+    /// what an earlier worker saved there. Unreadable is none.
+    pub(crate) fn remember_in(&mut self, directory: PathBuf) {
+        match read_remembered(&directory) {
+            Ok(saved) => {
+                for remembered in saved {
+                    self.remember(remembered);
+                }
+            }
+            Err(error) => eprintln!("Saved prompt origins unreadable: {error:#}"),
+        }
+        self.directory = Some(directory);
+        self.unsaved = false;
+    }
+
+    /// One conversation's prompts, as [`Self::list`] lists them, and the
+    /// origins remembered for it that no listed prompt already names.
+    pub(crate) fn list_for(&self, conversation_key: &str) -> Vec<Value> {
+        let mut listed: Vec<Value> = self
+            .list()
+            .into_iter()
+            .filter(|prompt| prompt["conversation_key"] == conversation_key)
+            .collect();
+        for (index, kept) in self.remembered.iter().enumerate().rev() {
+            if kept.conversation_key != conversation_key
+                || listed.iter().any(|prompt| {
+                    prompt["text_hash"] == kept.text_hash.as_str()
+                        && prompt["origin"] == json!(kept.origin)
+                })
+            {
+                continue;
+            }
+            listed.push(json!({"prompt": format!("kept-{index}"),
+                "conversation_key": kept.conversation_key, "changed_ms": kept.changed_ms,
+                "origin": kept.origin, "text_hash": kept.text_hash}));
+        }
+        listed.sort_by_key(|prompt| std::cmp::Reverse(prompt["changed_ms"].as_i64()));
+        listed
     }
 
     /// Each conversation's newest prompt change and whether a prompt still
@@ -464,6 +550,76 @@ fn transcript_shows(
     }
 }
 
+/// Saves the remembered origins when they changed and have a directory.
+pub(crate) fn save(prompts: &std::sync::Mutex<Prompts>) {
+    let (directory, remembered) = {
+        let mut prompts = prompts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(directory) = prompts.directory.clone().filter(|_| prompts.unsaved) else {
+            return;
+        };
+        prompts.unsaved = false;
+        (directory, prompts.remembered.clone())
+    };
+    if let Err(error) = write_remembered(&directory, &remembered) {
+        eprintln!("Prompt origins not saved: {error:#}");
+        prompts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unsaved = true;
+    }
+}
+
+fn read_remembered(directory: &std::path::Path) -> Result<Vec<Remembered>> {
+    let file = match muxscope_protocol::open_state_file(directory, REMEMBERED_FILE, false) {
+        Ok(file) => file,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut raw = Vec::new();
+    file.take(MAX_REMEMBERED_BYTES + 1).read_to_end(&mut raw)?;
+    anyhow::ensure!(
+        raw.len() as u64 <= MAX_REMEMBERED_BYTES,
+        "Saved prompt origins exceed their size limit"
+    );
+    Ok(serde_json::from_slice(&raw)?)
+}
+
+fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembered>) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    muxscope_protocol::private_state_directory(directory)?;
+    let raw = serde_json::to_vec(remembered)?;
+    let temporary = directory.join(format!(
+        "{}.prompt-origins.tmp",
+        muxscope_protocol::process::uuid()?
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&temporary)?;
+    let result = (|| -> Result<()> {
+        file.write_all(&raw)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, directory.join(REMEMBERED_FILE))?;
+        std::fs::File::open(directory)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
 /// The text of a user-input record: Codex's `user_message` event, or an omp
 /// user message, steering included.
 fn user_text(provider: Provider, record: &Value) -> Option<String> {
@@ -497,6 +653,7 @@ fn user_text(provider: Provider, record: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muxscope_protocol::reference::prompt_hash;
     use std::io::Write;
 
     fn target(pid: u32, start: &str, provider: Provider) -> Target {
@@ -641,6 +798,95 @@ mod tests {
         assert_eq!(list[0]["changed_ms"], 1099);
         let ids: std::collections::HashSet<_> = list.iter().map(|p| p["prompt"].clone()).collect();
         assert_eq!(ids.len(), list.len());
+    }
+
+    #[test]
+    fn who_sent_prompts_others_sent_outlives_the_worker_bounded_and_without_text() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let prompts = std::sync::Mutex::new(Prompts::default());
+        prompts.lock().unwrap().remember_in(state.clone());
+        let update = Origin::of(OriginKind::Worker, Some("Team update".into()));
+        let brief = Origin::of(OriginKind::Worker, Some("Manager brief".into()));
+        let (pid, start) = own();
+        {
+            let mut prompts = prompts.lock().unwrap();
+            prompts.track(
+                target(pid, &start, Provider::Claude),
+                Some(Delivery::Waiting),
+                None,
+                brief.clone(),
+                "SECRET_BRIEF",
+                1,
+            );
+            prompts.record(
+                "conversation".into(),
+                prompt_hash("Typed"),
+                Origin::owner(),
+                2,
+            );
+            prompts.record("other".into(), prompt_hash("Elsewhere"), update.clone(), 3);
+        }
+        crate::prompts::save(&prompts);
+        let file = state.join(REMEMBERED_FILE);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains("SECRET_BRIEF") && saved.contains(&prompt_hash("SECRET_BRIEF")));
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // A restarted worker: nothing live, the origins remembered.
+        let restarted = std::sync::Mutex::new(Prompts::default());
+        restarted.lock().unwrap().remember_in(state.clone());
+        let listed = restarted.lock().unwrap().list_for("conversation");
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["origin"], json!(brief));
+        assert_eq!(listed[0]["text_hash"], prompt_hash("SECRET_BRIEF"));
+        assert!(listed[0].get("delivery").is_none());
+        assert_eq!(
+            restarted.lock().unwrap().list_for("other")[0]["origin"],
+            json!(update)
+        );
+        assert!(
+            restarted.lock().unwrap().list().is_empty(),
+            "the full listing is live only"
+        );
+        // Live, the same prompt is listed once; resent, it is only newer.
+        {
+            let mut prompts = restarted.lock().unwrap();
+            prompts.record(
+                "conversation".into(),
+                prompt_hash("SECRET_BRIEF"),
+                brief.clone(),
+                9,
+            );
+            let listed = prompts.list_for("conversation");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0]["changed_ms"], 9);
+            for n in 0..(MAX_REMEMBERED as i64 + 10) {
+                prompts.record(
+                    "busy".into(),
+                    prompt_hash(&n.to_string()),
+                    update.clone(),
+                    100 + n,
+                );
+            }
+        }
+        crate::prompts::save(&restarted);
+        let again = std::sync::Mutex::new(Prompts::default());
+        again.lock().unwrap().remember_in(state);
+        let again = again.lock().unwrap();
+        assert_eq!(again.remembered.len(), MAX_REMEMBERED);
+        let busy = again.list_for("busy");
+        assert_eq!(
+            busy[0]["text_hash"],
+            prompt_hash(&(MAX_REMEMBERED as i64 + 9).to_string())
+        );
+        assert!(
+            again.list_for("conversation").is_empty(),
+            "the oldest are forgotten"
+        );
     }
 
     #[test]
