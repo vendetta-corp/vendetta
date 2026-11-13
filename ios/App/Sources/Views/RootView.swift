@@ -13,6 +13,12 @@ struct RootView: View {
             .tint(Color.app)
             .onChange(of: AccentStore.shared.choice, initial: true) { _, _ in AccentStore.shared.applyToWindows() }
             .onChange(of: AccentStore.shared.custom) { _, _ in AccentStore.shared.applyToWindows() }
+            .onChange(of: AccentStore.shared.matchProjects) { _, _ in AccentStore.shared.applyToWindows() }
+            .onChange(of: model.accentContext(model.current), initial: true) { _, context in
+                // The accent follows the screen, in step with the navigation.
+                withAnimation(.easeInOut(duration: 0.35)) { AccentStore.shared.context = context }
+                AccentStore.shared.applyToWindows()
+            }
             .sheet(item: inspection) { InspectionSheet(request: $0) }
             .overlay(alignment: .top) { ToastView() }
             .overlay(alignment: .top) { AlertBannerView() }
