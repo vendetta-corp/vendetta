@@ -14,7 +14,7 @@ Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/p
 - `src/agent_cli.rs`: `muxscope agent` and `muxscope service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
-  new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, and `release_agents`.
+  new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
   `src/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/relay.rs` tells a manager of its muted
   members' events. `src/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
 - `src/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
