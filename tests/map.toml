@@ -334,8 +334,8 @@ needs = "Chrome"
 note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it too."
 
 [[test]]
-run = "swift test --package-path ios/Packages/MuxscopeKit -Xlinker -L\"$(ios/scripts/kit.sh linux)\""
-paths = ["ios/Packages/**", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
+run = "ios/scripts/kit-test.sh"
+paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
 needs = "Swift"
 note = "CI runs the app's tests and builds an unsigned IPA."
 
