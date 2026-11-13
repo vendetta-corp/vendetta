@@ -164,6 +164,7 @@
             ],
             "id" : "muxscope:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e",
             "kind" : "agent",
+            "link" : "muxscope://conversation/c3ee0b7e32b82b6409ff2fcef5b96003",
             "name" : "plugins-h"
           }
         ],
@@ -187,6 +188,7 @@
             ],
             "id" : "k1",
             "kind" : "agent",
+            "link" : "muxscope://conversation/6ab9f1eb8f7d3388f4f9d586f66e99fd",
             "name" : "plugins"
           },
           {
@@ -198,6 +200,7 @@
             ],
             "id" : "k2",
             "kind" : "agent",
+            "link" : "muxscope://conversation/015f7e6bc5aeaf483724089e9252cc13",
             "name" : "plugins-h"
           },
           {
@@ -209,6 +212,7 @@
             ],
             "id" : "t-42",
             "kind" : "task",
+            "link" : "muxscope://task/t-42",
             "name" : "Ship v2"
           }
         ],

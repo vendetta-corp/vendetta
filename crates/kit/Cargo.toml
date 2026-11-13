@@ -27,6 +27,7 @@ required-features = ["bindgen"]
 muxscope-app-wire = { path = "../app-wire" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 # Pinned to the wasm-bindgen CLI that generates the web bindings.
 wasm-bindgen = { version = "=0.2.128", optional = true }
 uniffi = { version = "=0.29.4", optional = true }
