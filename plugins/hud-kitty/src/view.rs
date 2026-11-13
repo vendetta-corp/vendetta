@@ -77,7 +77,7 @@ pub fn rows(agents: &[AgentInfo], count: usize) -> Vec<Row> {
         teams.add(
             &item.agent.conversation_key,
             item.agent.manager,
-            item.agent.managed_by.as_deref(),
+            &item.agent.managers,
             shown_title(&item),
         );
     }
@@ -238,7 +238,7 @@ mod tests {
             muted: false,
             conversation_key: String::new(),
             manager: false,
-            managed_by: None,
+            managers: Vec::new(),
             machine: None,
             shared: None,
             shares: Vec::new(),
@@ -297,9 +297,9 @@ mod tests {
         agents[0].manager = true;
         agents[1].title = "Fix the flaky parser test".into();
         agents[1].conversation_key = "member".into();
-        agents[1].managed_by = Some("lead".into());
+        agents[1].managers = vec!["lead".into()];
         agents[2].conversation_key = "stray".into();
-        agents[2].managed_by = Some("gone".into());
+        agents[2].managers = vec!["gone".into()];
         let rows = rows(&agents, 3);
         assert!(rows[0].manager && rows[0].member.is_none());
         assert_eq!(rows[1].member.as_deref(), Some("↳ Lead"));

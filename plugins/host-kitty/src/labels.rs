@@ -138,7 +138,7 @@ mod tests {
             muted: false,
             conversation_key: String::new(),
             manager: false,
-            managed_by: None,
+            managers: Vec::new(),
             machine: None,
             shared: None,
             shares: Vec::new(),

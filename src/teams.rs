@@ -2,8 +2,9 @@
 //! Master for part of the work, usually one project; its members show under
 //! it in every client. Each agent is named by its conversation key, the
 //! process key until its provider names a conversation, and keeps its place
-//! across restarts and resumes. Teams nest: a manager may be a member of
-//! another manager's team, to any depth, never in a cycle.
+//! across restarts and resumes. An agent may have several managers, each
+//! hearing its events. Teams nest: a manager may be a member of other
+//! managers' teams, to any depth, never in a cycle.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,6 +29,14 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub struct Teams {
     #[serde(default)]
     pub managers: BTreeMap<String, Team>,
+    /// The order of the next member to join any team, so each member's
+    /// managers list oldest first.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +44,9 @@ pub struct Teams {
 pub struct Team {
     #[serde(default)]
     pub members: Vec<String>,
+    /// When each member joined, in `Teams::next` order; absent is first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub joined: BTreeMap<String, u64>,
     /// The manager took its brief: it knows it is one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub briefed: bool,
@@ -51,8 +63,8 @@ pub struct Team {
 /// What changed for one call: who joined or left which team.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Change {
-    /// Members that joined, with the manager they left, if any.
-    pub joined: Vec<(String, Option<String>)>,
+    /// Members that joined the manager's team.
+    pub joined: Vec<String>,
     /// Members that left, with the manager they left.
     pub left: Vec<(String, String)>,
     /// Managers that stopped managing.
@@ -68,12 +80,21 @@ impl Teams {
         self.managers.contains_key(key)
     }
 
-    /// The manager of `key`, if it is a member.
-    pub fn manager_of(&self, key: &str) -> Option<&str> {
-        self.managers
+    /// The managers of `key`, oldest first; empty when it is in no team.
+    pub fn managers_of(&self, key: &str) -> Vec<&str> {
+        let mut managers: Vec<(u64, &str)> = self
+            .managers
             .iter()
-            .find(|(_, team)| team.members.iter().any(|member| member == key))
-            .map(|(manager, _)| manager.as_str())
+            .filter(|(_, team)| team.members.iter().any(|member| member == key))
+            .map(|(manager, team)| (team.joined.get(key).copied().unwrap_or(0), manager.as_str()))
+            .collect();
+        managers.sort();
+        managers.into_iter().map(|(_, manager)| manager).collect()
+    }
+
+    /// Whether `manager` is one of `key`'s managers.
+    pub fn manages(&self, manager: &str, key: &str) -> bool {
+        self.members(manager).iter().any(|member| member == key)
     }
 
     pub fn members(&self, manager: &str) -> &[String] {
@@ -82,19 +103,24 @@ impl Teams {
             .map_or(&[], |team| team.members.as_slice())
     }
 
-    /// The managers above `key`, its own first, up to the top of its tree.
-    /// Stops at a cycle, which `assign` never makes.
-    pub fn chain(&self, key: &str) -> Vec<&str> {
-        let mut chain: Vec<&str> = Vec::new();
+    /// Every manager above `key` at any depth, nearest first. Stops at a
+    /// cycle, which `assign` never makes.
+    pub fn above(&self, key: &str) -> Vec<&str> {
+        let mut above: Vec<&str> = Vec::new();
+        let mut next = 0;
         let mut current = key;
-        while let Some(manager) = self.manager_of(current) {
-            if manager == key || chain.contains(&manager) {
-                break;
+        loop {
+            for manager in self.managers_of(current) {
+                if manager != key && !above.contains(&manager) {
+                    above.push(manager);
+                }
             }
-            chain.push(manager);
+            let Some(manager) = above.get(next) else {
+                return above;
+            };
             current = manager;
+            next += 1;
         }
-        chain
     }
 
     fn size(&self) -> usize {
@@ -106,13 +132,13 @@ impl Teams {
         keys.len()
     }
 
-    /// Makes `manager` a manager, if it is not one, and moves `members` into
-    /// its team from any other. A member may manage a team of its own.
-    /// Refuses, changing nothing, a member that is the manager itself or a
-    /// manager above it: teams never form a cycle.
+    /// Makes `manager` a manager, if it is not one, and adds it to each of
+    /// `members`' managers; they keep the others. A member may manage a team
+    /// of its own. Refuses, changing nothing, a member that is the manager
+    /// itself or a manager above it: no agent is its own manager at any depth.
     pub fn assign(&mut self, manager: &str, members: &[String]) -> Result<Change> {
         ensure!(!manager.is_empty(), "A manager needs a conversation");
-        let above = self.chain(manager);
+        let above = self.above(manager);
         for member in members {
             ensure!(
                 !member.is_empty(),
@@ -132,42 +158,57 @@ impl Teams {
         let mut next = self.clone();
         next.managers.entry(manager.to_owned()).or_default();
         for member in members {
-            let previous = next.manager_of(member).map(str::to_owned);
-            if previous.as_deref() == Some(manager) {
+            if next.manages(manager, member) || change.joined.contains(member) {
                 continue;
             }
-            if let Some(previous) = &previous {
-                next.managers
-                    .get_mut(previous)
-                    .expect("a member's manager has a team")
-                    .members
-                    .retain(|key| key != member);
-            }
-            next.managers
+            next.next += 1;
+            let order = next.next;
+            let team = next
+                .managers
                 .get_mut(manager)
-                .expect("the manager has a team")
-                .members
-                .push(member.clone());
-            change.joined.push((member.clone(), previous));
+                .expect("the manager has a team");
+            team.members.push(member.clone());
+            team.joined.insert(member.clone(), order);
+            change.joined.push(member.clone());
         }
         ensure!(next.size() <= LIMIT, "Too many agents in teams");
         *self = next;
         Ok(change)
     }
 
-    /// Takes each key out of its team; a manager in no team stops managing,
-    /// and its members are then free. A manager that leaves a team keeps
-    /// its own.
-    pub fn release(&mut self, keys: &[String]) -> Change {
+    /// Takes `key` out of `manager`'s team, if it is in it.
+    fn leave(&mut self, key: &str, manager: &str) -> bool {
+        let Some(team) = self.managers.get_mut(manager) else {
+            return false;
+        };
+        let before = team.members.len();
+        team.members.retain(|member| member != key);
+        team.joined.remove(key);
+        before != team.members.len()
+    }
+
+    /// Takes each key out of `manager`'s team. With no manager named, out
+    /// of every team instead; and a manager in no team then stops managing,
+    /// freeing its members. A manager that leaves a team keeps its own.
+    pub fn release(&mut self, keys: &[String], manager: Option<&str>) -> Change {
         let mut change = Change::default();
         for key in keys {
-            if let Some(manager) = self.manager_of(key).map(str::to_owned) {
-                self.managers
-                    .get_mut(&manager)
-                    .expect("a member's manager has a team")
-                    .members
-                    .retain(|member| member != key);
-                change.left.push((key.clone(), manager));
+            if let Some(manager) = manager {
+                if self.leave(key, manager) {
+                    change.left.push((key.clone(), manager.to_owned()));
+                }
+                continue;
+            }
+            let managers: Vec<String> = self
+                .managers_of(key)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            if !managers.is_empty() {
+                for manager in managers {
+                    self.leave(key, &manager);
+                    change.left.push((key.clone(), manager));
+                }
             } else if let Some(team) = self.managers.remove(key) {
                 for member in team.members {
                     change.left.push((member, key.clone()));
@@ -196,6 +237,10 @@ impl Teams {
                         member.clone_from(to);
                         changed = true;
                     }
+                }
+                if let Some(order) = team.joined.remove(from) {
+                    let kept = team.joined.entry(to.clone()).or_insert(order);
+                    *kept = (*kept).min(order);
                 }
                 let mut seen = std::collections::HashSet::new();
                 team.members.retain(|member| seen.insert(member.clone()));
@@ -255,6 +300,7 @@ impl Teams {
         self.managers.retain(|manager, _| !gone(manager));
         for team in self.managers.values_mut() {
             team.members.retain(|member| !gone(member));
+            team.joined.retain(|member, _| !gone(member));
         }
         *self != before
     }
@@ -414,22 +460,41 @@ that turn: do so when the owner must know, grouping several members' news into o
 by what needs them, with each agent's and reply's link. Replies to the owner's prompts always \
 reach them.";
 
-/// What a sub-manager's brief says of the manager above it, and of where
-/// its replies go: to that manager when muted, else to the owner too.
-fn reporting(above: &Listed, muted: bool) -> String {
-    let mut text = format!(
-        "\n\nYou are a member of {}'s team ({}): that manager leads you, not the owner directly.",
-        shown_name(above),
-        above.key
-    );
-    text.push_str(if muted {
-        " You are muted: your finished turns, questions, approvals, errors, and exit reach it as \
-its \"Muxscope team update\" prompts, never the owner, and so do your replies to its prompts \
-and the owner's. A turn a team update of yours starts reaches it only when you run `muxscope \
-agent notify` in that turn: do so when your manager must know, grouping your members' news into \
-one reply led by what needs it."
+/// The managers above a sub-manager as a brief names them.
+fn naming(above: &[Listed]) -> String {
+    let names: Vec<String> = above
+        .iter()
+        .map(|listed| format!("{}'s team ({})", shown_name(listed), listed.key))
+        .collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What a sub-manager's brief says of the managers above it, and of where
+/// its replies go: to each of them when muted, else to the owner too.
+fn reporting(above: &[Listed], muted: bool) -> String {
+    let (who, it) = if above.len() > 1 {
+        ("those managers lead", "each of them")
     } else {
-        " You are not muted, so your own replies and alerts reach the owner as well."
+        ("that manager leads", "it")
+    };
+    let mut text = format!(
+        "\n\nYou are a member of {}: {who} you, not the owner directly.",
+        naming(above)
+    );
+    text.push_str(&if muted {
+        format!(
+            " You are muted: your finished turns, questions, approvals, errors, and exit reach \
+{it} as \"Muxscope team update\" prompts, never the owner, and so do your replies to their \
+prompts and the owner's. A turn a team update of yours starts reaches them only when you run \
+`muxscope agent notify` in that turn: do so when your managers must know, grouping your \
+members' news into one reply led by what needs them."
+        )
+    } else {
+        " You are not muted, so your own replies and alerts reach the owner as well.".to_owned()
     });
     if !muted {
         text.push_str(OWNER);
@@ -447,13 +512,14 @@ fn shown_name(listed: &Listed) -> &str {
 }
 
 /// The first prompt a new manager gets, or an agent that becomes one.
-/// `above` is the manager whose team it is in, and whether it is muted.
+/// `above` are the managers whose teams it is in, and whether it is muted.
 pub fn brief(
     project: &str,
     members: &[Listed],
     task: Option<&str>,
-    above: Option<(&Listed, bool)>,
+    above: Option<(&[Listed], bool)>,
 ) -> String {
+    let above = above.filter(|(above, _)| !above.is_empty());
     let mut text = format!(
         "{}\n\nYou are the manager for the {project} project.",
         instructions().trim_end()
@@ -470,15 +536,16 @@ pub fn brief(
     }
     if let Some(task) = task.map(str::trim).filter(|task| !task.is_empty()) {
         let from = if above.is_some() {
-            "Your manager's"
+            "Your managers'"
         } else {
             "The owner's"
         };
         text.push_str(&format!("\n\n{from} request:\n{task}"));
     } else if let Some((above, _)) = above {
+        let names: Vec<&str> = above.iter().map(shown_name).collect();
         text.push_str(&format!(
             "\n\nRead your team's agents, then wait for a request from {}.",
-            shown_name(above)
+            names.join(" or ")
         ));
     } else {
         text.push_str("\n\nRead your team's agents, then wait for the owner's request.");
@@ -486,27 +553,42 @@ pub fn brief(
     text
 }
 
-/// What a briefed manager is told when it joins `above`'s team.
-pub fn joined(above: &Listed, muted: bool) -> String {
+/// What a briefed manager is told when it joins `above`'s team; `others`
+/// says whether other managers lead it too.
+pub fn joined(above: &Listed, muted: bool, others: bool) -> String {
     let mut text = format!(
-        "Muxscope team change: you joined {}'s team ({}). That manager leads you now, not the \
+        "Muxscope team change: you joined {}'s team ({}). That manager leads you now{}, not the \
 owner directly; you keep leading your own team.",
         shown_name(above),
-        above.key
+        above.key,
+        if others {
+            ", with your other managers"
+        } else {
+            ""
+        }
     );
     text.push_str(if muted {
-        " You are muted: your finished turns, questions, approvals, errors, and exit reach it as \
-its \"Muxscope team update\" prompts, never the owner, and so do your replies to its prompts \
-and the owner's. A turn a team update of yours starts reaches it only when you run `muxscope \
-agent notify` in that turn."
+        " You are muted: your finished turns, questions, approvals, errors, and exit reach each \
+of your managers as their \"Muxscope team update\" prompts, never the owner, and so do your \
+replies to their prompts and the owner's. A turn a team update of yours starts reaches them only \
+when you run `muxscope agent notify` in that turn."
     } else {
         " You are not muted, so your replies and alerts still reach the owner as well."
     });
     text
 }
 
-/// What a briefed manager is told when it leaves `former`'s team.
-pub fn left(former: &Listed, muted: bool) -> String {
+/// What a briefed manager is told when it leaves `former`'s team;
+/// `others` says whether other managers still lead it.
+pub fn left(former: &Listed, muted: bool, others: bool) -> String {
+    if others {
+        return format!(
+            "Muxscope team change: you left {}'s team ({}). Your other managers still lead you; \
+you keep leading your own team.",
+            shown_name(former),
+            former.key
+        );
+    }
     let mut text = format!(
         "Muxscope team change: you left {}'s team ({}). You report to the owner again; you keep \
 leading your own team.",
@@ -580,33 +662,33 @@ mod tests {
     }
 
     #[test]
-    fn assigning_moves_members_between_teams_and_refuses_cycles() {
+    fn assigning_adds_managers_and_refuses_cycles() {
         let mut teams = Teams::default();
         let change = teams.assign("m1", &keys(&["a", "b"])).unwrap();
         assert!(change.new_manager);
-        assert_eq!(change.joined, vec![("a".into(), None), ("b".into(), None)]);
+        assert_eq!(change.joined, keys(&["a", "b"]));
         assert_eq!(teams.members("m1"), keys(&["a", "b"]));
-        assert_eq!(teams.manager_of("a"), Some("m1"));
+        assert_eq!(teams.managers_of("a"), vec!["m1"]);
 
-        let change = teams.assign("m2", &keys(&["b"])).unwrap();
-        assert_eq!(change.joined, vec![("b".into(), Some("m1".into()))]);
-        assert_eq!(teams.members("m1"), keys(&["a"]));
-        assert_eq!(teams.manager_of("b"), Some("m2"));
+        // A second manager adds itself; the first keeps the member.
+        let change = teams.assign("m0", &keys(&["b"])).unwrap();
+        assert_eq!(change.joined, keys(&["b"]));
+        assert_eq!(teams.members("m1"), keys(&["a", "b"]));
+        assert_eq!(teams.managers_of("b"), vec!["m1", "m0"], "oldest first");
         // Again is no change, and a manager with no members stays one.
-        let again = teams.assign("m2", &keys(&["b"])).unwrap();
+        let again = teams.assign("m0", &keys(&["b"])).unwrap();
         assert!(again.joined.is_empty() && !again.new_manager);
         assert!(teams.assign("m3", &[]).unwrap().new_manager);
         assert!(teams.is_manager("m3"));
 
-        // Teams nest: a manager joins another's team, and a member manages.
-        teams.assign("m1", &keys(&["m2"])).unwrap();
+        // Teams nest: a manager joins others' teams, and a member manages.
+        teams.assign("top", &keys(&["m1", "m0"])).unwrap();
         teams.assign("b", &keys(&["c"])).unwrap();
-        assert_eq!(teams.chain("c"), vec!["b", "m2", "m1"]);
-        assert_eq!(teams.chain("m1"), Vec::<&str>::new());
-        assert!(teams.is_manager("b") && teams.manager_of("b") == Some("m2"));
+        assert_eq!(teams.above("c"), vec!["b", "m1", "m0", "top"]);
+        assert!(teams.above("top").is_empty());
 
         let before = teams.clone();
-        for (manager, member) in [("c", "m1"), ("b", "m2"), ("m2", "m1"), ("c", "b")] {
+        for (manager, member) in [("c", "top"), ("b", "m0"), ("c", "b"), ("m1", "top")] {
             assert!(
                 teams.assign(manager, &keys(&[member])).is_err(),
                 "{member} would manage {manager} at some depth"
@@ -618,9 +700,8 @@ mod tests {
         );
         assert!(teams.assign("m1", &keys(&["d", ""])).is_err(), "no key");
         assert_eq!(teams, before, "a refused call changes nothing");
-        // A sub-manager moves, its team with it.
-        teams.assign("m3", &keys(&["m2"])).unwrap();
-        assert_eq!(teams.chain("c"), vec!["b", "m2", "m3"]);
+        let saved = serde_json::to_string(&teams).unwrap();
+        assert_eq!(serde_json::from_str::<Teams>(&saved).unwrap(), teams);
     }
 
     #[test]
@@ -628,15 +709,37 @@ mod tests {
         let mut teams = Teams::default();
         teams.assign("top", &keys(&["sub"])).unwrap();
         teams.assign("sub", &keys(&["a"])).unwrap();
-        let change = teams.release(&keys(&["sub"]));
+        let change = teams.release(&keys(&["sub"]), None);
         assert_eq!(change.left, vec![("sub".into(), "top".into())]);
         assert!(change.dismissed.is_empty());
         assert_eq!(teams.members("sub"), keys(&["a"]));
-        assert_eq!(teams.manager_of("sub"), None);
+        assert!(teams.managers_of("sub").is_empty());
         // In no team now, releasing it dismisses its team.
-        let change = teams.release(&keys(&["sub"]));
+        let change = teams.release(&keys(&["sub"]), None);
         assert_eq!(change.dismissed, keys(&["sub"]));
-        assert_eq!(teams.manager_of("a"), None);
+        assert!(teams.managers_of("a").is_empty());
+    }
+
+    #[test]
+    fn release_by_one_manager_keeps_the_others() {
+        let mut teams = Teams::default();
+        teams.assign("m1", &keys(&["a", "b"])).unwrap();
+        teams.assign("m2", &keys(&["a", "c"])).unwrap();
+        let change = teams.release(&keys(&["a", "c"]), Some("m1"));
+        assert_eq!(change.left, vec![("a".into(), "m1".into())]);
+        assert!(change.dismissed.is_empty());
+        assert_eq!(teams.managers_of("a"), vec!["m2"]);
+        assert_eq!(teams.managers_of("c"), vec!["m2"]);
+        // Joining again is newest.
+        teams.assign("m1", &keys(&["a"])).unwrap();
+        assert_eq!(teams.managers_of("a"), vec!["m2", "m1"]);
+        // Without a manager: out of every team.
+        let change = teams.release(&keys(&["a"]), None);
+        assert_eq!(
+            change.left,
+            vec![("a".into(), "m2".into()), ("a".into(), "m1".into())]
+        );
+        assert!(teams.managers_of("a").is_empty());
     }
 
     #[test]
@@ -644,7 +747,7 @@ mod tests {
         let mut teams = Teams::default();
         teams.assign("m1", &keys(&["a", "b"])).unwrap();
         teams.assign("m2", &keys(&["c"])).unwrap();
-        let change = teams.release(&keys(&["a", "m2", "unknown"]));
+        let change = teams.release(&keys(&["a", "m2", "unknown"]), None);
         assert_eq!(
             change.left,
             vec![("a".into(), "m1".into()), ("c".into(), "m2".into())]
@@ -652,7 +755,7 @@ mod tests {
         assert_eq!(change.dismissed, keys(&["m2"]));
         assert_eq!(teams.members("m1"), keys(&["b"]));
         assert!(!teams.is_manager("m2"));
-        assert_eq!(teams.manager_of("c"), None);
+        assert!(teams.managers_of("c").is_empty());
     }
 
     #[test]
@@ -673,7 +776,7 @@ mod tests {
             teams.assign("conv-m2", &[]).unwrap().briefed,
             "the brief follows the key"
         );
-        teams.release(&keys(&["conv-m2"]));
+        teams.release(&keys(&["conv-m2"]), None);
         assert!(
             !teams.assign("conv-m2", &[]).unwrap().briefed,
             "a new team is unbriefed"
@@ -744,18 +847,36 @@ mod tests {
             title: "Release lead".into(),
             ..member.clone()
         };
-        let sub = brief("web", &[], Some("Fix the API"), Some((&lead, true)));
+        let leads = std::slice::from_ref(&lead);
+        let sub = brief("web", &[], Some("Fix the API"), Some((leads, true)));
         assert!(
-            sub.contains("member of Release lead's team (conv-lead)"),
+            sub.contains("member of Release lead's team (conv-lead): that manager leads you"),
             "{sub}"
         );
-        assert!(sub.contains("reach it as its \"Muxscope team update\" prompts, never the owner"));
+        assert!(sub.contains("reach it as \"Muxscope team update\" prompts, never the owner"));
         assert!(!sub.contains("Replies to the owner's prompts always reach them"));
-        assert!(sub.ends_with("Your manager's request:\nFix the API"));
-        let waiting = brief("web", &[], None, Some((&lead, true)));
+        assert!(sub.ends_with("Your managers' request:\nFix the API"));
+        let waiting = brief("web", &[], None, Some((leads, true)));
         assert!(waiting.ends_with("wait for a request from Release lead."));
+        // Several managers are each named, and each hears it.
+        let other = Listed {
+            key: "conv-qa".into(),
+            title: "QA lead".into(),
+            ..member.clone()
+        };
+        let both = [lead.clone(), other];
+        let shared = brief("web", &[], None, Some((&both, true)));
+        assert!(
+            shared.contains(
+                "member of Release lead's team (conv-lead) and QA lead's team (conv-qa): \
+those managers lead you"
+            ),
+            "{shared}"
+        );
+        assert!(shared.contains("reach each of them"));
+        assert!(shared.ends_with("wait for a request from Release lead or QA lead."));
         // Unmuted, it still names its manager, and its replies reach the owner.
-        let loud = brief("web", &[], None, Some((&lead, false)));
+        let loud = brief("web", &[], None, Some((leads, false)));
         assert!(
             loud.contains("member of Release lead's team (conv-lead)"),
             "{loud}"
@@ -763,17 +884,21 @@ mod tests {
         assert!(loud.contains("not muted") && !loud.contains("never the owner"));
         assert!(loud.contains("Replies to the owner's prompts always reach them"));
         // A briefed manager joining or leaving a team is told where its replies go.
-        let joined_muted = joined(&lead, true);
+        let joined_muted = joined(&lead, true, false);
         assert!(joined_muted.contains("you joined Release lead's team (conv-lead)"));
         assert!(joined_muted.contains("never the owner"));
-        assert!(joined(&lead, false).contains("still reach the owner"));
-        let left_muted = left(&lead, true);
+        assert!(joined(&lead, false, false).contains("still reach the owner"));
+        assert!(joined(&lead, true, true).contains("with your other managers"));
+        let left_muted = left(&lead, true, false);
         assert!(left_muted.contains("you left Release lead's team (conv-lead)"));
         assert!(
             left_muted.contains("You report to the owner again")
                 && left_muted.contains("still muted")
         );
-        assert!(left(&lead, false).contains("Replies to the owner's prompts always reach them"));
+        assert!(
+            left(&lead, false, false).contains("Replies to the owner's prompts always reach them")
+        );
+        assert!(left(&lead, true, true).contains("Your other managers still lead you"));
         let notice = notice(&[], std::slice::from_ref(&member)).unwrap();
         assert!(notice.contains("left your team") && notice.contains("conv-a"));
         assert!(super::notice(&[], &[]).is_err());

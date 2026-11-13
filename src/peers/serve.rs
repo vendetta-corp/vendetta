@@ -510,10 +510,12 @@ pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Valu
     map.remove("shares");
     map.remove("cwd");
     map.remove("transcript_path");
-    if let Some(manager) = map.get("managed_by").and_then(Value::as_str)
-        && shares.covering(person, &[manager]).is_none()
-    {
-        map.insert("managed_by".into(), Value::Null);
+    if let Some(managers) = map.get_mut("managers").and_then(Value::as_array_mut) {
+        managers.retain(|manager| {
+            manager
+                .as_str()
+                .is_some_and(|manager| shares.covering(person, &[manager]).is_some())
+        });
     }
     if let Some(machine) = map.get_mut("machine").and_then(Value::as_object_mut) {
         machine.insert("host_pane".into(), Value::Null);
@@ -1160,6 +1162,7 @@ mod tests {
             "mute_agents",
             "assign_agents",
             "release_agents",
+            "set_managers",
             "team",
             "set_team_choice",
             "answer_agent_approval",
@@ -1189,13 +1192,13 @@ mod tests {
             })
             .unwrap();
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
-            "managed_by": host, "cwd": "/secret", "shares": [{"person": "bob"}],
+            "managers": [host], "cwd": "/secret", "shares": [{"person": "bob"}],
             "machine": {"name": "groceries", "host_pane": "%4"}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
         assert_eq!(seen["share"], json!({"id": "s1"}));
         assert!(seen.get("shares").is_none());
         assert!(seen.get("cwd").is_none());
-        assert!(seen["managed_by"].is_null(), "its manager is not shared");
+        assert_eq!(seen["managers"], json!([]), "its manager is not shared");
         assert!(seen["machine"]["host_pane"].is_null());
         assert!(shared_entry(&shares, "bob", &entry).is_none());
         let other = json!({"id": "y", "conversation_key": conversation("site", "b")});

@@ -50,7 +50,7 @@ fn team_fixture() -> App {
     let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
         serde_json::json!({"provider": "omp", "pid": pid, "title": title,
                 "conversation_key": format!("k-{pid}"), "manager": manager,
-                "managed_by": managed_by})
+                "managers": managed_by.into_iter().collect::<Vec<_>>()})
     };
     app.teams = Teams::listed(
         &[
@@ -198,7 +198,7 @@ fn nested_fixture() -> App {
     let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
         serde_json::json!({"provider": "omp", "pid": pid, "title": title,
                 "conversation_key": format!("k-{pid}"), "manager": manager,
-                "managed_by": managed_by})
+                "managers": managed_by.into_iter().collect::<Vec<_>>()})
     };
     app.teams = Teams::listed(
         &[
@@ -267,7 +267,7 @@ fn teams_nest_three_levels_beneath_their_managers() {
     app.release_mode();
     let screen = rendered(&mut app, 120, 30);
     assert!(
-        screen.contains("Release 1 agent from its manager?"),
+        screen.contains("Release 1 agent from every team?"),
         "{screen}"
     );
     assert!(
@@ -296,23 +296,80 @@ fn teams_nest_three_levels_beneath_their_managers() {
 }
 
 #[test]
+fn a_member_of_two_managers_shows_beneath_each_with_a_mark() {
+    let mut app = nested_fixture();
+    let listed = |pid: u32, title: &str, manager: bool, managers: &[&str]| {
+        serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "managers": managers})
+    };
+    app.teams = Teams::listed(
+        &[
+            listed(200, "Lead", true, &[]),
+            listed(201, "Fix A", true, &["k-200"]),
+            listed(202, "Fix B", false, &["k-200", "k-201"]),
+            listed(204, "Deep", false, &["k-201"]),
+        ],
+        &[],
+    );
+    app.rebuild();
+    let shown: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(
+        shown,
+        [
+            "other",
+            "project",
+            "0: Lead *",
+            "other / Fix B",
+            "Fix A",
+            "other / Fix B",
+            "other / Deep"
+        ]
+    );
+    // Each copy is a row of its own beneath its manager, opening the same pane.
+    let (first, copy) = (3, 5);
+    assert_ne!(app.rows[first].key, app.rows[copy].key);
+    assert_eq!(app.rows[copy].parent, Some(app.rows[4].key.clone()));
+    for row in [first, copy] {
+        app.selected = row;
+        assert_eq!(app.selected_target(), Some(app.panes[3].location()));
+    }
+    // Beneath one manager, its mark names the other.
+    assert_eq!(
+        app.row_member_tag(&app.rows[first]).as_deref(),
+        Some("↳ also Fix A")
+    );
+    assert_eq!(
+        app.row_member_tag(&app.rows[copy]).as_deref(),
+        Some("↳ also Lead")
+    );
+    assert_eq!(
+        app.teams.member_tag("k-202").as_deref(),
+        Some("↳ Lead, Fix A")
+    );
+    assert_eq!(app.teams.members("k-201"), 2);
+}
+
+#[test]
 fn a_team_that_loops_nests_nowhere() {
     let listed = |pid: u32, managed_by: &str| {
         serde_json::json!({"provider": "omp", "pid": pid, "title": "A",
                 "conversation_key": format!("k-{pid}"), "manager": true,
-                "managed_by": managed_by})
+                "managers": [managed_by]})
     };
     let teams = Teams::listed(&[listed(1, "k-2"), listed(2, "k-1")], &[]);
     assert!(teams.managed_by.is_empty());
     let mut app = nested_fixture();
-    app.teams.managed_by.insert("k-200".into(), "k-204".into());
+    app.teams
+        .managed_by
+        .insert("k-200".into(), vec!["k-204".into()]);
     let looping = Teams::listed(
         &app.teams
             .managed_by
             .iter()
-            .map(|(key, manager)| {
+            .map(|(key, managers)| {
                 serde_json::json!({"conversation_key": key,
-                    "manager": true, "managed_by": manager})
+                    "manager": true, "managers": managers})
             })
             .collect::<Vec<_>>(),
         &[],
@@ -410,7 +467,7 @@ fn history_tags_managers_and_names_every_members_manager() {
     );
     app.teams.managers.insert(lead_key.clone());
     app.teams.names.insert(lead_key.clone(), "Lead".into());
-    app.teams.managed_by.insert(member_key, lead_key);
+    app.teams.managed_by.insert(member_key, vec![lead_key]);
     app.history = entries.to_vec();
     app.rebuild_history();
     let screen = rendered(&mut app, 160, 30);

@@ -197,7 +197,7 @@ impl App {
                 ),
                 members.clone(),
                 format!(
-                    "{} Agents in another team move to this one; every agent keeps running.",
+                    "{} Agents in other teams stay in them too; every agent keeps running.",
                     if manager.manager {
                         format!("{} gets a prompt naming who joined.", manager.name)
                     } else {
@@ -214,15 +214,14 @@ impl App {
                 // A manager in a team leaves it and keeps its own.
                 let dissolving = agents
                     .iter()
-                    .filter(|agent| agent.manager && agent.managed_by.is_none())
+                    .filter(|agent| agent.manager && agent.managers.is_empty())
                     .count();
                 let leaving = agents.len() - dissolving;
                 (
                     match (leaving, dissolving) {
                         (n, 0) => format!(
-                            "Release {n} agent{} from {} manager?",
-                            plural(n),
-                            if n == 1 { "its" } else { "their" }
+                            "Release {n} agent{} from every team?",
+                            plural(n)
                         ),
                         (0, n) => format!("Dissolve {n} team{}?", plural(n)),
                         (a, b) => format!(
@@ -257,20 +256,27 @@ impl App {
             ));
             spans.extend(team_trail(&self.teams, &agent.key));
             lines.push(Line::from(spans));
-            let place = match (&manager, &agent.managed_by) {
-                (_, None) if agent.manager => {
+            let teams: Vec<String> = agent
+                .managers
+                .iter()
+                .map(|other| format!("{}'s", self.teams.name(other)))
+                .collect();
+            let teams = teams.join(", ");
+            let place = match &manager {
+                _ if agent.managers.is_empty() && agent.manager => {
                     let count = self.teams.members(&agent.key);
                     format!(
                         "stops managing; its {count} member{} go on without it",
                         plural(count)
                     )
                 }
-                (Some(manager), Some(other)) if manager == other => "already its member".into(),
-                (None, Some(other)) if agent.manager => {
-                    format!("leaves {}'s team and keeps its own", self.teams.name(other))
+                Some(manager) if agent.managers.contains(manager) => "already its member".into(),
+                Some(_) if !agent.managers.is_empty() => format!("stays in {teams} team too"),
+                None if agent.manager && !agent.managers.is_empty() => {
+                    format!("leaves {teams} team and keeps its own")
                 }
-                (_, Some(other)) => format!("leaves {}'s team", self.teams.name(other)),
-                (_, None) => String::new(),
+                None if !agent.managers.is_empty() => format!("leaves {teams} team"),
+                _ => String::new(),
             };
             lines.push(Line::styled(
                 if place.is_empty() {
@@ -907,7 +913,7 @@ impl App {
                         || self
                             .selected_team_agents()
                             .iter()
-                            .any(|agent| agent.manager || agent.managed_by.is_some()))
+                            .any(|agent| agent.manager || !agent.managers.is_empty()))
                     && (*action != Action::Trust || self.trust_hint().is_some())
                     // The team's model and effort only on a manager.
                     && (*action != Action::TeamChoice

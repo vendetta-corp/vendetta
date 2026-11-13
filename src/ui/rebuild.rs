@@ -986,12 +986,8 @@ impl App {
         &self,
         sessions: &[(String, Vec<usize>)],
         hostless: &HashMap<String, Vec<usize>>,
-    ) -> (
-        HashMap<Anchor, (Vec<usize>, Vec<usize>)>,
-        HashSet<usize>,
-        HashSet<usize>,
-    ) {
-        let mut nested: HashMap<Anchor, (Vec<usize>, Vec<usize>)> = HashMap::new();
+    ) -> (Nested, HashSet<usize>, HashSet<usize>) {
+        let mut nested: Nested = HashMap::new();
         let (mut moved, mut moved_hostless) = (HashSet::new(), HashSet::new());
         if self.teams.managed_by.is_empty() {
             return (nested, moved, moved_hostless);
@@ -1061,11 +1057,11 @@ impl App {
         // go beneath, at any depth.
         loop {
             let mut added = false;
-            let mut anchor = |key: Option<&str>, manager: Option<&str>, at: Anchor| {
-                if let (Some(key), Some(manager)) = (key, manager)
+            let mut anchor = |key: Option<&str>, managers: &[String], at: Anchor| {
+                if let Some(key) = key
                     && self.teams.managers.contains(key)
                     && !anchors.contains_key(key)
-                    && anchors.contains_key(manager)
+                    && managers.iter().any(|manager| anchors.contains_key(manager))
                 {
                     anchors.insert(key.to_owned(), at);
                     added = true;
@@ -1076,7 +1072,7 @@ impl App {
                     for agent in &self.panes[i].agents {
                         anchor(
                             self.teams.key(agent),
-                            self.teams.manager_of(agent),
+                            self.teams.agent_managers(agent),
                             Anchor::Pane(i),
                         );
                     }
@@ -1085,7 +1081,7 @@ impl App {
                     let agent = &self.unplaced[index].agent;
                     anchor(
                         self.teams.key(agent),
-                        self.teams.manager_of(agent),
+                        self.teams.agent_managers(agent),
                         Anchor::Hostless(index),
                     );
                 }
@@ -1094,37 +1090,55 @@ impl App {
                 break;
             }
         }
+        // Beneath each of its managers' rows, oldest first; the first holds
+        // its own row, the rest copies.
+        let placed = |managers: &[String], own: Anchor| -> Vec<Anchor> {
+            let mut list: Vec<Anchor> = Vec::new();
+            for manager in managers {
+                if let Some(&anchor) = anchors.get(manager)
+                    && anchor != own
+                    && !list.contains(&anchor)
+                {
+                    list.push(anchor);
+                }
+            }
+            list
+        };
         let mut seen = HashSet::new();
         for (session, members) in sessions {
             let mut members = members.clone();
             members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
             for i in members {
                 let pane = &self.panes[i];
-                let Some(&anchor) = pane
+                let Some(managers) = pane
                     .agents
                     .iter()
-                    .find_map(|agent| anchors.get(self.teams.manager_of(agent)?))
+                    .map(|agent| self.teams.agent_managers(agent))
+                    .find(|managers| managers.iter().any(|m| anchors.contains_key(m)))
                 else {
                     continue;
                 };
-                if anchor == Anchor::Pane(i) {
+                let list = placed(managers, Anchor::Pane(i));
+                if list.is_empty() {
                     continue;
                 }
-                // A linked tab shows its panes in each session; list them once.
                 moved.insert(i);
+                // A linked tab shows its panes in each session; list them once.
                 if seen.insert((pane.server.clone(), pane.id.clone())) {
-                    nested.entry(anchor).or_default().0.push(i);
+                    for (n, anchor) in list.into_iter().enumerate() {
+                        nested.entry(anchor).or_default().0.push((i, n > 0));
+                    }
                 }
             }
             for &index in hostless.get(session).into_iter().flatten() {
-                if let Some(&anchor) = self
-                    .teams
-                    .manager_of(&self.unplaced[index].agent)
-                    .and_then(|manager| anchors.get(manager))
-                    .filter(|anchor| **anchor != Anchor::Hostless(index))
-                {
-                    moved_hostless.insert(index);
-                    nested.entry(anchor).or_default().1.push(index);
+                let managers = self.teams.agent_managers(&self.unplaced[index].agent);
+                let list = placed(managers, Anchor::Hostless(index));
+                if list.is_empty() {
+                    continue;
+                }
+                moved_hostless.insert(index);
+                for (n, anchor) in list.into_iter().enumerate() {
+                    nested.entry(anchor).or_default().1.push((index, n > 0));
                 }
             }
         }
@@ -1137,12 +1151,12 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn member_rows(
         &self,
-        (panes, hostless): &(Vec<usize>, Vec<usize>),
+        (panes, hostless): &Members,
         parent: &str,
         project: &str,
         project_keys: &HashMap<&str, String>,
         hostless_projects: &[String],
-        nested: &HashMap<Anchor, (Vec<usize>, Vec<usize>)>,
+        nested: &Nested,
         depth: usize,
     ) -> Vec<Row> {
         // Deeper than any team the worker keeps loops; it stops here.
@@ -1170,7 +1184,15 @@ impl App {
             }
         };
         let mut rows = Vec::new();
-        for &i in panes {
+        // A copy beneath another manager has a key of its own.
+        let copied = |key: String, copy: bool| {
+            if copy {
+                format!("{key}\x1ebeneath\x1e{parent}")
+            } else {
+                key
+            }
+        };
+        for &(i, copy) in panes {
             let p = &self.panes[i];
             let mut title = titles(p.agents.iter());
             if title.is_empty() {
@@ -1180,12 +1202,15 @@ impl App {
                 );
             }
             // Its own pane row's key, so selection and tags follow it.
-            let key = format!(
-                "{}\x1f{:?}/{}.{}",
-                project_keys[p.project()],
-                p.server,
-                p.window,
-                p.id
+            let key = copied(
+                format!(
+                    "{}\x1f{:?}/{}.{}",
+                    project_keys[p.project()],
+                    p.server,
+                    p.window,
+                    p.id
+                ),
+                copy,
             );
             rows.push(Row {
                 key: key.clone(),
@@ -1199,9 +1224,9 @@ impl App {
             });
             beneath(Anchor::Pane(i), &key, &mut rows);
         }
-        for &index in hostless {
+        for &(index, copy) in hostless {
             let agent = &self.unplaced[index].agent;
-            let key = format!("hostless:{}:{}", agent.provider, agent.pid);
+            let key = copied(format!("hostless:{}:{}", agent.provider, agent.pid), copy);
             rows.push(Row {
                 key: key.clone(),
                 parent: Some(parent.to_owned()),
@@ -1224,6 +1249,15 @@ impl App {
         rows
     }
 }
+
+/// The members listed beneath each manager's row: panes, then agents
+/// outside tmux, each marked when it is a copy, listed first beneath another
+/// of its managers.
+type Nested = HashMap<Anchor, Members>;
+
+/// One manager's members: panes, then agents outside tmux, each with
+/// whether it is a copy.
+type Members = (Vec<(usize, bool)>, Vec<(usize, bool)>);
 
 /// The row a manager's members show beneath: its pane, or its agent outside tmux.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

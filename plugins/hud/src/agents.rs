@@ -110,7 +110,7 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
         teams.add(
             &item.agent.conversation_key,
             item.agent.manager,
-            item.agent.managed_by.as_deref(),
+            &item.agent.managers,
             shown_title(&item),
         );
     }
@@ -201,7 +201,7 @@ mod tests {
             muted: false,
             conversation_key: String::new(),
             manager: false,
-            managed_by: None,
+            managers: Vec::new(),
             machine: None,
             shared: None,
             shares: Vec::new(),
@@ -270,9 +270,9 @@ mod tests {
         agents[0].conversation_key = "lead".into();
         agents[0].manager = true;
         agents[1].conversation_key = "member".into();
-        agents[1].managed_by = Some("lead".into());
+        agents[1].managers = vec!["lead".into()];
         agents[2].conversation_key = "stray".into();
-        agents[2].managed_by = Some("gone".into());
+        agents[2].managers = vec!["gone".into()];
         let section = section(&agents, 5, &icons);
         let row = |title: &str| {
             section

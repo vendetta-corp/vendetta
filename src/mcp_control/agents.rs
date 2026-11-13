@@ -434,7 +434,7 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
 }
 
 /// Each listed agent's place in a team: `manager` when it manages one, and
-/// `managed_by`, its manager's conversation; and whether it is `muted`. A
+/// `managers`, its managers' conversations; and whether it is `muted`. A
 /// process key in a team or muted follows its process to the conversation its
 /// provider since named, and one whose process ended unnamed leaves.
 fn place_in_teams(agents: &mut [Value]) {

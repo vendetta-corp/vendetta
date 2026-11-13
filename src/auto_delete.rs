@@ -272,7 +272,7 @@ impl Reason {
             Self::Live => "Its conversation is running again".into(),
             Self::Master => "The Master".into(),
             Self::Manager => "It manages a team that still has members".into(),
-            Self::Team => "Its manager is running".into(),
+            Self::Team => "One of its managers is running".into(),
             Self::Schedule(id) => format!("Schedule {id} reuses or targets it"),
             Self::NotIncluded => "Its project matches none of auto_delete.projects".into(),
             Self::Skipped(pattern) => format!("Its project matches skip_projects {pattern:?}"),
@@ -485,7 +485,7 @@ impl Judge {
         }
         if [candidate.conversation, candidate.process]
             .iter()
-            .filter_map(|key| teams.manager_of(key))
+            .flat_map(|key| teams.managers_of(key))
             .any(|manager| self.live.contains(manager))
         {
             return Err(Reason::Team);
@@ -934,6 +934,20 @@ mod tests {
         teams
             .managers
             .insert("empty-sub".into(), crate::teams::Team::default());
+        // Several managers: one stopped, one running.
+        teams.managers.insert(
+            "stopped".into(),
+            crate::teams::Team {
+                members: vec!["shared".into(), "only-stopped".into()],
+                ..Default::default()
+            },
+        );
+        teams
+            .managers
+            .get_mut("running")
+            .unwrap()
+            .members
+            .push("shared".into());
         Judge {
             policy: Arc::new(policy),
             enabled: true,
@@ -1016,6 +1030,12 @@ mod tests {
         assert_eq!(at(candidate("sub", "work", "s1")), Err(Reason::Manager));
         assert_eq!(at(candidate("empty-sub", "work", "s1")), Err(Reason::Team));
         assert_eq!(at(candidate("deep", "work", "s1")), Ok(1_000 + HOUR_MS));
+        // A member waits for any of its managers that runs.
+        assert_eq!(at(candidate("shared", "work", "s1")), Err(Reason::Team));
+        assert_eq!(
+            at(candidate("only-stopped", "work", "s1")),
+            Ok(1_000 + HOUR_MS)
+        );
         assert_eq!(
             at(candidate("plain", "work", "remembered")),
             Err(Reason::Schedule("daily".into()))
