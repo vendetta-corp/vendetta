@@ -26,7 +26,7 @@ describe("home's projects without agents", () => {
 
   it("lists a project shared with this person that has no chats yet, and a search filters them", () => {
     const groups = { "g-ana-recipes": { id: "g-ana-recipes", name: "recipes", sharedBy: "Ana" } };
-    const state = { ...emptyState(), groups, shares: { given: [], received: [{ id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", state: "linked" as const }] } };
+    const state = { ...emptyState(), groups, shares: { given: [], received: [{ id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", person: "ana", state: "linked" as const }] } };
     expect(withProjects(tree(state), state, []).sections.map((s) => s.group?.sharedBy)).toEqual(["Ana"]);
     // Once the share ends, its group left behind is not listed.
     const ended = { ...state, shares: { given: [], received: [] } };

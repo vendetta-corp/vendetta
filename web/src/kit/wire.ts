@@ -453,6 +453,8 @@ export interface ReceivedShare {
 	group?: string;
 	/** The sharer's display name. */
 	by: string;
+	/** The sharer's person name, which `canvas_color` takes with the project. */
+	person: string;
 	state: PeerState;
 }
 

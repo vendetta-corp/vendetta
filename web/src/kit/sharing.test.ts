@@ -177,10 +177,10 @@ describe("parsers", () => {
   test("shares lists: one project to one person, with no role or kind", () => {
     const shares = parseShares({
       given: [{ id: "s1", kind: "project", project: "groceries", person: "ana", name: "Ana", role: "collaborator", created_ms: 9 }, { id: "bad" }],
-      received: [{ id: "s2", project: "garden", group: "g2", by: "Georgi", state: "unreachable" }],
+      received: [{ id: "s2", project: "garden", group: "g2", by: "Georgi", person: "georgi", state: "unreachable" }],
     });
     expect(shares.given).toEqual([{ id: "s1", project: "groceries", person: "ana", name: "Ana", created_ms: 9 }]);
-    expect(shares.received[0]).toEqual({ id: "s2", project: "garden", group: "g2", by: "Georgi", state: "unreachable" });
+    expect(shares.received[0]).toEqual({ id: "s2", project: "garden", group: "g2", by: "Georgi", person: "georgi", state: "unreachable" });
   });
 
   test("people default their display name to their name", () => {
@@ -301,8 +301,8 @@ describe("parsers", () => {
 });
 
 describe("a share that ends", () => {
-  const recipes = { id: "r1", project: "recipes", by: "Ana", state: "linked" } as const;
-  const trip = { id: "r2", project: "trip", by: "Boris", state: "unreachable" } as const;
+  const recipes = { id: "r1", project: "recipes", by: "Ana", person: "ana", state: "linked" } as const;
+  const trip = { id: "r2", project: "trip", by: "Boris", person: "boris", state: "unreachable" } as const;
   test("says whose project went, never one this person left", () => {
     expect(endedShares([recipes, trip], [trip], new Set())).toEqual([{ id: "r1", by: "Ana", what: "recipes" }]);
     expect(endedShares([recipes, trip], [], new Set(["r1"]))).toEqual([{ id: "r2", by: "Boris", what: "trip" }]);

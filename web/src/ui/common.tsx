@@ -10,7 +10,7 @@ import { deletesIn, initials } from "../kit/support";
 import { clip, isManager, memberTags, teamSize } from "../kit/teams";
 import { boardColors, managerColor } from "../kit/colors";
 import { PROJECT_COLOR_NAMES, projectColor } from "../kit/canvas";
-import { groupTitle } from "../kit/sharing";
+import { type ReceivedShare, groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
 import { finePointer } from "./viewport";
@@ -738,16 +738,24 @@ export const mod = isMac ? "⌘" : "Ctrl";
 // MARK: Colour: projects' board colours and managers' own (COLOR-DECISIONS.md)
 
 const noColors = new Map<string, number>();
-const colorsOf = new WeakMap<object, Map<string, number>>();
+const colorsOf = new WeakMap<object, { received?: readonly ReceivedShare[]; map: Map<string, number> }>();
 
-/** Each project's board colour index, by the name the lists give it. */
+/** Each project's board colour index, by the name the lists give it, a shared project's included. */
 export function useBoardColors(): Map<string, number> {
   return useApp((s) => {
     if (!s.canvas) return noColors;
-    let map = colorsOf.get(s.canvas);
-    if (!map) colorsOf.set(s.canvas, (map = boardColors(s.canvas)));
-    return map;
+    const received = s.state.shares?.received;
+    let held = colorsOf.get(s.canvas);
+    if (!held || held.received !== received) colorsOf.set(s.canvas, (held = { received, map: boardColors(s.canvas, received) }));
+    return held.map;
   });
+}
+
+/** What `canvas_color` names for a project's group: its own name, or a shared one's name and sharer's person; none while that is unknown. */
+export function useColorTarget(group?: { id: string; name: string; sharedBy?: string }, title?: string): { project: string; person?: string } | undefined {
+  const share = useApp((s) => (group?.sharedBy ? s.state.shares?.received.find((r) => r.group === group.id) : undefined));
+  if (!group?.sharedBy) return { project: group?.name ?? title ?? "" };
+  return share ? { project: share.project, person: share.person } : undefined;
 }
 
 /** Whether the theme shows dark, following the system unless Settings pick one. */
@@ -779,9 +787,9 @@ export function colorItems(current: number | undefined, dark: boolean, pick: (co
   }));
 }
 
-/** A project's Color submenu for its menus, applied at once; the owner's own projects only. */
-export function projectColorItem(project: string, current: number | undefined, dark: boolean): MenuItem {
-  return { label: "Color", icon: <Palette size={15} />, items: colorItems(current, dark, (color) => void store.setProjectColor(project, color)) };
+/** A project's Color submenu for its menus, applied at once; a shared project's with its sharer's person. */
+export function projectColorItem(target: { project: string; person?: string }, current: number | undefined, dark: boolean): MenuItem {
+  return { label: "Color", icon: <Palette size={15} />, items: colorItems(current, dark, (color) => void store.setProjectColor(target.project, color, target.person)) };
 }
 
 /** A project's board colour index; none until the board has given it one. */

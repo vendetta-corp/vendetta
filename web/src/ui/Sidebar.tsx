@@ -13,7 +13,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useDark, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useColorTarget, useDark, useProjectColor } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
@@ -133,6 +133,7 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
   // Simple mode: no pins and no tasks.
   const simple = useApp((s) => s.simple);
   const color = useProjectColor(project);
+  const target = useColorTarget(group, project);
   const dark = useDark();
   const layer = menu.at && (
     <Menu
@@ -143,8 +144,8 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
         ...(simple ? [] : [{ label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(project, !pinned) }]),
         ...(start ? [{ label: "New agent here", icon: <Plus size={15} />, onSelect: start }] : []),
         ...(personalHub && !simple ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project }) }] : []),
-        // Another person's project keeps their colour.
-        ...(group?.sharedBy ? [] : [projectColorItem(project, color, dark)]),
+        // A shared project's colour is named with its sharer's person, once the share says who.
+        ...(target ? [projectColorItem(target, color, dark)] : []),
       ]}
     />
   );

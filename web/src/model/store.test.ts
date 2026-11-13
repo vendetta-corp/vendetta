@@ -640,8 +640,8 @@ describe("network changes", () => {
 });
 
 describe("a received share that ends", () => {
-  const trip = { id: "r-boris-trip", project: "trip", group: "g-trip", by: "Boris", state: "linked" };
-  const recipes = { id: "r-ana", project: "recipes", group: "g-recipes", by: "Ana", state: "linked" };
+  const trip = { id: "r-boris-trip", project: "trip", group: "g-trip", by: "Boris", person: "boris", state: "linked" };
+  const recipes = { id: "r-ana", project: "recipes", group: "g-recipes", by: "Ana", person: "ana", state: "linked" };
   const setup = () => {
     vi.useFakeTimers();
     const { store, sent, receive } = connected();

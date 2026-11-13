@@ -137,11 +137,13 @@ extension AppModel {
         return false
     }
 
-    /// Whether the owner can give `project`, as the lists name it, a colour:
-    /// one of their own, not one only another person shares.
-    func colorable(_ project: String) -> Bool {
-        let named = listing.groups.values.filter { $0.name == project }
-        return named.isEmpty || named.contains { $0.sharedBy == nil }
+    /// What `canvas_color` names for a project as a list shows it: its own
+    /// name, or for one another person shares (`group` its group here) its
+    /// name and their person, nil until the share says who.
+    func colorTarget(_ project: String, group: String?) -> (project: String, person: String?)? {
+        guard let group = group.flatMap({ listing.groups[$0] }), group.sharedBy != nil else { return (project, nil) }
+        guard let share = shares?.received(group: group.id) else { return nil }
+        return (share.project, share.person)
     }
 
     /// Lays every window out again, then rereads the board.
@@ -185,11 +187,18 @@ extension AppModel {
     /// The project's colour, or nil while the board has given it none.
     func projectColor(_ project: String) -> UInt32? { projectColors[project] }
 
+    /// A project's colour as a list shows it: a shared one's (`group` its
+    /// group here) under its sharer's person, apart from a same-named one of the owner's.
+    func projectColor(_ project: String, group: String?) -> UInt32? {
+        guard let target = colorTarget(project, group: group) else { return nil }
+        return projectColors[target.person.map { "\(target.project)@\($0)" } ?? target.project]
+    }
+
     /// A manager's own colour, the same on every device: from its chat id,
     /// which the server gives the conversation once and keeps across resumes.
     func managerColor(_ topic: Topic) -> UInt32? {
         guard topic.manager else { return nil }
-        return ManagerColor.index(key: topic.id, projectColor: projectColor(listing.projectName(topic)))
+        return ManagerColor.index(key: topic.id, projectColor: projectColor(listing.projectName(topic), group: topic.group))
     }
 
     /// The colour of the manager `id`, for a member's reference and the team rail.

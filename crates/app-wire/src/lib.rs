@@ -713,6 +713,8 @@ pub struct ReceivedShare {
     pub group: Option<String>,
     /// The sharer's display name.
     pub by: String,
+    /// The sharer's person name, which `canvas_color` takes with the project.
+    pub person: String,
     pub state: PeerState,
 }
 

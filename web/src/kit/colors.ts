@@ -1,6 +1,7 @@
 // Colour that means something in the lists: each project's board colour, and
 // each manager's own, the same on every device (COLOR-DECISIONS.md).
 import { type Canvas, colorTarget } from "./canvas";
+import { type ReceivedShare, groupTitle } from "./sharing";
 
 /** FNV-1a 32-bit of the text's UTF-8 bytes. */
 export function fnv1a32(text: string): number {
@@ -35,12 +36,20 @@ export function managerColor(chat: string, project?: number): number {
 }
 
 /**
- * Each project's colour, by the name the lists give it: every colour the server keeps for the
- * owner's own projects, with a frame or not, and each frame's, a shared project's included.
+ * Each project's colour, by the name the lists give it: every colour the server keeps, with a
+ * frame or not, a shared project's under its name and sharer as `received` names them, and each
+ * frame's.
  */
-export function boardColors(canvas?: Canvas): Map<string, number> {
+export function boardColors(canvas?: Canvas, received: readonly ReceivedShare[] = []): Map<string, number> {
   const colors = new Map<string, number>();
-  for (const kept of canvas?.colors ?? []) if (!kept.person) colors.set(kept.project, kept.color);
+  for (const kept of canvas?.colors ?? []) {
+    if (!kept.person) {
+      colors.set(kept.project, kept.color);
+      continue;
+    }
+    const share = received.find((r) => r.person === kept.person && r.project === kept.project);
+    if (share) colors.set(groupTitle({ name: kept.project, sharedBy: share.by }), kept.color);
+  }
   for (const f of canvas?.frames ?? []) colors.set(f.project, f.color);
   return colors;
 }

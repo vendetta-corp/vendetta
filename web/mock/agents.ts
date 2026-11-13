@@ -5,7 +5,7 @@ import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
 import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers } from "./world";
 import { timing } from "./schedules";
-import { canvas, colors, move, screens, tidy } from "./canvas";
+import { canvas, move, screens, setColor, tidy } from "./canvas";
 import { drainQueue, turns } from "./chat";
 
 /** Why the worker would refuse a provider's model and effort, as it checks a launch's; nothing when it takes them. */
@@ -553,9 +553,9 @@ export function handleAgents(ws: any, frame: J) {
     }
     case "canvas_color": {
       // As the worker: any project's color, live or not, kept from then on.
-      const { project, color } = frame.args ?? {};
+      const { project, color, person } = frame.args ?? {};
       if (typeof project !== "string" || !Number.isInteger(color) || color < 0 || color > 11) return fail("canvas_color needs a project and a color from 0 to 11");
-      if (project) colors[project] = color;
+      if (project) setColor(project, color, typeof person === "string" ? person : undefined);
       return ok({});
     }
     case "canvas_tidy":

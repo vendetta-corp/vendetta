@@ -10,7 +10,7 @@ import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf, placeDeclared } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useDark, useMenu, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
 import { HistoryRow } from "./HistoryRow";
 import { NewChat } from "./NewChat";
 import { LaunchRow, TopicRow, teamProps } from "./TopicRow";
@@ -124,7 +124,7 @@ export function Project({ project }: { project: string }) {
         <h1>{project}</h1>
         <span className="screen__spacer" />
         <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
-        {!sharedBy && <ProjectColorButton project={project} />}
+        <ProjectColorButton project={project} group={group} />
         {!simple && (
           <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
             {pinned ? "Unpin project" : "Pin project"}
@@ -227,16 +227,18 @@ export function Project({ project }: { project: string }) {
 }
 
 /** The project's Color: its 12 colours as named swatches, the current one ticked, applied at once. */
-function ProjectColorButton({ project }: { project: string }) {
+function ProjectColorButton({ project, group }: { project: string; group?: { id: string; name: string; sharedBy?: string } }) {
   const menu = useMenu();
   const color = useProjectColor(project);
+  const target = useColorTarget(group, project);
   const dark = useDark();
+  if (!target) return null;
   return (
     <>
       <Button variant="ghost" icon={<Palette size={16} />} onClick={menu.fromButton}>
         Color
       </Button>
-      {menu.at && <Menu at={menu.at} onClose={menu.close} items={colorItems(color, dark, (index) => void store.setProjectColor(project, index))} />}
+      {menu.at && <Menu at={menu.at} onClose={menu.close} items={colorItems(color, dark, (index) => void store.setProjectColor(target.project, index, target.person))} />}
     </>
   );
 }

@@ -291,7 +291,7 @@ struct TopicListView: View {
                                 ProjectHeader(
                                     section: section, summary: summaries[section.title], chevron: false,
                                     pinned: pinnedProject, need: need, fit: fit,
-                                    color: model.projectColor(section.title))
+                                    color: model.projectColor(section.title, group: section.id))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens the project with all its agents")
@@ -322,7 +322,7 @@ struct TopicListView: View {
                             if model.startsAgents(in: section.title) {
                                 NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
                             }
-                            Menu { projectMenu(section.title) } label: { SectionMenuLabel() }
+                            Menu { projectMenu(section.title, group: section.id) } label: { SectionMenuLabel() }
                                 .accessibilityIdentifier("project-menu-\(section.title)")
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelRoom = $0 }
@@ -331,7 +331,7 @@ struct TopicListView: View {
                     .padding(.top, Quiet.Metrics.sectionAbove - 8)
                     .padding(.bottom, 2)
                     .quietHeaderSurface(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 4, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
-                    .contextMenu { projectMenu(section.title) }
+                    .contextMenu { projectMenu(section.title, group: section.id) }
                 }
             }
             }
@@ -514,7 +514,7 @@ struct TopicListView: View {
                     Haptics.select()
                     model.show(.project(section.title))
                 } label: {
-                    SimpleProjectHeader(section: section, color: model.projectColor(section.title))
+                    SimpleProjectHeader(section: section, color: model.projectColor(section.title, group: section.id))
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens the project")
@@ -527,12 +527,12 @@ struct TopicListView: View {
         .padding(.top, Quiet.Metrics.sectionAbove - 8)
         .padding(.bottom, 2)
         .quietHeaderSurface(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 4, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
-        .contextMenu { projectMenu(section.title) }
+        .contextMenu { projectMenu(section.title, group: section.id) }
     }
 
     /// A project's actions, from its label's `···` and its long press.
     @ViewBuilder
-    private func projectMenu(_ project: String) -> some View {
+    private func projectMenu(_ project: String, group: String) -> some View {
         Button { model.show(.project(project)) } label: {
             Label("Open Project", systemImage: "folder")
         }
@@ -554,8 +554,9 @@ struct TopicListView: View {
                 Label("Project Tasks", systemImage: "checklist")
             }
         }
-        if model.colorable(project) {
-            ProjectColorMenu(project: project)
+        // A shared project's, named with its sharer's person once the share says who.
+        if let target = model.colorTarget(project, group: group) {
+            ProjectColorMenu(project: target.project, person: target.person)
         }
     }
 

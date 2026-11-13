@@ -85,9 +85,10 @@ export function parseShares(value: unknown): Shares {
     const id = str(s.id);
     const project = str(s.project);
     const by = str(s.by);
-    if (!id || !project || !by) return [];
+    const person = str(s.person);
+    if (!id || !project || !by || !person) return [];
     const group = str(s.group);
-    return [{ id, project, ...(group ? { group } : {}), by, state: peerState(s.state) }];
+    return [{ id, project, ...(group ? { group } : {}), by, person, state: peerState(s.state) }];
   });
   return { given, received };
 }

@@ -190,7 +190,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(
             ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), ["soup"])
         // Beside a project another person shares: both are offered.
-        let share = WireReceivedShare(id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", state: .linked)
+        let share = WireReceivedShare(id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", person: "ana", state: .linked)
         XCTAssertEqual(
             ProjectSession.launchable([], containers: [container("soup", .absent)], received: [share], jobs: Jobs([done])).map(\.id),
             ["soup", "g-ana-recipes"])
@@ -203,9 +203,9 @@ final class NewAgentTests: XCTestCase {
 
     func testAProjectSharedBeforeAnyAgentRanIsOfferedByItsGroupWhileLinked() {
         let received = [
-            WireReceivedShare(id: "s1", project: "qa-hello", group: "g7", by: "Test", state: .linked),
-            WireReceivedShare(id: "s2", project: "trip", group: "g8", by: "Boris", state: .unreachable),
-            WireReceivedShare(id: "s3", project: "nogroup", group: nil, by: "Ana", state: .linked),
+            WireReceivedShare(id: "s1", project: "qa-hello", group: "g7", by: "Test", person: "test", state: .linked),
+            WireReceivedShare(id: "s2", project: "trip", group: "g8", by: "Boris", person: "boris", state: .unreachable),
+            WireReceivedShare(id: "s3", project: "nogroup", group: nil, by: "Ana", person: "ana", state: .linked),
         ]
         let own = ProjectSession(name: "qa-hello", cwd: "/home/qa1/projects/qa-hello")
         let offered = ProjectSession.launchable([own], containers: [], received: received)
