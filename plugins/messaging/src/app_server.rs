@@ -1055,6 +1055,9 @@ fn session(
     Ok(())
 }
 
+/// The most chats one `read` marks.
+const MAX_READS: usize = 2000;
+
 fn topic_arg(value: &Value) -> Result<Option<String>> {
     match &value["topic"] {
         Value::Null => Ok(None),
@@ -1170,12 +1173,25 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 Ok(None)
             }
             "read" => {
-                let upto = value["upto"]
-                    .as_str()
-                    .and_then(|id| id.parse().ok())
-                    .context("Invalid read marker")?;
-                let topic = topic_arg(value)?;
-                shared.hub.lock().mark_read(topic.as_deref(), upto)?;
+                let marker = |value: &Value| -> Result<(Option<String>, u64)> {
+                    let upto = value["upto"]
+                        .as_str()
+                        .and_then(|id| id.parse().ok())
+                        .context("Invalid read marker")?;
+                    Ok((topic_arg(value)?, upto))
+                };
+                // One chat, or `reads`: many at once, as a project's Mark as Read.
+                let reads = match value["reads"].as_array() {
+                    Some(list) => {
+                        ensure!(
+                            list.len() <= MAX_READS,
+                            "Too many chats to mark read at once"
+                        );
+                        list.iter().map(marker).collect::<Result<Vec<_>>>()?
+                    }
+                    None => vec![marker(value)?],
+                };
+                shared.hub.lock().mark_reads(&reads)?;
                 shared.hub.changed.notify_all();
                 Ok(None)
             }

@@ -291,6 +291,65 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
     }
 }
 
+/// Which chats Mark as Read covers, by index, each once: each of `chats` with
+/// its team's chats at any depth, wherever they run, and each of `projects`
+/// as entering it shows it, its exited and muted chats and its teams
+/// included. A member under several managers counts once; the Master only
+/// when named itself.
+pub fn read_covers(
+    topics: &[TreeTopic],
+    groups: &[(&str, &str)],
+    chats: &[&str],
+    projects: &[&str],
+) -> Vec<usize> {
+    let by_id: HashMap<&str, usize> = topics.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (index, topic) in topics.iter().enumerate() {
+        for manager in &topic.managers {
+            if let Some(&m) = by_id.get(manager)
+                && m != index
+            {
+                members.entry(m).or_default().push(index);
+            }
+        }
+    }
+    let mut covered: Vec<usize> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    for chat in chats {
+        let Some(&start) = by_id.get(chat) else {
+            continue;
+        };
+        let mut stack = vec![start];
+        while let Some(index) = stack.pop() {
+            if !seen.insert(index) {
+                continue;
+            }
+            covered.push(index);
+            let mut team = members.get(&index).cloned().unwrap_or_default();
+            team.reverse();
+            stack.extend(team);
+        }
+    }
+    for project in projects {
+        let shown = tree(
+            topics,
+            groups,
+            &Query {
+                filter: "",
+                exited: true,
+                starting: &[],
+                project: Some(project),
+            },
+        );
+        for row in shown.sections.iter().flat_map(|s| &s.rows) {
+            if seen.insert(row.topic) {
+                covered.push(row.topic);
+            }
+        }
+    }
+    covered
+}
+
 /// The blocks of rows: each top-level chat with everyone listed beneath it.
 pub fn blocks(rows: &[Row]) -> Vec<&[Row]> {
     let mut blocks = Vec::new();

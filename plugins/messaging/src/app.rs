@@ -1852,22 +1852,38 @@ impl State {
     }
 
     pub(crate) fn mark_read(&mut self, topic: Option<&str>, upto: u64) -> Result<()> {
-        let changed = match topic {
-            None if upto > self.persisted.root_read => {
-                self.persisted.root_read = upto;
-                true
-            }
-            Some(id) => match self.persisted.topics.get_mut(id) {
-                Some(meta) if !meta.deleted && upto > meta.read => {
-                    meta.read = upto;
+        self.mark_reads(&[(topic.map(str::to_owned), upto)])
+    }
+
+    /// Marks each chat read up to its message, saving once: a project's or a
+    /// team's Mark as Read. Each chat that moved gets its own `read` event.
+    pub(crate) fn mark_reads(&mut self, reads: &[(Option<String>, u64)]) -> Result<()> {
+        let mut moved = Vec::new();
+        for (topic, upto) in reads {
+            let (topic, upto) = (topic.as_deref(), *upto);
+            let changed = match topic {
+                None if upto > self.persisted.root_read => {
+                    self.persisted.root_read = upto;
                     true
                 }
-                _ => false,
-            },
-            None => false,
-        };
-        if changed {
-            self.save()?;
+                Some(id) => match self.persisted.topics.get_mut(id) {
+                    Some(meta) if !meta.deleted && upto > meta.read => {
+                        meta.read = upto;
+                        true
+                    }
+                    _ => false,
+                },
+                None => false,
+            };
+            if changed {
+                moved.push((topic, upto));
+            }
+        }
+        if moved.is_empty() {
+            return Ok(());
+        }
+        self.save()?;
+        for (topic, upto) in moved {
             self.emit(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
         }
         Ok(())

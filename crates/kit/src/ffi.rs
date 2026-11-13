@@ -1574,6 +1574,26 @@ pub fn tree_build(
     kit_tree(crate::tree::tree(&list, &groups, &query))
 }
 
+/// Which chats Mark as Read covers, by ID, each once: each of `chats` with its
+/// team at any depth, and each of `projects` as entering it shows it.
+#[uniffi::export]
+pub fn tree_read_covers(
+    topics: Vec<KitTreeTopic>,
+    groups: Vec<KitGroup>,
+    chats: Vec<String>,
+    projects: Vec<String>,
+) -> Vec<String> {
+    let list = tree_topics(&topics);
+    let groups: Vec<(&str, &str)> = groups
+        .iter()
+        .map(|g| (g.id.as_str(), g.title.as_str()))
+        .collect();
+    crate::tree::read_covers(&list, &groups, &strs(&chats), &strs(&projects))
+        .into_iter()
+        .map(|i| topics[i].id.clone())
+        .collect()
+}
+
 /// Pinned projects and chats first; `ids` are the chats' IDs by the rows' indexes.
 #[uniffi::export]
 pub fn tree_arrange(
