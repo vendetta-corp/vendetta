@@ -564,8 +564,7 @@ public enum ProjectColor {
 
     /// Each color's name, by its hue: 45° amber round to 15° orange.
     public static func name(_ color: UInt32) -> String {
-        ["Amber", "Lime", "Green", "Emerald", "Teal", "Sky", "Blue", "Indigo", "Violet", "Magenta", "Rose", "Orange"][
-            Int(color % 12)]
+        projectColorName(color: color)
     }
 
     public static func hue(_ color: UInt32) -> Double {

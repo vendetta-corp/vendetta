@@ -445,7 +445,7 @@ describe("project colors", () => {
   test("each of the 12 has its own name, by its hue", () => {
     expect(PROJECT_COLOR_NAMES).toHaveLength(PROJECT_COLORS);
     expect(new Set(PROJECT_COLOR_NAMES).size).toBe(PROJECT_COLORS);
-    expect([PROJECT_COLOR_NAMES[0], PROJECT_COLOR_NAMES[6], PROJECT_COLOR_NAMES[11]]).toEqual(["Amber", "Blue", "Vermilion"]);
+    expect([PROJECT_COLOR_NAMES[0], PROJECT_COLOR_NAMES[6], PROJECT_COLOR_NAMES[11]]).toEqual(["Amber", "Blue", "Orange"]);
   });
 
   test("HSL to hex", () => {

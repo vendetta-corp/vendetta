@@ -10,6 +10,12 @@ pub fn kit_version() -> String {
     crate::version().to_owned()
 }
 
+/// A project colour's name, as both apps show it.
+#[wasm_bindgen(js_name = projectColorName)]
+pub fn project_color_name(color: u32) -> String {
+    crate::canvas::project_color_name(color).to_owned()
+}
+
 #[wasm_bindgen]
 pub fn speakable(markdown: &str) -> String {
     crate::speakable::speakable(markdown)

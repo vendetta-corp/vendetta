@@ -7,6 +7,12 @@ pub fn kit_version() -> String {
     crate::version().to_owned()
 }
 
+/// A project colour's name, as both apps show it.
+#[uniffi::export]
+pub fn project_color_name(color: u32) -> String {
+    crate::canvas::project_color_name(color).to_owned()
+}
+
 #[uniffi::export]
 pub fn speakable(markdown: String) -> String {
     crate::speakable::speakable(&markdown)

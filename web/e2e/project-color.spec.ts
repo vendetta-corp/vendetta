@@ -50,7 +50,7 @@ test("a project with no live agent takes a colour from its menu, and its page's 
 test("a team's manager colour moves off its project's new colour", async ({ page }) => {
   await open(page, "#/");
   // t2 manages Fix the HUD resize in muxscope: its rail and tag colour differs from muxscope's whichever it takes.
-  for (const name of ["Teal", "Sky", "Blue", "Indigo", "Purple", "Magenta"]) {
+  for (const name of ["Teal", "Sky", "Blue", "Indigo", "Violet", "Magenta"]) {
     await page.getByRole("button", { name: "Actions for muxscope", exact: true }).click();
     await page.getByRole("menuitem", { name: "Color" }).click();
     await page.getByRole("menuitemradio", { name }).click();

@@ -718,6 +718,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_page_reply(RustBuffer replies, RustCallSt
 RustBuffer uniffi_muxscope_kit_fn_func_page_waiting_text(RustBuffer delivery, RustBuffer reason, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROJECT_COLOR_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROJECT_COLOR_NAME
+RustBuffer uniffi_muxscope_kit_fn_func_project_color_name(uint32_t color, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_BUTTONS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_BUTTONS
 RustBuffer uniffi_muxscope_kit_fn_func_provider_buttons(RustBuffer origin, RustBuffer actions, int8_t showing_flow, RustCallStatus *_Nonnull out_status
@@ -1804,6 +1809,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_page_reply(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_WAITING_TEXT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_WAITING_TEXT
 uint16_t uniffi_muxscope_kit_checksum_func_page_waiting_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROJECT_COLOR_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROJECT_COLOR_NAME
+uint16_t uniffi_muxscope_kit_checksum_func_project_color_name(void
     
 );
 #endif
