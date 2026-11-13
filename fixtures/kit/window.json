@@ -1,0 +1,724 @@
+{
+ "about": "A chat whose newest rows are one run of 60 in-between responses under two messages, then a turn with thinking and a bare status. start is where a chat showing its newest rows rows begins; count is how many rows messages from index on draw.",
+ "messages": [
+  {
+   "id": "1000",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000000000,
+   "from": "owner",
+   "format": "plain",
+   "text": "The brief"
+  },
+  {
+   "id": "1001",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000001000,
+   "from": "agent",
+   "format": "plain",
+   "text": "From the manager"
+  },
+  {
+   "id": "1002",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000002000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 1",
+   "history": true
+  },
+  {
+   "id": "1003",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000003000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 2",
+   "history": true
+  },
+  {
+   "id": "1004",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000004000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 3",
+   "history": true
+  },
+  {
+   "id": "1005",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000005000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 4",
+   "history": true
+  },
+  {
+   "id": "1006",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000006000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 5",
+   "history": true
+  },
+  {
+   "id": "1007",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000007000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 6",
+   "history": true
+  },
+  {
+   "id": "1008",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000008000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 7",
+   "history": true
+  },
+  {
+   "id": "1009",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000009000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 8",
+   "history": true
+  },
+  {
+   "id": "1010",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000010000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 9",
+   "history": true
+  },
+  {
+   "id": "1011",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000011000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 10",
+   "history": true
+  },
+  {
+   "id": "1012",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000012000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 11",
+   "history": true
+  },
+  {
+   "id": "1013",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000013000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 12",
+   "history": true
+  },
+  {
+   "id": "1014",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000014000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 13",
+   "history": true
+  },
+  {
+   "id": "1015",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000015000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 14",
+   "history": true
+  },
+  {
+   "id": "1016",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000016000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 15",
+   "history": true
+  },
+  {
+   "id": "1017",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000017000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 16",
+   "history": true
+  },
+  {
+   "id": "1018",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000018000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 17",
+   "history": true
+  },
+  {
+   "id": "1019",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000019000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 18",
+   "history": true
+  },
+  {
+   "id": "1020",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000020000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 19",
+   "history": true
+  },
+  {
+   "id": "1021",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000021000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 20",
+   "history": true
+  },
+  {
+   "id": "1022",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000022000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 21",
+   "history": true
+  },
+  {
+   "id": "1023",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000023000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 22",
+   "history": true
+  },
+  {
+   "id": "1024",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000024000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 23",
+   "history": true
+  },
+  {
+   "id": "1025",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000025000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 24",
+   "history": true
+  },
+  {
+   "id": "1026",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000026000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 25",
+   "history": true
+  },
+  {
+   "id": "1027",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000027000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 26",
+   "history": true
+  },
+  {
+   "id": "1028",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000028000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 27",
+   "history": true
+  },
+  {
+   "id": "1029",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000029000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 28",
+   "history": true
+  },
+  {
+   "id": "1030",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000030000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 29",
+   "history": true
+  },
+  {
+   "id": "1031",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000031000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 30",
+   "history": true
+  },
+  {
+   "id": "1032",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000032000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 31",
+   "history": true
+  },
+  {
+   "id": "1033",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000033000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 32",
+   "history": true
+  },
+  {
+   "id": "1034",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000034000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 33",
+   "history": true
+  },
+  {
+   "id": "1035",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000035000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 34",
+   "history": true
+  },
+  {
+   "id": "1036",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000036000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 35",
+   "history": true
+  },
+  {
+   "id": "1037",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000037000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 36",
+   "history": true
+  },
+  {
+   "id": "1038",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000038000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 37",
+   "history": true
+  },
+  {
+   "id": "1039",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000039000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 38",
+   "history": true
+  },
+  {
+   "id": "1040",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000040000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 39",
+   "history": true
+  },
+  {
+   "id": "1041",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000041000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 40",
+   "history": true
+  },
+  {
+   "id": "1042",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000042000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 41",
+   "history": true
+  },
+  {
+   "id": "1043",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000043000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 42",
+   "history": true
+  },
+  {
+   "id": "1044",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000044000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 43",
+   "history": true
+  },
+  {
+   "id": "1045",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000045000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 44",
+   "history": true
+  },
+  {
+   "id": "1046",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000046000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 45",
+   "history": true
+  },
+  {
+   "id": "1047",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000047000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 46",
+   "history": true
+  },
+  {
+   "id": "1048",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000048000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 47",
+   "history": true
+  },
+  {
+   "id": "1049",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000049000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 48",
+   "history": true
+  },
+  {
+   "id": "1050",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000050000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 49",
+   "history": true
+  },
+  {
+   "id": "1051",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000051000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 50",
+   "history": true
+  },
+  {
+   "id": "1052",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000052000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 51",
+   "history": true
+  },
+  {
+   "id": "1053",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000053000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 52",
+   "history": true
+  },
+  {
+   "id": "1054",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000054000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 53",
+   "history": true
+  },
+  {
+   "id": "1055",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000055000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 54",
+   "history": true
+  },
+  {
+   "id": "1056",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000056000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 55",
+   "history": true
+  },
+  {
+   "id": "1057",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000057000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 56",
+   "history": true
+  },
+  {
+   "id": "1058",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000058000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 57",
+   "history": true
+  },
+  {
+   "id": "1059",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000059000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 58",
+   "history": true
+  },
+  {
+   "id": "1060",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000060000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 59",
+   "history": true
+  },
+  {
+   "id": "1061",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000061000,
+   "from": "agent",
+   "format": "progress",
+   "text": "Step 60",
+   "history": true
+  },
+  {
+   "id": "1062",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000062000,
+   "from": "agent",
+   "format": "progress",
+   "text": "",
+   "responses": [
+    "Thinking it over",
+    "Said it"
+   ],
+   "thinking": [
+    0
+   ]
+  },
+  {
+   "id": "1063",
+   "kind": "text",
+   "rev": 0,
+   "ts": 1700000063000,
+   "from": "agent",
+   "format": "progress",
+   "text": ""
+  }
+ ],
+ "windows": [
+  {
+   "rows": 15,
+   "folding": true,
+   "showThinking": true,
+   "start": 0
+  },
+  {
+   "rows": 2,
+   "folding": true,
+   "showThinking": true,
+   "start": 1
+  },
+  {
+   "rows": 1,
+   "folding": true,
+   "showThinking": true,
+   "start": 2
+  },
+  {
+   "rows": 15,
+   "folding": false,
+   "showThinking": true,
+   "start": 49
+  },
+  {
+   "rows": 15,
+   "folding": false,
+   "showThinking": false,
+   "start": 48
+  },
+  {
+   "rows": 64,
+   "folding": false,
+   "showThinking": true,
+   "start": 0
+  }
+ ],
+ "counts": [
+  {
+   "from": 0,
+   "folding": true,
+   "showThinking": true,
+   "count": 3
+  },
+  {
+   "from": 1,
+   "folding": true,
+   "showThinking": true,
+   "count": 2
+  },
+  {
+   "from": 2,
+   "folding": true,
+   "showThinking": true,
+   "count": 1
+  },
+  {
+   "from": 63,
+   "folding": true,
+   "showThinking": true,
+   "count": 0
+  },
+  {
+   "from": 0,
+   "folding": false,
+   "showThinking": true,
+   "count": 64
+  },
+  {
+   "from": 0,
+   "folding": false,
+   "showThinking": false,
+   "count": 63
+  }
+ ]
+}

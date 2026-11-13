@@ -6,7 +6,8 @@ struct ChatView: View {
     @Environment(AppModel.self) private var model
     let topic: String?
     @State private var replyTo: Message?
-    /// How many of the newest messages are laid out; earlier ones load on request.
+    /// How many of the newest rows are laid out, a folded run one of them;
+    /// earlier ones load on request.
     @State private var shown = ChatView.opening
     static let page = 60
     /// A chat opens on its newest few, enough to fill the screen, and lays out
@@ -176,6 +177,13 @@ struct ChatView: View {
     }
 
     private var messages: [Message] { feed.messages }
+
+    /// Where the newest `rows` rows begin among the chat's messages, folded as it shows them.
+    private func start(rows: Int) -> Int {
+        Message.windowStart(
+            messages, rows: rows, showThinking: showThinking, showToolCalls: showToolCalls,
+            folding: foldResponses && finding == nil)
+    }
     private var chatMedia: [MediaItem] { MediaItem.list(messages) }
 
     /// At the newest message, as the chat's UIKit scroll view has it; a chat
@@ -196,10 +204,7 @@ struct ChatView: View {
 
     var body: some View {
         let all = messages
-        let start = max(0, all.count - shown)
-        // Rows render their text one at a time on this thread; whatever is not
-        // ready yet renders here first on every core.
-        let _ = Prerender.now(all[start...])
+        let start = self.start(rows: shown)
         let running = info?.state == .running
         // Simple: a message sent into a chat whose agent had exited resumes it, quietly "Starting…".
         let resuming = !running && model.simple
@@ -220,6 +225,10 @@ struct ChatView: View {
         let working = running ? rows.indices.last { $0 > turn && rows[$0].isFolded } : nil
         // Where an app interrupted a turn: under the last shown message at or before it.
         let (interruptMarks, lastMarked) = Self.interruptMarks(expanded, rows)
+        // Rows render their text one at a time on this thread; whatever they
+        // draw that is not ready yet renders here first on every core. A
+        // folded run draws its messages only once opened.
+        let _ = Prerender.now(rows.flatMap { $0.isFolded && !unfolded.contains($0.id) ? [] : $0.messages })
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -685,7 +694,11 @@ extension ChatView {
         // Rows from it to the end and a few above it for context, at least the
         // first page, laid out at once: rows laid out above it afterwards, as
         // a chat just opened grows, would move it.
-        let needed = max(messages.count - index + 3, Self.page)
+        let needed = max(
+            Message.rowCount(
+                messages, from: index - 3, showThinking: showThinking, showToolCalls: showToolCalls,
+                folding: foldResponses && finding == nil),
+            Self.page)
         if needed > shown {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -728,7 +741,7 @@ extension ChatView {
         Task { @MainActor in
             // After the chat slides in.
             try? await Task.sleep(nanoseconds: 450_000_000)
-            while shown < Self.page && messages.count > shown {
+            while shown < Self.page && start(rows: shown) > 0 {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { shown = min(Self.page, shown + Self.opening) }
