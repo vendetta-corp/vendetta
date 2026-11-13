@@ -162,7 +162,7 @@ enum VideoPreparation {
         case refuse(String)
     }
 
-    static let tooLong = "This video is too long to send: videos can be up to 256 MB, about 15 minutes made smaller."
+    static let tooLong = "This video is too long to send: even made smaller, it would be over 256 MB."
 
     static func mime(_ type: UTType?) -> String? {
         guard let type else { return nil }

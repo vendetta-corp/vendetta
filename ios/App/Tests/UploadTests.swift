@@ -51,9 +51,9 @@ final class VideoPlanTests: XCTestCase {
     }
 
     func testOneTooLargeMakesOnlySmallerVersionsThatWouldFitAndOneTooLongIsRefused() {
-        // Twenty minutes: only 540p fits at its usual rate.
+        // Fifteen minutes: only 540p fits at its usual rate.
         XCTAssertEqual(
-            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: 900 * mb, seconds: 1_200)),
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: 900 * mb, seconds: 900)),
             .convert([.h264540]))
         XCTAssertEqual(
             VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: 2_000 * mb, seconds: 3_600)),
