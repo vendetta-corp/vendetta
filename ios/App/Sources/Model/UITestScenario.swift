@@ -159,7 +159,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ("peak-coach", "/home/me/projects/peak-coach"), ("dot", "/home/me/dot"),
         ("muxscope-wt", "/home/me/projects/muxscope-wt"), ("xdealer", "/home/me/work/xdealer"),
         ("blog", "/home/me/projects/blog"), ("hypr", "/home/me/.config/hypr"), ("notes", "/home/me/notes"),
-        ("aquarium", "/home/me/projects/aquarium"),
+        ("aquarium", "/home/me/projects/aquarium"), ("conversations", "/home/me/projects/conversations"),
     ]
     /// What new agents can run with, as `agents options` lists it.
     static let launchOptions: JSON = [
