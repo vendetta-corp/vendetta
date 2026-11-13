@@ -1,29 +1,17 @@
 import Foundation
 import MuxscopeKit
 
-/// Status and terminal snapshots asked of an agent, shown in a sheet and
-/// kept out of the chat.
+/// Terminal snapshots asked of an agent, shown in a sheet and kept out of
+/// the chat.
 extension AppModel {
     // MARK: Inspection
 
-    /// A read-only router command whose reply the app shows in a sheet.
+    /// A look at an agent's terminal (`/read`), whose reply the app shows in a sheet.
     struct Inspection: Identifiable, Equatable {
-        enum Kind: Equatable {
-            case status, terminal
-
-            var command: String {
-                switch self {
-                case .status: return "/status"
-                case .terminal: return "/read"
-                }
-            }
-        }
-
-        /// One sheet per agent and kind; a refresh keeps it open.
-        var id: String { "\(kind)-\(topic ?? "")" }
+        /// One sheet per agent; a refresh keeps it open.
+        var id: String { "terminal-\(topic ?? "")" }
         /// This request, to ignore timeouts of earlier ones.
         let token = UUID()
-        let kind: Kind
         let topic: String?
         var clientId = UUID().uuidString
         /// The server ID of the command; its reply follows it.
@@ -35,14 +23,15 @@ extension AppModel {
     static let terminalPrefix = "Terminal snapshot"
     static let inspectionTimeout: UInt64 = 15_000_000_000
 
-    func inspect(_ kind: Inspection.Kind, topic: String?) {
-        let request = Inspection(kind: kind, topic: topic)
+    /// Reads the agent's terminal, its reply shown in a sheet.
+    func inspect(topic: String?) {
+        let request = Inspection(topic: topic)
         inspection = request
         // The request and its reply belong to the sheet, never the chat.
         suppressed.insert(request.clientId)
         let frame: JSON = [
             "type": "send", "client_id": .string(request.clientId), "topic": topic.map(JSON.string) ?? .null,
-            "text": .string(kind.command),
+            "text": "/read",
         ]
         let task = send(frame)
         Task { [weak self] in
@@ -73,10 +62,8 @@ extension AppModel {
                 message.from == .agent, message.topic == request.topic, message.numericId > command,
                 !message.isBlank
             else { return }
-            if request.kind == .terminal {
-                // Only the exact snapshot reply; anything else stays an ordinary message.
-                guard message.text.hasPrefix(Self.terminalPrefix) else { return }
-            }
+            // Only the exact snapshot reply; anything else stays an ordinary message.
+            guard message.text.hasPrefix(Self.terminalPrefix) else { return }
             suppressed.insert(message.id)
             request.reply = message
         default:

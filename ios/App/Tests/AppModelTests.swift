@@ -1564,7 +1564,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(menu.title, "Fix flaky tests")
         XCTAssertEqual(
             titles(menu),
-            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Managers…", "Stop Agent", "Delete Agent…"]])
+            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Make Ephemeral", "View Terminal", "Rename…", "Change Picture…", "Managers…", "Stop Agent", "Delete Agent…"]])
         XCTAssertFalse(try XCTUnwrap(action(menu, "Interrupt")).attributes.contains(.disabled))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Stop Agent")).attributes.contains(.destructive))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Delete Agent…")).attributes.contains(.destructive))
@@ -1575,14 +1575,14 @@ final class AppModelTests: XCTestCase {
         // An idle Master: nothing to interrupt, unpin, and no rename or delete.
         let master = Topic(id: "t-master", title: "Master", state: .idle, master: true)
         let idle = ChatAction.uiMenu(for: master, title: "Master", interrupt: true, pinned: true, interrupting: false) { _ in }
-        XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Mute", "Check Status", "View Terminal", "Change Picture…", "Stop Agent"]])
+        XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Mute", "View Terminal", "Change Picture…", "Stop Agent"]])
         XCTAssertTrue(try XCTUnwrap(action(idle, "Interrupt")).attributes.contains(.disabled))
         // A board window's menu opens the chat or records a voice note first, then the rest, each once.
         let board = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: false, open: true) { _ in }
         XCTAssertEqual(
             titles(board),
             [["Open Chat", "Send Voice Note"], ["Interrupt"],
-             ["Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Managers…", "Stop Agent", "Delete Agent…"]])
+             ["Pin", "Mute", "Keep", "Make Ephemeral", "View Terminal", "Rename…", "Change Picture…", "Managers…", "Stop Agent", "Delete Agent…"]])
         var muted = running
         muted.muted = true
         XCTAssertNotNil(action(ChatAction.uiMenu(for: muted, title: "Fix flaky tests", interrupt: false, pinned: false, interrupting: false) { _ in }, "Unmute"))

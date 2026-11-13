@@ -1097,7 +1097,6 @@ extension ChatAction {
         case .unkeep: "Don’t Keep"
         case .ephemeral: "Make Ephemeral"
         case .notEphemeral: "Not Ephemeral"
-        case .status: "Check Status"
         case .terminal: "View Terminal"
         case .rename: "Rename…"
         case .picture: "Change Picture…"
@@ -1135,7 +1134,6 @@ extension ChatAction {
         case .unkeep: "bookmark.slash"
         case .ephemeral: "flame"
         case .notEphemeral: "infinity"
-        case .status: "info.circle"
         case .terminal: "apple.terminal"
         case .rename: "pencil"
         case .picture: "face.smiling"
@@ -1329,8 +1327,7 @@ struct ChatActions: ViewModifier {
         case .mute, .unmute: Task { await model.setMuted(topic: topic.id, action == .mute) }
         case .keep, .unkeep: Task { await model.setKept(topic: topic.id, action == .keep) }
         case .ephemeral, .notEphemeral: Task { await model.setEphemeral(topic: topic.id, action == .ephemeral) }
-        case .status: model.inspect(.status, topic: topic.id)
-        case .terminal: model.inspect(.terminal, topic: topic.id)
+        case .terminal: model.inspect(topic: topic.id)
         case .rename: renaming = true
         case .picture: picturing = true
         case .removeFromManager:
@@ -2562,10 +2559,7 @@ struct QuickActions: View {
 
     var body: some View {
         if let topic {
-            Button { model.inspect(.status, topic: topic) } label: {
-                Label("Check Status", systemImage: "info.circle")
-            }
-            Button { model.inspect(.terminal, topic: topic) } label: {
+            Button { model.inspect(topic: topic) } label: {
                 Label("View Terminal", systemImage: "apple.terminal")
             }
         }
