@@ -1,6 +1,6 @@
 // The projects view: one row per project, its agents counted by state, as the
 // terminal chooser's projects view counts them.
-import { type ChatState, type Tree, type TreeRow, type TreeSection, subtrees, unread } from "./chatState";
+import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, unread } from "./chatState";
 import type { AgentState } from "./models";
 import type { ProjectFile } from "./projectFiles";
 import type { HistoryEntry } from "./support";
@@ -102,14 +102,7 @@ export function nameMatches(title: string, query: string): boolean {
  * those of its members, at any depth, that match.
  */
 export function matchingRows(rows: readonly TreeRow[], query: string): TreeRow[] {
-  if (!query.trim()) return [...rows];
-  /** A block's rows that stay: all of them when its lead matches, else the lead over whichever of its members' blocks keep something. */
-  const keep = ([lead, ...members]: TreeRow[]): TreeRow[] => {
-    if (nameMatches(lead.topic.title, query)) return [lead, ...members];
-    const found = members.length ? subtrees(members).flatMap(keep) : [];
-    return found.length ? [lead, ...found] : [];
-  };
-  return subtrees(rows).flatMap(keep);
+  return kitMatchingRows(rows, query);
 }
 
 /** What a project's counts say, for a screen reader: "2 running, 1 question waiting, 3 exited". */

@@ -1,6 +1,6 @@
 // The app's synchronized view of the server, merged into local history.
+import * as kit from "./rust";
 import {
-  type AgentState,
   type Delivery,
   type Message,
   type ProjectGroup,
@@ -845,86 +845,83 @@ export function keepRows(rows: TreeRow[], keep: (topic: Topic) => boolean): Tree
   return kept;
 }
 
-const PRIORITY: Record<AgentState, number> = { approval: 0, question: 1, running: 2, starting: 2, idle: 3, unknown: 4, exited: 5 };
 
 /**
- * Chats by project. A member is listed beneath its manager, wherever it runs, when
- * that manager is listed too, a sub-manager's own team beneath it in turn, to
- * `MAX_TEAM_DEPTH`; otherwise in its own project. Without `exited`, chats
- * of exited agents are left out, and so are projects that only have those.
+ * Chats by project, as the shared kit builds them (iOS's rules). A member is
+ * listed beneath its manager, wherever it runs, down to `MAX_TEAM_DEPTH`;
+ * deeper ones at that level. Without `exited`, chats of exited agents are left
+ * out, and projects with only those. `starting` chats the server still lists as
+ * exited read as starting; with `project`, only that project's chats and their
+ * teams, wherever those run.
  */
-export function tree(state: ChatState, filter = "", exited = true): Tree {
-  const query = filter.trim().toLowerCase();
-  const visible = Object.values(state.topics).filter(
-    (topic) =>
-      (exited || topic.state !== "exited" || topic.master) &&
-      (!query ||
-      topic.title.toLowerCase().includes(query) ||
-      (topic.group && state.groups[topic.group] ? groupTitle(state.groups[topic.group]).toLowerCase().includes(query) : false)),
-  );
-  const masters = visible.filter((t) => t.master);
-  const master = masters.reduce<Topic | undefined>((best, t) => (!best || activity(state, t) > activity(state, best) ? t : best), undefined);
-  const listed = new Map(visible.filter((t) => !t.master).map((t) => [t.id, t]));
-  /** The listed manager a chat names: never itself, the Master, or one left out. */
-  const named = (topic: Topic): Topic | undefined => (topic.managedBy && topic.managedBy !== topic.id ? listed.get(topic.managedBy) : undefined);
-  /** Whether following a chat's managers comes back to it: a loop, which the worker never makes, nests nowhere. */
-  const loops = (topic: Topic): boolean => {
-    const seen = new Set<string>();
-    for (let above = named(topic); above; above = named(above)) {
-      if (above.id === topic.id) return true;
-      if (seen.has(above.id)) return false;
-      seen.add(above.id);
-    }
-    return false;
-  };
-  const depths = new Map<string, number>();
-  /** How deep a chat is listed: beneath its manager one more than it, unless that is past the deepest, or it loops. */
-  const depthOf = (topic: Topic): number => {
-    const known = depths.get(topic.id);
-    if (known !== undefined) return known;
-    const above = loops(topic) ? undefined : named(topic);
-    const below = above ? depthOf(above) + 1 : 0;
-    const depth = below > MAX_TEAM_DEPTH ? 0 : below;
-    depths.set(topic.id, depth);
-    return depth;
-  };
-  /** The listed manager a chat goes beneath, at any depth. */
-  const managerOf = (topic: Topic): Topic | undefined => (depthOf(topic) > 0 ? named(topic) : undefined);
-  const order = (left: Topic, right: Topic) => {
-    const lp = PRIORITY[left.state];
-    const rp = PRIORITY[right.state];
-    if (lp !== rp) return lp - rp;
-    const la = activity(state, left);
-    const ra = activity(state, right);
-    if (la !== ra) return ra - la;
-    return left.id < right.id ? -1 : 1;
-  };
-  const byGroup = new Map<string, Topic[]>();
-  const members = new Map<string, Topic[]>();
-  for (const topic of listed.values()) {
-    const manager = managerOf(topic);
-    if (manager) {
-      members.set(manager.id, [...(members.get(manager.id) ?? []), topic]);
-      continue;
-    }
-    const g = topic.group ?? "";
-    byGroup.set(g, [...(byGroup.get(g) ?? []), topic]);
-  }
-  /** A chat's row with its team beneath it, each member's own team beneath that member. */
-  const team = (topic: Topic, depth: number): TreeRow[] => [{ topic, depth }, ...(members.get(topic.id) ?? []).sort(order).flatMap((member) => team(member, depth + 1))];
-  const sections: TreeSection[] = [...byGroup.entries()].map(([group, topics]) =>
+export function tree(state: ChatState, filter = "", exited = true, options: { starting?: Iterable<string>; project?: string } = {}): Tree {
+  const topics = Object.values(state.topics);
+  const starting = new Set(options.starting ?? []);
+  const shown = topics.map((t) => (t.state === "exited" && starting.has(t.id) ? { ...t, state: "starting" as const } : t));
+  const built = JSON.parse(
+    kit.treeBuild(
+      JSON.stringify({
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managedBy: t.managedBy, activity: activity(state, t), declared: !!t.declared })),
+        groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
+        filter,
+        exited,
+        starting: [...starting],
+        project: options.project ?? null,
+      }),
+    ),
+  ) as { master: number | null; sections: { id: string; title: string; rows: [number, number][] }[] };
+  const sections = built.sections.map((section) =>
     withRows(
-      { id: group || "ungrouped", title: state.groups[group] ? groupTitle(state.groups[group]) : "Other", rows: [], topics: [], ...(state.groups[group] ? { group: state.groups[group] } : {}) },
-      topics.sort(order).flatMap((topic) => team(topic, 0)),
+      { id: section.id, title: section.title, rows: [], topics: [], ...(state.groups[section.id] ? { group: state.groups[section.id] } : {}) },
+      section.rows.map(([topic, depth]) => ({ topic: shown[topic], depth })),
     ),
   );
-  sections.sort((left, right) => {
-    const la = Math.max(0, ...left.topics.map((t) => activity(state, t)));
-    const ra = Math.max(0, ...right.topics.map((t) => activity(state, t)));
-    if (la !== ra) return ra - la;
-    return left.title.localeCompare(right.title);
+  return { master: built.master === null ? undefined : shown[built.master], sections };
+}
+
+/** Rows as the kit reads them: `[topic, depth, …]` by index into `topics`. */
+export function kitRows(rows: readonly TreeRow[]): { flat: Uint32Array; topics: Topic[] } {
+  const flat = new Uint32Array(rows.length * 2);
+  rows.forEach((row, i) => {
+    flat[2 * i] = i;
+    flat[2 * i + 1] = row.depth;
   });
-  return { master, sections };
+  return { flat, topics: rows.map((row) => row.topic) };
+}
+
+function fromKitRows(pairs: ArrayLike<number> | [number, number][], topics: Topic[]): TreeRow[] {
+  if (Array.isArray(pairs) && Array.isArray(pairs[0])) return (pairs as [number, number][]).map(([topic, depth]) => ({ topic: topics[topic], depth }));
+  const flat = pairs as ArrayLike<number>;
+  const rows: TreeRow[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) rows.push({ topic: topics[flat[i]], depth: flat[i + 1] });
+  return rows;
+}
+
+/** The rows whose names hold the query, as a project's page searches them: a manager that matches keeps its team, one that does not stays above its members that match. */
+export function matchingRows(rows: readonly TreeRow[], query: string): TreeRow[] {
+  if (!query.trim()) return [...rows];
+  const { flat, topics } = kitRows(rows);
+  return fromKitRows(kit.treeMatching(flat, topics.map((t) => t.title), query), topics);
+}
+
+/** A project page's teams: those with anyone still running or declared by a file, then those that ended, each team whole. */
+export function liveAndEnded(rows: readonly TreeRow[]): { live: TreeRow[]; ended: TreeRow[] } {
+  const { flat, topics } = kitRows(rows);
+  const split = JSON.parse(kit.treeLiveAndEnded(flat, Uint8Array.from(topics.map((t) => (t.state !== "exited" || !!t.declared ? 1 : 0))))) as { live: [number, number][]; ended: [number, number][] };
+  return { live: fromKitRows(split.live, topics), ended: fromKitRows(split.ended, topics) };
+}
+
+/** Pinned projects first in pin order, then the rest; inside each, pinned chats first in pin order, and so in each team. */
+export function arrangeTree(tree: Tree, pins: { projects: string[]; chats: string[] }): Tree {
+  const topics: Topic[] = [];
+  const sections = tree.sections.map((section) => ({
+    id: section.id,
+    title: section.title,
+    rows: section.rows.map((row) => [topics.push(row.topic) - 1, row.depth]),
+  }));
+  const arranged = JSON.parse(kit.treeArrange(JSON.stringify({ sections, ids: topics.map((t) => t.id), projects: pins.projects, chats: pins.chats }))) as { id: string; rows: [number, number][] }[];
+  const byId = new Map(tree.sections.map((section) => [section.id, section]));
+  return { master: tree.master, sections: arranged.map((section) => withRows(byId.get(section.id)!, fromKitRows(section.rows, topics))) };
 }
 
 /** The state with these chats read as starting, as while their conversations resume; the same state when none changes. */
@@ -1006,11 +1003,10 @@ export const SIMPLE_SHOWN = 6;
  * every chat that works or needs the owner, then the newest others up to
  * `limit`; `hidden` the rest, for "Show N more".
  */
-export function simpleChats(state: ChatState, section: TreeSection, limit = SIMPLE_SHOWN): { shown: Topic[]; hidden: Topic[] } {
-  const newest = (left: Topic, right: Topic) => activity(state, right) - activity(state, left) || (left.id < right.id ? -1 : 1);
-  const chats = section.topics.filter((t) => !t.master).sort(newest);
-  const always = (t: Topic) => t.state === "running" || t.state === "starting" || t.state === "question" || t.state === "approval";
-  const room = Math.max(0, limit - chats.filter(always).length);
-  const others = new Set(chats.filter((t) => !always(t)).slice(0, room));
-  return { shown: chats.filter((t) => always(t) || others.has(t)), hidden: chats.filter((t) => !always(t) && !others.has(t)) };
+export function simpleChats(state: ChatState, section: TreeSection): { shown: Topic[]; hidden: Topic[] } {
+  const rows = section.rows.filter((row) => !row.topic.master);
+  const { flat, topics } = kitRows(rows);
+  const read = JSON.parse(kit.treeSimple(flat, Float64Array.from(topics.map((t) => activity(state, t))), topics.map((t) => t.state), false)) as { chats: number[]; shown: boolean[] };
+  const chats = read.chats.map((i) => topics[i]);
+  return { shown: chats.filter((_, i) => read.shown[i]), hidden: chats.filter((_, i) => !read.shown[i]) };
 }

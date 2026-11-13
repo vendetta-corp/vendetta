@@ -1,0 +1,145 @@
+//! Replays `fixtures/kit/tree.json`: the chat list, project pages, pins,
+//! searches, and Simple mode's lists as the iOS kit built them.
+use muxscope_kit::models::AgentState;
+use muxscope_kit::tree::{self, Query, Row, TreeTopic};
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn fixture() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/tree.json");
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+}
+
+fn rows(rows: &[Row], topics: &[TreeTopic]) -> Value {
+    rows.iter()
+        .map(|r| json!({"id": topics[r.topic].id, "depth": r.depth}))
+        .collect()
+}
+
+fn strs(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_list_is_built_as_on_ios() {
+    let fixture = fixture();
+    let groups: Vec<(&str, &str)> = fixture["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (g["id"].as_str().unwrap(), g["name"].as_str().unwrap()))
+        .collect();
+    for case in fixture["cases"].as_array().unwrap() {
+        let topics: Vec<TreeTopic> = case["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| TreeTopic {
+                id: t["id"].as_str().unwrap(),
+                title: t["title"].as_str().unwrap(),
+                state: AgentState::parse(t["state"].as_str().unwrap()),
+                group: t["group"].as_str(),
+                master: t["master"].as_bool().unwrap_or(false),
+                managed_by: t["managedBy"].as_str(),
+                activity: t["created"].as_i64().unwrap(),
+                declared: t["declared"].as_bool().unwrap_or(false),
+            })
+            .collect();
+        for result in case["results"].as_array().unwrap() {
+            let q = &result["query"];
+            let starting = strs(&q["starting"]);
+            let query = Query {
+                filter: q["filter"].as_str().unwrap(),
+                exited: q["exited"].as_bool().unwrap(),
+                starting: &starting,
+                project: q["project"].as_str(),
+            };
+            let built = tree::tree(&topics, &groups, &query);
+            let sections: Vec<Value> = built
+                .sections
+                .iter()
+                .map(|s| json!({"id": s.id, "title": s.title, "rows": rows(&s.rows, &topics)}))
+                .collect();
+            assert_eq!(Value::from(sections), result["sections"], "{q}");
+            assert_eq!(
+                json!(built.master.map(|m| topics[m].id)),
+                result["master"],
+                "{q}"
+            );
+            for (pins, want) in fixture["pins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(result["pinned"].as_array().unwrap())
+            {
+                let arranged = tree::arrange(
+                    &built,
+                    &topics,
+                    &strs(&pins["projects"]),
+                    &strs(&pins["chats"]),
+                );
+                let sections: Vec<Value> = arranged
+                    .sections
+                    .iter()
+                    .map(|s| json!({"id": s.id, "title": s.title, "rows": rows(&s.rows, &topics)}))
+                    .collect();
+                assert_eq!(&Value::from(sections), want, "{q} {pins}");
+            }
+            let mut searched = result["searched"].as_array().unwrap().iter();
+            for (section, live) in built
+                .sections
+                .iter()
+                .zip(result["live"].as_array().unwrap())
+            {
+                for query in strs(&fixture["searches"]) {
+                    let found = tree::matching(&section.rows, &topics, query);
+                    assert_eq!(
+                        &rows(&found, &topics),
+                        searched.next().unwrap(),
+                        "{q} {query:?}"
+                    );
+                }
+                let (alive, ended) = tree::live_and_ended(&section.rows, &topics, &starting);
+                assert_eq!(rows(&alive, &topics), live["live"], "{q}");
+                assert_eq!(rows(&ended, &topics), live["ended"], "{q}");
+            }
+            for (section, simple) in built
+                .sections
+                .iter()
+                .zip(result["simple"].as_array().unwrap())
+            {
+                let chats = tree::simple_chats(&section.rows, &topics);
+                let ids: Vec<&str> = chats.iter().map(|c| topics[*c].id).collect();
+                assert_eq!(json!(ids), simple["chats"], "{q}");
+                let states: Vec<AgentState> = chats
+                    .iter()
+                    .map(|c| {
+                        let topic = &topics[*c];
+                        if topic.state == AgentState::Exited && starting.contains(&topic.id) {
+                            AgentState::Starting
+                        } else {
+                            topic.state
+                        }
+                    })
+                    .collect();
+                let shown = tree::simple_shown(&states, false, tree::SIMPLE_LIMIT);
+                let shown_ids: Vec<&str> = ids
+                    .iter()
+                    .zip(&shown)
+                    .filter(|(_, s)| **s)
+                    .map(|(id, _)| *id)
+                    .collect();
+                assert_eq!(json!(shown_ids), simple["shown"], "{q}");
+                assert_eq!(
+                    json!(shown.iter().filter(|s| !**s).count()),
+                    simple["hidden"]
+                );
+            }
+        }
+    }
+}

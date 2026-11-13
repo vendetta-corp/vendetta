@@ -1405,3 +1405,326 @@ pub fn words_provider_name(provider: String) -> String {
 pub fn words_plan_name(plan: String) -> String {
     crate::words::plan_name(&plan)
 }
+
+/// What the chat list reads of a chat.
+#[derive(uniffi::Record)]
+pub struct KitTreeTopic {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub group: Option<String>,
+    pub master: bool,
+    pub managed_by: Option<String>,
+    pub activity: i64,
+    pub declared: bool,
+}
+
+/// A row: a chat by its index in the topics given, and how deep in teams it is.
+#[derive(uniffi::Record)]
+pub struct KitTreeRow {
+    pub topic: u32,
+    pub depth: u32,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitTreeSection {
+    pub id: String,
+    pub title: String,
+    pub rows: Vec<KitTreeRow>,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitTree {
+    pub master: Option<u32>,
+    pub sections: Vec<KitTreeSection>,
+}
+
+/// A project group's ID and the title its section shows.
+#[derive(uniffi::Record)]
+pub struct KitGroup {
+    pub id: String,
+    pub title: String,
+}
+
+fn tree_topics(topics: &[KitTreeTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
+    topics
+        .iter()
+        .map(|t| crate::tree::TreeTopic {
+            id: &t.id,
+            title: &t.title,
+            state: crate::models::AgentState::parse(&t.state),
+            group: t.group.as_deref(),
+            master: t.master,
+            managed_by: t.managed_by.as_deref(),
+            activity: t.activity,
+            declared: t.declared,
+        })
+        .collect()
+}
+
+fn kit_rows(rows: &[crate::tree::Row]) -> Vec<KitTreeRow> {
+    rows.iter()
+        .map(|r| KitTreeRow {
+            topic: r.topic as u32,
+            depth: r.depth,
+        })
+        .collect()
+}
+
+fn tree_rows(rows: &[KitTreeRow]) -> Vec<crate::tree::Row> {
+    rows.iter()
+        .map(|r| crate::tree::Row {
+            topic: r.topic as usize,
+            depth: r.depth,
+        })
+        .collect()
+}
+
+fn kit_tree(tree: crate::tree::Tree) -> KitTree {
+    KitTree {
+        master: tree.master.map(|m| m as u32),
+        sections: tree
+            .sections
+            .into_iter()
+            .map(|s| KitTreeSection {
+                rows: kit_rows(&s.rows),
+                id: s.id,
+                title: s.title,
+            })
+            .collect(),
+    }
+}
+
+/// The chats by project, as the list shows them; `project` keeps one project's
+/// chats and their teams.
+#[uniffi::export]
+pub fn tree_build(
+    topics: Vec<KitTreeTopic>,
+    groups: Vec<KitGroup>,
+    filter: String,
+    exited: bool,
+    starting: Vec<String>,
+    project: Option<String>,
+) -> KitTree {
+    let list = tree_topics(&topics);
+    let groups: Vec<(&str, &str)> = groups
+        .iter()
+        .map(|g| (g.id.as_str(), g.title.as_str()))
+        .collect();
+    let starting = strs(&starting);
+    let query = crate::tree::Query {
+        filter: &filter,
+        exited,
+        starting: &starting,
+        project: project.as_deref(),
+    };
+    kit_tree(crate::tree::tree(&list, &groups, &query))
+}
+
+/// Pinned projects and chats first; `ids` are the chats' IDs by the rows' indexes.
+#[uniffi::export]
+pub fn tree_arrange(
+    tree: KitTree,
+    ids: Vec<String>,
+    projects: Vec<String>,
+    chats: Vec<String>,
+) -> KitTree {
+    let topics: Vec<crate::tree::TreeTopic> = ids
+        .iter()
+        .map(|id| crate::tree::TreeTopic {
+            id,
+            title: "",
+            state: crate::models::AgentState::Unknown,
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: 0,
+            declared: false,
+        })
+        .collect();
+    let tree = crate::tree::Tree {
+        master: tree.master.map(|m| m as usize),
+        sections: tree
+            .sections
+            .into_iter()
+            .map(|s| crate::tree::Section {
+                rows: tree_rows(&s.rows),
+                id: s.id,
+                title: s.title,
+            })
+            .collect(),
+    };
+    kit_tree(crate::tree::arrange(
+        &tree,
+        &topics,
+        &strs(&projects),
+        &strs(&chats),
+    ))
+}
+
+fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
+    titles
+        .iter()
+        .map(|title| crate::tree::TreeTopic {
+            id: "",
+            title,
+            state: crate::models::AgentState::Unknown,
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: 0,
+            declared: false,
+        })
+        .collect()
+}
+
+/// The rows whose titles hold `query`, each team kept whole under a match.
+#[uniffi::export]
+pub fn tree_matching(rows: Vec<KitTreeRow>, titles: Vec<String>, query: String) -> Vec<KitTreeRow> {
+    kit_rows(&crate::tree::matching(
+        &tree_rows(&rows),
+        &titled(&titles),
+        &query,
+    ))
+}
+
+/// Whether a title holds the query, ignoring case.
+#[uniffi::export]
+pub fn tree_title_matches(title: String, query: String) -> bool {
+    crate::tree::title_matches(&title, &query)
+}
+
+/// A project page's teams: the live ones, then those that ended, each whole.
+#[derive(uniffi::Record)]
+pub struct KitLiveAndEnded {
+    pub live: Vec<KitTreeRow>,
+    pub ended: Vec<KitTreeRow>,
+}
+
+/// `alive` says, by the rows' topic indexes, whose agent runs or is declared.
+#[uniffi::export]
+pub fn tree_live_and_ended(rows: Vec<KitTreeRow>, alive: Vec<bool>) -> KitLiveAndEnded {
+    let topics: Vec<crate::tree::TreeTopic> = alive
+        .iter()
+        .map(|alive| crate::tree::TreeTopic {
+            id: "",
+            title: "",
+            state: if *alive {
+                crate::models::AgentState::Running
+            } else {
+                crate::models::AgentState::Exited
+            },
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: 0,
+            declared: false,
+        })
+        .collect();
+    let (live, ended) = crate::tree::live_and_ended(&tree_rows(&rows), &topics, &[]);
+    KitLiveAndEnded {
+        live: kit_rows(&live),
+        ended: kit_rows(&ended),
+    }
+}
+
+/// Simple mode's chats of a section: each once, newest first, and which
+/// show before "Show N more".
+#[derive(uniffi::Record)]
+pub struct KitSimpleChats {
+    pub chats: Vec<u32>,
+    pub shown: Vec<bool>,
+}
+
+/// `activity` and `states` by the rows' topic indexes.
+#[uniffi::export]
+pub fn tree_simple(
+    rows: Vec<KitTreeRow>,
+    activity: Vec<i64>,
+    states: Vec<String>,
+    expanded: bool,
+) -> KitSimpleChats {
+    let topics: Vec<crate::tree::TreeTopic> = activity
+        .iter()
+        .zip(&states)
+        .map(|(activity, state)| crate::tree::TreeTopic {
+            id: "",
+            title: "",
+            state: crate::models::AgentState::parse(state),
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: *activity,
+            declared: false,
+        })
+        .collect();
+    let chats = crate::tree::simple_chats(&tree_rows(&rows), &topics);
+    let shown_states: Vec<crate::models::AgentState> =
+        chats.iter().map(|c| topics[*c].state).collect();
+    KitSimpleChats {
+        shown: crate::tree::simple_shown(&shown_states, expanded, crate::tree::SIMPLE_LIMIT),
+        chats: chats.into_iter().map(|c| c as u32).collect(),
+    }
+}
+
+/// What a page's viewer reads of one agent message after the sent one.
+#[derive(uniffi::Record)]
+pub struct KitReplyFacts {
+    pub skip: bool,
+    pub format: String,
+    pub responses: Vec<String>,
+    pub thinking: Vec<u32>,
+}
+
+/// What the agent made of a page's send: `waiting`, `working` with its line,
+/// or `question` and `reply` with the reply's index.
+#[derive(uniffi::Record)]
+pub struct KitPageReply {
+    pub kind: String,
+    pub index: Option<u32>,
+    pub line: Option<String>,
+}
+
+#[uniffi::export]
+pub fn page_reply(replies: Vec<KitReplyFacts>) -> KitPageReply {
+    let formats: Vec<crate::models::Format> = replies
+        .iter()
+        .map(|r| wire_name(&r.format).unwrap_or(crate::models::Format::Plain))
+        .collect();
+    let facts: Vec<crate::pages::ReplyFacts> = replies
+        .iter()
+        .zip(&formats)
+        .map(|(r, format)| crate::pages::ReplyFacts {
+            skip: r.skip,
+            format: *format,
+            responses: &r.responses,
+            thinking: &r.thinking,
+        })
+        .collect();
+    let (kind, index, line) = match crate::pages::page_reply(&facts) {
+        crate::pages::PageReply::Waiting => ("waiting", None, None),
+        crate::pages::PageReply::Working(line) => ("working", None, line),
+        crate::pages::PageReply::Question(index) => ("question", Some(index as u32), None),
+        crate::pages::PageReply::Reply(index) => ("reply", Some(index as u32), None),
+    };
+    KitPageReply {
+        kind: kind.to_owned(),
+        index,
+        line,
+    }
+}
+
+#[uniffi::export]
+pub fn page_waiting_text(delivery: Option<String>, reason: Option<String>) -> String {
+    crate::pages::waiting_text(delivery.as_deref(), reason.as_deref())
+}
+
+/// Which of Simple's chats, in their order, show before "Show N more".
+#[uniffi::export]
+pub fn tree_simple_shown(states: Vec<String>, expanded: bool, limit: u32) -> Vec<bool> {
+    let states: Vec<crate::models::AgentState> = states
+        .iter()
+        .map(|s| crate::models::AgentState::parse(s))
+        .collect();
+    crate::tree::simple_shown(&states, expanded, limit as usize)
+}

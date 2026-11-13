@@ -900,72 +900,40 @@ extension Tree {
         topics: [String: Topic], groups: [String: ProjectGroup], activity: (Topic) -> Int64, filter: String,
         exited: Bool, starting: Set<String>, project: String?
     ) {
-        let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        let shown = topics.values.map { topic in
+        let list = Array(topics.values)
+        let built = treeBuild(
+            topics: list.map {
+                KitTreeTopic(
+                    id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
+                    managedBy: $0.managedBy, activity: activity($0), declared: $0.declared != nil)
+            },
+            groups: groups.values.map { KitGroup(id: $0.id, title: $0.name) }, filter: filter, exited: exited,
+            starting: Array(starting), project: project)
+        let shown = list.map { topic in
             guard topic.state == .exited, starting.contains(topic.id) else { return topic }
             var resumed = topic
             resumed.state = .starting
             return resumed
         }
-        let visible = shown.filter { topic in
-            guard exited || topic.state != .exited || topic.master else { return false }
-            return query.isEmpty || topic.title.lowercased().contains(query)
-                || (topic.group.flatMap { groups[$0]?.name.lowercased().contains(query) } ?? false)
+        self.init(master: built.master.map { shown[Int($0)] }, sections: built.sections.map { TreeSection(kit: $0, topics: shown) })
+    }
+
+    /// The tree as the kit reads it: rows by index into `topics`, which come back with it.
+    func kit() -> (tree: KitTree, topics: [Topic]) {
+        var topics: [Topic] = master.map { [$0] } ?? []
+        let sections = sections.map { section in
+            KitTreeSection(
+                id: section.id, title: section.title,
+                rows: section.flat.map { row in
+                    topics.append(row.topic)
+                    return KitTreeRow(topic: UInt32(topics.count - 1), depth: UInt32(row.depth))
+                })
         }
-        let master = visible.filter(\.master).max { activity($0) < activity($1) }
-        var shownChats = Dictionary(visible.filter { !$0.master }.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        var managers = Self.managers(of: shownChats)
-        if let project {
-            // The project's chats, and beneath them their teams at any depth.
-            let all = shownChats
-            shownChats = all.filter { Self.projectName($0.value, groups: groups) == project }
-            var added = true
-            while added {
-                added = false
-                for (id, topic) in all where shownChats[id] == nil {
-                    if let manager = managers[id], shownChats[manager] != nil {
-                        shownChats[id] = topic
-                        added = true
-                    }
-                }
-            }
-            managers = Self.managers(of: shownChats)
-        }
-        var members: [String: [Topic]] = [:]
-        for topic in shownChats.values {
-            if let manager = managers[topic.id] { members[manager, default: []].append(topic) }
-        }
-        func order(_ left: Topic, _ right: Topic) -> Bool {
-            let (lp, rp) = (ChatState.priority(left.state), ChatState.priority(right.state))
-            if lp != rp { return lp < rp }
-            let (la, ra) = (activity(left), activity(right))
-            if la != ra { return la > ra }
-            return left.id < right.id
-        }
-        // Beneath the deepest level, the rest of a team shows at that level.
-        func beneath(_ topic: Topic, depth: Int) -> [TreeRow] {
-            let team = (members[topic.id] ?? []).sorted(by: order)
-            guard depth < Self.deepest else {
-                func everyone(_ id: String) -> [Topic] {
-                    (members[id] ?? []).flatMap { [$0] + everyone($0.id) }
-                }
-                return everyone(topic.id).sorted(by: order).map { TreeRow(topic: $0) }
-            }
-            return team.map { TreeRow(topic: $0, team: beneath($0, depth: depth + 1)) }
-        }
-        let heads = shownChats.values.filter { managers[$0.id] == nil }
-        let byGroup = Dictionary(grouping: heads) { $0.group ?? "" }
-        var sections = byGroup.map { group, topics -> TreeSection in
-            let rows = topics.sorted(by: order).map { TreeRow(topic: $0, team: beneath($0, depth: 1)) }
-            return TreeSection(id: group.isEmpty ? "ungrouped" : group, title: groups[group]?.name ?? "Other", rows: rows)
-        }
-        sections.sort { left, right in
-            let la = left.topics.map(activity).max() ?? 0
-            let ra = right.topics.map(activity).max() ?? 0
-            if la != ra { return la > ra }
-            return left.title < right.title
-        }
-        self.init(master: master, sections: sections)
+        return (KitTree(master: master == nil ? nil : 0, sections: sections), topics)
+    }
+
+    init(kit tree: KitTree, topics: [Topic]) {
+        self.init(master: tree.master.map { topics[Int($0)] }, sections: tree.sections.map { TreeSection(kit: $0, topics: topics) })
     }
 
     /// The project a chat runs in, as its section is titled.
@@ -975,27 +943,47 @@ extension Tree {
 
     /// How many levels of teams a list nests; deeper members show at the last.
     public static let deepest = 8
+}
 
-    /// Each shown chat's shown manager, by chat, at any depth. A chat whose
-    /// managers lead back to it, which the worker never makes, has none.
-    static func managers(of chats: [String: Topic]) -> [String: String] {
-        var managers: [String: String] = [:]
-        for topic in chats.values {
-            guard let id = topic.managedBy, id != topic.id, chats[id] != nil else { continue }
-            managers[topic.id] = id
-        }
-        let looping = managers.keys.filter { start in
-            var seen: Set<String> = []
-            var current = start
-            while let above = managers[current] {
-                if above == start { return true }
-                guard seen.insert(above).inserted else { return false }
-                current = above
+extension TreeSection {
+    /// Rows nested from the kit's, each with how deep it is listed.
+    init(kit section: KitTreeSection, topics: [Topic]) {
+        self.init(id: section.id, title: section.title, rows: Self.nested(section.rows, topics: topics))
+    }
+
+    static func nested(_ rows: [KitTreeRow], topics: [Topic]) -> [TreeRow] {
+        var index = 0
+        func level(_ depth: UInt32) -> [TreeRow] {
+            var found: [TreeRow] = []
+            while index < rows.count, rows[index].depth == depth {
+                let topic = topics[Int(rows[index].topic)]
+                index += 1
+                found.append(TreeRow(topic: topic, team: level(depth + 1)))
             }
-            return false
+            return found
         }
-        for id in looping { managers[id] = nil }
-        return managers
+        return level(rows.first?.depth ?? 0)
+    }
+
+    /// Every row in order with how deep it is.
+    var flat: [(topic: Topic, depth: Int)] {
+        func walk(_ rows: [TreeRow], _ depth: Int) -> [(topic: Topic, depth: Int)] {
+            rows.flatMap { [($0.topic, depth)] + walk($0.team, depth + 1) }
+        }
+        return walk(rows, 0)
+    }
+
+    /// Its rows as the kit reads them, with their topics.
+    var kit: (rows: [KitTreeRow], topics: [Topic]) {
+        let flat = flat
+        return (flat.enumerated().map { KitTreeRow(topic: UInt32($0.offset), depth: UInt32($0.element.depth)) }, flat.map(\.topic))
+    }
+
+    /// A project page's teams: those with anyone still running or declared by a file, then those that ended, each whole.
+    public var liveAndEnded: (live: [TreeRow], ended: [TreeRow]) {
+        let (rows, topics) = kit
+        let split = treeLiveAndEnded(rows: rows, alive: topics.map { $0.state != .exited || $0.declared != nil })
+        return (Self.nested(split.live, topics: topics), Self.nested(split.ended, topics: topics))
     }
 }
 

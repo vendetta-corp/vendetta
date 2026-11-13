@@ -12,6 +12,7 @@ import { elapsedText, originLabel } from "./models";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
 import { parseVtt, roleWords, trackTitle } from "./vtt";
+import { arrange } from "./support";
 import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
@@ -158,6 +159,33 @@ describe("the shared kit's cases", () => {
     for (const { marks, problem, bytes } of subs.sends) {
       expect(cueSendProblem(marks, subs.media, subs.table) ?? null).toBe(problem);
       expect(renderedBytes(marks, subs.media, subs.table)).toBe(bytes);
+    }
+  });
+  it("builds the chat list, project pages, pins, searches, and Simple's lists", () => {
+    const { groups, pins, searches, cases } = fixture("tree");
+    for (const { topics, results } of cases) {
+      const state = chat.emptyState();
+      for (const g of groups) state.groups[g.id] = { id: g.id, name: g.name };
+      for (const t of topics)
+        state.topics[t.id] = { id: t.id, title: t.title, state: t.state, group: t.group, master: !!t.master, manager: false, ...(t.managedBy ? { managedBy: t.managedBy } : {}), read: 0, createdMs: t.created, muted: false, kept: false, reloadPending: false, ...(t.declared ? { declared: { folder: "/f", id: t.id, paused: false } } : {}) };
+      const flat = (rows: chat.TreeRow[]) => rows.map((r) => ({ id: r.topic.id, depth: r.depth }));
+      const sections = (tree: chat.Tree) => tree.sections.map((s) => ({ id: s.id, title: s.title, rows: flat(s.rows) }));
+      for (const result of results) {
+        const q = result.query;
+        const tree = chat.tree(state, q.filter, q.exited, { starting: q.starting, project: q.project ?? undefined });
+        expect(sections(tree), JSON.stringify(q)).toEqual(result.sections);
+        expect(tree.master?.id ?? null).toBe(result.master);
+        pins.forEach((p: { projects: string[]; chats: string[] }, i: number) => expect(sections(arrange(tree, p))).toEqual(result.pinned[i]));
+        const searched = [...result.searched];
+        tree.sections.forEach((section, i) => {
+          for (const query of searches) expect(flat(chat.matchingRows(section.rows, query)), query).toEqual(searched.shift());
+          const { live, ended } = chat.liveAndEnded(section.rows);
+          expect({ live: flat(live), ended: flat(ended) }).toEqual(result.live[i]);
+          const { shown, hidden } = chat.simpleChats(state, section);
+          expect(shown.map((t) => t.id)).toEqual(result.simple[i].shown);
+          expect(hidden.length).toBe(result.simple[i].hidden);
+        });
+      }
     }
   });
 });

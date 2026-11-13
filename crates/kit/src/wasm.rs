@@ -1052,3 +1052,293 @@ pub fn words_provider_name(provider: &str) -> String {
 pub fn words_plan_name(plan: &str) -> String {
     crate::words::plan_name(plan)
 }
+
+/// A chat as the list reads it, in the JSON `treeBuild` takes.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListTopic {
+    id: String,
+    title: String,
+    state: String,
+    group: Option<String>,
+    #[serde(default)]
+    master: bool,
+    managed_by: Option<String>,
+    activity: f64,
+    #[serde(default)]
+    declared: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ListQuery {
+    topics: Vec<ListTopic>,
+    /// Each group's ID and the title its section shows.
+    groups: Vec<(String, String)>,
+    #[serde(default)]
+    filter: String,
+    #[serde(default = "yes")]
+    exited: bool,
+    #[serde(default)]
+    starting: Vec<String>,
+    project: Option<String>,
+    /// Pinned projects and chats, arranged first.
+    #[serde(default)]
+    projects: Vec<String>,
+    #[serde(default)]
+    chats: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn rows_json(rows: &[crate::tree::Row]) -> serde_json::Value {
+    rows.iter()
+        .map(|r| serde_json::json!([r.topic, r.depth]))
+        .collect()
+}
+
+fn rows_read(rows: &[u32]) -> Vec<crate::tree::Row> {
+    rows.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| crate::tree::Row {
+            topic: pair[0] as usize,
+            depth: pair[1],
+        })
+        .collect()
+}
+
+fn list_topics(topics: &[ListTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
+    topics
+        .iter()
+        .map(|t| crate::tree::TreeTopic {
+            id: &t.id,
+            title: &t.title,
+            state: crate::models::AgentState::parse(&t.state),
+            group: t.group.as_deref(),
+            master: t.master,
+            managed_by: t.managed_by.as_deref(),
+            activity: t.activity as i64,
+            declared: t.declared,
+        })
+        .collect()
+}
+
+/// The chats by project, pinned ones first: `ListQuery` in, and out
+/// `{master, sections: [{id, title, rows: [[topic, depth], …]}]}`, topics by
+/// their index in the query.
+#[wasm_bindgen(js_name = treeBuild)]
+pub fn tree_build(json: &str) -> String {
+    let Ok(query) = serde_json::from_str::<ListQuery>(json) else {
+        return "{\"master\":null,\"sections\":[]}".to_owned();
+    };
+    let topics = list_topics(&query.topics);
+    let groups: Vec<(&str, &str)> = query
+        .groups
+        .iter()
+        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .collect();
+    let starting = strs(&query.starting);
+    let built = crate::tree::tree(
+        &topics,
+        &groups,
+        &crate::tree::Query {
+            filter: &query.filter,
+            exited: query.exited,
+            starting: &starting,
+            project: query.project.as_deref(),
+        },
+    );
+    let tree = crate::tree::arrange(&built, &topics, &strs(&query.projects), &strs(&query.chats));
+    serde_json::json!({
+        "master": tree.master,
+        "sections": tree.sections.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "rows": rows_json(&s.rows)})).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+/// The rows (`[topic, depth, …]`) whose titles hold `query`, each team whole under a match.
+#[wasm_bindgen(js_name = treeMatching)]
+pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u32> {
+    let topics: Vec<crate::tree::TreeTopic> = titles
+        .iter()
+        .map(|title| crate::tree::TreeTopic {
+            id: "",
+            title,
+            state: crate::models::AgentState::Unknown,
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: 0,
+            declared: false,
+        })
+        .collect();
+    crate::tree::matching(&rows_read(&rows), &topics, query)
+        .iter()
+        .flat_map(|r| [r.topic as u32, r.depth])
+        .collect()
+}
+
+#[wasm_bindgen(js_name = treeTitleMatches)]
+pub fn tree_title_matches(title: &str, query: &str) -> bool {
+    crate::tree::title_matches(title, query)
+}
+
+/// A project page's teams, `{live, ended}` as `[[topic, depth], …]`; `alive`
+/// by topic index: its agent runs or a file declares it.
+#[wasm_bindgen(js_name = treeLiveAndEnded)]
+pub fn tree_live_and_ended(rows: Vec<u32>, alive: Vec<u8>) -> String {
+    let topics: Vec<crate::tree::TreeTopic> = alive
+        .iter()
+        .map(|alive| crate::tree::TreeTopic {
+            id: "",
+            title: "",
+            state: if *alive != 0 {
+                crate::models::AgentState::Running
+            } else {
+                crate::models::AgentState::Exited
+            },
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: 0,
+            declared: false,
+        })
+        .collect();
+    let (live, ended) = crate::tree::live_and_ended(&rows_read(&rows), &topics, &[]);
+    serde_json::json!({"live": rows_json(&live), "ended": rows_json(&ended)}).to_string()
+}
+
+/// Simple mode's chats of a section, `{chats, shown}`: each once, newest
+/// first, and which show before "Show N more".
+#[wasm_bindgen(js_name = treeSimple)]
+pub fn tree_simple(
+    rows: Vec<u32>,
+    activity: Vec<f64>,
+    states: Vec<String>,
+    expanded: bool,
+) -> String {
+    let topics: Vec<crate::tree::TreeTopic> = activity
+        .iter()
+        .zip(&states)
+        .map(|(activity, state)| crate::tree::TreeTopic {
+            id: "",
+            title: "",
+            state: crate::models::AgentState::parse(state),
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: *activity as i64,
+            declared: false,
+        })
+        .collect();
+    let chats = crate::tree::simple_chats(&rows_read(&rows), &topics);
+    let shown_states: Vec<crate::models::AgentState> =
+        chats.iter().map(|c| topics[*c].state).collect();
+    serde_json::json!({
+        "chats": chats,
+        "shown": crate::tree::simple_shown(&shown_states, expanded, crate::tree::SIMPLE_LIMIT),
+    })
+    .to_string()
+}
+
+/// What a page's viewer shows of the agent's replies: `[{skip, format,
+/// responses, thinking}]` in, `{kind, index, line}` out.
+#[wasm_bindgen(js_name = pageReply)]
+pub fn page_reply(json: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Facts {
+        skip: bool,
+        format: crate::models::Format,
+        #[serde(default)]
+        responses: Vec<String>,
+        #[serde(default)]
+        thinking: Vec<u32>,
+    }
+    let replies: Vec<Facts> = serde_json::from_str(json).unwrap_or_default();
+    let facts: Vec<crate::pages::ReplyFacts> = replies
+        .iter()
+        .map(|r| crate::pages::ReplyFacts {
+            skip: r.skip,
+            format: r.format,
+            responses: &r.responses,
+            thinking: &r.thinking,
+        })
+        .collect();
+    let (kind, index, line) = match crate::pages::page_reply(&facts) {
+        crate::pages::PageReply::Waiting => ("waiting", None, None),
+        crate::pages::PageReply::Working(line) => ("working", None, line),
+        crate::pages::PageReply::Question(index) => ("question", Some(index), None),
+        crate::pages::PageReply::Reply(index) => ("reply", Some(index), None),
+    };
+    serde_json::json!({"kind": kind, "index": index, "line": line}).to_string()
+}
+
+#[wasm_bindgen(js_name = pageWaitingText)]
+pub fn page_waiting_text(delivery: Option<String>, reason: Option<String>) -> String {
+    crate::pages::waiting_text(delivery.as_deref(), reason.as_deref())
+}
+
+/// Pinned projects and chats first: `{sections: [{id, title, rows}], ids,
+/// projects, chats}` in, with rows as `[[topic, depth], …]` and `ids` the
+/// chats' IDs by topic index; the sections arranged out, in the same shape.
+#[wasm_bindgen(js_name = treeArrange)]
+pub fn tree_arrange(json: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Section {
+        id: String,
+        title: String,
+        rows: Vec<(usize, u32)>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Input {
+        sections: Vec<Section>,
+        ids: Vec<String>,
+        projects: Vec<String>,
+        chats: Vec<String>,
+    }
+    let Ok(input) = serde_json::from_str::<Input>(json) else {
+        return "[]".to_owned();
+    };
+    let topics: Vec<crate::tree::TreeTopic> = input
+        .ids
+        .iter()
+        .map(|id| crate::tree::TreeTopic {
+            id,
+            title: "",
+            state: crate::models::AgentState::Unknown,
+            group: None,
+            master: false,
+            managed_by: None,
+            activity: 0,
+            declared: false,
+        })
+        .collect();
+    let tree = crate::tree::Tree {
+        master: None,
+        sections: input
+            .sections
+            .into_iter()
+            .map(|s| crate::tree::Section {
+                id: s.id,
+                title: s.title,
+                rows: s
+                    .rows
+                    .into_iter()
+                    .map(|(topic, depth)| crate::tree::Row { topic, depth })
+                    .collect(),
+            })
+            .collect(),
+    };
+    let arranged =
+        crate::tree::arrange(&tree, &topics, &strs(&input.projects), &strs(&input.chats));
+    serde_json::Value::from(
+        arranged
+            .sections
+            .iter()
+            .map(|s| serde_json::json!({"id": s.id, "title": s.title, "rows": rows_json(&s.rows)}))
+            .collect::<Vec<_>>(),
+    )
+    .to_string()
+}

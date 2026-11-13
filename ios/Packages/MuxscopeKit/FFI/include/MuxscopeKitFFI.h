@@ -602,6 +602,16 @@ RustBuffer uniffi_muxscope_kit_fn_func_name_shared_with(RustBuffer names_, RustC
 RustBuffer uniffi_muxscope_kit_fn_func_origin_label(RustBuffer kind, RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PAGE_REPLY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PAGE_REPLY
+RustBuffer uniffi_muxscope_kit_fn_func_page_reply(RustBuffer replies, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PAGE_WAITING_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PAGE_WAITING_TEXT
+RustBuffer uniffi_muxscope_kit_fn_func_page_waiting_text(RustBuffer delivery, RustBuffer reason, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_BUTTONS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_BUTTONS
 RustBuffer uniffi_muxscope_kit_fn_func_provider_buttons(RustBuffer origin, RustBuffer actions, int8_t showing_flow, RustCallStatus *_Nonnull out_status
@@ -855,6 +865,41 @@ RustBuffer uniffi_muxscope_kit_fn_func_timer_clock(int64_t seconds, RustCallStat
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_WIDEST
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_WIDEST
 RustBuffer uniffi_muxscope_kit_fn_func_timer_widest(int64_t seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_ARRANGE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_ARRANGE
+RustBuffer uniffi_muxscope_kit_fn_func_tree_arrange(RustBuffer tree, RustBuffer ids, RustBuffer projects, RustBuffer chats, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_BUILD
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_BUILD
+RustBuffer uniffi_muxscope_kit_fn_func_tree_build(RustBuffer topics, RustBuffer groups, RustBuffer filter, int8_t exited, RustBuffer starting, RustBuffer project, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_LIVE_AND_ENDED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_LIVE_AND_ENDED
+RustBuffer uniffi_muxscope_kit_fn_func_tree_live_and_ended(RustBuffer rows, RustBuffer alive, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_MATCHING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_MATCHING
+RustBuffer uniffi_muxscope_kit_fn_func_tree_matching(RustBuffer rows, RustBuffer titles, RustBuffer query, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_SIMPLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_SIMPLE
+RustBuffer uniffi_muxscope_kit_fn_func_tree_simple(RustBuffer rows, RustBuffer activity, RustBuffer states, int8_t expanded, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_SIMPLE_SHOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_SIMPLE_SHOWN
+RustBuffer uniffi_muxscope_kit_fn_func_tree_simple_shown(RustBuffer states, int8_t expanded, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_TITLE_MATCHES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_TITLE_MATCHES
+int8_t uniffi_muxscope_kit_fn_func_tree_title_matches(RustBuffer title, RustBuffer query, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
@@ -1622,6 +1667,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_origin_label(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_REPLY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_REPLY
+uint16_t uniffi_muxscope_kit_checksum_func_page_reply(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_WAITING_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_WAITING_TEXT
+uint16_t uniffi_muxscope_kit_checksum_func_page_waiting_text(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_BUTTONS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_BUTTONS
 uint16_t uniffi_muxscope_kit_checksum_func_provider_buttons(void
@@ -1925,6 +1982,48 @@ uint16_t uniffi_muxscope_kit_checksum_func_timer_clock(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_WIDEST
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_WIDEST
 uint16_t uniffi_muxscope_kit_checksum_func_timer_widest(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_ARRANGE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_ARRANGE
+uint16_t uniffi_muxscope_kit_checksum_func_tree_arrange(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_BUILD
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_BUILD
+uint16_t uniffi_muxscope_kit_checksum_func_tree_build(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_LIVE_AND_ENDED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_LIVE_AND_ENDED
+uint16_t uniffi_muxscope_kit_checksum_func_tree_live_and_ended(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_MATCHING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_MATCHING
+uint16_t uniffi_muxscope_kit_checksum_func_tree_matching(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_SIMPLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_SIMPLE
+uint16_t uniffi_muxscope_kit_checksum_func_tree_simple(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_SIMPLE_SHOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_SIMPLE_SHOWN
+uint16_t uniffi_muxscope_kit_checksum_func_tree_simple_shown(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_TITLE_MATCHES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_TITLE_MATCHES
+uint16_t uniffi_muxscope_kit_checksum_func_tree_title_matches(void
     
 );
 #endif

@@ -33,9 +33,9 @@ describe("Simple mode's home", () => {
     topics.busy = topic("busy", "starting", 2);
     const state = { ...emptyState(), groups: { g1: { id: "g1", name: "shop" } }, topics };
     const [section] = tree(state, "", true).sections;
-    const { shown, hidden } = simpleChats(state, section, 4);
-    expect(shown.map((t) => t.id)).toEqual(["c7", "c6", "busy", "asking"]);
-    expect(hidden.map((t) => t.id)).toEqual(["c5", "c4", "c3", "c2", "c1", "c0"]);
+    const { shown, hidden } = simpleChats(state, section);
+    expect(shown.map((t) => t.id)).toEqual(["c7", "c6", "c5", "c4", "busy", "asking"]);
+    expect(hidden.map((t) => t.id)).toEqual(["c3", "c2", "c1", "c0"]);
   });
 });
 

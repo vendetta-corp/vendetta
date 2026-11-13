@@ -31,9 +31,7 @@ struct ProjectView: View {
         let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
         // A team with anyone still running is live, as is one its file keeps running.
-        let rows = section?.rows ?? []
-        let live = rows.filter { ([$0.topic] + $0.members).contains { $0.state != .exited || $0.declared != nil } }
-        let exited = rows.filter { row in !live.contains { $0.id == row.id } }
+        let (live, exited) = section?.liveAndEnded ?? ([], [])
         let chats = Set(topics.map(\.id))
         // Exited conversations without a chat here, ready to resume.
         let resumable = model.history.filter { entry in

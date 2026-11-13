@@ -1,8 +1,9 @@
 // One project with all of its agents: live chats, exited chats, and exited
 // conversations to resume, plus its tasks, schedules, and pin.
-import { CalendarClock, ListChecks, Pin, PinOff, Plus, Search } from "lucide-react";
+import { CalendarClock, ChevronDown, ListChecks, Pin, PinOff, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
+import type { Topic } from "../kit/models";
 import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
@@ -44,8 +45,8 @@ export function Project({ project }: { project: string }) {
   useEffect(() => {
     if (online) store.refreshHistory();
   }, [online]);
-  // As the chat list shows the project: members beneath their managers, wherever they run.
-  const section = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project), [state, pins, project]);
+  // As iOS lists a project: its chats with their teams beneath them, wherever those run, and its chats whose manager is elsewhere.
+  const section = useMemo(() => arrange(chat.tree(state, "", true, { starting: resuming.keys(), project }), pins).sections.find((s) => s.title === project), [state, pins, project, resuming]);
   const all = section?.rows ?? [];
   // A project another person shares is listed with its sharer; its own name is the group's.
   const group = section?.group ?? Object.values(state.groups).find((g) => g.name === project && !g.sharedBy);
@@ -67,8 +68,11 @@ export function Project({ project }: { project: string }) {
   const rows = useMemo(() => matchingRows(all, query), [all, query]);
   const searching = query.trim() !== "";
   const topics = rows.map((r) => r.topic);
-  const live = chat.keepRows(rows, (t) => t.state !== "exited");
-  const exited = chat.keepRows(rows, (t) => t.state === "exited");
+  // A team with anyone still running, or declared by a file, stays live whole; the rest ended.
+  const { live, ended: exited } = useMemo(() => chat.liveAndEnded(rows), [rows]);
+  /** Simple shows the newest few and every chat that works or needs the owner, until asked for all. */
+  const [allChats, setAllChats] = useState(false);
+  useEffect(() => setAllChats(false), [project]);
   // Exited conversations without a chat here, ready to resume.
   const resumable = (history ?? [])
     .filter((e) => e.exited && e.project === name && (sharedBy ? e.shared?.by === sharedBy : !e.shared) && !(e.topic && all.some((r) => r.topic.id === e.topic)) && nameMatches(e.title, query))
@@ -78,11 +82,14 @@ export function Project({ project }: { project: string }) {
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
   // Folded teams show only their managers, as in the chat list.
-  // Simple has no teams: members are ordinary chats, newest first.
-  const flat = (list: chat.TreeRow[]) => ({ rows: [...list].sort((a, b) => chat.activity(state, b.topic) - chat.activity(state, a.topic)).map((r) => ({ ...r, depth: 0 })), teams: new Map() as ReturnType<typeof foldTeams>["teams"] });
-  // Simple lists every chat together, running or not: one that is not resumes with the next message.
-  const shownLive = simple ? flat([...live, ...exited]) : foldTeams(live, foldedTeams);
+  // Simple has no teams: every chat on its own, newest first, running or not: one that is not resumes with the next message.
+  const simpleList = useMemo(() => (simple && section ? chat.simpleChats(state, chat.withRows(section, rows)) : { shown: [], hidden: [] }), [simple, section, rows, state]);
+  const expanded = allChats || searching;
+  const simpleShown = expanded ? [...simpleList.shown, ...simpleList.hidden].sort((a, b) => chat.activity(state, b) - chat.activity(state, a)) : simpleList.shown;
+  const flat = (list: Topic[]) => ({ rows: list.map((topic) => ({ topic, depth: 0 })), teams: new Map() as ReturnType<typeof foldTeams>["teams"] });
+  const shownLive = simple ? flat(simpleShown) : foldTeams(live, foldedTeams);
   const shownExited = simple ? flat([]) : foldTeams(exited, foldedTeams);
+  const moreChats = simple && !expanded ? simpleList.hidden.length : 0;
   // Declared agents no chat shows yet sit among the agents, in their declared teams, as on iOS.
   const chatOfKey = useMemo(() => new Map((history ?? []).flatMap((e) => (e.topic ? [[e.conversationKey, e.topic] as [string, string]] : []))), [history]);
   const placed = simple
@@ -157,13 +164,18 @@ export function Project({ project }: { project: string }) {
           {placed.length + launches.length > 0 && (
             <section className="project-group" aria-label={simple ? "Chats" : "Agents"}>
               <h2>
-                {simple ? "Chats" : "Agents"} <span className="num muted">{placed.length + launches.length}</span>
+                {simple ? "Chats" : "Agents"} <span className="num muted">{(simple ? simpleList.shown.length + simpleList.hidden.length : placed.length) + launches.length}</span>
               </h2>
               <div className="list">
                 {launches.map((launch) => (
                   <LaunchRow key={launch.id} launch={launch} />
                 ))}
                 {placed.map((p) => (p.kind === "chat" ? row(shownLive.teams)(p.row) : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} onConfirm={setConfirm} />))}
+                {moreChats > 0 && (
+                  <button type="button" className="see-all" onClick={() => setAllChats(true)}>
+                    <ChevronDown size={15} aria-hidden /> Show {moreChats} more
+                  </button>
+                )}
               </div>
             </section>
           )}
