@@ -1,5 +1,6 @@
 import Foundation
 import MuxscopeKit
+import SwiftUI
 
 /// Agents: history, the overview, project files, references, launches, and
 /// each agent's actions.
@@ -27,13 +28,15 @@ extension AppModel {
         }
     }
 
-    /// The server's overview; a failure keeps the last one shown.
+    /// The server's overview; a failure keeps the last one shown. Cards move
+    /// to their new lanes as one change, and those answered here settle.
     func refreshOverview() async {
         switch await request("agents", "overview") {
         case .done(let value):
             if let parsed = Overview.parse(value) {
-                overview = parsed
+                if parsed != overview { withAnimation(.dashboardMove) { overview = parsed } }
                 overviewError = nil
+                settleAnswers()
             } else {
                 overviewError = "The server sent an overview this app cannot read"
             }

@@ -486,10 +486,11 @@ extension MockSocket {
             guard case .object(var object) = group, let machine = sharing.groupMachine(group["id"].string ?? "") else { return group }
             object["machine"] = machine
             return .object(object)
-        } + sharing.groups)
+        } + sharing.groups + Self.extraGroups())
         snapshot["topics"] = .array(
-            (topics + sharing.topics { Self.topic($0, $1, $2, group: $3) }).filter { !Self.deletedTopics.contains($0["id"].string ?? "") })
-        var all = messages + sharing.messages(message)
+            (topics + sharing.topics { Self.topic($0, $1, $2, group: $3) } + Self.extraTopics())
+                .filter { !Self.deletedTopics.contains($0["id"].string ?? "") })
+        var all = messages + sharing.messages(message) + Self.extraMessages()
         // As the plugin: an interrupted turn's chat keeps the mark on its newest message.
         for topic in Self.interrupted {
             let newest = all.indices.filter { all[$0]["topic"].string == topic }
