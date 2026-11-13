@@ -1,0 +1,281 @@
+// Chats: sending, buttons, reading, attachments, queues, narration, and agent turns.
+
+import { type J, newId } from "./base";
+import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
+import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
+import { pressQuestion, typedAnswer } from "./questions";
+import { historyEntries, keep, mute } from "./agents";
+
+/** Each chat's latest turn; an interrupted turn says nothing more. */
+export const turns: Record<string, number> = {};
+
+/** Runs a turn: running, a growing progress message with separate responses, then a final reply. */
+function turn(topic: string, prompt: string) {
+  const run = (turns[topic] = (turns[topic] ?? 0) + 1);
+  const current = (fn: () => void) => () => turns[topic] === run && fn();
+  setState(topic, "running");
+  const progress = add({ topic, from: "agent", ts: Date.now(), text: "", format: "progress", plan: plan([["Look at it", "active"], ["Answer", "pending"]]) });
+  const steps = [
+    { text: " Looking at that now.", plan: plan([["Look at it", "active"], ["Answer", "pending"]]) },
+    { text: " Looking at that now. Found what I need.\n\n⏺ Read(src/ui.rs)", plan: plan([["Look at it", "done"], ["Answer", "active"]]) },
+  ];
+  let last = progress;
+  steps.forEach((s, i) =>
+    later(
+      current(() => {
+        // A step that keeps the responses before it reaches clients as a `progress` event.
+        last = change(derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() }));
+        // The read starts with the first step and finishes with the second, then stays, done, until the turn ends.
+        setTools(topic, [{ name: "Read", detail: "src/ui.rs", ...(i === 0 ? {} : { done: true }) }]);
+      }),
+      700 + i * 900,
+    ),
+  );
+  later(
+    current(() => {
+      change({ ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() });
+      emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
+      setState(topic, "idle");
+      drainQueue(topic);
+    }),
+    700 + steps.length * 900 + 600,
+  );
+}
+
+export function drainQueue(topic: string) {
+  const q = queues[topic];
+  if (!q) return;
+  if (q.sending) q.sending = undefined;
+  const item = q.items.shift();
+  if (item) {
+    q.sending = item.id;
+    later(() => {
+      emit({ type: "message", message: add({ topic, from: "owner", ts: Date.now(), text: item.text, format: "plain" }) });
+      turn(topic, item.text);
+    }, 1200);
+  }
+  if (!q.items.length && !q.sending) delete queues[topic];
+  emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
+}
+
+/** What became of an accepted owner prompt, as the worker reports it: each change an `edit` with the whole message. */
+export function receipt(owner: J, value: "waiting" | "read" | "dropped" | undefined) {
+  owner.outcome = "accepted";
+  if (value) owner.receipt = value;
+  else delete owner.receipt;
+  emit({ type: "edit", message: owner });
+}
+
+function command(ws: any, topic: string | null, text: string) {
+  if (text === "/status") return reply(topic, `Working on the web client.\nState: ${topic ? topics[topic].state : "idle"}\nLast activity: 2 minutes ago`, 400, { format: "plain" });
+  if (text === "/read") return reply(topic, "Terminal snapshot\n$ bun test\n bun test v1.4.2\n\n src/kit/kit.test.ts:\n ✓ chat state (16)\n ✓ parsing (11)\n\n 33 pass\n 0 fail\n❯ ", 500, { format: "plain" });
+  if (text === "/stop" && topic) {
+    setState(topic, "exited");
+    return reply(topic, "Stopped the agent. Its conversation is saved and resumes with your next prompt.", 400, { format: "plain" });
+  }
+  if ((text === "/mute" || text === "/unmute") && topic) {
+    mute(topic, text === "/mute");
+    return reply(topic, text === "/mute" ? "Muted. This chat no longer notifies you, but for its alerts." : "Unmuted. This chat notifies you again.", 300, { format: "plain" });
+  }
+  if ((text === "/keep" || text === "/unkeep") && topic) {
+    keep(keyOf(topic), text === "/keep");
+    return reply(topic, text === "/keep" ? "Kept. Auto-delete never removes this conversation." : "No longer kept. Auto-delete removes this conversation once it has been stopped long enough.", 300, { format: "plain" });
+  }
+  if (text === "/delete" && topic) {
+    return reply(topic, "Delete this agent and its chat, including all messages?", 400, {
+      format: "plain",
+      buttons: [[{ text: "Yes, delete", data: `x:${topic}:yes` }, { text: "No", data: `x:${topic}:no` }]],
+    });
+  }
+  return undefined;
+}
+
+/** The server's references block for the mentions the text still names. */
+function withReferences(text: string, mentions: J[]): string {
+  const lines = mentions.flatMap((m) => {
+    const name = m.kind === "agent" ? topics[m.id]?.title : tasks.find((t) => t.id === m.id)?.title;
+    if (!name || !text.includes(`@${name}`)) return [];
+    if (m.kind === "task") {
+      const projects: string[] = tasks.find((t) => t.id === m.id)?.project_ids ?? [];
+      return [`- @${name}: personal hub task ${m.id}${projects.length ? ` in project ${projects.join(", ")}` : ""}`];
+    }
+    const entry = historyEntries().find((e) => e.topic === m.id);
+    const project = groups.find((g) => g.id === topics[m.id].group)?.name;
+    return [`- @${name}: Muxscope agent${project ? ` in project ${project}` : ""}${entry ? ` (${entry.provider}), conversation_key ${entry.conversation_key}` : ""}`];
+  });
+  return lines.length ? `${text}\n\nMuxscope references:\n${lines.join("\n")}` : text;
+}
+
+export function handleGetMessage(ws: any, frame: J) {
+  // The message as it is now, for a client a `progress` event did not apply to.
+  const message = messages.find((m) => m.id === frame.id && (m.topic ?? null) === (frame.topic ?? null));
+  return out(ws, JSON.stringify({ type: "message_copy", ...(frame.topic ? { topic: frame.topic } : {}), id: frame.id, ...(message ? { message } : {}) }));
+}
+
+export function handleSend(ws: any, frame: J) {
+  const topic = frame.topic ?? null;
+  if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
+  if (frame.page !== undefined && !pageNameOf(frame.page)) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "That page is no longer available" }));
+  // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
+  if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message, ...(failures.send.reason && { reason: failures.send.reason }) }));
+  // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
+  // A conversation that exited in a stopped machine resumes, which starts the machine, as the worker does.
+  const resumesMachine = !!topic && topics[topic]?.state === "exited" && machines[topic]?.state === "stopped";
+  const refused = sharing.refusal(topic, "shared") ?? (resumesMachine ? undefined : machineRefusal(topic ?? undefined));
+  if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
+  if (marks.send(ws, frame)) return;
+  const atts = frame.attachments ?? [];
+  const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
+  const owner = add({
+    topic,
+    from: "owner",
+    ts: Date.now(),
+    kind,
+    text: withReferences(frame.text ?? "", frame.mentions ?? []),
+    format: "plain",
+    client_id: frame.client_id,
+    reply_to: frame.reply_to,
+    blobs: atts.map((a: J) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })),
+    // The chat shows the page's title; the agent gets a line naming the page first.
+    ...(frame.page ? { page: pageTitleOf(frame.page) } : {}),
+  });
+  for (const a of atts) {
+    if (a.kind !== "photo") continue;
+    const bytes = Buffer.from(a.data, "base64");
+    sentPhotos.push({ topic, mime: a.mime, size: bytes.length, type: imageType(bytes), file_name: a.file_name, text: frame.text ?? "" });
+  }
+  out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
+  emit({ type: "message", message: owner });
+  later(() => emit({ type: "delivered", id: owner.id }), 300);
+  if (kind === "voice") {
+    const audio: string = atts[0].data;
+    voices.push({ mime: atts[0].mime, size: Math.floor((audio.length * 3) / 4), head: Buffer.from(audio.slice(0, 8), "base64").toString("hex").slice(0, 8), hash: sha(audio), duration: atts[0].duration });
+    // `/fail?request=voice` fails its transcription: Muxscope rejects it, as the server does, and nothing reaches the agent.
+    if (failures.voice) {
+      refuse(topic, owner, `Transcription failed: ${failures.voice.message}.`, 900);
+      return;
+    }
+    later(() => {
+      Object.assign(owner, derive({ ...owner, transcript: "This is what the voice note said, transcribed." }));
+      emit({ type: "edit", message: owner });
+    }, 900);
+  }
+  // `/fail?request=prompt` refuses a text prompt as the worker does, with `message` as why.
+  if (failures.prompt && kind === "text" && !frame.text?.startsWith("/")) return refuse(topic, owner, failures.prompt.message, 400);
+  if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
+  const draft = topic ? drafts[topic] : undefined;
+  if (draft?.awaiting && kind === "text" && frame.text?.trim() && (frame.reply_to === draft.awaiting.prompt || frame.reply_to === draft.awaiting.menu)) {
+    later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "accepted" }), 400);
+    return typedAnswer(draft, frame.text);
+  }
+  // A prompt to an agent whose provider reports reading it: accepted waiting, then read; a voice note once transcribed.
+  if (topic && (kind === "text" || kind === "voice") && ["claude", "codex", "omp"].includes(providers[topic] ?? "claude")) {
+    const after = kind === "voice" ? 1000 : 400;
+    later(() => receipt(owner, "waiting"), after);
+    later(() => owner.receipt === "waiting" && receipt(owner, "read"), after + 900);
+  }
+  // A prompt to a conversation that is not running resumes it first, as messaging does: starting, then the turn.
+  if (topic && topics[topic].state === "exited") {
+    if (resumesMachine) {
+      const name = machines[topic].name;
+      for (const other of Object.keys(machines).filter((t) => machines[t].name === name)) {
+        machines[other] = { name, state: "running" };
+        emit({ type: "topic", topic: topics[other] });
+      }
+    }
+    later(() => setState(topic, "starting"), 1200);
+    later(() => turn(topic, frame.text ?? ""), 2400);
+    return;
+  }
+  if (topic) turn(topic, frame.text ?? "");
+  else reply(null, "The root chat takes Muxscope commands.", 500, { format: "plain" });
+  return;
+}
+
+export function handlePress(ws: any, frame: J) {
+  const message = messages.find((m) => m.id === frame.message);
+  if (!message?.buttons?.flat().some((b: J) => b.data === frame.data)) {
+    return out(ws, JSON.stringify({ type: "toast", text: "That choice is no longer available" }));
+  }
+  if (frame.data.startsWith("x:")) {
+    message.buttons = [];
+    emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
+    if (frame.data.endsWith(":yes")) {
+      later(() => {
+        delete topics[message.topic];
+        emit({ type: "topic_deleted", topic: message.topic });
+      }, 800);
+    } else reply(message.topic, "Kept the agent.", 300, { format: "plain" });
+    return;
+  }
+  if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
+  return out(ws, JSON.stringify({ type: "toast", text: "Reply with your answer" }));
+}
+
+export function handleRead(ws: any, frame: J) {
+  if (frame.topic && topics[frame.topic]) {
+    topics[frame.topic].read = frame.upto;
+  }
+  emit({ type: "read", topic: frame.topic ?? null, upto: frame.upto });
+  return;
+}
+
+export function handleFetch(ws: any, frame: J) {
+  const b = blobs[frame.blob];
+  if (!b) return out(ws, JSON.stringify({ type: "error", code: "request", request: "fetch", message: "The attachment is no longer available" }));
+  return setTimeout(() => out(ws, JSON.stringify({ type: "blob", blob: frame.blob, ...b })), 250);
+}
+
+export function handleQueue(ws: any, frame: J) {
+  const topic = frame.topic;
+  const q = (queues[topic] ??= { items: [], paused: false });
+  let added: string | null = null;
+  switch (frame.action) {
+    case "add":
+      added = newId();
+      q.items.push({ id: added, text: withReferences(frame.text, frame.mentions ?? []) });
+      break;
+    case "edit":
+      q.items = q.items.map((i) => (i.id === frame.id ? { ...i, text: frame.text } : i));
+      break;
+    case "remove":
+      q.items = q.items.filter((i) => i.id !== frame.id);
+      break;
+    case "move": {
+      const item = q.items.find((i) => i.id === frame.id)!;
+      q.items = q.items.filter((i) => i.id !== frame.id);
+      q.items.splice(frame.index, 0, item);
+      break;
+    }
+    case "resume":
+      q.paused = false;
+      break;
+    case "clear":
+      q.items = [];
+      break;
+  }
+  out(ws, JSON.stringify({ type: "queue_result", request: frame.request, ok: true, id: added }));
+  emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
+  if (!q.items.length && !q.sending && !q.paused) delete queues[topic];
+  if (topics[topic]?.state !== "running" && !q.sending) later(() => drainQueue(topic), 2500);
+  return;
+}
+
+export function handleNarrate(ws: any, frame: J) {
+  // Pieces as the server streams them: a short one first, longer ones while it plays. Each
+  // carries the server's estimate of the whole reading's seconds, rough at first and exact with
+  // the last (the pieces last 6 seconds).
+  const gap = delays.narration ?? 800;
+  const pieces = [
+    { at: 400, seconds: 1.5, freq: 180, length: 9 },
+    { at: 400 + gap, seconds: 2, freq: 200, length: 7.5 },
+    { at: 400 + 2 * gap, seconds: 2.5, freq: 220, length: 6 },
+  ];
+  const failure = failures.narrate;
+  const sent = pieces.slice(0, failure ? failure.after : pieces.length);
+  sent.forEach(({ at, seconds, freq, length }, index) =>
+    later(() => out(ws, JSON.stringify({ type: "narration_part", request: frame.request, index, mime: "audio/wav", data: tone(seconds, freq), length })), at),
+  );
+  const result = failure ? { ok: false, message: failure.message } : { ok: true, parts: pieces.length };
+  return later(() => out(ws, JSON.stringify({ type: "narration_result", request: frame.request, ...result })), (sent.at(-1)?.at ?? 300) + 100);
+}
