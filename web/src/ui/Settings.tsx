@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, SlidersHorizontal, Sun, Unlink, Volume2, Wrench } from "lucide-react";
+import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, Paintbrush, RotateCw, Server, SlidersHorizontal, Sun, Unlink, Volume2, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
@@ -164,6 +164,7 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
   const push = useApp((s) => s.pushEnabled);
   const pushProblem = useApp((s) => s.pushProblem);
   const alertSounds = useApp((s) => s.alertSounds);
+  const matchProjects = useApp((s) => s.matchProjects);
   const narration = useApp((s) => s.state.narration);
   const admin = useApp((s) => s.state.admin);
   const simple = useApp((s) => s.simple);
@@ -248,6 +249,14 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
           <section className="panel">
             <SectionLabel title="Color" />
             <AccentPicker />
+            <div className="setting">
+              <Paintbrush size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Match project colors</strong>
+                <span className="small muted">A chat takes its team’s color, or its project’s, and a project’s pages take the project’s.</span>
+              </div>
+              <Switch checked={matchProjects} label="Match project colors" onChange={(on) => store.setMatchProjects(on)} />
+            </div>
           </section>
           {!simple && (
           <section className="panel">

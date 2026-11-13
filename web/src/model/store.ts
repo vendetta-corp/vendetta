@@ -1447,6 +1447,15 @@ export class AppStore {
   accent: string = readLocal("accent", "default");
   accentCustom: string = readLocal("accentCustom", "#3fb8af");
 
+  /** The accent takes the colour of the project or team on screen; this browser's own, on until switched. */
+  matchProjects: boolean = readLocal("matchProjects", true);
+
+  setMatchProjects(value: boolean) {
+    this.matchProjects = value;
+    writeLocal("matchProjects", value);
+    this.changed();
+  }
+
   setAccent(choice: string, custom?: string) {
     this.accent = choice;
     if (custom) this.accentCustom = custom;
