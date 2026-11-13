@@ -76,12 +76,13 @@ extension ChatState {
 /// the shared Rust kit's folding (fixtures/kit/search.json), so the two always agree.
 struct TextMatcher: Sendable {
     let query: String
-    /// The query, lowercased, when it is ASCII.
+    /// The query folded and lowercased, when that is ASCII: `café` searches as `cafe`.
     private let needle: [UInt8]?
 
     init(_ query: String) {
         self.query = query
-        let bytes = Array(query.utf8)
+        var bytes = Array(query.utf8)
+        if !bytes.allSatisfy({ $0 < 0x80 }) { bytes = Array(foldText(text: query).utf8) }
         needle = !bytes.isEmpty && bytes.allSatisfy { $0 < 0x80 } ? bytes.map(Self.lower) : nil
     }
 

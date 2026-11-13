@@ -336,6 +336,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_canvas_tree_route(RustBuffer parent, Rust
 int8_t uniffi_muxscope_kit_fn_func_fold_matches(RustBuffer query, RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_TEXT
+RustBuffer uniffi_muxscope_kit_fn_func_fold_text(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_KIT_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_KIT_VERSION
 RustBuffer uniffi_muxscope_kit_fn_func_kit_version(RustCallStatus *_Nonnull out_status
@@ -971,6 +976,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_canvas_tree_route(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 uint16_t uniffi_muxscope_kit_checksum_func_fold_matches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_TEXT
+uint16_t uniffi_muxscope_kit_checksum_func_fold_text(void
     
 );
 #endif
