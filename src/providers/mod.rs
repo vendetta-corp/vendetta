@@ -476,6 +476,15 @@ pub(crate) fn tool_call(name: &str, input: &Value) -> (String, Option<String>) {
 }
 
 /// Tool results persist as records of their own; only their images are exported.
+/// Prompts a record's tool result carries, delivered mid-turn, each without
+/// the line the provider puts before it.
+pub(crate) fn steered_prompts(provider: Provider, value: &Value) -> Vec<String> {
+    match provider {
+        Provider::Claude => claude::steered(value),
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn is_tool_result(provider: Provider, value: &Value) -> bool {
     match provider {
         Provider::Omp => omp::is_tool_result(value),

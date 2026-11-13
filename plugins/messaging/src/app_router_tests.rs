@@ -777,6 +777,46 @@ fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links(
     assert_eq!(typed["format"], "plain");
 }
 
+#[test]
+fn a_team_update_the_worker_no_longer_lists_keeps_the_origin_its_history_names() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let update = "Muxscope team update: your muted members' events\n\n- \"web\" finished.";
+    {
+        let mut h = harness.lock();
+        // A restarted worker lists no prompts; its history names the update.
+        h.transcript_history = vec![
+            json!({"owner":true,"text":update,"ts_ms":1_700_000_000_000_i64,"key":7,
+                "origin":{"kind":"worker","name":"Team update"}}),
+            json!({"owner":true,"text":"Typed","ts_ms":1_700_000_001_000_i64,"key":8}),
+        ];
+        h.prompts = Vec::new();
+        h.batches
+            .insert(Some("baseline".into()), batch("next", &[("m1", "Done")], false));
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let shown: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .collect();
+    let by_text = |text: &str| {
+        shown
+            .iter()
+            .find(|message| message["text"] == text)
+            .unwrap_or_else(|| panic!("{text}: {shown:?}"))
+            .clone()
+    };
+    let notice = by_text(update);
+    assert_eq!(
+        notice["origin"],
+        json!({"kind":"worker","name":"Team update"})
+    );
+    assert_eq!(notice["format"], "markdown");
+    assert!(by_text("Typed").get("origin").is_none());
+}
+
 /// What the core sends for the app's progress content, which always selects
 /// reasoning: each thinking block a marked response of its own.
 fn thinking(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {
