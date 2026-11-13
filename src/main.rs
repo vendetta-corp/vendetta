@@ -68,6 +68,7 @@ mod services;
 mod session_profiles;
 mod session_ui;
 mod shared_reload;
+mod shared_services;
 mod shared_tools;
 mod shortcut;
 mod tasks_ui;
@@ -75,7 +76,6 @@ mod terminal;
 mod titles;
 mod ui;
 mod visibility;
-mod voice_share;
 
 #[cfg(test)]
 pub(crate) mod test_support {

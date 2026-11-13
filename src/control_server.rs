@@ -665,22 +665,31 @@ fn serve(
                 "service_call" => (|| -> Result<Value> {
                     let service = params["service"].as_str().unwrap_or_default();
                     let method = params["method"].as_str().unwrap_or_default();
-                    // Speech is for plugins, and a person's may be the admin's.
-                    if service == muxscope_protocol::services::SPEECH {
-                        let plugin = supervision.plugin(peer_pid).with_context(|| {
-                            format!("service_refused: {service} {method} is for supervised plugins")
-                        })?;
+                    // A person's plugins may use the admin's copy.
+                    if let Some(plugin) = supervision.plugin(peer_pid)
+                        && let Some(route) = crate::shared_services::route(service, method)
+                    {
                         let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                         let publish = |event: &Event| hub.lock().unwrap().publish(event);
                         let peer = writer.lock().unwrap().try_clone()?;
+                        let caller = muxscope_protocol::Caller {
+                            kind: muxscope_protocol::CallerKind::Plugin,
+                            plugin: Some(plugin),
+                            on_behalf: None,
+                        };
                         return while_connected(&peer, stop, |stop| {
-                            crate::voice_share::route(
-                                &publish,
+                            crate::shared_services::call(
+                                route,
+                                service,
                                 method,
                                 params["args"].clone(),
-                                plugin,
                                 deadline,
                                 stop,
+                                |args, stop| {
+                                    crate::services::call(
+                                        &publish, service, method, args, caller, deadline, stop,
+                                    )
+                                },
                             )
                         });
                     }

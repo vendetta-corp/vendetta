@@ -520,8 +520,9 @@ only these, with the caller's shares applied:
   and machine states, never chats), `pair {}` (a pairing code of this person's app),
   `jobs {}`, and the [container project](#container-projects) methods; to the
   admin only, from a person: `claude_target {machine}`, which makes that machine a
-  [Claude proxy](#claude-proxy) target of theirs before its container exists, `{dir}`; and [voice](#voice-for-people) (`voice_offer`, `transcribe`,
-  `narrate_start`, `narrate_piece`, `narrate_end`) to people who take it. The
+  [Claude proxy](#claude-proxy) target of theirs before its container exists, `{dir}`; and
+  [services for people](#services-for-people) (`admin_services`, `admin_service_call`) to
+  people who take them. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
 
 Everything a link says is untrusted input, as a machine's is: keys wrapped with the
@@ -529,26 +530,30 @@ link's person, sizes bounded, events only rereads. A request written when a link
 uncertain: the worker ends its caller's connection unanswered, as for a machine, and
 never repeats it.
 
-### Voice for people
+### Services for people
 
-A person who takes voice from the admin (`instance --voice proxy`, the default; their
-worker reads `shared.json` in its state folder) and whose own [speech](#speech) lacks
-transcription or narration, or who runs none, uses the admin's, through the admin's
-worker, whose credentials never leave it. The admin answers only people its registry
-gives voice, named by the socket their link came on, and calls its speech plugin on
-their behalf (`caller.on_behalf`):
+A person who takes the admin's services (`instance --voice proxy`, the default; their
+worker reads `shared.json` in its state folder) uses the admin's copy of any service method
+whose declaration has [`people`](#services), through the admin's worker, whose credentials
+never leave it. The admin answers only people its registry gives them, named by the socket
+their link came on, within the method's `people` bounds, and calls its plugin on their
+behalf (`caller.on_behalf` is the person's name); the plugin scopes what it keeps, such as
+open readings, by that caller and hands a person nothing private, such as a command.
 
 | Link method | Result |
 |---|---|
-| `voice_offer {}` | `{transcription, narration, rewrite}`: booleans for what the admin's speech plugin offers; `rewrite` is its rewrite preset, never a command. |
-| `transcribe {audio, max_seconds}` | As the speech service's `transcribe`; base64 up to 16 MiB of audio. One at a time per person and four in all (`voice_busy`). Closing the connection stops the service. |
-| `narrate_start {}` | `{reading}`: a reading with the admin's narration voice, its key loaded now and held only while the reading lasts. Two open per person; one unused for two minutes ends. |
-| `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters a piece and 40,000 a reading, each piece carrying on from those before. |
-| `narrate_end {reading}` | `{}`. |
+| `admin_services {}` | `{services: [{name, methods: [{name, people}]}]}`: only the methods that declare `people`. |
+| `admin_service_call {service, method, args?, deadline_ms?}` | The plugin's answer. Closing the connection cancels the call. |
 
-Failures are `voice_unavailable` (not shared, not configured, or the admin cannot be
-reached), `voice_busy`, `voice_too_large`, and `voice_unknown_reading`. Neither side keeps
-or logs audio or text, and nothing is retried.
+On a person's worker, a supervised plugin's `service_call` goes to the admin's copy when
+no plugin of theirs serves the method, and to both when the admin's declares `people.fill`:
+their own answer, with the admin's for each top-level field it leaves null, false, or out.
+A person's calls never wait for the link: while the admin cannot be reached, or does not
+share the method, the call fails with `service_unknown`, as for a service no one serves.
+The admin refuses with `service_refused` (not shared with this person), `service_unknown`
+(not shared at all), `service_too_large` (over `people.max_args`), and `service_busy`
+(`people.each` of this person's, or `people.all` of everyone's, under way). Neither worker
+keeps or logs what a call carries, and nothing is retried.
 
 ### Keys and entries
 
@@ -738,14 +743,18 @@ call to the plugin. Types are `muxscope-protocol`'s `services` module.
 | Method | Caller | Result |
 |---|---|---|
 | `set_services {services}` | supervised plugins | Replaces this plugin's services (at most 8); they end with its connection. Publishes `services`. |
-| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls}]}]}`, by name. |
+| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people}]}]}`, by name. |
 | `service_call {service, method, args?, deadline_ms?}` | whoever the method's `callers` name | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. |
 | `service_take {call}` | the serving plugin | `{call, service, method, args, caller, deadline_ms}`, once; `deadline_ms` is when the caller stops waiting, in ms since the epoch. |
 | `service_reply {call, result?, error?}` | the serving plugin | Answers a call it took. `error` reaches the caller, cut to 400 characters. |
 | `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised. |
 
 A service: `{name, methods, events?}`. A method: `{name, callers?, deadline_ms?, max_args?,
-max_result?, max_calls?}`. Names are a lowercase letter, then lowercase letters, digits,
+max_result?, max_calls?, people?}`; `people` `{each, all, max_args?, fill?}` lets people under
+the admin's account call the admin's copy ([Services for people](#services-for-people)):
+`each` calls of one person's and `all` of everyone's in flight (1 ≤ `each` ≤ `all` ≤ 16),
+`max_args` at most the method's and 23 MiB, the most a link carries, and `fill` for a
+method whose answer says what the service offers. Names are a lowercase letter, then lowercase letters, digits,
 `-`, or `_`, at most 32 bytes; a service's name, and each event it raises, are one
 plugin's (`service_taken`). Bounds:
 
@@ -782,8 +791,9 @@ method names), `service_too_large` (args), and `service_busy` (`max_calls` under
 
 The `muxscope-speech` plugin serves `speech`, which supervised plugins call
 (`service_call {service: "speech", method, args}`); its settings are
-`[plugins.speech]`'s `transcription` and `narration` tables. Errors from a service it
-lacks start `speech_unconfigured`.
+`[plugins.speech]`'s `transcription` and `narration` tables. It declares `offer` always,
+`transcribe` only with transcription, and the `narrate_*` methods only with narration, so a
+caller that finds none gets `service_unknown`.
 
 | Method | Result |
 |---|---|
@@ -793,11 +803,11 @@ lacks start `speech_unconfigured`.
 | `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters, each piece carrying on from those before, one at a time per reading (`speech_busy`). |
 | `narrate_end {reading}` | `{}`. |
 
-Readings are their caller's. For a person who takes voice from the admin, the worker
-answers `offer` with their own plugin's offer and the admin's for what it lacks
-(`transcription: "admin"`), and sends `transcribe` and `narrate_start` to the admin when
-their own has none; the admin's readings are named `admin:N`. Nothing is retried, and
-neither the plugin nor the worker keeps or logs audio or text.
+Readings are their caller's. People use the admin's copy of every method it declares
+([Services for people](#services-for-people)): one transcription each and four in all, up to
+16 MiB of audio; two readings each, of at most 40,000 characters (`speech_too_long`); and an
+`offer` that fills in theirs, whose `rewrite` is only ever a preset, never a command. Nothing
+is retried, and neither the plugin nor the worker keeps or logs audio or text.
 
 ### Plugin schedules
 

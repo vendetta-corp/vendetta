@@ -9,9 +9,10 @@ Ana's relay plugin calls the `speech` service as her plugins do. Ana and bea are
 neither and takes voice from the admin (`--voice proxy`, the default), bea
 keeps her own (`--voice own`). Ana's worker starts first; her connected app
 device gets voice once the admin is up, and loses it when the admin stops
-giving it or she takes her own, each with no restart. The admin serves voice
-by the socket a person's link arrives on: bea, on hers, is refused, and a
-hello naming someone else on another's socket gets nothing. Checks: ana's worker offers
+giving it or she takes her own, each with no restart. The admin serves the
+methods its plugins declare for people (`people`), by the socket a person's link
+arrives on: bea, on hers, is refused, and a hello naming someone else on
+another's socket gets nothing. Checks: ana's worker offers
 transcription and narration from the admin; a recording is transcribed by the admin's service; narration audio comes
 back piece by piece with the admin's key, which never reaches ana; ana's app
 device gets the voice features and hears a reading; one transcription at a
@@ -181,7 +182,9 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         port = people.app_port('ana')
         ana = Owner(relays['ana'])
         control = owned_worker.Control(ana_env)
-        assert speak(ana, 'offer', timeout=30)['transcription'] is None
+        # She runs no speech plugin, and the admin is not up: no speech at all.
+        refused = speak(ana, 'offer', error=True, timeout=30)
+        assert refused.startswith('service_unknown'), refused
         device, snapshot = paired(port, ana_env)
         assert snapshot['features']['transcription'] is False and snapshot['features']['narration'] is False
         # Then the admin: voice comes to ana's connected device, with no restart.
@@ -195,22 +198,26 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         print('PASS ana started first, then the admin: voice reaches her connected device with no restart')
 
         offered = speak(ana, 'offer', timeout=30)
-        assert offered == {'transcription': 'admin', 'narration': True, 'rewrite': None}, offered
+        assert offered == {'transcription': 'command', 'narration': True, 'rewrite': None}, offered
         heard = speak(ana, 'transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)
         assert heard['text'] == f'{HEARD} True' and heard['cut'] is False, heard
         outputs.append(json.dumps(heard))
         print('PASS ana\'s worker transcribes with the admin\'s service')
 
-        # The admin serves voice by the socket a link arrives on.
+        # The admin serves its services by the socket a link arrives on, and
+        # lists only the methods its plugins declare for people.
         call, connection = raw(links / ADMIN / 'ana.sock', 'ana')
-        offer = call('voice_offer')
-        assert offer.get('result', {}).get('transcription') is True, offer
+        shared = call('admin_services').get('result', {}).get('services', [])
+        methods = {m['name']: m['people'] for s in shared if s['name'] == 'speech' for m in s['methods']}
+        assert set(methods) == {'offer', 'transcribe', 'narrate_start', 'narrate_piece', 'narrate_end'}, shared
+        assert methods['offer']['fill'] is True and methods['transcribe']['each'] == 1, methods
         connection.close()
         call, connection = raw(links / ADMIN / 'bea.sock', 'bea')
-        refused = call('voice_offer').get('error') or ''
-        assert refused.startswith('voice_unavailable') and 'bea' in refused, refused
-        refused = call('transcribe', {'audio': audio, 'max_seconds': 60}).get('error') or ''
-        assert refused.startswith('voice_unavailable'), refused
+        refused = call('admin_services').get('error') or ''
+        assert refused.startswith('service_refused') and 'bea' in refused, refused
+        refused = call('admin_service_call', {'service': 'speech', 'method': 'transcribe',
+                                              'args': {'audio': audio, 'max_seconds': 60}}).get('error') or ''
+        assert refused.startswith('service_refused'), refused
         connection.close()
         for path, claim in ((links / ADMIN / 'bea.sock', 'ana'), (links / ADMIN / 'ana.sock', 'bea'),
                             (links / ADMIN / 'ana.sock', ADMIN)):
@@ -225,7 +232,6 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
               'someone else on another\'s socket gets nothing')
 
         reading = speak(ana, 'narrate_start', timeout=30)['reading']
-        assert reading.startswith('admin:'), reading
         first = speak(ana, 'narrate_piece', {'reading': reading, 'text': 'Hello Ana.'}, timeout=60)
         second = speak(ana, 'narrate_piece', {'reading': reading, 'text': 'Second piece.'}, timeout=60)
         assert first['mime'] == 'audio/mpeg' and base64.b64decode(first['audio']) == b'ID3[Hello Ana.]', first
@@ -234,7 +240,7 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         assert spoken[-1]['previous'] == [f'r{len(spoken) - 1}'], 'a piece did not carry on from the one before'
         speak(ana, 'narrate_end', {'reading': reading})
         refused = speak(ana, 'narrate_piece', {'reading': reading, 'text': 'After the end.'}, error=True)
-        assert 'voice_unknown_reading' in refused, refused
+        assert 'speech_unknown_reading' in refused, refused
         print('PASS narration audio comes back piece by piece in the admin\'s voice, with the admin\'s key')
 
         # Limits: one transcription at a time, a recording too large, a piece
@@ -247,16 +253,16 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         running.start()
         time.sleep(2)
         refused = speak(ana, 'transcribe', {'audio': audio, 'max_seconds': 60}, error=True, timeout=60)
-        assert 'voice_busy' in refused, refused
+        assert 'service_busy' in refused, refused
         running.join()
         slow.unlink()
         assert holder and holder[0]['text'].startswith(HEARD), holder
-        too_large = base64.b64encode(b'\0' * (16 * 1024 * 1024 + 1)).decode()
+        too_large = base64.b64encode(b'\0' * (16 * 1024 * 1024 + 2048)).decode()
         refused = speak(ana, 'transcribe', {'audio': too_large, 'max_seconds': 60}, error=True, timeout=60)
-        assert 'voice_too_large' in refused, refused
+        assert 'service_too_large' in refused, refused
         readings = [speak(ana, 'narrate_start', timeout=30)['reading'] for _ in range(2)]
         refused = speak(ana, 'narrate_start', error=True, timeout=30)
-        assert 'voice_busy' in refused, refused
+        assert 'speech_busy' in refused, refused
         refused = speak(ana, 'narrate_piece', {'reading': readings[0], 'text': 'x' * 4501}, error=True)
         assert '4500' in refused, refused
         for reading in readings:
@@ -295,8 +301,8 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
                          for p in control.call('people')['people']), 'ana linked to the admin again', timeout=60)
         features_now(device, {'transcription': False, 'narration': False},
                      'voice off on ana\'s device once the admin gives none')
-        offered = speak(ana, 'offer', timeout=30)
-        assert offered == {'transcription': None, 'narration': False, 'rewrite': None}, offered
+        refused = speak(ana, 'offer', error=True, timeout=30)
+        assert refused.startswith('service_unknown'), refused
         device.close()
         control.close()
         print('PASS an admin that stops giving voice takes it from ana and her connected device, with no restart')

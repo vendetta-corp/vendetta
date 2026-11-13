@@ -163,7 +163,7 @@ fn run() -> Result<()> {
     client.subscribe(&[Topic::ServiceCalls])?;
     client.call(
         "set_services",
-        json!({"services": [serde_json::to_value(speech::declaration())?]}),
+        json!({"services": [serde_json::to_value(speech.declaration())?]}),
     )?;
     client.call("report_health", json!({"state": "running"}))?;
     let stops: Stops = Arc::default();

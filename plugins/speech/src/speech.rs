@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::{Caller, MethodDeclaration, ServiceDeclaration};
+use muxscope_protocol::{Caller, MethodDeclaration, PeopleDeclaration, ServiceDeclaration};
 use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber};
 use muxscope_voice::{CHUNK_CHARS, Reading, Voice};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,12 @@ use std::{
 /// Readings one caller holds open, and how long one may sit unused.
 const CALLER_READINGS: usize = 4;
 const READING_IDLE: Duration = Duration::from_secs(120);
+/// What a person reads through the admin's copy: two readings at once, each
+/// at most this much text.
+const PERSON_READINGS: usize = 2;
+const PERSON_READING_CHARS: usize = 40_000;
+/// The most audio a person sends in one recording: its base64 fits a link frame.
+const PERSON_AUDIO: usize = 16 * 1024 * 1024;
 /// A recording's call: its whole transcription's time, with room for its upload.
 const TRANSCRIBE_DEADLINE: Duration = TOTAL_TIME.saturating_add(Duration::from_secs(30));
 /// A piece's call: the voice's longest request, with room.
@@ -86,6 +92,8 @@ struct Open {
     caller: String,
     reading: Arc<Mutex<Box<dyn Reading + Send>>>,
     used: Instant,
+    /// The text read so far, for a person's bound.
+    chars: usize,
 }
 
 /// What the service holds: the configured transcription and narration, and
@@ -95,41 +103,6 @@ pub struct Speech {
     narration: Option<Narration>,
     readings: Mutex<HashMap<String, Open>>,
     next: AtomicU64,
-}
-
-/// The service as `set_services` declares it: for supervised plugins, and the
-/// worker, which always may call.
-pub fn declaration() -> ServiceDeclaration {
-    let method = |name: &str, deadline: Duration| MethodDeclaration {
-        name: name.into(),
-        callers: vec![muxscope_protocol::CallerKind::Plugin],
-        deadline_ms: Some(deadline.as_millis() as u64),
-        max_args: None,
-        max_result: None,
-        max_calls: None,
-    };
-    ServiceDeclaration {
-        name: muxscope_protocol::services::SPEECH.into(),
-        methods: vec![
-            method("offer", Duration::from_secs(5)),
-            MethodDeclaration {
-                max_args: Some(TRANSCRIBE_ARGS),
-                max_calls: Some(8),
-                ..method("transcribe", TRANSCRIBE_DEADLINE)
-            },
-            MethodDeclaration {
-                max_calls: Some(8),
-                ..method("narrate_start", PIECE_DEADLINE)
-            },
-            MethodDeclaration {
-                max_result: Some(PIECE_RESULT),
-                max_calls: Some(8),
-                ..method("narrate_piece", PIECE_DEADLINE)
-            },
-            method("narrate_end", Duration::from_secs(5)),
-        ],
-        events: Vec::new(),
-    }
 }
 
 /// Who opened a reading, as the worker named the caller.
@@ -177,6 +150,68 @@ impl Speech {
         }
     }
 
+    /// The service as `set_services` declares it: for supervised plugins,
+    /// and the worker, which always may call, only what is configured. People
+    /// the admin gives its services use the admin's copy within their own bounds.
+    pub fn declaration(&self) -> ServiceDeclaration {
+        let method = |name: &str, deadline: Duration, each: usize, all: usize| MethodDeclaration {
+            name: name.into(),
+            callers: vec![muxscope_protocol::CallerKind::Plugin],
+            deadline_ms: Some(deadline.as_millis() as u64),
+            max_args: None,
+            max_result: None,
+            max_calls: Some(8),
+            people: Some(PeopleDeclaration {
+                each,
+                all,
+                max_args: None,
+                fill: false,
+            }),
+        };
+        let configured = self.transcriber.is_some() || self.narration.is_some();
+        let mut methods = vec![MethodDeclaration {
+            max_calls: None,
+            // What it offers is filled in from the admin's for what a person's own lacks.
+            people: configured.then_some(PeopleDeclaration {
+                each: 2,
+                all: 4,
+                max_args: None,
+                fill: true,
+            }),
+            ..method("offer", Duration::from_secs(5), 2, 4)
+        }];
+        if self.transcriber.is_some() {
+            methods.push(MethodDeclaration {
+                max_args: Some(TRANSCRIBE_ARGS),
+                people: Some(PeopleDeclaration {
+                    each: 1,
+                    all: 4,
+                    max_args: Some(PERSON_AUDIO.div_ceil(3) * 4 + 1024),
+                    fill: false,
+                }),
+                ..method("transcribe", TRANSCRIBE_DEADLINE, 1, 4)
+            });
+        }
+        if self.narration.is_some() {
+            methods.extend([
+                method("narrate_start", PIECE_DEADLINE, PERSON_READINGS, 8),
+                MethodDeclaration {
+                    max_result: Some(PIECE_RESULT),
+                    ..method("narrate_piece", PIECE_DEADLINE, PERSON_READINGS, 8)
+                },
+                MethodDeclaration {
+                    max_calls: None,
+                    ..method("narrate_end", Duration::from_secs(5), PERSON_READINGS, 4)
+                },
+            ]);
+        }
+        ServiceDeclaration {
+            name: muxscope_protocol::services::SPEECH.into(),
+            methods,
+            events: Vec::new(),
+        }
+    }
+
     /// One call, as the worker carried it. `stop` fires when the caller went
     /// or its deadline passed.
     pub fn handle(
@@ -187,7 +222,7 @@ impl Speech {
         stop: &AtomicBool,
     ) -> Result<Value> {
         match method {
-            "offer" => Ok(self.offer()),
+            "offer" => Ok(self.offer(caller)),
             "transcribe" => self.transcribe(serde_json::from_value(args)?, stop),
             "narrate_start" => self.narrate_start(caller, stop),
             "narrate_piece" => self.narrate_piece(caller, serde_json::from_value(args)?, stop),
@@ -209,13 +244,26 @@ impl Speech {
 
     /// `{transcription, narration, rewrite}`: the transcription provider's
     /// name or null, whether a voice reads aloud, and its listening rewrite.
-    fn offer(&self) -> Value {
+    /// A person gets only a rewrite preset: a command is the admin's own program.
+    fn offer(&self, caller: &Caller) -> Value {
         let narration = self.narration.as_ref();
+        let rewrite = narration
+            .and_then(|narration| narration.rewrite.as_ref())
+            .filter(|rewrite| caller.on_behalf.is_none() || rewrite.command.is_empty());
         json!({
             "transcription": self.transcriber.as_ref().map(|(_, provider)| *provider),
             "narration": narration.is_some(),
-            "rewrite": narration.and_then(|narration| narration.rewrite.as_ref()),
+            "rewrite": rewrite,
         })
+    }
+
+    /// Readings a caller may hold open: fewer for a person.
+    fn most_readings(caller: &Caller) -> usize {
+        if caller.on_behalf.is_some() {
+            PERSON_READINGS
+        } else {
+            CALLER_READINGS
+        }
     }
 
     fn transcribe(&self, request: Transcribe, stop: &AtomicBool) -> Result<Value> {
@@ -238,13 +286,13 @@ impl Speech {
         readings.retain(|_, open| open.used.elapsed() < READING_IDLE);
     }
 
-    fn room(&self, key: &str) -> Result<()> {
+    fn room(&self, key: &str, most: usize) -> Result<()> {
         let mut readings = self.readings.lock().unwrap();
         Self::expire(&mut readings);
         let theirs = readings.values().filter(|open| open.caller == key).count();
         ensure!(
-            theirs < CALLER_READINGS,
-            "speech_busy: {CALLER_READINGS} readings are open already"
+            theirs < most,
+            "speech_busy: {most} readings are open already"
         );
         Ok(())
     }
@@ -255,10 +303,11 @@ impl Speech {
             .as_ref()
             .context("speech_unconfigured: set [plugins.speech.narration] to read aloud")?;
         let key = caller_key(caller);
-        self.room(&key)?;
+        let most = Self::most_readings(caller);
+        self.room(&key, most)?;
         // The key is loaded outside the lock: it may take a while.
         let reading = narration.voice.begin(stop)?;
-        self.room(&key)?;
+        self.room(&key, most)?;
         let id = format!("r{}", self.next.fetch_add(1, Ordering::Relaxed));
         self.readings.lock().unwrap().insert(
             id.clone(),
@@ -266,6 +315,7 @@ impl Speech {
                 caller: key,
                 reading: Arc::new(Mutex::new(reading)),
                 used: Instant::now(),
+                chars: 0,
             },
         );
         Ok(json!({"reading": id}))
@@ -285,6 +335,11 @@ impl Speech {
                 .get_mut(&piece.reading)
                 .filter(|open| open.caller == key)
                 .context("speech_unknown_reading: that reading ended or is not yours")?;
+            ensure!(
+                caller.on_behalf.is_none() || open.chars + chars <= PERSON_READING_CHARS,
+                "speech_too_long: a reading for a person is at most {PERSON_READING_CHARS} characters"
+            );
+            open.chars += chars;
             open.used = Instant::now();
             open.reading.clone()
         };
@@ -513,7 +568,7 @@ mod tests {
             .handle("narrate_end", json!({"reading": id}), &mine, &stop)
             .unwrap();
         assert!(piece(&mine, "Gone.").is_err());
-        for _ in 0..CALLER_READINGS {
+        for _ in 0..PERSON_READINGS {
             speech
                 .handle("narrate_start", json!({}), &ana, &stop)
                 .unwrap();
@@ -530,14 +585,112 @@ mod tests {
     }
 
     #[test]
+    fn a_person_reads_within_their_bounds_and_gets_no_rewrite_command() {
+        let speech = Speech::new(
+            None,
+            Some(Narration {
+                voice: Box::new(Pieces),
+                rewrite: Some(Rewrite {
+                    provider: None,
+                    model: None,
+                    effort: None,
+                    command: vec!["/home/admin/rewrite".into()],
+                    timeout_seconds: None,
+                }),
+            }),
+        );
+        let stop = AtomicBool::new(false);
+        let (mine, ana) = (caller("messaging", None), caller("", Some("ana")));
+        let offer = |who: &Caller| speech.handle("offer", json!({}), who, &stop).unwrap();
+        assert_eq!(offer(&mine)["rewrite"]["command"][0], "/home/admin/rewrite");
+        assert_eq!(offer(&ana)["rewrite"], Value::Null);
+        let id = speech
+            .handle("narrate_start", json!({}), &ana, &stop)
+            .unwrap()["reading"]
+            .clone();
+        let piece = |text: String| {
+            speech.handle(
+                "narrate_piece",
+                json!({"reading": id, "text": text}),
+                &ana,
+                &stop,
+            )
+        };
+        for _ in 0..PERSON_READING_CHARS / CHUNK_CHARS {
+            piece("a".repeat(CHUNK_CHARS)).unwrap();
+        }
+        let over = piece("a".repeat(CHUNK_CHARS)).unwrap_err();
+        assert!(over.to_string().starts_with("speech_too_long"), "{over}");
+    }
+
+    #[test]
+    fn it_declares_only_what_is_configured() {
+        let names = |speech: &Speech| -> Vec<String> {
+            speech
+                .declaration()
+                .methods
+                .into_iter()
+                .map(|method| method.name)
+                .collect()
+        };
+        let none = Speech::new(None, None);
+        assert_eq!(names(&none), ["offer"]);
+        assert_eq!(
+            none.declaration().methods[0].people,
+            None,
+            "nothing to share"
+        );
+        let heard = Speech::new(Some((Arc::new(Echo), "command")), None);
+        assert_eq!(names(&heard), ["offer", "transcribe"]);
+        assert!(heard.declaration().methods[0].people.unwrap().fill);
+        let read = Speech::new(
+            None,
+            Some(Narration {
+                voice: Box::new(Pieces),
+                rewrite: None,
+            }),
+        );
+        assert_eq!(
+            names(&read),
+            ["offer", "narrate_start", "narrate_piece", "narrate_end"]
+        );
+    }
+
+    #[test]
     fn the_declaration_is_one_the_worker_takes() {
-        let declared = serde_json::to_value(declaration()).unwrap();
+        let speech = Speech::new(
+            Some((Arc::new(Echo), "command")),
+            Some(Narration {
+                voice: Box::new(Pieces),
+                rewrite: None,
+            }),
+        );
+        let declared = serde_json::to_value(speech.declaration()).unwrap();
         let back: ServiceDeclaration = serde_json::from_value(declared).unwrap();
         for method in &back.methods {
             assert!(
                 method.deadline_ms.unwrap()
                     <= muxscope_protocol::services::MAX_DEADLINE.as_millis() as u64
             );
+            if let Some(people) = method.people {
+                assert!(
+                    people.max_args.is_none_or(|args| args
+                        <= muxscope_protocol::services::MAX_PEOPLE_ARGS
+                        && args
+                            <= method
+                                .max_args
+                                .unwrap_or(muxscope_protocol::services::DEFAULT_ARGS)),
+                    "{}",
+                    method.name
+                );
+                assert!(
+                    people.each <= people.all
+                        && people.all
+                            <= method
+                                .max_calls
+                                .unwrap_or(muxscope_protocol::services::DEFAULT_CALLS)
+                );
+            }
             for bound in [method.max_args, method.max_result].into_iter().flatten() {
                 assert!(
                     bound <= muxscope_protocol::services::MAX_PAYLOAD,
