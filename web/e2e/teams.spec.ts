@@ -54,6 +54,8 @@ test("tags managers wherever their names show, and members wherever they are not
   await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("muxscopeFix the HUD resizeManaged by Fix the HUD resize");
   // Its provider is an icon, named for assistive technology.
   await expect(history("Web client parity").locator(".row__subtitle").getByRole("img", { name: "Claude" })).toBeVisible();
+  // Claude's own mark, not a symbol.
+  await expect(history("Web client parity").locator(".row__subtitle [data-provider=claude] svg path")).toHaveCount(1);
   await expect(history("Changelog sweep").locator(".row__subtitle .team-tag--member")).toContainText("Docs lead");
   // A manager's tag leads its second line, so the name keeps the first.
   await expect(history("Fix the HUD resize").locator(".row__subtitle .team-tag--manager")).toHaveText("Manager");

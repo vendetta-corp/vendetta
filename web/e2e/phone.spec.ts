@@ -243,3 +243,18 @@ test("a phone's attach menu offers the camera, as on iOS", async ({ page }) => {
   const picked = await chooser;
   expect(await picked.element().getAttribute("capture")).toBe("environment");
 });
+
+test("each provider shows as its own small mark, named for assistive technology", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radio", { name: "History" }).tap();
+  const overview = page.locator(".sidebar");
+  for (const [name, key] of [["Claude", "claude"], ["Codex", "codex"], ["OMP", "omp"]]) {
+    const mark = overview.getByRole("img", { name, exact: true }).first();
+    await expect(mark, name).toBeVisible();
+    await expect(mark, name).toHaveAttribute("data-provider", key);
+    const box = (await mark.locator("svg").boundingBox())!;
+    expect(box.width, name).toBeLessThanOrEqual(12);
+    expect(box.height, name).toBeLessThanOrEqual(12);
+  }
+  await noSidewaysScroll(page);
+});
