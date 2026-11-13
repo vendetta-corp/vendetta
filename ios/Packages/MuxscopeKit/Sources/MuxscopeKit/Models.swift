@@ -144,12 +144,16 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var muted = false
     /// The owner keeps the conversation: auto-delete never removes it.
     public var kept = false
+    /// The conversation goes once idle for the server's `ephemeral_after_ms`;
+    /// keeping it ends that.
+    public var ephemeral = false
     /// The agent's Claude session reloads for new tools the admin shared once it
     /// is idle; it is working, asking, or waiting on approval now. Live state,
     /// never saved.
     public var reloadPending = false
-    /// When auto-delete will remove this stopped conversation; only while it
-    /// is exited, not kept, and would be.
+    /// When auto-delete will remove this stopped conversation, only while it
+    /// is exited, not kept, and would be; or, for an ephemeral one, live or
+    /// stopped, when it goes while it stays idle.
     public var deletesMs: Int64?
     /// The project machine the agent runs in; nil for the computer's own.
     public var machine: WireAgentMachine?
@@ -162,7 +166,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var shares: [WireShareTo] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted, kept, deletesMs
+        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
         case machine, declared, shared, shares
     }
 
@@ -170,7 +174,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, reloadPending: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
         shared: WireSharedFrom? = nil, shares: [WireShareTo] = []
     ) {
         self.id = id
@@ -187,8 +191,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.pins = pins
         self.muted = muted
         self.kept = kept
+        self.ephemeral = ephemeral && !kept
         self.reloadPending = reloadPending
-        self.deletesMs = state == .exited && !kept ? deletesMs : nil
+        self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
         self.machine = machine
         self.declared = declared
         self.shared = shared
@@ -201,7 +206,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             master: wire.master, manager: wire.manager, managedBy: wire.managed_by, read: UInt64(wire.read) ?? 0,
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
-            pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept,
+            pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
             reloadPending: wire.reload_pending, deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [])
     }
@@ -223,6 +228,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [],
             muted: try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false,
             kept: try values.decodeIfPresent(Bool.self, forKey: .kept) ?? false,
+            ephemeral: try values.decodeIfPresent(Bool.self, forKey: .ephemeral) ?? false,
             deletesMs: try values.decodeIfPresent(Int64.self, forKey: .deletesMs),
             machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine),
             declared: try? values.decodeIfPresent(WireDeclared.self, forKey: .declared),

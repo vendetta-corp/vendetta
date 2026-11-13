@@ -17,7 +17,10 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var conversationKey: String
     /// The owner keeps the conversation: auto-delete never removes it.
     public var kept: Bool
-    /// When auto-delete will remove this stopped conversation; only while it would.
+    /// It goes once idle for the server's `ephemeral_after_ms`.
+    public var ephemeral: Bool
+    /// When auto-delete will remove this stopped conversation, only while it
+    /// would; for an ephemeral one, live too, when it goes while idle.
     public var deletesMs: Int64?
     /// The project machine the agent runs in; nil for the computer's own.
     public var machine: WireAgentMachine?
@@ -35,7 +38,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         topic = wire.topic
         conversationKey = wire.conversation_key
         kept = wire.kept
-        deletesMs = exited && !wire.kept ? wire.deletes_ms : nil
+        ephemeral = wire.ephemeral && !wire.kept
+        deletesMs = (exited || ephemeral) && !wire.kept ? wire.deletes_ms : nil
         machine = wire.machine
         declared = wire.declared
     }
@@ -47,12 +51,13 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         var entry = self
         if let chat {
             entry.kept = chat.kept
+            entry.ephemeral = chat.ephemeral
             entry.deletesMs = chat.deletesMs
             entry.machine = chat.machine
             entry.declared = chat.declared
-            if chat.state != .exited { entry.deletesMs = nil }
+            if chat.state != .exited && !chat.ephemeral { entry.deletesMs = nil }
         }
-        if !exited || resuming { entry.deletesMs = nil }
+        if (!exited && !entry.ephemeral) || resuming { entry.deletesMs = nil }
         return entry
     }
 
@@ -184,15 +189,18 @@ public struct LaunchOptions: Equatable, Sendable {
     /// Each launchable provider's suggested models, its efforts lowest first,
     /// and what agents a manager creates run with.
     public var providers: [WireLaunchProvider]
+    /// How long an ephemeral conversation stays idle before it goes.
+    public var ephemeralAfterMs: Int64
 
-    public init(defaultProvider: String, providers: [WireLaunchProvider]) {
+    public init(defaultProvider: String, providers: [WireLaunchProvider], ephemeralAfterMs: Int64 = 30 * 60_000) {
         self.defaultProvider = defaultProvider
         self.providers = providers
+        self.ephemeralAfterMs = ephemeralAfterMs
     }
 
     public init?(_ value: JSON) {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
-        self.init(defaultProvider: wire.default_provider, providers: wire.providers)
+        self.init(defaultProvider: wire.default_provider, providers: wire.providers, ephemeralAfterMs: wire.ephemeral_after_ms)
     }
 
     /// A provider's choices; the empty provider is the default one.

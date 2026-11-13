@@ -69,6 +69,28 @@ final class KeepTests: XCTestCase {
         XCTAssertEqual(stale.following(nil), stale)
     }
 
+    /// An ephemeral chat counts down while idle, live or stopped; kept wins.
+    func testAnEphemeralChatCountsDownWhileIdleLiveOrStopped() {
+        let idle = chat(["state": "idle", "ephemeral": true, "deletes_ms": .number(Double(nowMs + hour))])
+        XCTAssertTrue(idle.ephemeral)
+        XCTAssertEqual(idle.deletesMs, nowMs + hour)
+        XCTAssertNil(chat(["state": "running", "ephemeral": true]).deletesMs)
+        XCTAssertFalse(chat(["ephemeral": true, "kept": true]).ephemeral)
+        let listed = HistoryEntry(wire: entry(["state": "idle", "ephemeral": true, "deletes_ms": .number(Double(nowMs + hour))]))
+        XCTAssertTrue(listed.ephemeral)
+        XCTAssertEqual(listed.deletesMs, nowMs + hour)
+        // Its chat's newer topic event wins: no longer ephemeral, nothing counts down.
+        let plain = listed.following(chat(["state": "idle"]))
+        XCTAssertFalse(plain.ephemeral)
+        XCTAssertNil(plain.deletesMs)
+        XCTAssertEqual(listed.following(idle).deletesMs, nowMs + hour)
+        // The menu offers it beside keeping, never on the Master.
+        let menu = ChatAction.menu(for: chat(["state": "idle"]), interrupt: false, pinned: false).flatMap { $0 }
+        XCTAssertTrue(menu.contains(.ephemeral))
+        XCTAssertTrue(ChatAction.menu(for: idle, interrupt: false, pinned: false).flatMap { $0 }.contains(.notEphemeral))
+        XCTAssertFalse(ChatAction.menu(for: chat(["master": true]), interrupt: false, pinned: false).flatMap { $0 }.contains(.ephemeral))
+    }
+
     func testTheCountdownRoundsDownToDaysHoursOrMinutes() {
         XCTAssertNil(deletesIn(nil, now: now))
         XCTAssertEqual(deletesIn(nowMs + 72 * hour, now: now), "Deletes in 3d")

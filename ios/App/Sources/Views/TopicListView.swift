@@ -1055,6 +1055,8 @@ extension ChatAction {
         case .unmute: "Unmute"
         case .keep: "Keep"
         case .unkeep: "Don’t Keep"
+        case .ephemeral: "Make Ephemeral"
+        case .notEphemeral: "Not Ephemeral"
         case .status: "Check Status"
         case .terminal: "View Terminal"
         case .rename: "Rename…"
@@ -1080,6 +1082,8 @@ extension ChatAction {
         case .unmute: "bell"
         case .keep: "bookmark"
         case .unkeep: "bookmark.slash"
+        case .ephemeral: "timer"
+        case .notEphemeral: "timer.slash"
         case .status: "info.circle"
         case .terminal: "apple.terminal"
         case .rename: "pencil"
@@ -1268,6 +1272,7 @@ struct ChatActions: ViewModifier {
         case .pin, .unpin: model.updatePins { $0.toggle(chat: topic.id) }
         case .mute, .unmute: Task { await model.setMuted(topic: topic.id, action == .mute) }
         case .keep, .unkeep: Task { await model.setKept(topic: topic.id, action == .keep) }
+        case .ephemeral, .notEphemeral: Task { await model.setEphemeral(topic: topic.id, action == .ephemeral) }
         case .status: model.inspect(.status, topic: topic.id)
         case .terminal: model.inspect(.terminal, topic: topic.id)
         case .rename: renaming = true
@@ -1781,7 +1786,7 @@ struct TopicRow: View {
                 HStack(spacing: 6) {
                     titleText(unread: unread)
                     MutedMark(topic: topic)
-                    KeptMark(kept: topic.kept)
+                    KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
@@ -1818,7 +1823,7 @@ struct TopicRow: View {
                     if unread > 0 { UnreadDot(muted: topic.muted) }
                     titleText(unread: unread)
                     MutedMark(topic: topic)
-                    KeptMark(kept: topic.kept)
+                    KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
@@ -2195,10 +2200,18 @@ struct ProjectStatusTag: View {
 /// bookmark, as the pin already means pinned to the top of the list.
 struct KeptMark: View {
     var kept: Bool
+    /// An ephemeral chat shows a timer instead: it goes once idle.
+    var ephemeral = false
     var size: CGFloat? = nil
 
     var body: some View {
-        if kept {
+        if ephemeral && !kept {
+            Image(systemName: "timer")
+                .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Ephemeral")
+                .accessibilityIdentifier("ephemeral-mark")
+        } else if kept {
             Image(systemName: "bookmark.fill")
                 .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
                 .foregroundStyle(.secondary)
