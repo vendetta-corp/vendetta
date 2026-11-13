@@ -1289,6 +1289,9 @@ pub(crate) struct Router {
     /// Conversations whose native question this router answered, until the
     /// agent's own status stops saying a question is open.
     answered: HashSet<String>,
+    /// Conversations whose open question a step outside the chat's sync saw
+    /// first, as owner input does: their chat has yet to show its card.
+    unannounced: HashSet<String>,
     live_text: HashMap<String, LiveText>,
     progress_content: muxscope_protocol::ProgressContent,
     media: Cache,
@@ -1420,6 +1423,7 @@ impl Router {
             next_agent: 0,
             questions: HashMap::new(),
             answered: HashSet::new(),
+            unannounced: HashSet::new(),
             refused: None,
             live_text: HashMap::new(),
             progress_content: muxscope_protocol::ProgressContent::default(),
@@ -2162,6 +2166,10 @@ impl Router {
             .collect();
         let renamed = self.renamed_topics(agents, &order, &fresh);
         fresh.extend(renamed);
+        // So do chats whose agent's state changed: a question, an approval,
+        // or a turn's end shows at once, not after a round of every chat.
+        let changed = self.changed_topics(agents, &order, &fresh);
+        fresh.extend(changed);
         let rotation: Vec<usize> = (0..count.min(TOPICS_PER_TICK))
             .map(|step| (self.next_topic + step) % count)
             .filter(|index| !fresh.contains(index))

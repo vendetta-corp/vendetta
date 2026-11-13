@@ -866,6 +866,11 @@ fn ending(result: &Result<()>) -> &'static str {
         }
         Some(tungstenite::Error::Io(_)) => "the connection failed",
         Some(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => "closed",
+        // What iOS does to a suspended app's socket: the TCP connection ends
+        // without a close frame.
+        Some(tungstenite::Error::Protocol(
+            tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+        )) => "the app left without closing",
         Some(tungstenite::Error::Protocol(_)) => "a protocol error",
         _ => "an error",
     }

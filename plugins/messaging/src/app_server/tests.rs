@@ -2363,3 +2363,17 @@ fn a_received_project_with_no_agents_is_a_group_named_for_its_sharer() {
     let again = next_of(&mut socket, "shares_result");
     assert_eq!(again["value"]["received"][0]["group"], group["id"]);
 }
+
+#[test]
+fn an_app_that_drops_its_socket_unclosed_is_not_a_protocol_error() {
+    let left: Result<()> = Err(tungstenite::Error::Protocol(
+        tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+    )
+    .into());
+    assert_eq!(ending(&left), "the app left without closing");
+    let broken: Result<()> = Err(tungstenite::Error::Protocol(
+        tungstenite::error::ProtocolError::NonZeroReservedBits,
+    )
+    .into());
+    assert_eq!(ending(&broken), "a protocol error");
+}
