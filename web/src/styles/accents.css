@@ -17,6 +17,42 @@
   --color-owner-edge: oklch(from var(--accent-base) var(--owner-edge-l) calc(c * var(--owner-c) * 1.4) h);
 }
 
+/* Match project colors: the chat's team or project, or the project page's, set by ContextAccent.tsx
+   with both themes' values; the dark theme is the default. Status tones stay as they are. */
+@property --color-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+@property --color-accent-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+:root {
+  transition: --color-accent 0.35s ease-in-out, --color-accent-ink 0.35s ease-in-out;
+}
+:root[data-context] {
+  --color-accent: var(--ctx-dark);
+  --color-accent-ink: var(--ctx-on-dark);
+  --color-focus: var(--color-accent);
+}
+:root[data-context][data-mode="light"] {
+  --color-accent: var(--ctx-light);
+  --color-accent-ink: var(--ctx-on-light);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-context]:not([data-mode]) {
+    --color-accent: var(--ctx-light);
+    --color-accent-ink: var(--ctx-on-light);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    transition: none;
+  }
+}
+
 html,
 body,
 #root {

@@ -1,4 +1,5 @@
 // The shell: the chat list, the open screen, and the agent beside it on wide screens.
+import { ContextAccent } from "./ui/ContextAccent";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -175,6 +176,7 @@ export function App() {
   return (
     <div className={cx("shell", inspector && "has-inspector", narrow && "is-narrow", route.kind === "home" && "at-home")}>
       <Sidebar />
+      <ContextAccent />
       <div className="shell__main">
         {narrow && route.kind !== "home" && (
           <a className="back-link" href="#/">

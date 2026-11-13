@@ -659,7 +659,7 @@ const noColors = new Map<string, number>();
 const colorsOf = new WeakMap<object, Map<string, number>>();
 
 /** Each project's board colour index, by the name the lists give it. */
-function useBoardColors(): Map<string, number> {
+export function useBoardColors(): Map<string, number> {
   return useApp((s) => {
     if (!s.canvas) return noColors;
     let map = colorsOf.get(s.canvas);
