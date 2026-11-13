@@ -13,6 +13,7 @@ async function shot(page: Page, name: string) {
 }
 
 const MESSAGE = "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay.";
+const SEVERAL = "This deletes the chats and their history in Muxscope, with their Telegram topics and Discord channels. Files on disk stay.";
 const deletes = async () => (await fetch(`${MOCK}/deletes`)).json() as Promise<Record<string, unknown>[]>;
 
 /** Every chat message the page sends: none may be "/delete". */
@@ -92,7 +93,7 @@ test("several chosen chats go with one confirmation; one refused is said with ho
   await page.getByRole("checkbox", { name: "Select Release notes" }).click();
   await selectionBar(page).getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete 2 Chats?" });
-  await expect(dialog).toContainText(MESSAGE);
+  await expect(dialog).toContainText(SEVERAL);
   await shot(page, "delete-several");
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(selectionBar(page)).toHaveCount(0);
