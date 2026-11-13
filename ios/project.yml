@@ -116,8 +116,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.share
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
-        # It opens the app on a share through the responder chain's UIApplication.
-        APPLICATION_EXTENSION_API_ONLY: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
   MuxscopeTests:
     type: bundle.unit-test
     platform: iOS
