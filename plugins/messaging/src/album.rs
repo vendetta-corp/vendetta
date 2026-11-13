@@ -335,6 +335,10 @@ impl Router {
                     .chain(member.reply_document.iter().map(|reply| &reply.document))
                 {
                     documents += 1;
+                    // An owner's upload is a kept file, bounded when it was sent.
+                    if document.kept {
+                        continue;
+                    }
                     let size = document.size.unwrap_or(0);
                     if size > super::super::MAX_DOCUMENT_BYTES as u64 {
                         album.rejection.get_or_insert(Rejection::DocumentSize);

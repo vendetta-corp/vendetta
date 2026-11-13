@@ -150,8 +150,11 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 
   An album or reply-to-image batch is at most 10 images and 16 MiB, submitted in
   order. If any image fails, none is sent.
-- **Files** up to 20 MiB (send uncompressed for originals, such as HEIC) arrive as
-  private file paths with their caption, kept in a private cache for a day.
+- **Files** arrive as private file paths with their caption, kept in a private cache
+  for a day: up to 20 MiB from Telegram, whose Bot API downloads no more (send
+  uncompressed for originals, such as HEIC), and up to 256 MiB from the app, which
+  uploads larger files and videos in resumable pieces. Videos from the app also play
+  in the chat.
 - Discord takes one image per message and no other files.
 - **Images from agents**: final-answer images, tool screenshots, and local image
   links are sent to the topic.

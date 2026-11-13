@@ -2430,3 +2430,159 @@ fn chats_of_the_project_kept_for_a_master_that_is_off_reach_no_device() {
     assert!(hub.hidden(hub.topic(&old).unwrap()));
     assert!(!hub.hidden(hub.topic(&shown).unwrap()));
 }
+
+#[test]
+fn videos_and_large_documents_upload_in_pieces_and_send_as_kept_files() {
+    use std::io::{Read, Write};
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    let topic = app
+        .create("✓ muxscope / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let video = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+    )
+    .unwrap();
+    let large: Vec<u8> = (0..21 * 1024 * 1024).map(|i| (i % 253) as u8).collect();
+    let upload =
+        |socket: &mut Client, id: &str, kind: &str, mime: &str, name: &str, bytes: &[u8]| {
+            write(
+                socket,
+                json!({"type":"upload_start","upload":id,"kind":kind,"mime":mime,
+                   "size":bytes.len(),"file_name":name}),
+            );
+            let mut status = next_of(socket, "upload_status");
+            assert_eq!(status["received"], 0, "{status}");
+            let chunk = status["chunk"].as_u64().unwrap() as usize;
+            let mut offset = 0;
+            while status["complete"] != true {
+                let piece = &bytes[offset..(offset + chunk).min(bytes.len())];
+                write(
+                    socket,
+                    json!({"type":"upload_chunk","upload":id,"offset":offset,
+                       "data":STANDARD.encode(piece)}),
+                );
+                status = next_of(socket, "upload_status");
+                assert!(status.get("message").is_none(), "{status}");
+                offset = status["received"].as_u64().unwrap() as usize;
+                // A dropped connection resumes where the server is.
+                if offset > 0 && offset < bytes.len() && kind == "document" && offset == chunk {
+                    write(
+                        socket,
+                        json!({"type":"upload_start","upload":id,"kind":kind,"mime":mime,
+                           "size":bytes.len(),"file_name":name}),
+                    );
+                    let resumed = next_of(socket, "upload_status");
+                    assert_eq!(resumed["received"], offset, "{resumed}");
+                }
+            }
+            assert_eq!(offset, bytes.len());
+        };
+    // A piece of an upload the server does not hold says so.
+    write(
+        &mut socket,
+        json!({"type":"upload_chunk","upload":"nope","offset":0,"data":"AA=="}),
+    );
+    let unknown = next_of(&mut socket, "upload_status");
+    assert!(
+        unknown["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer held"),
+        "{unknown}"
+    );
+    // An unfinished upload cannot be sent.
+    write(
+        &mut socket,
+        json!({"type":"upload_start","upload":"half","kind":"video","mime":"video/mp4","size":video.len()}),
+    );
+    next_of(&mut socket, "upload_status");
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"early","topic":topic,
+               "attachments":[{"kind":"video","mime":"video/mp4","upload":"half"}]}),
+    );
+    let early = next_of(&mut socket, "send_failed");
+    assert!(
+        early["message"].as_str().unwrap().contains("not finished"),
+        "{early}"
+    );
+
+    upload(&mut socket, "v", "video", "video/mp4", "clip.mp4", &video);
+    upload(
+        &mut socket,
+        "d",
+        "document",
+        "text/html",
+        "page.html",
+        &large,
+    );
+    // A video's upload is not a document.
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"wrong","topic":topic,
+               "attachments":[{"kind":"document","mime":"video/mp4","upload":"v"}]}),
+    );
+    next_of(&mut socket, "send_failed");
+    for (client, kind, id, mime) in [
+        ("cv", "video", "v", "video/mp4"),
+        ("cd", "document", "d", "text/html"),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"send","client_id":client,"topic":topic,
+                   "attachments":[{"kind":kind,"mime":mime,"upload":id}]}),
+        );
+        next_of(&mut socket, "sent");
+        let message = next_of(&mut socket, "message")["message"].clone();
+        assert_eq!(message["kind"], kind, "{message}");
+        let blob = message["blobs"][0].clone();
+        let blob_id = blob["id"].as_str().unwrap().to_owned();
+        assert!(crate::media_store::is_pinned(&blob_id), "{blob}");
+        write(&mut socket, json!({"type":"upload_cancel","upload":id}));
+        write(
+            &mut socket,
+            json!({"type":"media","request":"r","blob":blob_id}),
+        );
+        let granted = next_of(&mut socket, "media_result");
+        let url = granted["url"].as_str().unwrap().to_owned();
+        let mut stream = TcpStream::connect(fixture.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            stream,
+            "HEAD {url} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut head = String::new();
+        stream.read_to_string(&mut head).unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+        if kind == "video" {
+            assert_eq!(blob["file_name"], "clip.mp4");
+            assert!(blob["duration_ms"].as_u64().unwrap() > 0, "{blob}");
+            assert!(head.contains("Content-Type: video/mp4"), "{head}");
+            assert!(!head.contains("attachment"), "{head}");
+        } else {
+            assert_eq!(blob["size"], large.len());
+            // An owner's page is never served as one on this origin.
+            assert!(
+                head.contains("Content-Type: application/octet-stream"),
+                "{head}"
+            );
+            assert!(head.contains("Content-Disposition: attachment"), "{head}");
+            assert!(head.contains("X-Content-Type-Options: nosniff"), "{head}");
+        }
+    }
+    // Cancelled once sent: the kept copies stay, the uploads go.
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"again","topic":topic,
+               "attachments":[{"kind":"video","mime":"video/mp4","upload":"v"}]}),
+    );
+    next_of(&mut socket, "send_failed");
+}

@@ -1425,6 +1425,8 @@ fn remote_document(file: &Value) -> Option<RemoteDocument> {
         size,
         file_name: metadata("file_name")?,
         mime_type: metadata("mime_type")?,
+        kept: false,
+        video: false,
     })
 }
 

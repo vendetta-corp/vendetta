@@ -12,7 +12,8 @@ its web link, saves and loads the page's state, sends from the page, sounds
 alerts from the agent and from outside every agent, runs, rings, and cancels
 timers from the app and the agent, stops that agent through the app, deletes
 the exited conversation from history with its app chat and picture, streams
-an owner photo's byte ranges through a media URL, and revokes the device,
+an owner photo's byte ranges through a media URL, uploads a 200 MiB video in
+pieces across a reconnect and sends it as a kept video, and revokes the device,
 which ends that URL.
 """
 import argparse
@@ -118,7 +119,9 @@ class Client:
             header += bytes([0x80 | 126]) + struct.pack('!H', len(payload))
         else:
             header += bytes([0x80 | 127]) + struct.pack('!Q', len(payload))
-        masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+        # Whole-frame XOR: upload pieces are megabytes.
+        keys = (mask * (len(payload) // 4 + 1))[:len(payload)]
+        masked = (int.from_bytes(payload, 'big') ^ int.from_bytes(keys, 'big')).to_bytes(len(payload), 'big')
         self.sock.sendall(header + mask + masked)
 
     def read_exact(self, size):
@@ -679,6 +682,75 @@ def owner_media(client, port):
     return granted['url']
 
 
+def owner_upload(port, token, epoch):
+    """A 200 MiB video uploads in pieces, resumes across a reconnect where the
+    server is, sends as a playable kept video, and its upload goes once cancelled."""
+    video = (ROOT / 'fixtures/media/tiny.mp4').read_bytes()
+    video += bytes(200 * 1024 * 1024 - len(video))
+    digest = hashlib.sha256(video).hexdigest()
+
+    def connect():
+        client = Client(port)
+        client.send({'type': 'hello', 'token': token, 'epoch': epoch, 'cursor': '0'})
+        client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'resume')
+        return client
+
+    def status(client):
+        return client.until(lambda f: f['type'] == 'upload_status', 'upload status', timeout=60)
+
+    start = {'type': 'upload_start', 'upload': 'smoke-video', 'kind': 'video', 'mime': 'video/mp4',
+             'size': len(video), 'file_name': 'big.mp4'}
+    client = connect()
+    client.send(start)
+    current = status(client)
+    assert current['received'] == 0 and current['chunk'] > 0, current
+    chunk = current['chunk']
+    started = time.monotonic()
+    offset, dropped = 0, False
+    while not current.get('complete'):
+        assert 'message' not in current, current
+        if not dropped and offset >= len(video) // 2:
+            # The connection drops mid-upload; a new one resumes at what the server holds.
+            client.close()
+            client = connect()
+            client.send(start)
+            current = status(client)
+            assert current['received'] == offset, (current, offset)
+            dropped = True
+        client.send({'type': 'upload_chunk', 'upload': 'smoke-video', 'offset': offset,
+                     'data': base64.b64encode(video[offset:offset + chunk]).decode()})
+        current = status(client)
+        offset = current['received']
+    assert offset == len(video) and dropped
+    seconds = time.monotonic() - started
+    client.send({'type': 'send', 'client_id': 'smoke-video', 'topic': None, 'text': 'the big one',
+                 'attachments': [{'kind': 'video', 'mime': 'video/mp4', 'upload': 'smoke-video'}]})
+    client.until(lambda f: f['type'] == 'sent' and f['client_id'] == 'smoke-video', 'sent', timeout=60)
+    shown = client.until(lambda f: f['type'] == 'message' and f['message'].get('client_id') == 'smoke-video',
+                         'the video message')['message']
+    assert shown['kind'] == 'video' and shown['from'] == 'owner', shown
+    blob = shown['blobs'][0]
+    assert blob['id'] == 'm-' + digest[:32], blob
+    assert (blob['mime'], blob['size'], blob['file_name']) == ('video/mp4', len(video), 'big.mp4'), blob
+    assert blob['duration_ms'] > 0 and blob['width'] > 0, blob
+    client.send({'type': 'upload_cancel', 'upload': 'smoke-video'})
+    client.send({'type': 'media', 'request': 'smoke-video', 'blob': blob['id']})
+    granted = client.until(lambda f: f['type'] == 'media_result' and f['request'] == 'smoke-video', 'media')
+    stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+    tail = len(video) - 4
+    stream.request('GET', granted['url'], headers={'Range': f'bytes={tail}-'})
+    response = stream.getresponse()
+    assert (response.status, response.read()) == (206, video[tail:]), response.status
+    assert response.getheader('Content-Type') == 'video/mp4'
+    stream.close()
+    # Cancelled: sending it again names nothing.
+    client.send({'type': 'send', 'client_id': 'smoke-video-2', 'topic': None,
+                 'attachments': [{'kind': 'video', 'mime': 'video/mp4', 'upload': 'smoke-video'}]})
+    client.until(lambda f: f['type'] == 'send_failed' and f['client_id'] == 'smoke-video-2', 'refused resend')
+    client.close()
+    print(f'PASS a 200 MiB video uploads in pieces in {seconds:.1f}s, resumes after a drop, and sends as a kept video')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
@@ -752,6 +824,7 @@ def main():
 
             delete_history(client, env, root, binary)
             media_url = owner_media(client, port)
+            owner_upload(port, token, snapshot['epoch'])
 
             # Missed events arrive as one batch after the welcome.
             behind = Client(port)

@@ -6,6 +6,7 @@ mod app;
 mod app_devices;
 mod app_media;
 mod app_server;
+mod app_upload;
 mod app_web;
 mod app_wire;
 mod backend;
@@ -484,6 +485,11 @@ pub(crate) struct RemoteDocument {
     pub size: Option<u64>,
     pub file_name: Option<String>,
     pub mime_type: Option<String>,
+    /// An owner's upload the transport keeps as a file (`kept_file`), never
+    /// downloaded whole.
+    pub kept: bool,
+    /// That upload is a checked video.
+    pub video: bool,
 }
 
 #[derive(Clone)]
@@ -861,6 +867,10 @@ pub(crate) trait Transport: Send {
     /// Return original bytes only; metadata is untrusted and errors must be sanitized.
     fn download_document(&mut self, _document: &RemoteDocument) -> Result<Vec<u8>> {
         anyhow::bail!("Document downloads are not supported by this transport")
+    }
+    /// The kept file of an owner's upload (`RemoteDocument::kept`).
+    fn kept_file(&mut self, _document: &RemoteDocument) -> Result<std::path::PathBuf> {
+        anyhow::bail!("Videos are not supported by this transport")
     }
     /// Errors are displayed to the owner: return sanitized diagnostics only,
     /// never credential URLs, file identifiers, response bodies, or audio content.

@@ -429,11 +429,19 @@ fn answer(
         _ => header(headers, "range"),
     };
     let age = ((expires_ms - crate::app_devices::now_ms()) / 1000).max(0);
+    // An owner's document is only ever saved: served as bytes, never as a
+    // page on this origin.
+    let document = !(meta.mime.starts_with("image/")
+        || meta.mime.starts_with("video/")
+        || meta.mime.starts_with("audio/")
+        || meta.mime == "text/vtt");
     let mut fields = vec![
         (
             "Content-Type",
             // A track is text, always UTF-8.
-            if meta.mime.starts_with("text/") {
+            if document {
+                "application/octet-stream".to_owned()
+            } else if meta.mime.starts_with("text/") {
                 format!("{}; charset=utf-8", meta.mime)
             } else {
                 meta.mime.clone()
@@ -442,8 +450,9 @@ fn answer(
         ("Accept-Ranges", "bytes".to_owned()),
         ("ETag", quoted),
         ("Cache-Control", format!("private, max-age={age}")),
+        ("X-Content-Type-Options", "nosniff".to_owned()),
     ];
-    if wants_download(target) {
+    if document || wants_download(target) {
         fields.push(("Content-Disposition", attachment(&url_name(&meta))));
     }
     let (status, start, length) = match range(asked, size) {

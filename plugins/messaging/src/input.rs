@@ -1010,7 +1010,11 @@ impl Router {
             if current.machine.is_some() {
                 return self.rejected_input(
                     update,
-                    Refusal::MachineDocuments, "Documents cannot reach an agent in a project machine yet. Nothing was submitted.",
+                    Refusal::MachineDocuments, if document.video {
+                        "Videos cannot reach an agent in a project machine yet. Nothing was submitted."
+                    } else {
+                        "Documents cannot reach an agent in a project machine yet. Nothing was submitted."
+                    },
                 );
             }
             if documents.len() >= 10 {
@@ -1023,6 +1027,37 @@ impl Router {
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
             self.input_preflight(update, validated)?;
+            if document.kept {
+                // Kept by the transport as a file: copied, never held whole.
+                self.beat();
+                let source = self.transport.kept_file(document);
+                let source = self.input_preflight(update, source)?;
+                let path = self.media.put_file(
+                    &source,
+                    document.video,
+                    document
+                        .mime_type
+                        .as_deref()
+                        .unwrap_or("application/octet-stream"),
+                    document.file_name.as_deref(),
+                );
+                let path = self.input_preflight(update, path)?;
+                let validated =
+                    self.validate_attachment_target(update, &current, root && initial.is_none());
+                self.input_preflight(update, validated)?;
+                documents.push(document_entry(
+                    if document.video {
+                        "Current video"
+                    } else {
+                        label
+                    },
+                    document.file_name.as_deref(),
+                    document.mime_type.as_deref(),
+                    caption,
+                    &path,
+                )?);
+                continue;
+            }
             if document
                 .size
                 .is_some_and(|size| size > crate::MAX_DOCUMENT_BYTES as u64)
