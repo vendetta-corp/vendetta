@@ -236,11 +236,20 @@ struct WideActions: View {
             .padding(.horizontal, 10)
             .frame(width: 240, height: 32)
             .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(Quiet.rule2))
-            Button("New agent", action: create)
-                .buttonStyle(.borderedProminent)
-                .tint(Quiet.ink)
-                .accessibilityIdentifier("dashboard-new")
+            // Drawn here: a bar's own button styles stretch it to the bar's height.
+            Button(action: create) {
+                Text("New agent")
+                    .font(Quiet.Fonts.rowSecondary.weight(.semibold))
+                    .foregroundStyle(Quiet.paper)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Quiet.ink, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("dashboard-new")
         }
+        .fixedSize()
     }
 }
 
