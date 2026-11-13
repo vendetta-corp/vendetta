@@ -1208,6 +1208,43 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(failure.message, "That agent manages no team")
     }
 
+    /// Match Project Colors: a chat takes its team's colour, else its
+    /// project's; a project's screens the project's; other screens none.
+    func testTheAccentFollowsTheChatsTeamOrProject() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshCanvas()
+        let mux = try XCTUnwrap(model.projectColor("muxscope"))
+        let lead = try XCTUnwrap(model.listing.topics["t-lead"])
+        let team = try XCTUnwrap(model.managerColor(lead))
+        XCTAssertNotEqual(team, mux)
+        XCTAssertEqual(model.accentContext(.topic("t-running")), team, "a member: its manager's colour")
+        XCTAssertEqual(model.accentContext(.topic("t-lead")), team, "the manager: its own")
+        XCTAssertEqual(model.accentContext(.topic("t-question")), mux, "in no team: its project's")
+        XCTAssertEqual(model.accentContext(.project("muxscope")), mux)
+        XCTAssertEqual(model.accentContext(.projectTasks("muxscope")), mux)
+        XCTAssertNil(model.accentContext(.topic(nil)))
+        XCTAssertNil(model.accentContext(.settings))
+        XCTAssertNil(model.accentContext(nil))
+    }
+
+    func testMatchProjectColorsOffKeepsTheChosenAccent() {
+        let store = AccentStore.shared
+        let saved = UserDefaults.standard.object(forKey: AccentStore.matchKey)
+        defer {
+            UserDefaults.standard.set(saved, forKey: AccentStore.matchKey)
+            store.matchProjects = saved as? Bool ?? true
+            store.context = nil
+        }
+        store.matchProjects = true
+        store.context = 6
+        XCTAssertNotNil(store.contextColor)
+        store.matchProjects = false
+        XCTAssertNil(store.contextColor, "off: the chosen accent, as before")
+        XCTAssertEqual(UserDefaults.standard.object(forKey: AccentStore.matchKey) as? Bool, false)
+    }
+
     func testTheCanvasShowsDropsAtOnceSavesThemAndTidies() async throws {
         defer { MockSocket.placed = [:] }
         MockSocket.placed = [:]
