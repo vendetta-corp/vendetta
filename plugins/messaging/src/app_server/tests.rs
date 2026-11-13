@@ -1616,71 +1616,87 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
 }
 
 #[test]
-fn history_deletion_plans_then_deletes_with_the_plan_sent_back_unchanged() {
+fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
-    let plan = json!({"targets":[],"entries":[[{"pid":42,"updated_ms":1761730000000_i64},[]]]});
-    let planned = plan.clone();
-    let calls = fake_control(socket_path.clone(), move |method, params| match method {
-        "plan_history_deletion" if params["id"] == "history-1" => Some(Ok(json!({
-            "plan": planned, "title": "✳ Coach", "provider": "claude", "project": "coach",
-            "conversation_key": "conv-coach",
-            "topics": [{"platform":"telegram","name":"coach / Coach"},
-                       {"platform":"app","name":"coach / Coach"}]
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "delete_agent" if params["agent"] == "conv-busy" => Some(Ok(json!({
+            "agent": "conv-busy", "deleted": false, "rejected": true,
+            "reason": "It is working, asking, or waiting on an approval; wait for it, or interrupt it first"
         }))),
-        "plan_history_deletion" => Some(Err("This agent is still running".into())),
-        _ => Some(Ok(json!({}))),
+        "delete_agent" => Some(Ok(
+            json!({"agent":params["agent"],"deleted":true,"topics":1}),
+        )),
+        _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-omp","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
-        json!({"type":"agents","request":"p","action":"delete_plan","args":{"id":"history-1"}}),
+        json!({"type":"agents","request":"c","action":"delete","args":{"topic":thread}}),
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
-    assert_eq!(reply["value"]["title"], "Coach");
+    assert_eq!(reply["value"], json!({"conversation_key":"conv-omp"}));
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"h","action":"delete","args":{"conversation_key":"conv-old"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
     assert_eq!(
-        reply["value"]["topics"],
-        json!([{"platform":"telegram","name":"Coach"},{"platform":"app","name":"Coach"}])
+        reply["value"],
+        json!({"conversation_key":"conv-old"}),
+        "{reply}"
     );
-    let text = reply["value"]["plan"].as_str().unwrap().to_owned();
+    // The worker's refusal changed nothing and reaches the app as an error.
     write(
         &mut socket,
-        json!({"type":"agents","request":"d","action":"delete","args":{"plan":text}}),
+        json!({"type":"agents","request":"b","action":"delete","args":{"conversation_key":"conv-busy"}}),
     );
     let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(reply["ok"], true, "{reply}");
-    // A live agent's refusal reaches the app as the core said it.
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"l","action":"delete_plan","args":{"id":"history-2"}}),
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(
+        reply["message"],
+        "It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted."
     );
-    let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(reply["ok"], false);
-    assert_eq!(reply["message"], "This agent is still running");
+    // Another person's agent, an unbound chat, and nothing named never reach the worker.
+    let peer = muxscope_protocol::peer_key(
+        "ana",
+        &muxscope_protocol::serialized_key("conversation", &["claude", "abc"]),
+    )
+    .unwrap();
     for (request, args) in [
+        ("p", json!({"conversation_key":peer})),
+        ("u", json!({"topic":"t999"})),
         ("m", json!({})),
-        ("o", json!({"plan":{"targets":[]}})),
-        ("j", json!({"plan":"not json"})),
     ] {
         write(
             &mut socket,
             json!({"type":"agents","request":request,"action":"delete","args":args}),
         );
-        assert_eq!(next_of(&mut socket, "error")["id"], request);
+        let refused = loop {
+            let frame = next(&mut socket);
+            if matches!(frame["type"].as_str(), Some("error" | "agents_result")) {
+                break frame;
+            }
+        };
+        assert!(refused["ok"] != true, "{request}: {refused}");
     }
     let calls = calls.lock().unwrap();
-    let methods: Vec<&str> = calls.iter().map(|(method, _)| method.as_str()).collect();
+    let agents: Vec<&Value> = calls.iter().map(|(_, params)| &params["agent"]).collect();
     assert_eq!(
-        methods,
-        [
-            "plan_history_deletion",
-            "delete_history",
-            "plan_history_deletion"
-        ]
+        agents,
+        [&json!("conv-omp"), &json!("conv-old"), &json!("conv-busy")]
     );
-    assert_eq!(calls[1].1, json!({ "plan": plan }));
+    assert!(calls.iter().all(|(method, _)| method == "delete_agent"));
 }
 
 #[test]

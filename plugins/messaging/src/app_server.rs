@@ -1458,6 +1458,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     )?;
                     return Ok(None);
                 }
+                if kind == "agents" && action == "delete" {
+                    let conversation = chat_or_key(shared, &value["args"], "delete")?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| delete_agent(worker, &conversation),
+                    )?;
+                    return Ok(None);
+                }
                 if kind == "agents" && action == "keep" {
                     let arguments = keep_args(shared, &value["args"])?;
                     spawn_request(
@@ -1623,9 +1635,8 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 }
 
 /// The agent tool behind an app action: projects to start in, history of live
-/// and exited conversations, starting a new agent, resuming an exited one,
-/// deleting an exited one after its plan is confirmed, the overview, and the
-/// canvas. History handles stay valid on this plugin's shared control connection.
+/// and exited conversations, starting a new agent, resuming an exited one, the
+/// overview, and the canvas. History handles stay valid on this plugin's shared control connection.
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_tmux_sessions",
@@ -1633,8 +1644,6 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "history" => "list_history",
         "create" => "create_agent",
         "resume" => "resume_agent",
-        "delete_plan" => "plan_history_deletion",
-        "delete" => "delete_history",
         "overview" => "overview",
         "project_files" => "project_files",
         "trust_project" => "trust_project",
@@ -1678,35 +1687,7 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
             arguments["person"] = json!(person);
         }
     }
-    // The plan travels as the opaque text `delete_plan` gave, so clients
-    // never reinterpret it.
-    if action == "delete" {
-        let plan = args["plan"].as_str().context("Missing deletion plan")?;
-        arguments["plan"] = serde_json::from_str(plan).context("Invalid deletion plan")?;
-    }
     Ok((method, arguments))
-}
-
-/// A history deletion's plan as the app shows it: the clean title, each topic
-/// and chat it deletes, and the plan to send back with `delete`.
-fn deletion_plan(value: &Value) -> Value {
-    let project = value["project"]
-        .as_str()
-        .filter(|project| !project.is_empty());
-    let topics: Vec<Value> = value["topics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|topic| {
-            let name = topic["name"].as_str().unwrap_or_default();
-            json!({"platform": topic["platform"], "name": wire::clean_title(name, project)})
-        })
-        .collect();
-    json!({
-        "plan": value["plan"].to_string(),
-        "title": display_title(&value["title"], value["provider"].as_str().unwrap_or_default()),
-        "topics": topics,
-    })
 }
 
 /// A chat's slash commands: the agent's, less those this router handles
@@ -1948,6 +1929,30 @@ fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
         .next()
         .context("Invalid keep receipt")?;
     Ok(json!({"conversation_key": conversation, "kept": reply.kept}))
+}
+
+/// The owner's Delete, confirmed in the app where it was offered: the
+/// worker's `delete_agent` stops the agent, if live and idle, and deletes its
+/// conversation with every chat and topic, as `/delete` does; its files stay.
+/// A refusal changed nothing and comes back as the error. On a connection of
+/// its own, since waiting for the exit takes a while.
+fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+    // Another person's agent: only they delete it.
+    ensure!(
+        muxscope_protocol::peer_identity(conversation).is_none(),
+        "sharer_only: Only the person who shares this project can delete its agents. Nothing was deleted."
+    );
+    let reply = muxscope_protocol::Client::connect(&shared.control, "messaging")?.call_timeout(
+        "delete_agent",
+        json!({"agent": conversation}),
+        RUN_TIMEOUT,
+    )?;
+    if reply["rejected"] == true {
+        let reason = reply["reason"].as_str().unwrap_or("It was refused");
+        bail!("{reason}. Nothing was deleted.");
+    }
+    ensure!(reply["deleted"] == true, "Invalid deletion receipt");
+    Ok(json!({"conversation_key": reply["agent"]}))
 }
 
 /// A new agent's first message, checked: its caption, its photos (also in
@@ -2361,8 +2366,6 @@ fn spawn_call(
                 serde_json::from_value::<wire::LaunchOptions>(value)
                     .context("Invalid launch options")?
             );
-        } else if method == "plan_history_deletion" {
-            value = deletion_plan(&value);
         } else if method == "agent_commands" {
             value = chat_commands(&value);
         } else if method == "team" || method == "set_team_choice" {

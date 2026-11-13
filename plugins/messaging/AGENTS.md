@@ -47,17 +47,17 @@ Refusals for an open question show its card; state changes sync at once.
 
 ### Deletion and stop
 
-Agent/topic deletion is authorized by either an owner-confirmed /delete in its
-bound topic or explicit Muxscope deletion confirmed locally with the affected
-conversations and Telegram topics listed. The owner's enabled `[auto_delete]`
+Agent/topic deletion is authorized by an owner-confirmed /delete in its bound
+topic, Muxscope deletion confirmed locally with the affected conversations and
+Telegram topics listed, or `delete_agent`: an app's confirmed Delete or a
+manager's of its own member, never a kept agent or one working, asking, or
+awaiting approval; one SIGTERM once idle, confirmed exit, then that same path.
+The owner's enabled `[auto_delete]`
 also authorizes deleting exited conversations' history entries, app chats,
 Telegram topics, and Discord channels, through that same path; it never ends a
 process or touches a file, and authorizes nothing else. Removing a container project, its
 plan listing each of its conversations (one that runs as stopping), authorizes deleting
-them through that same path once its machine is gone. A manager may delete a member
-of its own team (`delete_member`), never a kept one or one working, asking, or awaiting
-approval: one SIGTERM once idle, confirmed exit, then that same path; this authorizes
-nothing else. Telegram /delete presents Yes/No
+them through that same path once its machine is gone. Telegram /delete presents Yes/No
 controls bound to the exact owner, destination, conversation, and process.
 Acknowledge the selection and disable resolved controls; stale confirmations
 must never affect a replacement agent. Pin the process with pidfd, revalidate

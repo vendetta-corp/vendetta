@@ -35,6 +35,13 @@ the browser can't decode, such as HEVC in some browsers, offers Save instead.
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
 
+**Delete**, wherever a chat is offered (its menu, a row's, a project's page, the
+board, history, and several chats selected at once), asks right there, then stops
+the agent if it is idle and deletes it with its chat and history in Muxscope, its
+Telegram topics and Discord channels; its files stay. The Master, a kept chat, a
+manager whose team still has members, and an agent working or asking are refused,
+and the reason shows where you chose Delete.
+
 Once Muxscope accepts a message to a Claude, Codex, or omp agent, its mark under the
 bubble says what the agent did with it:
 

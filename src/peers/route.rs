@@ -116,7 +116,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(Some(result))
         }
         "mute_agents" if names_peer(args, &["agents"]) => mute(control, args).map(Some),
-        "team" | "assign_agents" | "release_agents" | "set_managers" | "delete_member"
+        "team" | "assign_agents" | "release_agents" | "set_managers" | "delete_agent"
         | "set_team_choice" | "keep_agents" | "rename_agent"
             if names_peer(
                 args,

@@ -2,8 +2,8 @@
 
 use super::*;
 use muxscope_protocol::rpc::teams::{
-    AssignAgents, DeleteMember, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
-    SetManagers, SetTeamChoice, Team,
+    AssignAgents, DeleteAgent, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents, SetManagers,
+    SetTeamChoice, Team,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -14,7 +14,7 @@ pub(super) const METHODS: &[Method] = &[
     ("release_agents", release_agents),
     ("set_managers", set_managers),
     ("mute_agents", mute_agents),
-    ("delete_member", delete_member),
+    ("delete_agent", delete_agent),
     ("keep_agents", keep_agents),
     ("ephemeral_agents", ephemeral_agents),
 ];
@@ -108,9 +108,9 @@ fn mute_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     control.mute(&args.agents, args.muted)
 }
 
-fn delete_member(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: DeleteMember = serde_json::from_value(arguments)?;
-    control.delete_member(&args.agent)
+fn delete_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: DeleteAgent = serde_json::from_value(arguments)?;
+    control.delete_agent(&args.agent)
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

@@ -1160,7 +1160,7 @@ mod tests {
             "close_idle_agent",
             "delete_history",
             "plan_history_deletion",
-            "delete_member",
+            "delete_agent",
             "rename_agent",
             "keep_agents",
             "mute_agents",
