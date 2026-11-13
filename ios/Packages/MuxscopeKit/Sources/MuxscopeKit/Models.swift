@@ -757,6 +757,16 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             self.delivery = nil
             receipt = nil
         }
+        // As the kit's engine reads it: the references block off, each name a
+        // link; Muxscope's prompts as Markdown, a team update in its shown form.
+        if wire.from == .owner, let shown = MentionLink.shown(text) {
+            text = shown.text
+            mentions = shown.mentions.isEmpty ? nil : shown.mentions
+        }
+        if origin?.kind == .worker {
+            format = .markdown
+            if let shown = teamShown(text: text) { text = shown }
+        }
     }
 
     /// Whether a send that failed or was refused offers Send again: never one
