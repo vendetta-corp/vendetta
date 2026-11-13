@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the queue, search, history, new agents, pins, renames, and usage.
 import { expect, test } from "@playwright/test";
-import { MOCK, newChatScreen, open, row, selectionBar, startNewChat } from "./helpers";
+import { MOCK, newChatScreen, open, row, selectionBar, sentFrames, startNewChat } from "./helpers";
 
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
   await open(page, "#/topic/t1");
@@ -27,6 +27,33 @@ test("queues messages for after the turn, edits and reorders them", async ({ pag
   await dialog.locator(".queue-item", { hasText: "second queued" }).getByRole("button", { name: "Remove" }).click();
   await expect(dialog.locator(".queue-item")).toHaveCount(1);
   await expect(page.locator(".inspector").getByText("first, edited")).toBeVisible();
+});
+
+test("a queued message with mentions shows its text, and an edit keeps the references it still names", async ({ page }) => {
+  const frames = sentFrames(page, ["queue"]);
+  await open(page, "#/topic/t1");
+  await expect(page.locator(".working")).toBeVisible();
+  const field = page.getByLabel("Message", { exact: true });
+  await field.fill("Ask @fix");
+  await expect(page.getByRole("option")).toContainText(/muxscope(Claude|Codex|Omp)/);
+  await field.press("Enter");
+  await field.pressSequentially("about @renew");
+  await page.getByRole("option", { name: /Renew the domain/ }).click();
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".working__queue")).toHaveAccessibleName("1 queued");
+  await page.locator(".working__queue").click();
+  const dialog = page.getByRole("dialog");
+  // The queue shows what was typed; the references block is the agent's.
+  await expect(dialog.locator(".queue-item__text")).toHaveText("Ask @Fix the HUD resize about @Renew the domain");
+  await expect(page.getByText("Muxscope references:")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Edit" }).click();
+  await expect(dialog.getByLabel("Queued message")).toHaveValue("Ask @Fix the HUD resize about @Renew the domain");
+  await dialog.getByLabel("Queued message").fill("Only @Fix the HUD resize, please");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.locator(".queue-item__text")).toHaveText("Only @Fix the HUD resize, please");
+  // The edit sent keeps the agent's reference and drops the task's.
+  const edit = frames.find((frame) => frame.action === "edit");
+  expect(edit?.text).toMatch(/^Only @Fix the HUD resize, please\n\nMuxscope references:\n- @Fix the HUD resize: Muxscope agent [^\n]*conversation_key \S+$/);
 });
 
 test("searches titles, messages, and exited conversations", async ({ page }) => {

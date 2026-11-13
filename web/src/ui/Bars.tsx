@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
+import { queuedEdited, queuedShown } from "../kit/mentions";
 import { type Message, type ToolCall, currentTool, elapsedText, toolText } from "../kit/models";
 import { clock } from "../kit/time";
 import { Speaker } from "../model/speech";
@@ -209,7 +210,7 @@ export function QueueBar({ topic }: { topic: string }) {
       <button type="button" className={cx("queue-bar", (queue?.paused || dropped > 0) && "is-warning")} onClick={() => setOpen(true)}>
         {queue?.paused ? <Pause size={15} aria-hidden /> : <ListOrdered size={15} aria-hidden />}
         <span className="queue-bar__summary">{summary}</span>
-        {queue?.items[0] && <span className="queue-bar__next">{queue.items[0].text}</span>}
+        {queue?.items[0] && <span className="queue-bar__next">{queuedShown(queue.items[0].text)}</span>}
         <ChevronUp size={14} aria-hidden />
       </button>
       {open && <QueueDialog topic={topic} onClose={() => setOpen(false)} />}
@@ -280,7 +281,8 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
                 className="queue-item__edit"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (draft.trim()) change("edit", { id: item.id, text: draft.trim() });
+                  // The agent still gets the references for the names the edit keeps.
+                  if (draft.trim()) change("edit", { id: item.id, text: queuedEdited(item.text, draft.trim()) });
                   setEditing(null);
                 }}
               >
@@ -296,7 +298,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
               </form>
             ) : (
               <>
-                <span className="queue-item__text">{item.text}</span>
+                <span className="queue-item__text">{queuedShown(item.text)}</span>
                 {busy("edit", item.id) && <Spinner size={13} label="Saving" />}
                 <span className="row-actions">
                   <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => change("move", { id: item.id, index: index - 1 })} />
@@ -307,7 +309,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
                     label="Edit"
                     icon={<Pencil size={15} />}
                     onClick={() => {
-                      setDraft(item.text);
+                      setDraft(queuedShown(item.text));
                       setEditing(item.id);
                     }}
                   />
@@ -323,7 +325,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
           <p className="section-label">Lost when Muxscope restarted. These were never sent.</p>
           <ul className="dropped">
             {dropped.map((item) => (
-              <li key={item.id}>{item.text}</li>
+              <li key={item.id}>{queuedShown(item.text)}</li>
             ))}
           </ul>
           <div className="row-actions">

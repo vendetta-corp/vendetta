@@ -5,7 +5,7 @@ import * as chat from "./chatState";
 import { type SlashCommand, matchCommands, slashQuery, sourceBadge } from "./commands";
 import { blocks } from "./markdown";
 import * as kit from "./rust";
-import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "./mentions";
+import { type Mention, insertMention, mentionMatches, mentionRefs, queuedEdited, queuedShown, typingMention } from "./mentions";
 import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
@@ -78,6 +78,13 @@ describe("the shared kit's cases", () => {
       expect(owner.text).toBe(shown?.text ?? text);
       expect(owner.mentions ?? []).toEqual(shown?.mentions ?? []);
       expect([agent.text, agent.mentions]).toEqual([text, undefined]);
+    }
+  });
+
+  it("shows a queued message without its block, and an edit keeps the references it still names", () => {
+    for (const { queued, edited, text } of fixture("mentions").edited as { queued: string; edited: string; text: string }[]) {
+      expect(queuedEdited(queued, edited), edited).toBe(text);
+      expect(queuedShown(text)).toBe(edited);
     }
   });
 
