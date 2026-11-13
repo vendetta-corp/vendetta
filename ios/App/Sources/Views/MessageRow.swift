@@ -141,15 +141,6 @@ struct MessageRow: View, Equatable {
                 Button(role: .destructive) { model.discard(message) } label: { Label("Discard", systemImage: "trash") }
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 30)
-                .onEnded { value in
-                    if value.translation.width > 60, abs(value.translation.height) < 40 {
-                        Haptics.select()
-                        reply(message)
-                    }
-                }
-        )
         .accessibilityIdentifier("message-\(message.id)")
     }
 
