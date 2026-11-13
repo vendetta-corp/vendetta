@@ -4,7 +4,7 @@ import Foundation
 /// the readable `@Name`; the server adds a references block telling the agent
 /// how to find each one the text still names.
 public struct Mention: Equatable, Sendable, Identifiable {
-    public enum Kind: String, Sendable { case agent, task }
+    public enum Kind: String, Codable, Sendable { case agent, task }
 
     public var kind: Kind
     /// The chat topic or task ID.
@@ -49,5 +49,49 @@ public struct Mention: Equatable, Sendable, Identifiable {
         let named = mentionReferences(
             text: text, mentions: mentions.map { KitMention(kind: $0.kind.rawValue, id: $0.id, name: $0.name) })
         return .array(named.map { mentions[Int($0)] }.map { ["kind": .string($0.kind.rawValue), "id": .string($0.id)] })
+    }
+}
+
+/// An `@Name` an owner message names, drawn as a link to that agent's chat or
+/// that task.
+public struct MentionLink: Codable, Equatable, Sendable {
+    public var name: String
+    public var kind: Mention.Kind
+    /// The agent's conversation key, or the task's ID.
+    public var id: String
+    /// Where the shown text has `@Name`, as UTF-16 start and end offsets.
+    public var at: [[Int]]
+
+    public init(name: String, kind: Mention.Kind, id: String, at: [[Int]]) {
+        self.name = name
+        self.kind = kind
+        self.id = id
+        self.at = at
+    }
+
+    /// An owner message's text without the server's references block, and the
+    /// names it lists as links; nil when it has no such block.
+    public static func shown(_ text: String) -> (text: String, mentions: [MentionLink])? {
+        struct Shown: Decodable {
+            var text: String
+            var mentions: [MentionLink]
+        }
+        guard let json = mentionShown(text: text),
+              let shown = try? JSONDecoder().decode(Shown.self, from: Data(json.utf8))
+        else { return nil }
+        return (shown.text, shown.mentions)
+    }
+
+    /// The text with each mention's ranges as links, for an `AttributedString`
+    /// view: `link(mention)` gives each one's URL.
+    public static func ranges(in text: String, _ mentions: [MentionLink]) -> [(NSRange, MentionLink)] {
+        let length = (text as NSString).length
+        return mentions.flatMap { mention in
+            mention.at.compactMap { pair -> (NSRange, MentionLink)? in
+                guard pair.count == 2, pair[0] < pair[1], pair[1] <= length else { return nil }
+                return (NSRange(location: pair[0], length: pair[1] - pair[0]), mention)
+            }
+        }
+        .sorted { $0.0.location < $1.0.location }
     }
 }

@@ -275,7 +275,8 @@ extension Message {
             timer: timer.map { KitTimer(id: $0.id, endsMs: $0.endsMs, state: $0.state.rawValue) }, anchor: anchor,
             refs: refs.flatMap(encoded), origin: origin.flatMap(encoded),
             marks: marks.map { JSON.array($0.map(\.json)).serialized() }, marked: marked.map { $0.map(\.kit) },
-            spoken: spoken.map { JSON.array($0.map(\.wire)).serialized() }, rev: rev ?? 0)
+            spoken: spoken.map { JSON.array($0.map(\.wire)).serialized() }, mentions: mentions.flatMap(encoded),
+            rev: rev ?? 0)
     }
 }
 
@@ -472,6 +473,7 @@ struct Pack {
         message.marks = decoded(ostr(), as: [WireMark].self).map { $0.map(Mark.init(wire:)) }
         message.marked = opt { p in p.list { $0.blob() } }
         message.spoken = decoded(ostr(), as: [WireSpoken].self).map { $0.map(Spoken.init(wire:)) }
+        message.mentions = decoded(ostr())
         let rev = u64()
         message.rev = rev == 0 ? nil : rev
         return message

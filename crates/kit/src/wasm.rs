@@ -62,6 +62,14 @@ pub fn mention_references(
         .collect()
 }
 
+/// An owner message's text as shown and its mention links, as JSON
+/// `{text, mentions}`; null when it has no references block.
+#[wasm_bindgen(js_name = mentionShown)]
+pub fn mention_shown(text: &str) -> Option<String> {
+    mentions::shown(text)
+        .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
+}
+
 #[wasm_bindgen(js_name = slashTyping)]
 pub fn slash_typing(text: &str) -> Option<String> {
     commands::typing(text).map(str::to_owned)

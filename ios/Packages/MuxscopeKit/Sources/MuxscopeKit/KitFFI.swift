@@ -3043,7 +3043,7 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 
 /**
  * A message as the app holds it; `plan`, `question`, `answered`, `refs`,
- * `origin`, `marks`, and `spoken` as their wire JSON.
+ * `origin`, `marks`, `spoken`, and `mentions` as their JSON.
  */
 public struct KitMessage {
     public var id: String
@@ -3085,11 +3085,12 @@ public struct KitMessage {
     public var marks: String?
     public var marked: [KitBlob]?
     public var spoken: String?
+    public var mentions: String?
     public var rev: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, mentions: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3129,6 +3130,7 @@ public struct KitMessage {
         self.marks = marks
         self.marked = marked
         self.spoken = spoken
+        self.mentions = mentions
         self.rev = rev
     }
 }
@@ -3257,6 +3259,9 @@ extension KitMessage: Equatable, Hashable {
         if lhs.spoken != rhs.spoken {
             return false
         }
+        if lhs.mentions != rhs.mentions {
+            return false
+        }
         if lhs.rev != rhs.rev {
             return false
         }
@@ -3303,6 +3308,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(marks)
         hasher.combine(marked)
         hasher.combine(spoken)
+        hasher.combine(mentions)
         hasher.combine(rev)
     }
 }
@@ -3355,6 +3361,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 marks: FfiConverterOptionString.read(from: &buf), 
                 marked: FfiConverterOptionSequenceTypeKitBlob.read(from: &buf), 
                 spoken: FfiConverterOptionString.read(from: &buf), 
+                mentions: FfiConverterOptionString.read(from: &buf), 
                 rev: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -3399,6 +3406,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.marks, into: &buf)
         FfiConverterOptionSequenceTypeKitBlob.write(value.marked, into: &buf)
         FfiConverterOptionString.write(value.spoken, into: &buf)
+        FfiConverterOptionString.write(value.mentions, into: &buf)
         FfiConverterUInt64.write(value.rev, into: &buf)
     }
 }
@@ -7896,6 +7904,17 @@ public func mentionReferences(text: String, mentions: [KitMention]) -> [UInt32] 
     )
 })
 }
+/**
+ * An owner message's text as shown and its mention links, as JSON
+ * `{text, mentions}`; none when it has no references block.
+ */
+public func mentionShown(text: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mention_shown(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
 public func mentionTyping(text: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_mention_typing(
@@ -8795,6 +8814,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_mention_references() != 55842) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mention_shown() != 39596) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_mention_typing() != 24135) {

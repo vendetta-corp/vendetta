@@ -529,6 +529,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var marked: [Blob]?
     /// The owner's voice on a marked send: a note per spoken mark, and the spoken reply.
     public var spoken: [Spoken]?
+    /// The agents and tasks an owner message names, drawn as links: the kit
+    /// takes the server's references block off its text.
+    public var mentions: [MentionLink]?
 
     /// The message's revision, one more with each change; absent is 0. A
     /// `progress` event applies to the revision it names.

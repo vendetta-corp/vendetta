@@ -663,6 +663,11 @@ int8_t uniffi_muxscope_kit_fn_func_mention_matches(RustBuffer fields, RustBuffer
 RustBuffer uniffi_muxscope_kit_fn_func_mention_references(RustBuffer text, RustBuffer mentions, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_SHOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_SHOWN
+RustBuffer uniffi_muxscope_kit_fn_func_mention_shown(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_TYPING
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_TYPING
 RustBuffer uniffi_muxscope_kit_fn_func_mention_typing(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -1718,6 +1723,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_mention_matches(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MENTION_REFERENCES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MENTION_REFERENCES
 uint16_t uniffi_muxscope_kit_checksum_func_mention_references(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MENTION_SHOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MENTION_SHOWN
+uint16_t uniffi_muxscope_kit_checksum_func_mention_shown(void
     
 );
 #endif

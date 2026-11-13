@@ -266,6 +266,9 @@ pub struct Message {
     pub marks: Option<Vec<wire::Mark>>,
     pub marked: Option<Vec<Blob>>,
     pub spoken: Option<Vec<wire::Spoken>>,
+    /// The agents and tasks an owner message names, as links.
+    #[serde(default)]
+    pub mentions: Option<Vec<crate::mentions::Link>>,
     pub rev: u64,
 }
 
@@ -342,8 +345,16 @@ impl Message {
             marks: some_vec(message.marks),
             marked: some_vec(message.marked),
             spoken: some_vec(message.spoken),
+            mentions: None,
             rev: message.rev,
         };
+        // The agent got the references block; the owner sees the names as links.
+        if shown.from == Sender::Owner
+            && let Some((text, links)) = crate::mentions::shown(&shown.text)
+        {
+            shown.text = text;
+            shown.mentions = some_vec(links);
+        }
         if shown.from == Sender::Owner
             && let Some(origin) = message.origin
         {

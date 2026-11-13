@@ -73,7 +73,7 @@ pub struct KitTimer {
 }
 
 /// A message as the app holds it; `plan`, `question`, `answered`, `refs`,
-/// `origin`, `marks`, and `spoken` as their wire JSON.
+/// `origin`, `marks`, `spoken`, and `mentions` as their JSON.
 #[derive(uniffi::Record)]
 pub struct KitMessage {
     pub id: String,
@@ -115,6 +115,7 @@ pub struct KitMessage {
     pub marks: Option<String>,
     pub marked: Option<Vec<KitBlob>>,
     pub spoken: Option<String>,
+    pub mentions: Option<String>,
     pub rev: u64,
 }
 
@@ -122,7 +123,7 @@ pub struct KitMessage {
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
 /// count (u32) and items; `plan`, `question`, `answered`, `refs`, `origin`,
-/// `marks`, and `spoken` as their wire JSON. MuxscopeKit's `Pack` reads it.
+/// `marks`, `spoken`, and `mentions` as their JSON. MuxscopeKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
 impl Pack {
@@ -245,6 +246,7 @@ impl Pack {
         self.json(m.marks.as_ref());
         self.opt(m.marked.as_ref(), |p, list| p.list(list, |p, b| p.blob(b)));
         self.json(m.spoken.as_ref());
+        self.json(m.mentions.as_ref());
         self.0.extend_from_slice(&m.rev.to_le_bytes());
     }
 }
@@ -850,6 +852,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
             .marked
             .map(|list| list.into_iter().map(wire_blob).collect()),
         spoken: parsed(&m.spoken),
+        mentions: parsed(&m.mentions),
         id: m.id,
         topic: m.topic,
         ts: m.ts,

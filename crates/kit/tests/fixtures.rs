@@ -90,6 +90,36 @@ fn mentions_type_insert_match_and_reference_as_on_ios() {
 }
 
 #[test]
+fn owner_messages_show_without_the_references_block() {
+    for case in fixture("mentions")["shown"].as_array().unwrap() {
+        let text = str_of(&case["text"]);
+        let shown = mentions::shown(text)
+            .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}));
+        assert_eq!(shown.unwrap_or(Value::Null), case["shown"], "{text:?}");
+        // The model shows an owner's message so, and an agent's as it came.
+        let wire = |from: &str| {
+            muxscope_kit::models::Message::from_json(serde_json::json!({
+                "id": "1", "from": from, "ts": 0, "kind": "text", "format": "plain", "rev": 0, "text": text,
+            }))
+            .unwrap()
+        };
+        let owner = wire("owner");
+        let expected = case["shown"]["text"].as_str().unwrap_or(text);
+        assert_eq!(owner.text, expected, "{text:?}");
+        let links = serde_json::to_value(&owner.mentions).unwrap();
+        let wanted = &case["shown"]["mentions"];
+        let none = wanted.as_array().is_none_or(Vec::is_empty);
+        assert_eq!(
+            links,
+            if none { Value::Null } else { wanted.clone() },
+            "{text:?}"
+        );
+        let agent = wire("agent");
+        assert_eq!((agent.text.as_str(), agent.mentions), (text, None));
+    }
+}
+
+#[test]
 fn slash_commands_match_as_on_ios() {
     let cases = fixture("commands");
     for case in cases["typing"].as_array().unwrap() {

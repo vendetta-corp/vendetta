@@ -80,6 +80,38 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    /// An owner message shows without the server's references block, each name
+    /// it lists a link; an agent's text is left as it came.
+    func testOwnerMessagesShowWithoutTheReferencesBlock() throws {
+        for item in try fixture("mentions")["shown"].array ?? [] {
+            let text = item["text"].string ?? ""
+            let expected = item["shown"]
+            let shown = MentionLink.shown(text)
+            XCTAssertEqual(shown?.text, expected["text"].string, text)
+            let wanted = (expected["mentions"].array ?? []).map { link in
+                MentionLink(
+                    name: link["name"].string ?? "", kind: Mention.Kind(rawValue: link["kind"].string ?? "")!,
+                    id: link["id"].string ?? "", at: (link["at"].array ?? []).map { ($0.array ?? []).compactMap(\.int) })
+            }
+            XCTAssertEqual(shown?.mentions ?? [], wanted, text)
+            var state = ChatState()
+            for (seq, from) in ["owner", "agent"].enumerated() {
+                let message: JSON = ["id": .string("\(seq + 1)"), "topic": "t", "from": .string(from), "ts": 1, "kind": "text",
+                    "text": .string(text), "format": "plain"]
+                _ = state.apply(["type": "message", "seq": .number(Double(seq + 1)), "message": message])
+            }
+            let owner = state.messages["t"]?.first { $0.id == "1" }
+            let agent = state.messages["t"]?.first { $0.id == "2" }
+            XCTAssertEqual(owner?.text, expected["text"].string ?? text, text)
+            XCTAssertEqual(owner?.mentions ?? [], wanted, text)
+            XCTAssertEqual(agent?.text, text)
+            XCTAssertNil(agent?.mentions)
+            // Saved and read back, the links stay.
+            let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
+            XCTAssertEqual(saved.messages["t"]?.first { $0.id == "1" }?.mentions ?? [], wanted, text)
+        }
+    }
+
     func testSlashCommands() throws {
         let cases = try fixture("commands")
         for item in cases["typing"].array ?? [] {

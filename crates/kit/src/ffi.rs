@@ -66,6 +66,14 @@ pub fn mention_references(text: String, mentions: Vec<KitMention>) -> Vec<u32> {
         .collect()
 }
 
+/// An owner message's text as shown and its mention links, as JSON
+/// `{text, mentions}`; none when it has no references block.
+#[uniffi::export]
+pub fn mention_shown(text: String) -> Option<String> {
+    mentions::shown(&text)
+        .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
+}
+
 #[uniffi::export]
 pub fn slash_typing(text: String) -> Option<String> {
     commands::typing(&text).map(str::to_owned)
