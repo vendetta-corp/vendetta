@@ -365,7 +365,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # delivery = "agent" # Prompt the focused terminal's agent, else paste; "paste" always pastes.
 # [plugins.dictation.frontend]
 # command = ["muxscope-dictation-hyprland"]
-# paste_modifiers = "CTRL" # "CTRL SHIFT" for terminals
+# paste_modifiers = "CTRL"
+# terminal_paste_modifiers = "CTRL SHIFT" # For the classes below; default: common terminals.
+# terminal_window_classes = ["kitty", "Alacritty", "foot"]
 # require_same_window = true # Paste only into the window focused at the start.
 # allow_multiline_paste = false
 # blocked_window_classes = [] # Exact Hyprland classes, case-insensitive.
