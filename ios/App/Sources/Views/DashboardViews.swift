@@ -9,7 +9,6 @@ struct DashboardScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var width: CGFloat = 0
-    @State private var filter = DashboardFilter()
     @State private var lane: DashboardLane?
     @State private var filtering = false
     @State private var creating = false
@@ -26,6 +25,11 @@ struct DashboardScreen: View {
         model.listing.topics.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.state.rawValue)" }.joined(separator: ",")
     }
 
+    /// The model's filter, kept on this device.
+    private var filter: Binding<DashboardFilter> {
+        Binding(get: { model.dashboardFilter }, set: { model.dashboardFilter = $0 })
+    }
+
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,7 +44,7 @@ struct DashboardScreen: View {
                             Haptics.select()
                             filtering = true
                         } label: {
-                            let narrowed = !filter.projects.isEmpty || !filter.providers.isEmpty
+                            let narrowed = !model.dashboardFilter.kept.isEmpty
                             Image(systemName: narrowed ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         }
                         .accessibilityLabel("Filter")
@@ -48,9 +52,9 @@ struct DashboardScreen: View {
                     }
                 }
             }
-            .modifier(PhoneSearch(on: !wide, query: $filter.query))
+            .modifier(PhoneSearch(on: !wide, query: filter.query))
             .sheet(isPresented: $filtering) {
-                FilterSheet(filter: $filter, dashboard: model.dashboard(DashboardFilter()))
+                FilterSheet(filter: filter, dashboard: model.dashboard(DashboardFilter()))
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -103,13 +107,13 @@ struct DashboardScreen: View {
 
     @ViewBuilder private var content: some View {
         if let overview = model.overview {
-            let dashboard = model.dashboard(filter)
+            let dashboard = model.dashboard(model.dashboardFilter)
             let actions = CardActions(stop: { stopping = $0 }, resume: { resuming = $0 })
             // Times since each card's change, a minute at a time.
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 if wide {
                     WideDashboard(
-                        wire: overview.wire, dashboard: dashboard, filter: $filter, now: context.date, actions: actions,
+                        wire: overview.wire, dashboard: dashboard, filter: filter, now: context.date, actions: actions,
                         create: { creating = true })
                 } else {
                     PhoneDashboard(
@@ -166,6 +170,9 @@ struct WideDashboard: View {
                 .padding(.top, 12)
                 .padding(.bottom, 10)
             FilterRow(filter: $filter, dashboard: dashboard, colors: wire.projectColors)
+                .padding(.bottom, 10)
+            ActiveFilters(filter: filter, colors: wire.projectColors)
+                .padding(.horizontal, Quiet.Metrics.gutter)
                 .padding(.bottom, 10)
             Notices(wire: wire)
                 .padding(.horizontal, Quiet.Metrics.gutter)
@@ -308,6 +315,9 @@ struct PhoneDashboard: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            ActiveFilters(filter: model.dashboardFilter, colors: wire.projectColors)
+                .padding(.horizontal, 16)
+                .padding(.vertical, model.dashboardFilter.isEmpty ? 0 : 8)
             LaneTabs(lane: $lane, counts: Dictionary(uniqueKeysWithValues: DashboardLane.allCases.map { ($0, model.shown($0, in: dashboard).count) }))
             Hairline()
             TabView(selection: $lane) {
@@ -427,7 +437,8 @@ struct DashboardCardView: View {
             answer: lane == .needs ? AnswerShown(answer) : nil,
             error: model.answerErrors[agent.cardKey],
             restarting: lane == .ended && model.resumingConversations.contains(agent.conversation_key),
-            answerWith: { button, message in Task { await model.answer(agent.cardKey, button, on: message) } }
+            answerWith: { button, message in Task { await model.answer(agent.cardKey, button, on: message) } },
+            showTeam: { if let chat { model.showTeam(chat.id) } }
         )
         .equatable()
         .contentShape(Rectangle())
@@ -449,6 +460,9 @@ struct DashboardCardView: View {
     @ViewBuilder private func menu(chat: Topic?) -> some View {
         if let chat {
             Button { model.push(.topic(chat.id)) } label: { Label("Open", systemImage: "bubble.left") }
+        }
+        if let chat, chat.manager {
+            Button { model.showTeam(chat.id) } label: { Label("Show Team", systemImage: "person.3") }
         }
         if lane == .ended, let entry = model.endedEntry(agent) {
             Button { actions.resume(entry) } label: { Label("Resume", systemImage: "arrow.clockwise") }
@@ -487,6 +501,8 @@ struct CardBody: View, Equatable {
     var error: String?
     var restarting: Bool
     var answerWith: (Choice, Message) -> Void
+    /// Narrows the dashboard to this manager's team.
+    var showTeam: () -> Void = {}
 
     static func == (a: CardBody, b: CardBody) -> Bool {
         a.agent == b.agent && a.ended == b.ended && a.ago == b.ago && a.color == b.color && a.badge == b.badge
@@ -560,7 +576,22 @@ struct CardBody: View, Equatable {
                 TodoBar(done: Int(todo.done), total: Int(todo.total))
             }
             if let badge {
-                Text(badge.text).lineLimit(1)
+                if case .manages = badge {
+                    Button(action: showTeam) {
+                        HStack(spacing: 3) {
+                            Text(badge.text).lineLimit(1)
+                            Image(systemName: "line.3.horizontal.decrease").imageScale(.small)
+                        }
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Quiet.rule2))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(badge.text). Show Team")
+                    .accessibilityIdentifier("show-team-\(agent.cardKey)")
+                } else {
+                    Text(badge.text).lineLimit(1)
+                }
             }
             if let schedule = agent.schedule {
                 HStack(spacing: 3) {
@@ -705,6 +736,7 @@ struct FilterRow: View {
                 }
                 Rectangle().fill(Quiet.rule2).frame(width: 1, height: 18).padding(.horizontal, 4)
                 ProviderMenu(filter: $filter, providers: dashboard.providers)
+                TeamMenu(filter: $filter, managers: dashboard.managers)
             }
             .padding(.horizontal, Quiet.Metrics.gutter)
         }
@@ -785,7 +817,110 @@ struct ProviderMenu: View {
     }
 }
 
-/// The phone's filters: project chips and the provider.
+/// The team menu: a manager with its whole team, several at once.
+struct TeamMenu: View {
+    @Environment(AppModel.self) private var model
+    @Binding var filter: DashboardFilter
+    var managers: [String]
+
+    var body: some View {
+        Menu {
+            Button {
+                withAnimation(.dashboardMove) { filter.managers = [] }
+            } label: {
+                if filter.managers.isEmpty { Label("Any team", systemImage: "checkmark") } else { Text("Any team") }
+            }
+            ForEach(managers, id: \.self) { manager in
+                Button {
+                    withAnimation(.dashboardMove) { filter = filter.toggling(team: manager) }
+                } label: {
+                    if filter.managers.contains(manager) {
+                        Label(model.teamName(manager), systemImage: "checkmark")
+                    } else {
+                        Text(model.teamName(manager))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(filter.managers.count == 1 ? model.teamName(filter.managers[0])
+                    : filter.managers.isEmpty ? "Any team" : "\(filter.managers.count) teams")
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .font(Quiet.Fonts.chip)
+            .foregroundStyle(filter.managers.isEmpty ? Quiet.ink2 : Quiet.ink)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 28)
+        }
+        .disabled(managers.isEmpty && filter.managers.isEmpty)
+        .accessibilityIdentifier("filter-team")
+    }
+}
+
+/// Every active part of the filter as a chip that removes it, and Clear.
+struct ActiveFilters: View {
+    @Environment(AppModel.self) private var model
+    var filter: DashboardFilter
+    var colors: [String: UInt32]
+
+    var body: some View {
+        let chips = filter.chips
+        if !chips.isEmpty {
+            FlowLayout(spacing: 6) {
+                ForEach(chips) { chip in
+                    Button { model.removeFilter(chip) } label: {
+                        HStack(spacing: 5) {
+                            label(chip)
+                            Image(systemName: "xmark").imageScale(.small).foregroundStyle(Quiet.muted)
+                        }
+                        .font(Quiet.Fonts.chip)
+                        .foregroundStyle(Quiet.ink)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 26)
+                        .background(Quiet.paper3, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(text(chip))")
+                    .accessibilityIdentifier("chip-\(chip.id)")
+                }
+                Button("Clear") { model.clearFilters() }
+                    .font(Quiet.Fonts.chip)
+                    .foregroundStyle(Quiet.ink2)
+                    .frame(minHeight: 26)
+                    .accessibilityIdentifier("filters-clear")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(.opacity)
+        }
+    }
+
+    private func text(_ chip: DashboardFilter.Chip) -> String {
+        switch chip {
+        case .project(let name): return name
+        case .provider(let name): return ProviderIcon.name(name)
+        case .team(let manager): return "Team: \(model.teamName(manager))"
+        case .search(let query): return "\u{201C}\(query)\u{201D}"
+        }
+    }
+
+    @ViewBuilder private func label(_ chip: DashboardFilter.Chip) -> some View {
+        switch chip {
+        case .project(let name):
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(colors[name].map(Quiet.project) ?? Quiet.rule2)
+                .frame(width: 8, height: 8)
+            Text(name).lineLimit(1)
+        case .provider(let name):
+            ProviderIcon(provider: name)
+            Text(ProviderIcon.name(name)).lineLimit(1)
+        case .team, .search:
+            Text(text(chip)).lineLimit(1)
+        }
+    }
+}
+
+/// The phone's filters: project chips, teams, and the provider.
 struct FilterSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -809,6 +944,17 @@ struct FilterSheet: View {
                             }
                         }
                     }
+                    if !dashboard.managers.isEmpty || !filter.managers.isEmpty {
+                        Text("Team").font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
+                        FlowLayout(spacing: 6) {
+                            FilterChip(label: "Any team", color: nil, on: filter.managers.isEmpty) { filter.managers = [] }
+                            ForEach(Array(Set(dashboard.managers + filter.managers)).sorted { model.teamName($0) < model.teamName($1) }, id: \.self) { manager in
+                                FilterChip(label: model.teamName(manager), color: nil, on: filter.managers.contains(manager)) {
+                                    filter = filter.toggling(team: manager)
+                                }
+                            }
+                        }
+                    }
                     Text("Provider").font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
                     FlowLayout(spacing: 6) {
                         FilterChip(label: "Any provider", color: nil, on: filter.providers.isEmpty) { filter.providers = [] }
@@ -823,7 +969,12 @@ struct FilterSheet: View {
             }
             .navigationTitle("Filter")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Clear") { filter = DashboardFilter(query: filter.query) }.disabled(filter.kept.isEmpty)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
     }
 }

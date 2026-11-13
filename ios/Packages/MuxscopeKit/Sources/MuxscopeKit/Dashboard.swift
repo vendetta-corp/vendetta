@@ -35,15 +35,95 @@ public struct DashboardFilter: Codable, Equatable, Hashable, Sendable {
     public var projects: [String]
     public var providers: [String]
     public var query: String
+    /// Managers' chats picked: each shows with its whole team, members and
+    /// their own teams at any depth.
+    public var managers: [String]
+    /// Every chat's managers' chats, from the chats: what the team filter
+    /// follows, not a filter itself; never saved.
+    public var teams: [String: [String]]
 
-    public init(projects: [String] = [], providers: [String] = [], query: String = "") {
+    public init(
+        projects: [String] = [], providers: [String] = [], query: String = "", managers: [String] = [],
+        teams: [String: [String]] = [:]
+    ) {
         self.projects = projects
         self.providers = providers
         self.query = query
+        self.managers = managers
+        self.teams = teams
+    }
+
+    enum CodingKeys: String, CodingKey { case projects, providers, query, managers, teams }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projects = try c.decodeIfPresent([String].self, forKey: .projects) ?? []
+        providers = try c.decodeIfPresent([String].self, forKey: .providers) ?? []
+        query = try c.decodeIfPresent(String.self, forKey: .query) ?? ""
+        managers = try c.decodeIfPresent([String].self, forKey: .managers) ?? []
+        teams = try c.decodeIfPresent([String: [String]].self, forKey: .teams) ?? [:]
     }
 
     /// Nothing picked and nothing searched.
-    public var isEmpty: Bool { projects.isEmpty && providers.isEmpty && query.trimmingCharacters(in: .whitespaces).isEmpty }
+    public var isEmpty: Bool { chips.isEmpty }
+
+    /// Every chat's managers, as the team filter follows them.
+    public static func teams(_ topics: [String: Topic]) -> [String: [String]] {
+        topics.compactMapValues { $0.managers.isEmpty ? nil : $0.managers }
+    }
+
+    /// This filter following the chats' teams.
+    public func following(_ topics: [String: Topic]) -> DashboardFilter {
+        var filter = self
+        filter.teams = managers.isEmpty ? [:] : Self.teams(topics)
+        return filter
+    }
+
+    /// What a device keeps of it: the picks, without the search or the teams.
+    public var kept: DashboardFilter { DashboardFilter(projects: projects, providers: providers, managers: managers) }
+
+    /// One active part of the filter, as a chip that removes it.
+    public enum Chip: Hashable, Sendable, Identifiable {
+        case project(String)
+        case provider(String)
+        case team(String)
+        case search(String)
+
+        public var id: String {
+            switch self {
+            case .project(let name): return "project:\(name)"
+            case .provider(let name): return "provider:\(name)"
+            case .team(let chat): return "team:\(chat)"
+            case .search: return "search"
+            }
+        }
+    }
+
+    /// Every active part: each project, each provider, each team, the search.
+    public var chips: [Chip] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return projects.map(Chip.project) + providers.map(Chip.provider) + managers.map(Chip.team)
+            + (query.isEmpty ? [] : [.search(query)])
+    }
+
+    /// The filter without one of its parts.
+    public func removing(_ chip: Chip) -> DashboardFilter {
+        var filter = self
+        switch chip {
+        case .project(let name): filter.projects.removeAll { $0 == name }
+        case .provider(let name): filter.providers.removeAll { $0 == name }
+        case .team(let chat): filter.managers.removeAll { $0 == chat }
+        case .search: filter.query = ""
+        }
+        return filter
+    }
+
+    /// Picks or drops one manager's team.
+    public func toggling(team chat: String) -> DashboardFilter {
+        var filter = self
+        if let index = filter.managers.firstIndex(of: chat) { filter.managers.remove(at: index) } else { filter.managers.append(chat) }
+        return filter
+    }
 }
 
 /// One agent on the dashboard: where it is in the overview's lists, under a
@@ -79,17 +159,24 @@ public struct Dashboard: Equatable, Sendable {
     public var lanes: [Lane]
     public var projects: [String]
     public var providers: [String]
+    /// The chats of the managers with a card on the dashboard, by title: the team filter's choices.
+    public var managers: [String]
 
-    public init(lanes: [Lane] = DashboardLane.allCases.map { Lane(id: $0, cards: []) }, projects: [String] = [], providers: [String] = []) {
+    public init(
+        lanes: [Lane] = DashboardLane.allCases.map { Lane(id: $0, cards: []) }, projects: [String] = [], providers: [String] = [],
+        managers: [String] = []
+    ) {
         self.lanes = lanes
         self.projects = projects
         self.providers = providers
+        self.managers = managers
     }
 
     private struct Reply: Decodable {
         var lanes: [Lane]
         var projects: [String]
         var providers: [String]
+        var managers: [String]?
     }
 
     /// The dashboard for an overview and a filter, as the kit lays it out.
@@ -106,7 +193,7 @@ public struct Dashboard: Equatable, Sendable {
         let lanes = DashboardLane.allCases.map { lane in
             reply.lanes.first { $0.id == lane } ?? Lane(id: lane, cards: [])
         }
-        return Dashboard(lanes: lanes, projects: reply.projects, providers: reply.providers)
+        return Dashboard(lanes: lanes, projects: reply.projects, providers: reply.providers, managers: reply.managers ?? [])
     }
 
     public func cards(_ lane: DashboardLane) -> [DashboardCard] {

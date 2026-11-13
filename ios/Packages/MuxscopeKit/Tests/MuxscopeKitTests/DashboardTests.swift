@@ -19,9 +19,7 @@ final class DashboardTests: XCTestCase {
         let overview = try fixture["overview"].decode(WireOverview.self)
         for item in fixture["cases"].array ?? [] {
             let name = item["name"].string ?? ""
-            let filter = DashboardFilter(
-                projects: strings(item["filter"]["projects"]), providers: strings(item["filter"]["providers"]),
-                query: item["filter"]["query"].string ?? "")
+            let filter = try item["filter"].decode(DashboardFilter.self)
             let dashboard = Dashboard.read(overview, filter: filter)
             XCTAssertEqual(dashboard.lanes.map(\.id), DashboardLane.allCases, name)
             for lane in DashboardLane.allCases {
@@ -33,6 +31,7 @@ final class DashboardTests: XCTestCase {
             }
             XCTAssertEqual(dashboard.projects, strings(item["projects"]), name)
             XCTAssertEqual(dashboard.providers, strings(item["providers"]), name)
+            XCTAssertEqual(dashboard.managers, strings(item["managers"]), name)
         }
     }
 
@@ -139,5 +138,25 @@ final class DashboardTests: XCTestCase {
         ]))
         XCTAssertNil(CardAnswer.of([other]))
         XCTAssertNil(CardAnswer.of([]))
+    }
+
+    func testFilterChipsRemoveOnePartEachAndTeamsFollowTheChats() throws {
+        let filter = DashboardFilter(projects: ["a", "b"], providers: ["omp"], query: " cache ", managers: ["lead"])
+        XCTAssertEqual(filter.chips, [.project("a"), .project("b"), .provider("omp"), .team("lead"), .search("cache")])
+        XCTAssertEqual(filter.removing(.project("a")).projects, ["b"])
+        XCTAssertEqual(filter.removing(.team("lead")).managers, [])
+        XCTAssertEqual(filter.removing(.search("cache")).query, "")
+        XCTAssertTrue(DashboardFilter().isEmpty)
+        XCTAssertEqual(filter.toggling(team: "boss").managers, ["lead", "boss"])
+        XCTAssertEqual(filter.toggling(team: "lead").managers, [])
+        let topics: [String: Topic] = [
+            "lead": Topic(id: "lead", title: "Lead", manager: true), "a": Topic(id: "a", title: "A", managers: ["lead"]),
+            "solo": Topic(id: "solo", title: "Solo"),
+        ]
+        XCTAssertEqual(filter.following(topics).teams, ["a": ["lead"]])
+        XCTAssertEqual(DashboardFilter().following(topics).teams, [:], "no team picked, nothing to follow")
+        // Kept per device: the picks, not the search or the teams.
+        let kept = try JSONDecoder().decode(DashboardFilter.self, from: JSONEncoder().encode(filter.following(topics).kept))
+        XCTAssertEqual(kept, DashboardFilter(projects: ["a", "b"], providers: ["omp"], managers: ["lead"]))
     }
 }
