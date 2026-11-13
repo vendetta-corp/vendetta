@@ -139,12 +139,12 @@ const REREAD_MS = 10_000;
 /** How long a Refresh shows it is working at least, so a quick answer still shows. */
 const SHOWN_MS = 400;
 
-/** The Usage & Context dialog for a chat's agent. It reads the agent again every 10
- *  seconds while the page shows, at once when the page shows again or the link
- *  changes, and on Refresh; its foot says when the figures shown were read. */
-export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
-  const exists = useApp((s) => !!s.state.topics[topic]);
-  const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : displayName(s.state, topic)));
+/**
+ * A chat's agent as its records describe it, kept current: read at once, again
+ * every 10 seconds while the page shows, at once when it shows again or the link
+ * changes, and on `refresh`. A failure keeps the figures shown and says why.
+ */
+export function useAgentInfo(topic: string) {
   const online = useApp((s) => s.link.kind === "online");
   const [info, setInfo] = useState<AgentInfo>();
   const [error, setError] = useState<string>();
@@ -156,59 +156,53 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
   const alive = useRef(true);
   /** The read that is out, which another joins rather than doubles. */
   const reading = useRef<Promise<void>>(undefined);
-  /** The opening read or the owner's is out: its failure is a toast as well. */
-  const loud = useRef(false);
 
-  /** Reads the agent, or joins the read that is out. A failure keeps the figures shown. */
-  const read = useCallback(
-    (byOwner: boolean) => {
-      if (byOwner) loud.current = true;
-      reading.current ??= (async () => {
-        const result = await store.agentInfo(topic, true);
-        reading.current = undefined;
-        if (!alive.current) return;
-        const at = Date.now();
-        if ("info" in result) {
-          setInfo(result.info);
-          setError(undefined);
-          setReadAt(at);
-        } else {
-          // Said in the sheet itself, once: a toast would repeat it over it.
-          setError(result.error);
-        }
-        loud.current = false;
-        setNow(at);
-      })();
-      return reading.current;
-    },
-    [topic],
-  );
+  /** Reads the agent, or joins the read that is out. */
+  const read = useCallback(() => {
+    reading.current ??= (async () => {
+      const result = await store.agentInfo(topic, true);
+      reading.current = undefined;
+      if (!alive.current) return;
+      const at = Date.now();
+      if ("info" in result) {
+        setInfo(result.info);
+        setError(undefined);
+        setReadAt(at);
+      } else setError(result.error);
+      setNow(at);
+    })();
+    return reading.current;
+  }, [topic]);
 
   const refresh = useCallback(async () => {
     const started = Date.now();
     setAsked(true);
-    await read(true);
+    await read();
     const left = SHOWN_MS - (Date.now() - started);
     if (left > 0) await new Promise((done) => setTimeout(done, left));
     if (alive.current) setAsked(false);
   }, [read]);
 
+  // Another chat's figures never show under this one.
+  useEffect(() => {
+    setInfo(undefined);
+    setError(undefined);
+    setReadAt(undefined);
+  }, [topic]);
+
   useEffect(() => {
     alive.current = true;
-    void read(true);
-    // Countdowns and ages stay current while it is open.
+    // Countdowns and ages stay current.
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       alive.current = false;
       clearInterval(timer);
     };
-  }, [read]);
+  }, []);
 
-  // Again every 10 seconds while the page shows, and at once when it shows again or
-  // the link comes and goes; a failure here is no toast.
   useEffect(() => {
     const again = () => {
-      if (document.visibilityState === "visible") void read(false);
+      if (document.visibilityState === "visible") void read();
     };
     again();
     const timer = setInterval(again, REREAD_MS);
@@ -218,6 +212,88 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
       document.removeEventListener("visibilitychange", again);
     };
   }, [online, read]);
+
+  return { info, error, readAt, asked, now, refresh };
+}
+
+/** When the figures shown were read, and from what. */
+function Source({ info, error, readAt, asked, now }: { info?: AgentInfo; error?: string; readAt?: number; asked: boolean; now: number }) {
+  return (
+    <span className="usage__source">
+      {readAt !== undefined && (
+        <span className="usage__read">
+          {asked ? (
+            "Refreshing…"
+          ) : (
+            <>
+              {error ? "Not updated since" : "Updated"}{" "}
+              <time className="mono num" dateTime={new Date(readAt).toISOString()}>
+                {readTime(readAt)}
+              </time>
+            </>
+          )}
+        </span>
+      )}
+      {info?.supported && (
+        <>
+          {readAt !== undefined && " · "}
+          From the agent’s own records
+          {info.asOfMs ? ` · as of ${recordedAgo(info.asOfMs, now)}` : ""}
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The figures, or what keeps them away: a reading, or why it failed. */
+function Body({ info, error, asked, now, refresh }: { info?: AgentInfo; error?: string; asked: boolean; now: number; refresh: () => void }) {
+  return (
+    <div className="usage" aria-busy={asked || (!info && !error) || undefined}>
+      {error && (
+        <div className="usage__error" role="alert">
+          <p>{info ? `Couldn’t refresh: ${error}` : error}</p>
+          {!info && (
+            <Button size="sm" onClick={refresh} busy={asked}>
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+      {info ? (
+        <Details info={info} now={now} />
+      ) : (
+        !error && (
+          <div className="inspection-state" role="status">
+            <Spinner /> Reading the agent’s records
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+/** Usage & Context in the inspector, as the dialog shows it, kept current beside the chat. */
+export function UsagePanel({ topic }: { topic: string }) {
+  const usage = useAgentInfo(topic);
+  return (
+    <section className="inspector__section inspector__usage" aria-label="Usage & Context">
+      <header>
+        <h3>Usage &amp; Context</h3>
+        <Button variant="ghost" size="sm" label="Refresh usage" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked} />
+      </header>
+      <Body {...usage} refresh={() => void usage.refresh()} />
+      <p className="muted small">
+        <Source {...usage} />
+      </p>
+    </section>
+  );
+}
+
+/** The Usage & Context dialog for a chat's agent, read as `useAgentInfo` says; its foot says when the figures shown were read. */
+export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
+  const exists = useApp((s) => !!s.state.topics[topic]);
+  const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : displayName(s.state, topic)));
+  const usage = useAgentInfo(topic);
 
   // A deleted chat has no agent to describe.
   useEffect(() => {
@@ -231,56 +307,14 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
       className="dialog--usage"
       footer={
         <>
-          <span className="usage__source">
-            {readAt !== undefined && (
-              <span className="usage__read">
-                {asked ? (
-                  "Refreshing…"
-                ) : (
-                  <>
-                    {error ? "Not updated since" : "Updated"}{" "}
-                    <time className="mono num" dateTime={new Date(readAt).toISOString()}>
-                      {readTime(readAt)}
-                    </time>
-                  </>
-                )}
-              </span>
-            )}
-            {info?.supported && (
-              <>
-                {readAt !== undefined && " · "}
-                From the agent’s own records
-                {info.asOfMs ? ` · as of ${recordedAgo(info.asOfMs, now)}` : ""}
-              </>
-            )}
-          </span>
-          <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void refresh()} busy={asked}>
+          <Source {...usage} />
+          <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked}>
             Refresh
           </Button>
         </>
       }
     >
-      <div className="usage" aria-busy={asked || (!info && !error) || undefined}>
-        {error && (
-          <div className="usage__error" role="alert">
-            <p>{info ? `Couldn’t refresh: ${error}` : error}</p>
-            {!info && (
-              <Button size="sm" onClick={() => void refresh()} busy={asked}>
-                Try again
-              </Button>
-            )}
-          </div>
-        )}
-        {info ? (
-          <Details info={info} now={now} />
-        ) : (
-          !error && (
-            <div className="inspection-state" role="status">
-              <Spinner /> Reading the agent’s records
-            </div>
-          )
-        )}
-      </div>
+      <Body {...usage} refresh={() => void usage.refresh()} />
     </Dialog>
   );
 }
