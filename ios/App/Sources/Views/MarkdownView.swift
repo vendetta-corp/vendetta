@@ -15,7 +15,7 @@ struct MarkdownView: View {
     var collapsed = false
     /// Without a toggle the whole text shows and cannot collapse.
     var toggle: (() -> Void)? = nil
-    /// Simple mode's chats show no tool-call lines.
+    /// Simple mode's chats show no tool-call lines, nor do a device's that hides them.
     @Environment(\.hidesToolCalls) private var hidesToolCalls
 
     var body: some View {
@@ -24,16 +24,33 @@ struct MarkdownView: View {
         let shown = rendered.excerpt(limit: collapsible && collapsed ? limit : nil, tail: tail)
         VStack(alignment: .leading, spacing: 8) {
             if collapsible && collapsed && tail { MoreButton(title: "Earlier updates", expand: true, action: toggle) }
-            ForEach(shown.blocks.filter { block in
-                if hidesToolCalls, case .tool = block.kind { return false }
-                return true
-            }) { block in
-                view(block)
+            ForEach(Self.runs(shown.blocks, hidingTools: hidesToolCalls), id: \.first!.id) { run in
+                if run.count == 1, !run[0].isTool {
+                    view(run[0])
+                } else {
+                    ToolCallRun(calls: run)
+                }
             }
             if collapsible && !(collapsed && tail) {
                 MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
             }
         }
+    }
+
+    /// Each block on its own, but a run of tool calls together, as one group under a rule.
+    static func runs(_ blocks: some Sequence<RenderedMarkdown.Block>, hidingTools: Bool) -> [[RenderedMarkdown.Block]] {
+        var runs: [[RenderedMarkdown.Block]] = []
+        for block in blocks {
+            if block.isTool {
+                if hidingTools { continue }
+                if let last = runs.last?.last, last.isTool {
+                    runs[runs.count - 1].append(block)
+                    continue
+                }
+            }
+            runs.append([block])
+        }
+        return runs
     }
 
     @ViewBuilder
@@ -75,8 +92,8 @@ struct MarkdownView: View {
             TableBlock(header: header, rows: rows)
         case .rule:
             Divider()
-        case .tool(let name, let detail):
-            ToolCallLine(name: name, detail: detail)
+        case .tool:
+            ToolCallRun(calls: [block])
         }
     }
 }
@@ -86,7 +103,8 @@ private struct HidesToolCallsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Tool-call lines (`⏺ Bash(…)`) are left out of replies, as Simple mode's chats do.
+    /// Tool-call lines (`⏺ Bash(…)`) are left out of replies, as Simple mode's chats
+    /// and a device that hides tool calls do.
     var hidesToolCalls: Bool {
         get { self[HidesToolCallsKey.self] }
         set { self[HidesToolCallsKey.self] = newValue }
@@ -124,6 +142,11 @@ final class RenderedMarkdown: @unchecked Sendable {
         let id: Int
         let kind: Kind
         let length: Int
+
+        var isTool: Bool {
+            if case .tool = kind { return true }
+            return false
+        }
     }
 
     enum Kind {
@@ -236,7 +259,8 @@ enum Prerender {
 
     /// What the chat's rows render for these messages: Markdown, or linked plain text.
     static func texts(_ messages: some Sequence<Message>) -> [(text: String, markdown: Bool)] {
-        messages.flatMap(\.displayed).compactMap { message in
+        let tools = UserDefaults.standard.object(forKey: ChatView.toolCallsKey) as? Bool ?? true
+        return messages.displayed(showThinking: true, showToolCalls: tools).compactMap { message in
             guard !message.text.isEmpty else { return nil }
             switch message.format {
             case .markdown, .progress: return (message.text, true)
@@ -442,21 +466,45 @@ struct TableBlock: View {
 }
 
 /// A tool call line: the tool, and what it was given.
+/// A run of tool calls in a reply, one compact line each under a hairline
+/// rule, as the web shows them.
+struct ToolCallRun: View {
+    let calls: [RenderedMarkdown.Block]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(calls) { block in
+                if case .tool(let name, let detail) = block.kind {
+                    ToolCallLine(name: name, detail: detail)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+        .padding(.leading, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Quiet.rule2).frame(width: Quiet.Metrics.hairline)
+        }
+    }
+}
+
 struct ToolCallLine: View {
     let name: String
     let detail: String?
 
     var body: some View {
-        // Claude Code's green dot, the verb in ink, what it was given in mono.
-        (Text("⏺ ").font(.caption).foregroundColor(Quiet.live)
-            + Text(name).font(.callout.weight(.medium)).foregroundColor(Quiet.ink)
-            // Paths have no spaces; let them wrap after each slash.
-            + Text(detail.map { " " + $0.replacingOccurrences(of: "/", with: "/\u{200B}") } ?? "")
-            .font(.system(.footnote, design: .monospaced)).foregroundColor(Quiet.muted))
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(detail.map { "\(name): \($0)" } ?? name)
+        // The running tone's dot, the verb in ink, what it was given in mono.
+        // One line, so the dot centres on it.
+        HStack(alignment: .center, spacing: 6) {
+            Circle().fill(Quiet.live).frame(width: 6, height: 6)
+            (Text(name).font(.callout.weight(.medium)).foregroundColor(Quiet.ink)
+                + Text(detail.map { "(\($0))" } ?? "").font(.system(.footnote, design: .monospaced))
+                .foregroundColor(Quiet.muted))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(detail.map { "\(name): \($0)" } ?? name)
     }
 }

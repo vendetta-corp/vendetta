@@ -9,8 +9,8 @@ public struct ChatGlance: Equatable, Sendable {
     public var agent: Message?
     public var status: Message?
 
-    public init(messages: [Message], showThinking: Bool, running: Bool) {
-        let shown = messages.flatMap(\.displayed).filter { showThinking || $0.isThinking != true }
+    public init(messages: [Message], showThinking: Bool, running: Bool, showToolCalls: Bool = true) {
+        let shown = messages.displayed(showThinking: showThinking, showToolCalls: showToolCalls)
         let mine = shown.lastIndex { $0.from == .owner }
         owner = mine.map { shown[$0] }
         agent = shown[(mine.map { $0 + 1 } ?? 0)...].last { $0.from == .agent && !$0.isStatus }

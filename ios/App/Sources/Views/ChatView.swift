@@ -35,12 +35,15 @@ struct ChatView: View {
     @AppStorage(ChatView.foldKey) private var foldSetting = false
     /// The agents' thinking in chats, on this device.
     @AppStorage(ChatView.thinkingKey) private var thinkingSetting = true
+    /// The tool calls agents made, between their responses, on this device.
+    @AppStorage(ChatView.toolCallsKey) private var toolCallsSetting = true
     /// A running agent's current tool call in the working bar, on this device.
     @AppStorage(ChatView.toolsKey) private var toolsSetting = true
     /// Simple mode shows messages and replies: what agents write between them
     /// folds, and thinking and tool calls stay out, whatever Advanced's settings say.
     private var foldResponses: Bool { model.simple || foldSetting }
     private var showThinking: Bool { !model.simple && thinkingSetting }
+    private var showToolCalls: Bool { !model.simple && toolCallsSetting }
     private var showTools: Bool { !model.simple && toolsSetting }
     /// Folded runs opened in this chat.
     @State private var unfolded: Set<String> = []
@@ -52,6 +55,7 @@ struct ChatView: View {
     @State private var highlighted: String?
     static let foldKey = "foldResponses"
     static let thinkingKey = "showThinking"
+    static let toolCallsKey = "showToolCalls"
     static let toolsKey = "showTools"
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -201,7 +205,7 @@ struct ChatView: View {
         let resuming = !running && model.simple
             && info.map { SimpleState.working(state: model.shownState($0), messages: feed.messages, now: Date()) } == true
         let title = feed.title
-        let expanded = all[start...].flatMap(\.displayed).filter { showThinking || $0.isThinking != true }
+        let expanded = all[start...].displayed(showThinking: showThinking, showToolCalls: showToolCalls)
         // A finished turn's empty status says nothing; a running one shows it is working.
         // A turn's working state and plan live in a bar above the composer, not in the list.
         let status = running ? expanded.last(where: \.isStatus) : nil
@@ -618,7 +622,7 @@ struct ChatView: View {
         }
         .onDisappear { model.sendPresence() }
         .onChange(of: foldResponses) { _, _ in unfolded = [] }
-        .environment(\.hidesToolCalls, model.simple)
+        .environment(\.hidesToolCalls, !showToolCalls)
         .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
     }
 
@@ -1332,14 +1336,21 @@ struct WorkingBar<Accessory: View>: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
                 accessory
             }
-            if expanded, plan != nil {
+            // The line opens to the call in flight in full, which one line often cuts, and the plan.
+            if expanded, plan != nil || tool != nil {
                 ScrollView {
-                    if let summary {
-                        StepTimeline(plan: summary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if let footer {
-                        Text(styled(footer.text, bold: footer.bold)).font(.callout).foregroundStyle(Quiet.ink2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let tool {
+                            FullToolCall(call: tool.call)
+                            if plan != nil { Hairline() }
+                        }
+                        if let summary {
+                            StepTimeline(plan: summary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if let footer {
+                            Text(styled(footer.text, bold: footer.bold)).font(.callout).foregroundStyle(Quiet.ink2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
                 .frame(maxHeight: 260)
@@ -1444,8 +1455,11 @@ struct WorkingBar<Accessory: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(plan == nil)
-            .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
+            .disabled(plan == nil && tool == nil)
+            .accessibilityHint(
+                plan == nil && tool == nil ? ""
+                    : expanded ? (tool == nil ? "Hides the plan" : "Hides the whole call")
+                    : tool == nil ? "Shows the plan" : "Shows the whole call")
             .accessibilityIdentifier("working-bar")
             if let queued {
                 // Its own tap: it opens the queue, as the queue's line does.
@@ -1463,6 +1477,29 @@ struct WorkingBar<Accessory: View>: View {
 
     private var separator: some View {
         Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
+    }
+}
+
+/// The tool call in flight in full, as the working bar opens to it: the tool
+/// in ink, then everything it was given in mono, wrapped.
+struct FullToolCall: View {
+    var call: ToolCall
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(call.name)
+                .font(.subheadline.weight(call.done ? .regular : .medium))
+                .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
+            if let detail = call.detail {
+                Text(detail)
+                    .font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("working-tool-full")
     }
 }
 

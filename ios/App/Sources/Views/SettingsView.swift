@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(ChatView.foldKey) private var foldResponses = false
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolCallsKey) private var showToolCalls = true
     @AppStorage(ChatView.toolsKey) private var showTools = true
     @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
     @AppStorage(AlertPlayer.soundsKey) private var alertSounds = true
@@ -166,8 +167,9 @@ struct SettingsView: View {
         }
         .accessibilityIdentifier("project-limit")
         .quietSettingsRow()
-        Toggle(isOn: $foldResponses) {
-            SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
+        // Stored as folding, which Off here turns on.
+        Toggle(isOn: Binding(get: { !foldResponses }, set: { foldResponses = !$0 })) {
+            SettingsLabel("Show In-Between Responses", symbol: "rectangle.expand.vertical", color: .teal)
         }
         .accessibilityIdentifier("fold-responses")
         .quietSettingsRow()
@@ -176,12 +178,17 @@ struct SettingsView: View {
         }
         .accessibilityIdentifier("show-thinking")
         .quietSettingsRow()
+        Toggle(isOn: $showToolCalls) {
+            SettingsLabel("Show Tool Calls", symbol: "list.bullet.indent", color: .indigo)
+        }
+        .accessibilityIdentifier("show-tool-calls")
+        .quietSettingsRow()
         Toggle(isOn: $showTools) {
-            SettingsLabel("Show Current Tools", symbol: "wrench.and.screwdriver", color: .gray)
+            SettingsLabel("Show Live Tool", symbol: "wrench.and.screwdriver", color: .gray)
         }
         .accessibilityIdentifier("show-tools")
         .quietSettingsRow()
-        note("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, and a working agent's current tool call in the bar above the message box; these two settings are this device's alone.")
+        note("Each project lists this many agents before See all. What agents write between your prompt and their final reply, when hidden, folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, tool calls one line each between replies, and a working agent's live tool call in the bar above the message box; these three settings are this device's alone.")
     }
 
     private func note(_ text: LocalizedStringKey) -> some View {

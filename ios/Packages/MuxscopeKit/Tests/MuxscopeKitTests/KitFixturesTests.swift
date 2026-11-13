@@ -21,6 +21,15 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    func testLeavesResponsesWithoutTheirToolCalls() throws {
+        let cases = try fixture("tool_calls").array ?? []
+        XCTAssertFalse(cases.isEmpty)
+        for item in cases {
+            let text = item["text"].string ?? ""
+            XCTAssertEqual(ToolCalls.without(text), item["without"].string, "for \(text.debugDescription)")
+        }
+    }
+
     func testSplitsMarkdown() throws {
         for item in try fixture("markdown").array ?? [] {
             let text = item["text"].string ?? ""
