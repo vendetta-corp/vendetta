@@ -55,6 +55,7 @@ fn fixture_with(control: Option<&str>) -> Fixture {
         voice_max_seconds: 900,
         rewrite: None,
         master_project: "master".into(),
+        kept_project: String::new(),
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
@@ -2379,4 +2380,37 @@ fn an_app_that_drops_its_socket_unclosed_is_not_a_protocol_error() {
     )
     .into());
     assert_eq!(ending(&broken), "a protocol error");
+}
+
+/// With a person's Master off, the chats of the project kept for it reach no
+/// device: not in a snapshot, never as a topic event, and their history
+/// rows link no chat.
+#[test]
+fn chats_of_the_project_kept_for_a_master_that_is_off_reach_no_device() {
+    let fixture = fixture();
+    {
+        let mut state = fixture.hub.lock();
+        state.has_master = false;
+        state.kept_master = "master".into();
+    }
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let kept = app.create_group("master").unwrap();
+    let old = app.create("✓ Master", Some(&kept)).unwrap().thread.unwrap();
+    let group = app.create_group("pinebox").unwrap();
+    let shown = app
+        .create("✓ pinebox / plan", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (_socket, _, snapshot) = pair(&fixture);
+    let topics: Vec<&str> = snapshot["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|topic| topic["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(topics, [shown.as_str()], "{snapshot}");
+    let hub = fixture.hub.lock();
+    assert!(hub.hidden(hub.topic(&old).unwrap()));
+    assert!(!hub.hidden(hub.topic(&shown).unwrap()));
 }

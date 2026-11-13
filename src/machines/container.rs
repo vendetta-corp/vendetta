@@ -235,8 +235,16 @@ pub fn resolve(
         name != config_loaded.master.project || config_loaded.person.is_some(),
         "{became} is the Master's project, which cannot be a container project"
     );
+    ensure!(
+        name != config_loaded.master.kept,
+        "{became} is kept for your Master, which is off"
+    );
     if let Some(most) = config_loaded.machines.max_projects {
-        let have = super::projects::read(&muxscope_protocol::state_directory())?.len();
+        // The machine kept for a Master that is off is the admin's to manage, not a slot.
+        let have = super::projects::read(&muxscope_protocol::state_directory())?
+            .keys()
+            .filter(|project| **project != config_loaded.master.kept)
+            .count();
         ensure!(
             have < most,
             "limit: you have {have} container projects, the most you may have"
@@ -861,14 +869,18 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
     std::fs::remove_dir_all(&real).with_context(|| format!("Deleting {}", folder.display()))
 }
 
-/// The container projects with what the apps show of each.
-pub fn listing(machines: &Value) -> Result<Value> {
+/// The container projects with what the apps show of each; the one kept for
+/// a Master that is off only `with_kept`, as the admin asks.
+pub fn listing(machines: &Value, with_kept: bool) -> Result<Value> {
     let state = muxscope_protocol::state_directory();
     let shares = crate::peers::shares::current();
     let settings = super::settings(crate::master_start::config_path().map(ToOwned::to_owned))
         .unwrap_or_default();
+    // The one kept for a Master that is off is the admin's, listed for them only.
+    let kept = crate::master_start::kept_project().filter(|_| !with_kept);
     let projects: Vec<Value> = projects::read(&state)?
         .into_iter()
+        .filter(|(name, _)| kept.as_ref() != Some(name))
         .map(|(name, entry)| {
             let machine = machines["machines"]
                 .as_array()

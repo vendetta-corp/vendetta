@@ -948,12 +948,22 @@ fn refuse_in_machine(args: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Nothing starts in the project kept for a Master that is off.
+fn refuse_kept(machine: &str) -> Result<()> {
+    ensure!(
+        crate::master_start::kept_project().as_deref() != Some(machine),
+        "{machine} is kept for your Master, which is off: nothing starts there"
+    );
+    Ok(())
+}
+
 fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
     let Some(link) = machine_project(links, args) else {
         return Ok(None);
     };
     let name = link.machine.name.clone();
     refuse_in_machine(args)?;
+    refuse_kept(&name)?;
     // A person's Master runs alone in its project, as the apps show no other there.
     ensure!(
         !(crate::person::is_person()
@@ -1049,6 +1059,7 @@ fn resume(
         target.history,
         "Unknown history handle; call list_history first"
     );
+    refuse_kept(&target.machine)?;
     let link = links.start_machine(&target.machine)?;
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.machine.clone();
