@@ -44,3 +44,14 @@ export function mentionRefs(text: string, mentions: Mention[]): MentionRef[] {
   const named = kit.mentionReferences(text, mentions.map((m) => m.kind), mentions.map((m) => m.id), mentions.map((m) => m.name));
   return [...named].map((index) => ({ kind: mentions[index].kind, id: mentions[index].id }));
 }
+
+/** A queued message as the queue shows it: without the references block. */
+export function queuedShown(text: string): string {
+  const shown = kit.mentionShown(text);
+  return shown ? (JSON.parse(shown) as { text: string }).text : text;
+}
+
+/** The text to send for an edit of a queued message's shown text: the edit with the references block's lines for the names it still has. */
+export function queuedEdited(queued: string, edited: string): string {
+  return kit.mentionEdited(queued, edited);
+}

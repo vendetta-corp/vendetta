@@ -4,6 +4,7 @@ import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircl
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
+import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
@@ -223,7 +224,7 @@ export function Inspector({ topic }: { topic?: string }) {
           {queue.items.length ? (
             <ol className="inspector__queue">
               {queue.items.map((item) => (
-                <li key={item.id}>{item.text}</li>
+                <li key={item.id}>{queuedShown(item.text)}</li>
               ))}
             </ol>
           ) : (
