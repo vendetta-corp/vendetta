@@ -61,7 +61,6 @@ struct TopicListView: View {
             case .chats:
                 List {
                     Group {
-                        HomeSummary()
                         if model.simple {
                             simpleRows
                         } else {
@@ -78,6 +77,7 @@ struct TopicListView: View {
                 // Project headers sit right on their chats, with no gap between projects.
                 .listSectionSpacing(0)
                 .environment(\.defaultMinListHeaderHeight, 0)
+                .environment(\.defaultMinListRowHeight, 0)  // The tabs row is as tall as its switch.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if selecting {
                         SelectionBar(
@@ -637,6 +637,16 @@ struct TopicListChrome: ViewModifier {
     @Binding var selecting: Bool
     var editPins: () -> Void
     var newProject: () -> Void = {}
+    @State private var width: CGFloat = 0
+    /// Each round button in the bar, grown with Dynamic Type.
+    @ScaledMetric(relativeTo: .body) private var button: CGFloat = 44
+
+    /// What the counts may take: the bar less its margins, the buttons at the
+    /// right, and the padding of the glass behind each side on iOS 26.
+    private var titleRoom: CGFloat {
+        let buttons: CGFloat = selecting ? button * 1.8 : model.simple ? button : model.listing.transcription ? button * 2 : button
+        return width - 32 - buttons - 56
+    }
 
     func body(content: Content) -> some View {
         let listing = model.listing
@@ -652,8 +662,28 @@ struct TopicListChrome: ViewModifier {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
         }
+        // No title shows: the bar holds the counts, so nothing above the search
+        // field takes a row of its own; pushed screens still go back to "Muxscope".
         .navigationTitle("Muxscope")
+        .navigationBarTitleDisplayMode(.inline)
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { width = geometry.size.width }
+                    .onChange(of: geometry.size.width) { _, new in width = new }
+            }
+        }
         .toolbar {
+            // The title stays for VoiceOver and the back button; an empty view takes its place in the bar.
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityLabel("Muxscope")
+                    .accessibilityAddTraits(.isHeader)
+            }
+            // The counts at the leading edge, level with the buttons; nothing when there are none.
+            if HomeStatus.shows(model) {
+                ToolbarItem(placement: .topBarLeading) { HomeStatus(room: titleRoom) }
+            }
             if selecting {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {

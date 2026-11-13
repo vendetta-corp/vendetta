@@ -23,35 +23,60 @@ struct HomeTabs: View {
             if let layout, tab == .chats { ChatsLayoutToggle(layout: layout) }
         }
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 4, leading: Quiet.Metrics.gutter, bottom: 8, trailing: Quiet.Metrics.gutter))
+        // Even with the search field above and the first row below: their own margins make the gap.
+        .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter))
     }
 }
 
-/// One display-only line under the title: how many agents ask, wait for an
-/// approval, and run, and how many tasks are due, from counts the app already has.
-struct HomeSummary: View {
+/// The home screen's bar, at its leading edge where a title would be: how many
+/// agents ask, wait for an approval, and run, and how many tasks are due, from
+/// counts the app already has; display only, and absent when all are none.
+/// `room` is the width the counts may take beside the bar's buttons; narrower,
+/// they shorten.
+struct HomeStatus: View {
     @Environment(AppModel.self) private var model
+    var room: CGFloat
 
-    var body: some View {
-        let states = model.listing.topics.values.map(\.state)
-        let asking = states.filter { $0 == .question }.count
-        let approvals = states.filter { $0 == .approval }.count
-        let running = states.filter { $0 == .running }.count
-        let due = model.listing.personalHub && !model.simple ? Self.due(model.tasks) : 0
-        if asking + approvals + running + due > 0 {
-            // Narrow, the states that need the owner stay; the others go first.
-            ViewThatFits(in: .horizontal) {
-                line(asking: asking, approvals: approvals, running: running, due: due)
-                line(asking: asking, approvals: approvals, running: running, due: 0)
-                line(asking: asking, approvals: approvals, running: 0, due: 0)
-            }
-            .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 6, trailing: Quiet.Metrics.gutter))
-            .accessibilityIdentifier("home-summary")
-        }
+    struct Counts: Equatable {
+        var asking = 0, approvals = 0, running = 0, due = 0
+        var any: Bool { asking + approvals + running + due > 0 }
     }
 
-    private func line(asking: Int, approvals: Int, running: Int, due: Int) -> some View {
-        HStack(spacing: 14) {
+    static func counts(_ model: AppModel) -> Counts {
+        let states = model.listing.topics.values.map(\.state)
+        return Counts(
+            asking: states.filter { $0 == .question }.count,
+            approvals: states.filter { $0 == .approval }.count,
+            running: states.filter { $0 == .running }.count,
+            due: model.listing.personalHub && !model.simple ? due(model.tasks) : 0)
+    }
+
+    static func shows(_ model: AppModel) -> Bool { counts(model).any }
+
+    var body: some View {
+        let n = Self.counts(model)
+        let spoken = [
+            n.asking > 0 ? "\(n.asking) asking" : nil,
+            n.approvals > 0 ? (n.approvals == 1 ? "1 approval" : "\(n.approvals) approvals") : nil,
+            n.running > 0 ? "\(n.running) running" : nil,
+            n.due > 0 ? (n.due == 1 ? "1 task due" : "\(n.due) tasks due") : nil,
+        ].compactMap { $0 }.joined(separator: ", ")
+        // Narrow, the states that need the owner stay; the others go first,
+        // then the words, leaving each state's mark and count.
+        FirstFitting(room: room) {
+            words(asking: n.asking, approvals: n.approvals, running: n.running, due: n.due)
+            words(asking: n.asking, approvals: n.approvals, running: n.running, due: 0)
+            marks(asking: n.asking, approvals: n.approvals, running: n.running)
+            marks(asking: n.asking, approvals: n.approvals, running: 0)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityIdentifier("home-summary")
+    }
+
+    private func words(asking: Int, approvals: Int, running: Int, due: Int) -> some View {
+        HStack(spacing: 12) {
             if asking > 0 { TintedStatus(state: .question, text: "\(asking) asking").fixedSize() }
             if approvals > 0 {
                 TintedStatus(state: .approval, text: approvals == 1 ? "1 approval" : "\(approvals) approvals").fixedSize()
@@ -77,6 +102,27 @@ struct HomeSummary: View {
         .contentTransition(.numericText())
     }
 
+    /// Each state's mark and count; VoiceOver reads the words.
+    private func marks(asking: Int, approvals: Int, running: Int) -> some View {
+        HStack(spacing: 10) {
+            if asking > 0 { mark(.question, asking, tone: AgentState.question.tone) }
+            if approvals > 0 {
+                mark(.approval, approvals, tone: AgentState.approval.tone)
+            }
+            if running > 0 { mark(.running, running, tone: Quiet.muted) }
+        }
+        .monospacedDigit()
+        .contentTransition(.numericText())
+    }
+
+    private func mark(_ state: AgentState, _ count: Int, tone: Color) -> some View {
+        HStack(spacing: 4) {
+            StateGlyph(state: state, size: 9)
+            Text("\(count)").font(Quiet.Fonts.rowSecondary).foregroundStyle(tone)
+        }
+        .fixedSize()
+    }
+
     /// Open tasks whose deadline is today or has passed.
     static func due(_ tasks: TaskList?, now: Date = .now) -> Int {
         guard let tasks, tasks.available else { return 0 }
@@ -85,6 +131,32 @@ struct HomeSummary: View {
         return tasks.tasks.filter { task in
             task.status != .done && task.status != .canceled && (task.deadline?.end.map { $0 < tomorrow } ?? false)
         }.count
+    }
+}
+
+/// The first subview whose own width fits `room`, at that width, else the last;
+/// unlike `ViewThatFits`, it takes no more than the chosen view needs, as a bar
+/// item sized to its content must.
+struct FirstFitting: Layout {
+    var room: CGFloat
+
+    private func chosen(_ subviews: Subviews) -> Int {
+        subviews.indices.first { subviews[$0].sizeThatFits(.unspecified).width <= room } ?? subviews.count - 1
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        return subviews[chosen(subviews)].sizeThatFits(.unspecified)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let pick = chosen(subviews)
+        for index in subviews.indices {
+            // The others go far off, at no size.
+            let place = index == pick ? CGPoint(x: bounds.minX, y: bounds.midY) : CGPoint(x: -10_000, y: -10_000)
+            subviews[index].place(at: place, anchor: .leading, proposal: index == pick ? .unspecified : .zero)
+        }
     }
 }
 
@@ -146,9 +218,6 @@ struct HistoryList: View {
         let exited = entries.filter(\.exited)
         let projects = Array(Set(live.map(\.project))).sorted()
         List {
-            // The status above the sections takes the quiet rows itself: isim draws a false `if`
-            // in a Group as an empty row.
-            HomeSummary().quietListRows()
             HomeTabs(tab: $tab).quietListRows()
             if !loaded && model.history.isEmpty {
                 Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }.quietListRows()
@@ -178,6 +247,7 @@ struct HistoryList: View {
         // As dense as the chat list: headers sit right on their rows.
         .listSectionSpacing(0)
         .environment(\.defaultMinListHeaderHeight, 0)
+        .environment(\.defaultMinListRowHeight, 0)  // The tabs row is as tall as its switch.
         .refreshable { await model.refreshHistory() }
         .task(id: model.link == .online) {
             // Opened before the connection, as at launch, it waits for it.
