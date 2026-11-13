@@ -177,6 +177,7 @@
 .composer__row:has(.composer__expand) .composer__field {
   padding-right: 30px;
 }
+/* Flush in the box's top-right corner, at its padding; the text keeps clear of it. */
 .composer__expand {
   border: 0;
   position: absolute;
@@ -231,9 +232,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-}
-.composer__collapse {
-  margin-left: auto;
 }
 
 /* MARK: Rich text, styled as written */

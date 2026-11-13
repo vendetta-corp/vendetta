@@ -590,7 +590,6 @@ export function Composer({
       {expanded && (
         <div className="composer__top">
           <FormatBar field={field} />
-          <Button variant="ghost" label="Collapse" icon={<Minimize2 size={17} />} onClick={() => setExpanded(false)} className="composer__collapse" />
         </div>
       )}
       {!expanded && selected && <FormatBar field={field} className="composer__format" />}
@@ -696,12 +695,19 @@ export function Composer({
                 } else if (event.key === "Escape" && replyTo) setReplyTo(undefined);
               }}
             />
-            {multiLine && !expanded && (
-              <button type="button" className="composer__expand" aria-label="Expand" title="Write in full screen" onClick={() => {
-                setExpanded(true);
-                field.current?.focus();
-              }}>
-                <Maximize2 size={14} />
+            {/* In the box's top-right corner, as Telegram's: Expand once the text is multi-line, Collapse full screen. */}
+            {(multiLine || expanded) && (
+              <button
+                type="button"
+                className="composer__expand"
+                aria-label={expanded ? "Collapse" : "Expand"}
+                title={expanded ? "Back to the chat" : "Write in full screen"}
+                onClick={() => {
+                  setExpanded(!expanded);
+                  field.current?.focus();
+                }}
+              >
+                {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </button>
             )}
           </>

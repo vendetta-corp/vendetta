@@ -65,6 +65,18 @@ async function pasteText(page: Page, text: string) {
 
 const lines = (page: Page) => page.getByLabel("Message", { exact: true }).evaluate((el) => (el as HTMLElement).innerText.split("\n").filter(Boolean).length);
 
+/** The button sits in the composer box's top-right corner, at its padding. */
+async function inCorner(page: Page, name: string) {
+  const box = (await page.locator(".composer__row").boundingBox())!;
+  const button = (await page.locator(".composer__row").getByRole("button", { name, exact: true }).boundingBox())!;
+  const inset = await page.locator(".composer__row").evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { top: parseFloat(s.paddingTop) + parseFloat(s.borderTopWidth), right: parseFloat(s.paddingRight) + parseFloat(s.borderRightWidth) };
+  });
+  expect(Math.abs(button.y - (box.y + inset.top))).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.x + box.width - inset.right - (button.x + button.width))).toBeLessThanOrEqual(1);
+}
+
 const LONG = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long brief for the agent`).join("\n");
 
 for (const size of [
@@ -106,8 +118,11 @@ for (const size of [
       await expect(page.getByRole("button", { name: "Expand" })).toHaveCount(0);
       await field.press("Shift+Enter");
       await field.pressSequentially("two lines");
+      await inCorner(page, "Expand");
       await page.getByRole("button", { name: "Expand" }).click();
       const editor = page.getByRole("dialog", { name: "Full-screen editor" });
+      // Collapse takes the same corner of the box, full screen.
+      await inCorner(page, "Collapse");
       await expect(editor).toBeVisible();
       await expect(editor.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
       const box = (await field.boundingBox())!;
