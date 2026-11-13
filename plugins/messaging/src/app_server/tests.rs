@@ -1786,12 +1786,12 @@ fn machine_agents_carry_their_machine_and_their_screen() {
     // A name no machine can have is not a machine.
     let mut bad = machine_entry("running");
     bad["machine"]["name"] = json!("Not A Name");
-    assert_eq!(wire::AgentMachine::from_entry(&bad), None);
+    assert_eq!(crate::app_wire::machine_from_entry(&bad), None);
     // A state this plugin does not know reads unreachable, never running.
     let mut unknown = machine_entry("running");
     unknown["machine"]["state"] = json!("rebooting");
     assert_eq!(
-        wire::AgentMachine::from_entry(&unknown).unwrap().state,
+        crate::app_wire::machine_from_entry(&unknown).unwrap().state,
         wire::MachineState::Unreachable
     );
 

@@ -1663,7 +1663,7 @@ impl State {
         } else if message.from == Sender::Owner || message.format == TextFormat::Progress {
             self.reply_anchor.remove(&message.topic);
         }
-        message.derive();
+        crate::app_wire::derive(&mut message);
         self.link_refs(&mut message);
         self.push_quiet(message.clone());
         self.emit(json!({"type": "message", "message": message}));
@@ -1702,7 +1702,7 @@ impl State {
         let Some(message) = self.message_mut(topic, id) else {
             return;
         };
-        message.derive();
+        crate::app_wire::derive(message);
         message.rev = rev;
         let mut message = message.clone();
         self.link_refs(&mut message);
@@ -3608,7 +3608,7 @@ impl Transport for App {
                 message.origin = Some(state.wire_origin(origin));
             }
             message.history = true;
-            message.derive();
+            crate::app_wire::derive(&mut message);
             state.link_refs(&mut message);
             // The chat already shows what it sent itself.
             let live = state.messages.get(&topic).is_some_and(|messages| {

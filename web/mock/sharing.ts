@@ -870,7 +870,7 @@ export function createSharing(d: SharingDeps) {
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;
 
-/** A step in words, as the server's `Job::step_title` (plugins/messaging/src/app_wire.rs) says it. */
+/** A step in words, as the server's `Job::step_title` (crates/app-wire/src/lib.rs) says it. */
 function stepTitle(step: string, kind: string): string {
   const removing = kind === "instance_remove" || kind === "project_remove";
   const person = kind === "instance_add" || kind === "instance_update" || kind === "instance_remove";

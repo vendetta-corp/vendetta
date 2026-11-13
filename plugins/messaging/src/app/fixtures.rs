@@ -53,7 +53,7 @@ fn message(id: &str, topic: Option<&str>, from: Sender, text: &str) -> Message {
     if from == Sender::Agent {
         message.format = TextFormat::Markdown;
     }
-    message.derive();
+    crate::app_wire::derive(&mut message);
     message
 }
 
@@ -67,7 +67,7 @@ fn response(id: &str, topic: Option<&str>, text: &str) -> Message {
     let mut message = message(id, topic, Sender::Agent, "");
     message.format = TextFormat::Progress;
     message.responses = vec![text.into()];
-    message.derive();
+    crate::app_wire::derive(&mut message);
     history(message)
 }
 
@@ -236,11 +236,11 @@ fn history_matching() -> Value {
     voice.kind = Kind::Voice;
     voice.transcript = Some("check the logs".into());
     voice.outcome = Some(wire::Outcome::Accepted);
-    voice.derive();
+    crate::app_wire::derive(&mut voice);
     let mut progress = message("202", Some("t1"), Sender::Agent, "");
     progress.format = TextFormat::Progress;
     progress.responses = vec!["First look".into(), "Then a fix".into()];
-    progress.derive();
+    crate::app_wire::derive(&mut progress);
     let frames = vec![
         snapshot(
             "a",
@@ -534,7 +534,7 @@ fn media_reply() -> Value {
         message.format = TextFormat::Plain;
         message.same = vec![wire::media_key(anchor, &blob.id)];
         message.blobs = vec![blob.clone()];
-        message.derive();
+        crate::app_wire::derive(&mut message);
         message
     };
     let reply = |id: &str, text: &str, blobs: &[&wire::BlobRef]| {
@@ -544,7 +544,7 @@ fn media_reply() -> Value {
             message.same.push(wire::media_key(anchor, &blob.id));
             message.blobs.push((*blob).clone());
         }
-        message.derive();
+        crate::app_wire::derive(&mut message);
         message
     };
     let text = "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)";
@@ -564,7 +564,7 @@ fn media_reply() -> Value {
         duration_ms: None,
         frame_rate: None,
     }];
-    speech.derive();
+    crate::app_wire::derive(&mut speech);
     let frames = vec![
         snapshot(
             "a",
@@ -843,7 +843,7 @@ fn catch_up() -> Value {
         let mut message = message("102", Some("t1"), Sender::Agent, "");
         message.format = TextFormat::Progress;
         message.responses = responses.iter().map(|text| text.to_string()).collect();
-        message.derive();
+        crate::app_wire::derive(&mut message);
         message
     };
     let missed: Vec<Arc<String>> = [
@@ -912,7 +912,7 @@ fn turn(rev: u64, responses: &[&str], plan: Option<wire::Plan>) -> Message {
     message.responses = responses.iter().map(|text| text.to_string()).collect();
     message.plan = plan;
     message.rev = rev;
-    message.derive();
+    crate::app_wire::derive(&mut message);
     message
 }
 

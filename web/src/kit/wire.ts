@@ -1,4 +1,4 @@
-// Generated from plugins/messaging/src/app_wire.rs by its wire_types_are_current test; do not edit.
+// Generated from crates/app-wire/src/lib.rs by its wire_types_are_current test; do not edit.
 /** A button that confirms something irreversible, or backs out. */
 export type ButtonRole = "destructive" | "cancel";
 

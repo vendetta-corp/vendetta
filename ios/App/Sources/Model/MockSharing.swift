@@ -293,7 +293,7 @@ final class MockSharing: @unchecked Sendable {
         return .object(job)
     }
 
-    /// A step in words, as the server's `Job::step_title` (plugins/messaging/src/app_wire.rs) says it.
+    /// A step in words, as the server's `Job::step_title` (crates/app-wire/src/lib.rs) says it.
     static func stepTitle(_ step: String, kind: String) -> String {
         let removing = kind == "instance_remove" || kind == "project_remove"
         let person = kind == "instance_add" || kind == "instance_update" || kind == "instance_remove"

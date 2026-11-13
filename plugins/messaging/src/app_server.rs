@@ -2629,8 +2629,8 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 conversation_key: text(&entry["conversation_key"]),
                 kept: entry["kept"].as_bool().unwrap_or(false),
                 deletes_ms: entry["deletes_ms"].as_i64(),
-                machine: wire::AgentMachine::from_entry(entry),
-                declared: wire::Declared::from_entry(entry),
+                machine: crate::app_wire::machine_from_entry(entry),
+                declared: crate::app_wire::declared_from_entry(entry),
                 shared: None,
             })
         })
@@ -2673,7 +2673,7 @@ fn app_state(state: &Value) -> wire::TopicState {
 /// running machine's own terminal (`screen` reaches it through the machine;
 /// a machine agent's host tmux fields are always empty).
 fn has_terminal(agent: &Value) -> bool {
-    match wire::AgentMachine::from_entry(agent) {
+    match crate::app_wire::machine_from_entry(agent) {
         Some(machine) => machine.state == wire::MachineState::Running && agent["exited"] != true,
         None => !agent["pane"].as_str().unwrap_or_default().is_empty(),
     }
@@ -2736,7 +2736,7 @@ fn canvas(value: &Value) -> wire::Canvas {
                     exited: window["exited"].as_bool().unwrap_or_default(),
                     kept: window["kept"].as_bool().unwrap_or_default(),
                     deletes_ms: window["deletes_ms"].as_i64(),
-                    machine: wire::AgentMachine::from_entry(window),
+                    machine: crate::app_wire::machine_from_entry(window),
                     peek: peek(&window["peek"]),
                     shared: serde_json::from_value(window["shared"].clone()).ok(),
                 }
@@ -2806,8 +2806,8 @@ fn overview(value: &Value) -> wire::Overview {
                     conversation_key: text(&agent["conversation_key"]),
                     kept: agent["kept"].as_bool().unwrap_or_default(),
                     deletes_ms: agent["deletes_ms"].as_i64(),
-                    machine: wire::AgentMachine::from_entry(agent),
-                    declared: wire::Declared::from_entry(agent),
+                    machine: crate::app_wire::machine_from_entry(agent),
+                    declared: crate::app_wire::declared_from_entry(agent),
                     shared: None,
                     peek: peek(&agent["peek"]),
                 }

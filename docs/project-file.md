@@ -258,7 +258,7 @@ agent's state changed; `agents` and `history` follow.
 `source`. The overview adds `project_files`: those untrusted, invalid, missing, or
 with items awaiting approval, `{folder, project, state, error?, pending}`.
 
-### App wire (`app_wire.rs`)
+### App wire (`crates/app-wire`)
 
 - `Declared {folder, id, paused, failed: Option<String>}`; `declared: Option<Declared>`
   on `Topic` and `OverviewAgent`.

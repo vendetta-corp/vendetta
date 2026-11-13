@@ -1,6 +1,6 @@
 # Apps
 
-The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, and the iOS app. Their rules are in `plugins/messaging/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `plugins/messaging/src/app_wire.rs`: read and edit that.
+The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, and the iOS app. Their rules are in `plugins/messaging/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `crates/app-wire/src/lib.rs`: read and edit that.
 
 ## Files
 

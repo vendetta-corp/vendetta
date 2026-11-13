@@ -259,22 +259,19 @@ impl Router {
                 machines: entries
                     .iter()
                     .filter_map(|entry| {
-                        Some((
-                            key(entry)?,
-                            crate::app_wire::AgentMachine::from_entry(entry)?,
-                        ))
+                        Some((key(entry)?, crate::app_wire::machine_from_entry(entry)?))
                     })
                     .collect(),
                 declared: entries
                     .iter()
                     .filter_map(|entry| {
-                        Some((key(entry)?, crate::app_wire::Declared::from_entry(entry)?))
+                        Some((key(entry)?, crate::app_wire::declared_from_entry(entry)?))
                     })
                     .collect(),
                 shared: entries
                     .iter()
                     .filter_map(|entry| {
-                        let shared = crate::app_wire::SharedFrom::from_entry(entry)?;
+                        let shared = crate::app_wire::shared_from_entry(entry)?;
                         let own = entry["shared"]["key"]
                             .as_str()
                             .unwrap_or_default()
@@ -285,7 +282,7 @@ impl Router {
                 shares: entries
                     .iter()
                     .filter_map(|entry| {
-                        let shares = crate::app_wire::ShareTo::from_entry(entry);
+                        let shares = crate::app_wire::shares_from_entry(entry);
                         (!shares.is_empty()).then(|| Some((key(entry)?, shares)))?
                     })
                     .collect(),
