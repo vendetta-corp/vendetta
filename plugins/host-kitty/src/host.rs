@@ -49,11 +49,32 @@ impl Instance {
     }
 }
 
+/// How the chooser opens over a Kitty window: a layer panel, an overlay
+/// window, or a panel where the desktop has them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Popup {
+    #[default]
+    Auto,
+    Panel,
+    Overlay,
+}
+
+impl Popup {
+    /// The style the kitten reads.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Panel => "panel",
+            Self::Overlay => "overlay",
+        }
+    }
+}
+
 pub struct Kitty {
     /// The sockets of `[plugins.host-kitty] sockets`; empty finds them.
     sockets: Vec<String>,
-    /// `auto`, `panel`, or `overlay`.
-    popup: String,
+    popup: Popup,
     kitten: PathBuf,
     instances: Mutex<(Option<Instant>, Vec<Instance>)>,
     listings: Mutex<HashMap<String, Listing>>,
@@ -64,7 +85,7 @@ pub struct Kitty {
 type Listing = (Instant, Arc<Vec<OsWindow>>);
 
 impl Kitty {
-    pub fn new(sockets: Vec<String>, popup: String, kitten: PathBuf) -> Self {
+    pub fn new(sockets: Vec<String>, popup: Popup, kitten: PathBuf) -> Self {
         Self {
             sockets,
             popup,
@@ -767,7 +788,7 @@ impl Backend for Kitty {
 
     fn popup(&self, viewport: &str, _title: &str, command: &[&str]) -> Result<()> {
         let (socket, window) = parse_viewport(viewport)?;
-        let mut args: Vec<String> = vec!["popup".into(), self.popup.clone()];
+        let mut args: Vec<String> = vec!["popup".into(), self.popup.as_str().into()];
         args.extend(command.iter().map(|part| (*part).to_owned()));
         let answer = rc::call(
             socket,
@@ -792,7 +813,7 @@ impl Backend for Kitty {
             "route".into(),
             key.into(),
             action.into(),
-            self.popup.clone(),
+            self.popup.as_str().into(),
         ];
         args.extend(program.iter().cloned());
         let answer = rc::call(

@@ -10,13 +10,15 @@ mod tree;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use muxscope_protocol::Heartbeat;
+use muxscope_ui_common::plugin::{terminating, watch_termination};
 use serde::Deserialize;
 use std::{
     fs,
-    io::Read,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 const KITTEN: &str = include_str!("kitten.py");
@@ -33,17 +35,36 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
+/// `[plugins.host-kitty]`.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct Settings {
+    /// Read by the worker, which only supervises an enabled plugin.
+    #[serde(rename = "enabled")]
+    _enabled: bool,
+    #[serde(rename = "command")]
+    _command: Option<Vec<String>>,
     /// Kitty sockets to use, each `unix:/path`. Empty finds running Kitties.
     sockets: Vec<String>,
-    /// `auto`, `panel`, or `overlay`.
-    popup: Option<String>,
+    /// How the chooser opens over a Kitty window.
+    popup: host::Popup,
     /// Title tabs after the agents running in them.
     tab_labels: bool,
     /// Muxscope's shortcuts in Kitty.
     keys: muxscope_host::keys::GlobalKeys,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            _enabled: true,
+            _command: None,
+            sockets: Vec::new(),
+            popup: host::Popup::Auto,
+            tab_labels: false,
+            keys: Default::default(),
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -138,13 +159,11 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let config = load(cli.config.as_deref())?;
+    muxscope_protocol::exit_on_panic();
+    watch_termination()?;
     let kitten = write_kitten()?;
     let settings = config.plugins.kitty;
-    let backend = Arc::new(host::Kitty::new(
-        settings.sockets,
-        settings.popup.unwrap_or_else(|| "auto".into()),
-        kitten,
-    ));
+    let backend = Arc::new(host::Kitty::new(settings.sockets, settings.popup, kitten));
     let socket = muxscope_host::rpc::serve(backend.clone())?;
     let client = Arc::new(muxscope_protocol::Client::from_env("host-kitty")?);
     client.call("report_health", serde_json::json!({"state": "running"}))?;
@@ -156,11 +175,40 @@ fn run() -> Result<()> {
     std::thread::Builder::new()
         .name("shortcuts".into())
         .spawn(move || shortcuts.run())?;
-    if settings.tab_labels {
-        labels::watch(backend, client.clone())?;
+    let labels = if settings.tab_labels {
+        Some(labels::watch(backend, client.clone())?)
+    } else {
+        None
+    };
+    let heartbeat = Heartbeat::new("Main", Duration::from_secs(60));
+    while !terminating() {
+        heartbeat.beat();
+        std::thread::sleep(Duration::from_millis(100));
     }
-    // The worker holds the other end of stdin; end of file means it is gone.
-    let _ = std::io::stdin().read_to_end(&mut Vec::new());
     let _ = fs::remove_file(socket);
+    // Its tabs get their own titles back before the process ends.
+    if let Some(labels) = labels {
+        let _ = labels.join();
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Result<Config, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    #[test]
+    fn settings_read_strictly() {
+        let config = parse("[plugins.host-kitty]\npopup = \"overlay\"\nenabled = true\n").unwrap();
+        assert_eq!(config.plugins.kitty.popup, host::Popup::Overlay);
+        assert_eq!(parse("").unwrap().plugins.kitty.popup, host::Popup::Auto);
+        assert!(parse("[plugins.host-kitty]\npopup = \"overlay \"\n").is_err());
+        assert!(parse("[plugins.host-kitty]\ntab_label = true\n").is_err());
+        // Other plugins' tables are theirs.
+        assert!(parse("[plugins.host-tmux]\nanything = 1\n").is_ok());
+    }
 }

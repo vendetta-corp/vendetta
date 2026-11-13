@@ -2,11 +2,13 @@
 //! own title back, so a Kitty tab reads as itself once its agents end.
 use crate::{host::Kitty, rc};
 use anyhow::Result;
-use muxscope_protocol::{AgentInfo, Client, Event, Topic};
+use muxscope_protocol::{AgentInfo, Client, Event, Heartbeat, Topic};
+use muxscope_ui_common::plugin::terminating;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
+    thread::JoinHandle,
     time::Duration,
 };
 
@@ -58,21 +60,36 @@ fn set_title(kitty: &Kitty, window: &str, title: &str) {
     }
 }
 
-/// Keep tab titles current from the worker's agent list, for as long as the
-/// worker runs. Worker trouble ends the process, whose supervisor restarts it.
-pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<()> {
+/// Every tab this process titled gets its own title back: an empty title is
+/// Kitty's own again.
+fn clear(kitty: &Kitty, shown: &mut HashMap<String, String>) {
+    for (window, _) in shown.drain() {
+        set_title(kitty, &window, "");
+    }
+}
+
+/// Keep tab titles current from the worker's agent list until the worker asks
+/// this plugin to end, then give the tabs their own titles back. Worker trouble
+/// ends the process, whose supervisor restarts it.
+pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<JoinHandle<()>> {
     client.subscribe(&[Topic::Agents, Topic::Resync])?;
-    std::thread::Builder::new()
+    Ok(std::thread::Builder::new()
         .name("tab-labels".into())
         .spawn(move || {
+            let heartbeat = Heartbeat::new("Tab labels", Duration::from_secs(120));
             let mut shown: HashMap<String, String> = HashMap::new();
-            loop {
+            while !terminating() {
+                heartbeat.beat();
                 let listed = client.call("list_agents", json!({})).and_then(|value| {
                     Ok(serde_json::from_value::<Vec<AgentInfo>>(
                         value["agents"].clone(),
                     )?)
                 });
                 let Ok(agents) = listed else {
+                    clear(&kitty, &mut shown);
+                    if terminating() {
+                        return;
+                    }
                     eprintln!("muxscope-host-kitty: lost the worker");
                     std::process::exit(1);
                 };
@@ -80,7 +97,6 @@ pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<()> {
                 shown.retain(|window, _| {
                     let keep = wanted.contains_key(window);
                     if !keep {
-                        // An empty title is Kitty's own again.
                         set_title(&kitty, window, "");
                     }
                     keep
@@ -93,8 +109,8 @@ pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<()> {
                 }
                 let _: Result<Option<Event>> = client.next_event(WAIT);
             }
-        })?;
-    Ok(())
+            clear(&kitty, &mut shown);
+        })?)
 }
 
 #[cfg(test)]

@@ -83,7 +83,7 @@ host = "kitty"          # where agents go when nothing says otherwise
 # For Kitty alone, leave out [plugins.host-tmux].
 
 [plugins.host-kitty]
-# tab_labels = true     # title tabs after the agents in them
+# tab_labels = true     # title tabs after the agents in them, until the plugin stops
 # popup = "auto"        # "panel" or "overlay"
 # sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux; required on macOS
 ```

@@ -191,7 +191,7 @@ pub fn keys(config: &Config, program: &[String]) -> Result<String> {
     let kitten = write_kitten()?;
     let kitten = kitten.to_str().context("Non-UTF8 state directory")?;
     let settings = &config.plugins.kitty;
-    let style = settings.popup.as_deref().unwrap_or("auto");
+    let style = settings.popup.as_str();
     let mut lines = String::from(
         "# Muxscope's shortcuts, kept by muxscope-host-kitty from [plugins.host-kitty.keys].\n\
          allow_remote_control socket-only\n\

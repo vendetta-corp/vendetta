@@ -2174,6 +2174,7 @@ dependencies = [
  "clap",
  "muxscope-host",
  "muxscope-protocol",
+ "muxscope-ui-common",
  "serde",
  "serde_json",
  "tempfile",
