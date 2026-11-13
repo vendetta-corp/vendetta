@@ -111,7 +111,9 @@ impl Router {
         if receipt["id"] == agent.id && receipt["submitted"] == false && receipt["rejected"] == true
         {
             self.state.topics[index].pending = None;
-            self.input_outcome(update, InputOutcome::Rejected)?;
+            let reason = serde_json::from_value(receipt["reason"].clone())
+                .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+            self.refuse_input(update, Refusal::Worker(reason))?;
             return self.notice(
                 &update.destination,
                 "Reset was rejected before submission. Resolve the current provider state locally.",
@@ -121,7 +123,7 @@ impl Router {
             receipt["id"] == agent.id && receipt["submitted"] == true,
             "Reset outcome is uncertain; it will not be repeated"
         );
-        self.input_outcome(update, InputOutcome::Accepted)
+        self.accept_input(update)
     }
 
     pub(super) fn reset_candidate<'a>(
