@@ -89,7 +89,7 @@ export const stopManagingConfirmation = (topic: Topic): Confirmation => {
   const name = chat.displayName(store.state, topic.id);
   const size = teamSize(store.state, topic.id);
   return {
-    title: `Dissolve ${name}’s team?`,
+    title: `Stop managing ${name}'s team?`,
     message: `${size ? `${count(size, "agent")} leave the team and keep running on their own.` : "Its team is empty."} ${name} is told.`,
     confirm: "Stop Managing",
     onConfirm: () => void store.releaseAgents([topic.id]),
@@ -106,7 +106,7 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
   if (!managers.length) return void release();
   const name = (id: string) => chat.displayName(store.state, id);
   onConfirm({
-    title: managers.length === 1 ? `Dissolve ${name(managers[0].id)}’s team?` : `Dissolve ${managers.length} teams?`,
+    title: managers.length === 1 ? `Stop managing ${name(managers[0].id)}'s team?` : `Stop managing ${managers.length} teams?`,
     items: [
       ...managers.map((m) => `${name(m.id)}: ${count(teamSize(store.state, m.id), "agent")}`),
       ...members
@@ -117,7 +117,7 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
       managers.length === 1 ? `Its members keep running, each on its own. Muxscope tells ${name(managers[0].id)}.` : "Their members keep running, each on its own. Muxscope tells the managers.",
       ...(members.length === 1 ? ["The chosen member leaves every team it is in, keeping any of its own."] : members.length > 1 ? ["The chosen members leave every team they are in, keeping any of their own."] : []),
     ].join(" "),
-    confirm: "Remove from Manager",
+    confirm: "Stop Managing",
     onConfirm: () => void release(),
   });
 }
