@@ -42,7 +42,7 @@ pub(crate) struct Message {
     pub images: Vec<MessageImage>,
     pub image_refs: Vec<String>,
     pub final_reference: Option<FinalReference>,
-    pub reminder_key: Option<String>,
+    pub schedule_run: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -72,7 +72,7 @@ struct Cursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     awaiting_user_since_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    reminder_key: Option<String>,
+    schedule_run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_final: Option<(String, u64)>,
 }
@@ -615,7 +615,7 @@ fn deferred_cursor(
         text_offset: 0,
         line_hash: None,
         awaiting_user_since_ms: Some(since),
-        reminder_key: None,
+        schedule_run: None,
         claude_final: None,
     })
 }
@@ -793,7 +793,7 @@ pub(crate) fn read(
         text_offset: scan.text_offset,
         line_hash: scan.line_hash,
         awaiting_user_since_ms: scan.awaiting_user_since_ms,
-        reminder_key: scan.reminder_key,
+        schedule_run: scan.schedule_run,
         claude_final: scan.claude_final,
     })?;
     Ok(ReadResult {
@@ -814,7 +814,7 @@ pub(crate) struct ProgressResult {
     pub tools: Vec<ToolCall>,
     pub supported: bool,
     pub turn_id: Option<String>,
-    pub reminder_key: Option<String>,
+    pub schedule_run: Option<String>,
     pub reset: bool,
     pub path: Option<PathBuf>,
 }
@@ -836,7 +836,7 @@ struct ProgressCursor {
     turn_id: Option<String>,
     closed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    reminder_key: Option<String>,
+    schedule_run: Option<String>,
     /// The open turn's tool calls not yet answered, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     calls: Vec<PendingCall>,
@@ -901,7 +901,7 @@ pub(crate) fn read_progress(
             tools: Vec::new(),
             supported: false,
             turn_id: None,
-            reminder_key: None,
+            schedule_run: None,
             reset: false,
             path: None,
         });
@@ -973,7 +973,7 @@ pub(crate) fn read_progress(
                 baseline_end: len,
                 turn_id: None,
                 closed: true,
-                reminder_key: None,
+                schedule_run: None,
                 calls: Vec::new(),
                 last: None,
             };
@@ -985,7 +985,7 @@ pub(crate) fn read_progress(
                 cursor.offset = start;
                 cursor.baseline_end = start;
                 cursor.turn_id = None;
-                cursor.reminder_key = None;
+                cursor.schedule_run = None;
                 cursor.closed = true;
             }
             cursor
@@ -1032,7 +1032,7 @@ pub(crate) fn read_progress(
         tools,
         supported: true,
         turn_id: cursor.turn_id,
-        reminder_key: cursor.reminder_key,
+        schedule_run: cursor.schedule_run,
         reset,
         path: Some(path),
     })
@@ -1095,7 +1095,7 @@ fn baseline_progress(
             }
         } else {
             cursor.turn_id = None;
-            cursor.reminder_key = None;
+            cursor.schedule_run = None;
             cursor.closed = true;
             turn_start = None;
         }
@@ -1154,7 +1154,7 @@ fn scan_progress(
             // A malformed record might hide a boundary: never associate later
             // commentary with the preceding prompt.
             cursor.turn_id = None;
-            cursor.reminder_key = None;
+            cursor.schedule_run = None;
             cursor.closed = true;
             cursor.calls.clear();
             cursor.last = None;
@@ -1167,8 +1167,8 @@ fn scan_progress(
 }
 
 // Association comes from the persisted input record, never an assistant echo.
-// The scheduler still verifies ownership of the key before suppressing output.
-fn reminder_boundary(provider: Provider, value: &Value) -> Option<Option<String>> {
+// The run's plugin still verifies the run before its output is held back.
+fn run_boundary(provider: Provider, value: &Value) -> Option<Option<String>> {
     let content = providers::reminder_content(provider, value)?;
     let text = content.as_str().or_else(|| {
         content.as_array()?.iter().find_map(|block| {
@@ -1177,20 +1177,14 @@ fn reminder_boundary(provider: Provider, value: &Value) -> Option<Option<String>
                 .flatten()
         })
     });
-    Some(text.and_then(|text| {
-        let rest = text.strip_prefix("[personal-hub-reminder ")?;
-        let (key, suffix) = rest.split_once(']')?;
-        (!key.is_empty()
-            && key.len() <= 256
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
-            && (suffix.is_empty() || suffix.starts_with('\n')))
-        .then(|| key.to_owned())
-    }))
+    Some(
+        text.and_then(|text| {
+            muxscope_protocol::schedule_run::parse(text).map(|(id, _)| id.to_owned())
+        }),
+    )
 }
 
-fn baseline_reminder(file: &mut File, len: u64, provider: Provider) -> Result<Option<String>> {
+fn baseline_run(file: &mut File, len: u64, provider: Provider) -> Result<Option<String>> {
     let start = len.saturating_sub(MAX_SCAN_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(len - start));
@@ -1213,7 +1207,7 @@ fn baseline_reminder(file: &mut File, len: u64, provider: Provider) -> Result<Op
         }
         match serde_json::from_slice::<Value>(&line) {
             Ok(value) => {
-                if let Some(next) = reminder_boundary(provider, &value) {
+                if let Some(next) = run_boundary(provider, &value) {
                     key = next;
                 }
                 let final_record = providers::is_final_record(provider, &value);
@@ -1233,8 +1227,8 @@ fn progress_turn(
     offset: u64,
     cursor: &mut ProgressCursor,
 ) -> bool {
-    if let Some(key) = reminder_boundary(provider, value) {
-        cursor.reminder_key = key;
+    if let Some(key) = run_boundary(provider, value) {
+        cursor.schedule_run = key;
     }
     match providers::turn_event(provider, value, offset) {
         providers::TurnEvent::Closed => cursor.closed = true,
@@ -1432,7 +1426,7 @@ struct Scan {
     line_hash: Option<u64>,
     has_more: bool,
     awaiting_user_since_ms: Option<i64>,
-    reminder_key: Option<String>,
+    schedule_run: Option<String>,
     claude_final: Option<(String, u64)>,
 }
 
@@ -1497,7 +1491,7 @@ fn baseline(file: &mut File, len: u64, provider: Provider) -> Result<Scan> {
         line_hash: None,
         has_more: false,
         awaiting_user_since_ms: None,
-        reminder_key: baseline_reminder(file, len, provider)?,
+        schedule_run: baseline_run(file, len, provider)?,
         claude_final: None,
     })
 }
@@ -1522,7 +1516,7 @@ fn scan(
         line_hash: cursor.line_hash,
         has_more: false,
         awaiting_user_since_ms: cursor.awaiting_user_since_ms,
-        reminder_key: cursor.reminder_key.clone(),
+        schedule_run: cursor.schedule_run.clone(),
         claude_final: cursor.claude_final.clone(),
     };
     let mut text_bytes = 0;
@@ -1575,11 +1569,11 @@ fn scan(
         }
         match value.as_ref() {
             Some(value) => {
-                if let Some(key) = reminder_boundary(provider, value) {
-                    result.reminder_key = key;
+                if let Some(key) = run_boundary(provider, value) {
+                    result.schedule_run = key;
                 }
             }
-            None => result.reminder_key = None,
+            None => result.schedule_run = None,
         }
         if let Some(since) = result.awaiting_user_since_ms {
             let user = value.as_ref().is_some_and(|value| {
@@ -1703,7 +1697,7 @@ fn scan(
                 images: message.images,
                 image_refs: message.image_refs,
                 final_reference,
-                reminder_key: result.reminder_key.clone(),
+                schedule_run: result.schedule_run.clone(),
             });
             if end < message_len {
                 result.text_offset = end;
@@ -1712,7 +1706,7 @@ fn scan(
                 break;
             }
             if is_final {
-                result.reminder_key = None;
+                result.schedule_run = None;
                 if let Some(uuid) = value
                     .as_ref()
                     .and_then(|value| providers::final_uuid(provider, value))

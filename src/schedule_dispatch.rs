@@ -247,6 +247,15 @@ fn launch_master(
     ]);
     host.launch_command(&schedule.cwd, destination, &command)
 }
+/// What a run submits: a plugin's run is marked, so its plugin can tell the
+/// turn it starts (docs/protocol.md, "Plugin schedules").
+fn submitted_text(schedule: &Schedule) -> String {
+    match schedule.plugin {
+        Some(_) => muxscope_protocol::schedule_run::mark(&schedule.id, &schedule.prompt),
+        None => schedule.prompt.clone(),
+    }
+}
+
 fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
     if schedule.master {
         let config = crate::config::load_current()?;
@@ -265,10 +274,11 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     }
     let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
+    let text = submitted_text(schedule);
     let submitted = control
         .request(&SendMessage {
             id: id.to_owned(),
-            text: schedule.prompt.clone(),
+            text,
             require_idle: false,
             origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
         })
@@ -850,6 +860,34 @@ mod tests {
             source: None,
             plugin: Some("hub".into()),
         })
+    }
+
+    #[test]
+    fn only_a_plugins_run_is_marked() {
+        let mut schedule = Schedule {
+            id: "hub-reminder".into(),
+            cron: None,
+            at: None,
+            timezone: None,
+            enabled: true,
+            provider: "omp".into(),
+            session_id: Some("one".into()),
+            session_file: None,
+            reuse: false,
+            cwd: "/".into(),
+            tmux_session: "fixture".into(),
+            prompt: "Remind".into(),
+            master: true,
+            guard: None,
+            source: None,
+            plugin: Some("hub".into()),
+        };
+        assert_eq!(
+            submitted_text(&schedule),
+            "[muxscope-schedule hub-reminder]\nRemind"
+        );
+        schedule.plugin = None;
+        assert_eq!(submitted_text(&schedule), "Remind");
     }
 
     #[test]

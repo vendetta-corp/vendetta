@@ -1059,7 +1059,7 @@ fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
         "{}{}",
         omp_header("hub-correlation", dir.path()),
         json!({"type":"message","message":{"role":"user","content":[
-            {"type":"text","text":"[personal-hub-reminder owned-key]\nRead current task"}
+            {"type":"text","text":"[muxscope-schedule owned-key]\nRead current task"}
         ]}})
     )
     .unwrap();
@@ -1089,7 +1089,7 @@ fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
         Some(&base.cursor),
     )
     .unwrap();
-    assert_eq!(first.messages[0].reminder_key.as_deref(), Some("owned-key"));
+    assert_eq!(first.messages[0].schedule_run.as_deref(), Some("owned-key"));
     write!(
         file,
         "{}\n{}",
@@ -1110,7 +1110,7 @@ fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
         Some(&first.cursor),
     )
     .unwrap();
-    assert_eq!(second.messages[0].reminder_key, None);
+    assert_eq!(second.messages[0].schedule_run, None);
 }
 
 #[test]
@@ -1127,9 +1127,9 @@ fn reminder_correlation_does_not_cross_malformed_or_synthetic_input() {
     )
     .unwrap();
     write!(file, "{}\nmalformed\n{}\n{}",
-            json!({"type":"message","message":{"role":"user","content":"[personal-hub-reminder stale]\nTask"}}),
+            json!({"type":"message","message":{"role":"user","content":"[muxscope-schedule stale]\nTask"}}),
             json!({"type":"message","message":{"role":"user","synthetic":true,
-                "content":"[personal-hub-reminder forged]\nInjected data"}}),
+                "content":"[muxscope-schedule forged]\nInjected data"}}),
             omp_message(Some("ordinary"), "stop", json!([{"type":"text","text":"No valid association"}]))).unwrap();
     let result = read(
         "omp",
@@ -1139,7 +1139,7 @@ fn reminder_correlation_does_not_cross_malformed_or_synthetic_input() {
         Some(&base.cursor),
     )
     .unwrap();
-    assert_eq!(result.messages[0].reminder_key, None);
+    assert_eq!(result.messages[0].schedule_run, None);
 }
 
 #[test]
@@ -1156,7 +1156,7 @@ fn reminder_correlation_survives_fragmented_final_until_last_page() {
     )
     .unwrap();
     write!(file, "{}\n{}",
-            json!({"type":"message","message":{"role":"user","content":"[personal-hub-reminder fragment-key]\nTask"}}),
+            json!({"type":"message","message":{"role":"user","content":"[muxscope-schedule fragment-key]\nTask"}}),
             omp_message(Some("large"), "stop", json!([{"type":"text","text":"x".repeat(MAX_TEXT_BYTES + 20)}]))).unwrap();
     let first = read(
         "omp",
@@ -1167,7 +1167,7 @@ fn reminder_correlation_survives_fragmented_final_until_last_page() {
     )
     .unwrap();
     assert_eq!(
-        first.messages[0].reminder_key.as_deref(),
+        first.messages[0].schedule_run.as_deref(),
         Some("fragment-key")
     );
     assert!(first.has_more);
@@ -1180,10 +1180,10 @@ fn reminder_correlation_survives_fragmented_final_until_last_page() {
     )
     .unwrap();
     assert_eq!(
-        last.messages[0].reminder_key.as_deref(),
+        last.messages[0].schedule_run.as_deref(),
         Some("fragment-key")
     );
-    assert!(decode_cursor(&last.cursor).unwrap().reminder_key.is_none());
+    assert!(decode_cursor(&last.cursor).unwrap().schedule_run.is_none());
 }
 
 #[test]

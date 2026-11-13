@@ -14,6 +14,7 @@ mod provider;
 mod questions;
 pub mod reference;
 pub mod rpc;
+pub mod schedule_run;
 pub mod services;
 mod session;
 pub mod sharing;

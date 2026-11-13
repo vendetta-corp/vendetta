@@ -837,19 +837,16 @@ fn personal_projection_requires_the_current_unique_master_not_a_topic_name() {
 #[test]
 fn personal_reminder_markers_require_an_explicit_leading_correlation() {
     assert_eq!(
-        reminder_marker("[personal-hub-reminder abc-123]\nReminder"),
+        reminder_marker("[muxscope-schedule abc-123]\nReminder"),
         Some(("abc-123", "Reminder"))
     );
+    assert_eq!(reminder_marker("Quoted [muxscope-schedule abc-123]"), None);
+    assert_eq!(reminder_marker("[muxscope-schedule ]\nReminder"), None);
     assert_eq!(
-        reminder_marker("Quoted [personal-hub-reminder abc-123]"),
+        reminder_marker("[muxscope-schedule abc 123]\nReminder"),
         None
     );
-    assert_eq!(reminder_marker("[personal-hub-reminder ]\nReminder"), None);
-    assert_eq!(
-        reminder_marker("[personal-hub-reminder abc 123]\nReminder"),
-        None
-    );
-    let echo = "[personal-hub-reminder abc-123]\nReminder";
+    let echo = "[muxscope-schedule abc-123]\nReminder";
     assert_eq!(strip_reminder_marker(echo, None), echo);
     assert_eq!(strip_reminder_marker(echo, Some("other")), echo);
     assert_eq!(strip_reminder_marker(echo, Some("abc-123")), "Reminder");
@@ -865,7 +862,7 @@ fn personal_assistant_marker_without_input_association_does_not_suppress_output(
         hub_snapshot("echo", 1).to_string(),
     )
     .unwrap();
-    let echo = "[personal-hub-reminder not-owned]\nOrdinary response quoting a marker.";
+    let echo = "[muxscope-schedule not-owned]\nOrdinary response quoting a marker.";
     harness.lock().batches.insert(
         Some("baseline".into()),
         batch("finished", &[("final", echo)], false),
@@ -873,6 +870,57 @@ fn personal_assistant_marker_without_input_association_does_not_suppress_output(
     let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
     assert!(router.drain(0, &agent).unwrap());
     assert!(harness.lock().sent.iter().any(|part| part["text"] == echo));
+}
+
+#[test]
+fn schedule_runs_ask_the_plugin_whose_name_prefixes_them() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    enable_hub(&directory, &harness, &mut router);
+    fs::write(
+        directory.path().join("snapshot.json"),
+        hub_snapshot("runs", 1).to_string(),
+    )
+    .unwrap();
+    {
+        let mut harness = harness.lock();
+        harness.services = vec![json!({"name": "hub-runs", "plugin": "hub",
+            "methods": [{"name": "run_status"}, {"name": "run_receipt"}]})];
+        harness
+            .runs
+            .insert("hub-said".into(), ("submitted".into(), true));
+        harness
+            .runs
+            .insert("hub-stale".into(), ("submitted".into(), false));
+        let mut finished = batch("finished", &[], false);
+        finished["messages"] = json!([
+            {"id": "said", "text": "Call the bank", "schedule_run": "hub-said"},
+            {"id": "stale", "text": "Already done", "schedule_run": "hub-stale"},
+            {"id": "other", "text": "Nobody tracks this", "schedule_run": "elsewhere-1"},
+        ]);
+        harness.batches.insert(Some("baseline".into()), finished);
+    }
+    let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
+    assert!(router.drain(0, &agent).unwrap());
+    let harness = harness.lock();
+    let texts: Vec<_> = harness
+        .sent
+        .iter()
+        .map(|part| part["text"].clone())
+        .collect();
+    assert!(texts.contains(&json!("Call the bank")), "{texts:?}");
+    assert!(texts.contains(&json!("Nobody tracks this")), "{texts:?}");
+    assert!(!texts.contains(&json!("Already done")), "{texts:?}");
+    // The run the plugin no longer wants said is acknowledged as suppressed.
+    assert_eq!(harness.runs["hub-stale"].0, "suppressed");
+    assert!(
+        harness
+            .calls
+            .iter()
+            .all(|(name, args)| name != "service_call"
+                || args["service"] == "hub-runs"
+                || args["method"] == "projection")
+    );
 }
 
 #[test]
@@ -1089,6 +1137,10 @@ struct Harness {
     replaced: Vec<(String, String)>,
     finals: HashMap<String, String>,
     hub_snapshot_path: Option<PathBuf>,
+    /// What `services` lists.
+    services: Vec<Value>,
+    /// Schedule runs a plugin tracks: status and eligibility, by schedule.
+    runs: HashMap<String, (String, bool)>,
     /// The tracked messages the transport still shows, when it can tell.
     shown: Option<HashSet<String>>,
     /// The transport offers Allow/Deny, as the app does.
@@ -4040,6 +4092,20 @@ fn open_with(
             "read_final" => Ok(json!({"text":harness.finals
                     .get(args["reference"]["record_id"].as_str().unwrap())
                     .context("Exact final record is unavailable")?})),
+            "services" => Ok(json!({"services": harness.services})),
+            "service_call" if args["method"] == "run_status" => {
+                let schedule = args["args"]["schedule"].as_str().unwrap();
+                Ok(match harness.runs.get(schedule) {
+                    Some((status, eligible)) => json!({"status": status, "eligible": eligible}),
+                    None => json!({"status": null}),
+                })
+            }
+            "service_call" if args["method"] == "run_receipt" => {
+                let schedule = args["args"]["schedule"].as_str().unwrap().to_owned();
+                let status = args["args"]["status"].as_str().unwrap().to_owned();
+                harness.runs.get_mut(&schedule).context("Unknown run")?.0 = status;
+                Ok(json!({}))
+            }
             "service_call" if args["method"] == "projection" => {
                 let path = harness
                     .hub_snapshot_path
