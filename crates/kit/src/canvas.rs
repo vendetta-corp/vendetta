@@ -10,18 +10,21 @@ pub const MIN_ZOOM: f64 = 0.08;
 pub const MAX_ZOOM: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Size {
     pub w: f64,
     pub h: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -64,6 +67,7 @@ impl Rect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Camera {
     pub x: f64,
     pub y: f64,
@@ -304,6 +308,7 @@ impl Glide {
 
 /// A cubic curve from `from` to `to` through two control points.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Curve {
     pub from: Point,
     pub control1: Point,

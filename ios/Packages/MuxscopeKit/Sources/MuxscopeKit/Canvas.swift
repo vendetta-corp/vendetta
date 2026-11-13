@@ -373,7 +373,7 @@ public struct CanvasCamera: Equatable, Sendable {
     /// This camera's zoom times `factor`, clamped, with the board point `kept`
     /// at the viewport point `at`: as a double tap zooms where the finger is.
     public func zoomed(by factor: Double, keeping kept: CanvasPoint, at point: CanvasPoint) -> CanvasCamera {
-        CanvasCamera(cameraZoomedBy(camera: kit, factor: factor, kept: kept.kit, at: point.kit))
+        KitC.zoomed(self, by: factor, keeping: kept, at: point)
     }
 
     /// Whether it is as close as the board goes.
@@ -403,7 +403,7 @@ public struct CanvasCamera: Equatable, Sendable {
     /// point under `anchor` goes straight from where it was to where it
     /// lands, so a zoom about a point keeps that point still.
     public static func between(_ from: CanvasCamera, _ to: CanvasCamera, anchor: CanvasPoint, progress: Double) -> CanvasCamera {
-        progress >= 1 ? to : CanvasCamera(cameraBetween(from: from.kit, to: to.kit, anchor: anchor.kit, progress: progress))
+        progress >= 1 ? to : KitC.between(from, to, anchor: anchor, progress: progress)
     }
 
     /// How far apart the board's dots are on screen: a cell multiple that never gets too dense.
@@ -437,7 +437,7 @@ public struct CanvasGlide: Equatable, Sendable {
     /// with `camera` showing `content` (board points) in `viewport`; none
     /// when it would not move.
     public init?(velocity: CanvasPoint, camera: CanvasCamera, content: CanvasRect?, viewport: CanvasSize) {
-        guard let glide = canvasGlide(velocity: velocity.kit, camera: camera.kit, content: content?.kit, viewport: viewport.kit)
+        guard let glide = KitC.glide(velocity: velocity, camera: camera, content: content, viewport: viewport)
         else { return nil }
         self.velocity = CanvasPoint(glide.velocity)
         duration = glide.duration
@@ -446,7 +446,7 @@ public struct CanvasGlide: Equatable, Sendable {
 
     /// How far it has gone `t` seconds after letting go.
     public func travel(at t: Double) -> CanvasPoint {
-        CanvasPoint(canvasGlideTravel(velocity: velocity.kit, t: t))
+        KitC.travel(velocity: velocity, t: t)
     }
 }
 
@@ -507,7 +507,7 @@ public struct TreeLine: Equatable, Sendable, Identifiable {
         self.child = child.project
         color = parent.color
         // Halfway from the parent's bottom to the child's top, wherever the child is.
-        points = canvasTreeRoute(parent: parent.cells.points.kit, child: child.cells.points.kit).map(CanvasPoint.init)
+        points = KitC.treeRoute(parent: parent.cells.points, child: child.cells.points)
     }
 }
 
@@ -605,7 +605,7 @@ public struct EdgeRoute: Equatable, Sendable {
     /// line never doubles back over either window. Rectangles in any one unit;
     /// `bend` is the least a curve leaves its end straight, in that unit.
     public init(parent: CanvasRect, child: CanvasRect, bend least: Double = 48) {
-        let curve = canvasEdgeRoute(parent: parent.kit, child: child.kit, bend: least)
+        let curve = KitC.edgeRoute(parent: parent, child: child, bend: least)
         from = CanvasPoint(curve.from)
         control1 = CanvasPoint(curve.control1)
         control2 = CanvasPoint(curve.control2)
@@ -771,7 +771,7 @@ extension CanvasLayout {
     /// for the board seen whole, else the close one, so a picture is only ever
     /// drawn smaller, never enlarged; none above the most, where windows are drawn live.
     public static func pictureZoom(_ zoom: Double) -> Double? {
-        canvasPictureZoom(zoom: zoom)
+        KitC.pictureZoom(zoom)
     }
 
     /// Whether a window's text is drawn to be read: wide enough on screen at
@@ -785,7 +785,7 @@ extension CanvasLayout {
     /// around it, kept while the view stays inside it and is not far smaller,
     /// so a pan redraws only as it nears the edge. Nil keeps the current one.
     public static func detailRegion(current: CanvasRect?, visible: CanvasRect) -> CanvasRect? {
-        canvasDetailRegion(current: current?.kit, visible: visible.kit).map(CanvasRect.init)
+        KitC.detailRegion(current: current, visible: visible)
     }
 
     /// The window a press at this point is on, title bar, menu, or screen;

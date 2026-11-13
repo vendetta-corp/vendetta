@@ -22,6 +22,8 @@ uniffi::setup_scaffolding!();
 
 #[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(any(feature = "ffi", test))]
+mod ffi_c;
 #[cfg(feature = "wasm")]
 mod wasm;
 
