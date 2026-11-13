@@ -15,7 +15,7 @@ live state, replies as they stream, questions as native cards, voice notes and
 read-aloud replies, photos, videos, audio files, and pages, a message queue for after the agent's
 turn, tasks, [schedules](scheduling.md) (a new agent each run, the same agent each
 time, or one exact conversation; on a time, once, or on demand, for Run now and
-[webhooks](webhooks.md)), the [overview board](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
+[webhooks](webhooks.md)), the [overview dashboard](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
 private WebSocket, the same one for every client.
 
 Listen and voice mode read replies through `[plugins.speech.narration]` (on a
@@ -67,8 +67,8 @@ away; it never turns into Read. On Telegram a dropped message's 👍 turns 👎,
 
 **Mute** in a chat's menu, or a row's, silences that agent everywhere (see
 [muted agents](messaging.md#talking-to-agents)); `/mute` and `/unmute` in the chat do
-the same. A struck-through bell marks it in the list, the chat header, the overview,
-and on the board. Its chat still updates and counts unread, but it notifies nothing
+the same. A struck-through bell marks it in the list, the chat header, and the
+overview. Its chat still updates and counts unread, but it notifies nothing
 and leaves the app badge and the browser tab's count; its alerts still sound. Agents
 a manager starts begin muted, and the manager relays what you need.
 

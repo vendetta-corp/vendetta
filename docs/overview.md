@@ -64,28 +64,25 @@ running and ready agents too.
 
 ## In the apps
 
-![The web client's overview board](images/web-board.png)
+![The web client's overview dashboard](images/web-dashboard.png)
 
-<p align="center"><img src="images/ios-board.png" width="280" alt="The overview board on an iPhone"></p>
+<p align="center"><img src="images/ios-dashboard.png" width="280" alt="The overview dashboard on an iPhone"></p>
 
-The web client shows the same board with no chat open, sharing its layout,
-once its windows are laid out at their chats' heights: each window shows its
-chat or its live terminal; hold or right-click anywhere on one with a chat for its
-menu, Open chat and Voice note first, then its chat's actions. Select one to send it
-a message, and double-click it to open its chat. Drag windows
-and frames, pan by dragging the board or inside a window (a finger's flick
-glides on; two fingers pinch to zoom), zoom, fit, tidy (once you confirm), and undo there too. The side
-panel holds the same lists; on a phone-width screen a Lists button in the board's
-corner, counting what needs you, opens them in a sheet over it. The iPhone app shows the
-board from a grid button. Each window shows your last message, the agent's
-latest reply, and what it is doing, or its terminal. One finger pans from
-anywhere, and a fling glides on; two fingers zoom, a double tap zooms in, and a
-two-finger tap zooms out. A window's title bar or a frame's header drags. A tap
-brings a window close enough to read, as wide as the screen; holding it anywhere, or tapping its ⋯, opens its menu
-with Open Chat and Send Voice Note first, and holding a frame's label its project
-color. The board appears once its windows are laid out at their chats' heights. Its toolbar undoes,
-tidies, fits, zooms, and switches between chats and terminals, and the minimap
-moves the view. The lists open from their own button, beside
-the board where there is room; an ended conversation resumes there after a
-confirmation. On both, when a chat grows or an agent comes or goes and the
-board is laid out anew, the window you're looking at stays where it is.
+The web client with no chat open, and the iPhone and iPad apps' Overview, show
+your agents as a dashboard of four lanes: Needs you (a question or an approval,
+the longest waiting first), Working, Ready, and Ended today. An agent moves to
+its lane by itself as its state changes. Each card shows the agent's title, its
+question, approval, tool call, or last reply, its project's colour, its
+provider, how far it is through its todo list, its team (Manages N, or its
+manager), the schedule that started it, and how long ago it last changed.
+
+Answer a question or approve and deny right on its card; a question with more
+steps or a note opens its chat. Click or tap a card to open its chat; hover (or
+hold, on iPhone) for its other actions. Narrow the lanes by project, provider,
+or search. The strip along the bottom shows the next scheduled runs, today's
+tasks, and usage.
+
+On the web, ←/→ move between lanes and ↑/↓ between cards, Enter opens the
+chat, `/` searches, 1–3 pick an option of a question in focus, and a/d approve or
+deny. On an iPhone the lanes are pages: swipe between them, or tap their
+names; Coming up, at the end of Needs you, lists the next runs and today's tasks.
