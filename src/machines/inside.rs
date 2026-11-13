@@ -126,11 +126,7 @@ pub fn photo_prompt(images: &[muxscope_media::Image], text: &str) -> Result<Stri
             .mode(0o600)
             .open(&path)?;
         std::io::Write::write_all(&mut file, image.bytes())?;
-        prompt = format!(
-            "{prompt}{}Messaging photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
-            if prompt.is_empty() { "" } else { "\n\n" },
-            serde_json::to_string(&path)?
-        );
+        prompt = muxscope_protocol::with_photo_file(&prompt, &path);
     }
     Ok(prompt)
 }
