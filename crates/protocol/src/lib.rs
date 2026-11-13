@@ -9,6 +9,7 @@ mod keys;
 mod master;
 mod messages;
 mod pages;
+mod photo;
 pub mod process;
 mod provider;
 mod questions;
@@ -51,6 +52,7 @@ pub use messages::{
     trim_progress,
 };
 pub use pages::{linked_page, page_link, web_base};
+pub use photo::{PHOTO_FILE_LEAD, with_photo_file};
 pub use provider::Provider;
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,

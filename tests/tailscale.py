@@ -145,7 +145,10 @@ def scenario(fixture, control, admin_port):
     check(config.read_text() == their_config, 'their config was rewritten')
     check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
     # Her worker gives her messaging the new address.
-    ana = owned_worker.Control(fixture.person_env('ana'), name='app')
+    ana = owned_worker.Control(dict(
+        fixture.person_env('ana'),
+        XDG_RUNTIME_DIR=str(Path(fixture.env['XDG_RUNTIME_DIR']) / 'muxscope/people/ana')),
+        name='app')
     wait('her worker has it', lambda: ana.call('app_address')['url'] == name_url)
     row = fixture.listed()['ana']
     check(row['address']['state'] == 'answering' and row['web'] == 'https://muxscope-ana.test.ts.net/',

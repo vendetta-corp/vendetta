@@ -1131,11 +1131,7 @@ impl Router {
             } else {
                 let path = self.media.put(&image);
                 let path = self.input_preflight(update, path)?;
-                prompt = format!(
-                    "{prompt}{}Messaging photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
-                    if prompt.is_empty() { "" } else { "\n\n" },
-                    serde_json::to_string(&path)?
-                );
+                prompt = muxscope_protocol::with_photo_file(&prompt, &path);
             }
         }
         if let Some(transcript) = reply_transcript {
