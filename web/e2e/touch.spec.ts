@@ -54,6 +54,10 @@ async function swipe(page: Page, from: { x: number; y: number }, dx: number, dy:
 async function shown(page: Page, target: Locator) {
   await expect(target).toBeVisible();
   await target.scrollIntoViewIfNeeded();
+  // Clear of the dock floating over the list's end.
+  const dock = await page.locator(".dock").boundingBox();
+  const at = (await target.boundingBox())!;
+  if (dock && at.y + at.height / 2 > dock.y - 8) await target.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const box = (await target.boundingBox())!;
   const { height } = page.viewportSize()!;
   const top = Math.max(box.y, 0);
