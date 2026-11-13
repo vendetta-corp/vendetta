@@ -215,8 +215,8 @@ def main():
             assert sorted(assigned['members']) == sorted([key_of['one'], key_of['remote']]), assigned
             assert team() == {key_of['lead']: [key_of['one'], key_of['remote']]}, team()
             listing = listed()
-            assert listing[pids['lead']]['manager'] is True and listing[pids['lead']]['managed_by'] is None
-            assert listing[pids['remote']]['managed_by'] == key_of['lead'], listing[pids['remote']]
+            assert listing[pids['lead']]['manager'] is True and listing[pids['lead']]['managers'] == []
+            assert listing[pids['remote']]['managers'] == [key_of['lead']], listing[pids['remote']]
 
             config = temp / 'chooser.toml'
             config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n[history]\nenabled = false\n'

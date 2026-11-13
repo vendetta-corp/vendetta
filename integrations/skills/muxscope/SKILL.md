@@ -297,8 +297,14 @@ Copy links as printed; never build or shorten one.
 
 When the owner asks you to manage or absorb other agents, `muxscope agent adopt KEY...`
 makes you their manager: every client then shows them beneath you. `muxscope agent team`
-lists your team; agents you `create` join it, muted; `muxscope agent release KEY` lets one
-go. Plan, delegate with `send`, and verify; leave agents outside your team alone.
+lists your team; agents you `create` join it, muted; `muxscope agent release KEY` takes one
+out of your team only. Plan, delegate with `send`, and verify; leave agents outside your
+team alone.
+
+A member may have other managers too (its `managers` in `team` and `list`). Each of
+you gets its team updates and may prompt, answer, and mute it; coordinate with the
+others through what it reports rather than undoing their requests. `delete` refuses a
+member another manager leads: release it instead.
 
 A muted agent never alerts the owner. Your muted members' finished turns, questions,
 approvals, errors, and exits reach you instead, batched in a "Muxscope team update"
@@ -343,6 +349,6 @@ Never adopt agents you didn't start unless the owner asks.
 
 Teams nest. `muxscope agent create --manager --task …` makes a sub-manager in your team:
 it leads its own agents and reports to you as a muted member. If your brief says you are
-in another manager's team, you are that sub-manager: your events and flagged replies
-reach your manager, not the owner, so where this section says the owner, read your
-manager.
+in other managers' teams, you are that sub-manager: your events and flagged replies
+reach each of your managers, not the owner, so where this section says the owner, read
+your managers.

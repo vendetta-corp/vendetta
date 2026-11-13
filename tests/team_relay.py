@@ -111,7 +111,8 @@ def main():
         for key in ('TMUX', 'TMUX_PANE'):
             env.pop(key, None)
         tmux = ['tmux', '-S', socket]
-        names = ('manager', 'finisher', 'asker', 'approver', 'leaver', 'loud', 'quiet', 'sub', 'deep')
+        names = ('manager', 'finisher', 'asker', 'approver', 'leaver', 'loud', 'quiet', 'sub', 'deep',
+                 'co')
 
         def start(name):
             command = (['-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160', '-y', '40']
@@ -425,7 +426,7 @@ def main():
                               and typed(sub_pane)[len(sub_before):], 'The sub-manager got no notice',
                               timeout=40)
             assert 'DEEP_REPLY' in notice and key['deep'] in notice, notice
-            assert 'which sends it to your manager' in notice, notice
+            assert 'which sends it to your managers' in notice, notice
             # Its quiet turn reaches nobody; with the next notice, its flagged one
             # reaches the manager, alone.
             assert agents()[fixtures['sub'][1]]['quiet'] is True
@@ -446,6 +447,59 @@ def main():
                 assert not alerted(name), (name, notifications())
             print('PASS a sub-manager\'s member reaches it alone; its quiet turn reaches nobody, '
                   'and its flagged turn reaches the manager above it, never the owner')
+
+            # Two managers: the finisher joins co's team too; each gets its own notice.
+            co_pane = fixtures['co'][0]
+            joined = rpc.call('assign_agents', {'manager': key['co'], 'members': [key['finisher']]})
+            assert joined['members'] == [key['finisher']] and joined['notified'] is True, joined
+            wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(co_pane), 'co got no brief')
+            assert agents()[fixtures['finisher'][1]]['managers'] == [key['manager'], key['co']]
+            for name in ('manager', 'co'):
+                set_state(name, state='idle', question_pending=False, detail='Done')
+            wait_for(lambda: state_of('manager') == 'idle' and state_of('co') == 'idle',
+                     'The managers did not settle')
+            manager_before, co_before = typed(manager_pane), typed(co_pane)
+            set_state('finisher', state='running', detail='Working')
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+            time.sleep(1.5)
+            reply('finisher', 'RELAY_BOTH: shared work done.')
+            set_state('finisher', state='idle', detail='Done')
+            for pane, before_text, who in ((manager_pane, manager_before, 'manager'),
+                                           (co_pane, co_before, 'co')):
+                told = wait_for(lambda: 'RELAY_BOTH' in typed(pane)[len(before_text):]
+                                and typed(pane)[len(before_text):], f'{who} got no notice', timeout=40)
+                assert told.count(NOTICE) == 1, (who, told)
+            time.sleep(2)
+            assert all('RELAY_BOTH' not in n.get('text', '') for n in alerted('finisher')), \
+                notifications()
+            print('PASS a member of two managers reaches each in its own notice, never the owner')
+
+            # One manager refusing leaves the event with the other; only when both
+            # refuse does the owner get it.
+            set_state('manager', state='input', question_pending=True, detail='Busy asking')
+            wait_for(lambda: state_of('manager') == 'input', 'The manager did not ask')
+            co_before = typed(co_pane)
+            set_state('finisher', state='running', detail='Working')
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+            time.sleep(1.5)
+            reply('finisher', 'RELAY_ONE_TOOK')
+            set_state('finisher', state='idle', detail='Done')
+            wait_for(lambda: 'RELAY_ONE_TOOK' in typed(co_pane)[len(co_before):], 'co got no notice',
+                     timeout=40)
+            time.sleep(4)
+            assert all('RELAY_ONE_TOOK' not in n.get('text', '') for n in alerted('finisher')), \
+                notifications()
+            set_state('co', state='input', question_pending=True, detail='co asks too')
+            wait_for(lambda: state_of('co') == 'input', 'co did not ask')
+            set_state('finisher', state='running', detail='Working')
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+            time.sleep(1.5)
+            reply('finisher', 'RELAY_NONE_TOOK')
+            set_state('finisher', state='idle', detail='Done')
+            fallback = wait_for(lambda: [n for n in alerted('finisher') if 'RELAY_NONE_TOOK' in n.get('text', '')],
+                                'The owner did not get the event both managers refused', timeout=45)
+            assert len(fallback) == 1, fallback
+            print('PASS the owner gets a member\'s event only when none of its managers takes it')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)

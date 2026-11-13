@@ -111,7 +111,9 @@ and you are told; it waits for you to start it again.
   it. To stop one, stop it from Muxscope, which pauses it.
 - **`manager = true`** starts it as a manager, with `brief` as its request.
   **`manager = "ID"`** puts it in that declared agent's team, muted, as agents a
-  manager starts are. Teams nest: a manager can be in another manager's team.
+  manager starts are. Teams nest: a manager can be in another manager's team. The file
+  names one manager; managers added from a client stay alongside it, and changing or
+  removing `manager` takes it out of only the declared one's team.
 
 ## Schedules
 

@@ -314,20 +314,20 @@ def team_actions(agents, client, seen, entry, chat, lead):
     # The fixture runs outside tmux with no native prompt channel: it cannot be told.
     assert assigned['value']['notified'] is False and assigned['value']['notice_error'], assigned
     placed(since, manager, manager=True)
-    placed(since, chat, manager=False, managed_by=manager)
+    placed(since, chat, manager=False, managers=[manager])
     refused = agents('assign', {'manager': chat, 'members': [manager]})
     assert not refused['ok'] and 'cannot' in refused['message'], refused
     since = len(seen)
     released = agents('release', {'topics': [chat]})
     assert released['ok'] and len(released['value']['released']) == 1, released
-    placed(since, chat, managed_by=None)
+    placed(since, chat, managers=None)
     since = len(seen)
     dismissed = agents('release', {'topics': [manager]})
     assert dismissed['ok'] and dismissed['value']['dismissed'] == [conversation], dismissed
     placed(since, manager, manager=False)
     since = len(seen)
     assert agents('assign', {'manager': manager, 'members': [chat]})['ok']
-    placed(since, chat, managed_by=manager)
+    placed(since, chat, managers=[manager])
     print('PASS app chats join and leave a manager\'s team, and each chat shows its place')
 
     # Its team's model and effort, by the manager's chat; each provider on its own.
