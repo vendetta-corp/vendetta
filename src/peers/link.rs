@@ -29,11 +29,13 @@ const SHARES: u8 = 4;
 const PROVIDERS: u8 = 8;
 const ALL: u8 = AGENTS | HISTORY | SHARES | PROVIDERS;
 
-/// What an event from a person's worker may have changed.
+/// What an event from a person's worker may have changed. The shares, a
+/// short list, come with the agents and the history, so a listing never
+/// shows what a share reveals before the share.
 fn changed_by(event: &Event) -> u8 {
     match event {
-        Event::Agents => AGENTS,
-        Event::History => HISTORY,
+        Event::Agents => AGENTS | SHARES,
+        Event::History => HISTORY | SHARES,
         Event::Providers => PROVIDERS,
         // Shares and people change what every listing may show; a resync,
         // or anything else, may have changed anything.
