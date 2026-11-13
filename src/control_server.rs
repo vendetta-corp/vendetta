@@ -1520,7 +1520,9 @@ struct Observed {
     listing: Option<Listing>,
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
+    history_changes: crate::file_wake::Changes,
     deletions: Option<u64>,
+    deletion_changes: crate::file_wake::Changes,
     statuses: Option<u64>,
     names: Option<u64>,
     teams: Option<u64>,
@@ -1725,10 +1727,13 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
         scan_agents(control, host, observed, &mut events);
     }
     events.extend(transcript_events(observed));
-    if changed(
-        &mut observed.history,
-        directory_stamp(&crate::history::directory()),
-    ) || names
+    // Hundreds of journals: listed again only after a change in the folder.
+    if (observed.history_changes.maybe(&crate::history::directory())
+        && changed(
+            &mut observed.history,
+            directory_stamp(&crate::history::directory()),
+        ))
+        || names
         || teams
         || mutes
         || kept
@@ -1737,10 +1742,10 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     {
         events.push(Event::History);
     }
-    if changed(
-        &mut observed.deletions,
-        directory_stamp(&crate::lifecycle::directory().join("lifecycle")),
-    ) {
+    let lifecycle = crate::lifecycle::directory().join("lifecycle");
+    if observed.deletion_changes.maybe(&lifecycle)
+        && changed(&mut observed.deletions, directory_stamp(&lifecycle))
+    {
         events.push(Event::Deletions);
     }
     events
