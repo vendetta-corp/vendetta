@@ -563,17 +563,20 @@ struct CardBody: View, Equatable {
             .lineLimit(2)
     }
 
+    /// Its parts wrap to a second line in a narrow column, each kept whole.
     private var meta: some View {
-        HStack(spacing: 6) {
-            if !agent.project.isEmpty {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(color.map(Quiet.project) ?? Quiet.rule2)
-                    .frame(width: 8, height: 8)
-                Text(agent.project).lineLimit(1)
+        FlowLayout(spacing: 6) {
+            HStack(spacing: 6) {
+                if !agent.project.isEmpty {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color.map(Quiet.project) ?? Quiet.rule2)
+                        .frame(width: 8, height: 8)
+                    Text(agent.project).lineLimit(1)
+                }
+                ProviderIcon(provider: agent.provider)
             }
-            ProviderIcon(provider: agent.provider)
             if let todo = agent.todo, todo.total > 0 {
-                TodoBar(done: Int(todo.done), total: Int(todo.total))
+                TodoBar(done: Int(todo.done), total: Int(todo.total)).fixedSize()
             }
             if let badge {
                 if case .manages = badge {
@@ -585,6 +588,7 @@ struct CardBody: View, Equatable {
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Quiet.rule2))
                         .contentShape(Rectangle())
+                        .fixedSize()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(badge.text). Show Team")
@@ -598,6 +602,7 @@ struct CardBody: View, Equatable {
                     Image(systemName: "timer").imageScale(.small)
                     Text(schedule).lineLimit(1)
                 }
+                .fixedSize()
             }
         }
         .font(Quiet.Fonts.meta)
