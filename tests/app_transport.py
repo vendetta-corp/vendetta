@@ -594,7 +594,18 @@ def canvas(agents, chat):
     assert agents('canvas_tidy')['ok']
     tidied, _ = window()
     assert (tidied['x'], tidied['y']) == (2, 3), tidied
-    print('PASS the canvas places, moves, and tidies the chat\'s window; outside tmux it has no screen')
+    # Any project takes a colour, live or not, and every kept one is listed.
+    recolored = (frame['color'] + 5) % 12
+    for project, color in [(frame['project'], recolored), ('no-live-agent', 4)]:
+        assert agents('canvas_color', {'project': project, 'color': color})['ok']
+    board = agents('canvas')['value']
+    kept = {entry['project']: entry['color'] for entry in board['colors']}
+    assert kept[frame['project']] == recolored and kept['no-live-agent'] == 4, board['colors']
+    assert next(f for f in board['frames'] if f['project'] == frame['project'])['color'] == recolored
+    refused = agents('canvas_color', {'project': 'no-live-agent', 'color': 12})
+    assert not refused['ok'], refused
+    print('PASS the canvas places, moves, and tidies the chat\'s window; outside tmux it has no screen; '
+          'any project keeps the colour it is given')
 
 
 def stop_agent(agents, client, seen, chat, pid):

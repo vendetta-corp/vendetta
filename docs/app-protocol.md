@@ -1005,9 +1005,10 @@ moves the least it can to clear it, as does a frame dropped on another.
 `canvas_move {moves:[{key,x,y}],sizes?,exited?}` saves where windows were dropped
 (moving a frame moves all its windows), `canvas_tidy` lays every window out
 again, and `canvas_color {project,color,person?}` (`person` for a shared project's
-frame) gives a project another of the 12
-colors; each replies `{}`, ignoring keys and projects no longer on the
-board. Clients reread `canvas` after their own changes, on `topic` events,
+frame) gives any project another of the 12
+colors, on the board or not; each replies `{}`, the first two ignoring keys
+no longer on the board. `canvas` also carries `colors:[{project,person?,color}]`,
+every project colour kept, so lists colour projects with no live agent. Clients reread `canvas` after their own changes, on `topic` events,
 and every 10 seconds while it shows.
 
 `screens {topics:[{topic,hash?}]}`, at most 24, replies

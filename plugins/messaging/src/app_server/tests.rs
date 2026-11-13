@@ -2026,7 +2026,24 @@ fn machine_agents_carry_their_machine_and_their_screen() {
         wire::MachineState::Unreachable
     );
 
-    let canvas = canvas(&json!({"windows": [machine_entry("running")]}));
+    let canvas = canvas(&json!({"windows": [machine_entry("running")],
+        "colors": [{"project": "ended", "color": 5}, {"project": "theirs", "person": "ana", "color": 2},
+                   {"project": "bad", "color": 12}, {"color": 1}]}));
+    assert_eq!(
+        canvas.colors,
+        [
+            wire::CanvasColor {
+                project: "ended".into(),
+                person: None,
+                color: 5
+            },
+            wire::CanvasColor {
+                project: "theirs".into(),
+                person: Some("ana".into()),
+                color: 2
+            },
+        ]
+    );
     assert!(canvas.windows[0].terminal);
     assert_eq!(
         canvas.windows[0].machine.as_ref().unwrap().name,

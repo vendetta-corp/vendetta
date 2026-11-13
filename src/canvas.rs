@@ -18,6 +18,8 @@ use std::{
 const FILE: &str = "canvas.json";
 /// The most windows and projects kept, and the largest saved layout.
 const LIMIT: usize = 500;
+/// The longest project name `recolor` keeps, in bytes.
+const MAX_PROJECT: usize = 256;
 const MAX_BYTES: u64 = 1024 * 1024;
 /// Positions stay within this many cells of the origin.
 const SPAN: i32 = 100_000;
@@ -748,7 +750,22 @@ pub(crate) fn build(
             Some(value)
         })
         .collect();
-    Ok(json!({"as_of_ms": now_ms, "windows": agents, "frames": frames, "notes": notes}))
+    let colors: Vec<Value> = saved
+        .projects
+        .iter()
+        .map(|(project, saved)| {
+            let (name, person) = split_shared(project);
+            let mut value = json!({"project": name, "color": saved.color});
+            if let Some(person) = person {
+                value["person"] = json!(person);
+            }
+            value
+        })
+        .collect();
+    Ok(
+        json!({"as_of_ms": now_ms, "windows": agents, "frames": frames, "notes": notes,
+        "colors": colors}),
+    )
 }
 
 /// Keeps where the owner dropped live windows as offsets from the layout:
@@ -857,18 +874,24 @@ pub(crate) fn tidy(members: &[Member], now_ms: i64) -> Result<()> {
     Ok(())
 }
 
-/// Gives a live project another of the colors, kept from then on; a
-/// project not on the canvas is ignored.
+/// Gives any project another of the colors, kept from then on, whether or
+/// not it is on the canvas; at most `LIMIT` are kept, those not on it, the
+/// oldest, dropped first.
 pub(crate) fn recolor(project: &str, color: u32, members: &[Member], now_ms: i64) -> Result<()> {
     ensure!(
         COLORS.contains(&color),
         "A project color is 0 to {}",
         COLORS.len() - 1
     );
-    if !members.iter().any(|member| member.project == project) {
-        return Ok(());
-    }
-    update(|saved| set_color(saved, project, color, now_ms))?;
+    let (name, _) = split_shared(project);
+    ensure!(
+        !name.is_empty() && name.len() <= MAX_PROJECT && !name.chars().any(char::is_control),
+        "Invalid project name"
+    );
+    update(|saved| {
+        let colored = set_color(saved, project, color, now_ms);
+        colored | prune(saved, members)
+    })?;
     Ok(())
 }
 
