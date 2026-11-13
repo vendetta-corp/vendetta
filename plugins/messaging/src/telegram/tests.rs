@@ -146,55 +146,6 @@ fn incoming_message_id_excludes_untrusted_updates_and_callback_prompts() {
     assert_eq!(incoming.message_id.as_deref(), Some("8"));
 }
 
-#[test]
-fn speech_upload_rejects_foreign_receipts_and_never_retries() {
-    for reply in [
-        Reply::json(
-            200,
-            json!({"ok":true,"result":{
-                "message_id":91,"chat":{"id":42},"message_thread_id":8
-            }}),
-        ),
-        Reply::json(429, json!({"ok":false,"parameters":{"retry_after":0}})),
-        Reply {
-            disconnect: true,
-            ..Reply::bytes(Vec::new())
-        },
-    ] {
-        let server = Server::new(vec![identity(), reply]);
-        let bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let mut sender = bot.audio_sender().unwrap();
-        let error = sender
-            .send(&destination(), &crate::speech::Audio { bytes: wav() })
-            .unwrap_err()
-            .to_string();
-        assert!(!error.contains(&test_token()) && !error.contains("http"));
-        assert_eq!(
-            server
-                .requests()
-                .iter()
-                .map(|(method, _)| method.as_str())
-                .collect::<Vec<_>>(),
-            ["getMe", "sendDocument"]
-        );
-    }
-}
-
-#[test]
-fn speech_upload_rejects_foreign_destination_before_network() {
-    let server = Server::new(vec![identity()]);
-    let bot = server.connect(Arc::new(AtomicBool::new(false)));
-    let mut sender = bot.audio_sender().unwrap();
-    let mut foreign = destination();
-    foreign.channel = "43".into();
-    assert!(
-        sender
-            .send(&foreign, &crate::speech::Audio { bytes: wav() })
-            .is_err()
-    );
-    assert_eq!(server.requests().len(), 1);
-}
-
 struct Reply {
     status: u16,
     body: Vec<u8>,

@@ -77,13 +77,6 @@ const COMMANDS: &[Command] = &[
         app: App::Same,
     },
     Command {
-        name: "transcribe",
-        aliases: &[],
-        argument: None,
-        description: "speak the latest fully delivered exact final using configured subscription speech",
-        app: App::Same,
-    },
-    Command {
         name: "stop",
         aliases: &[],
         argument: None,
@@ -295,7 +288,6 @@ mod tests {
                 ("status", "muxscope"),
                 ("stop", "muxscope"),
                 ("todo", "muxscope"),
-                ("transcribe", "muxscope"),
                 ("unkeep", "muxscope"),
                 ("unmute", "muxscope"),
             ]

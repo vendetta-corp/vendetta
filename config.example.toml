@@ -289,19 +289,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
 # Voice notes are transcribed by [plugins.speech.transcription] (below).
-# Optional Telegram text-to-speech: /transcribe reads the latest fully delivered
-# OMP/Codex/Claude final as a WAV attachment, including an exact saved final after restart.
-# Uses subscription GPT-Live WebRTC, never the paid Audio API. No paid fallback.
-# Requires Python >=3.11 and plugins/messaging/src/speech/requirements.txt in a dedicated venv.
-# The voice model may paraphrase; not suitable for verbatim/safety-critical readings.
-# [plugins.messaging.speech]
-# python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
-# token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
-# token = { env = "SPEECH_ACCESS_TOKEN" } # Alternative; no automatic refresh.
-# voice = "cove" # arbor, breeze, cove, ember, juniper, maple, sol, spruce, vale
-# timeout_seconds = 120 # 1–360, including credential lookup.
-# Whole final <=32 KiB UTF-8; audio <=5 minutes. No truncation or automatic retry.
-# One async request at a time; uncertain uploads never replay or block normal input.
 
 # Optional local Obsidian task/project vault, served by the muxscope-personal-hub
 # plugin. Both this table and vault Hub.yaml reminders_enabled must be deliberately

@@ -566,9 +566,9 @@ struct Topic {
     latest_reply: Option<String>,
     #[serde(default)]
     final_reference: Option<muxscope_protocol::FinalReference>,
-    // Separate from prompt/final delivery: an uncertain upload never blocks either.
-    #[serde(default)]
-    speech_intent: Option<SpeechBinding>,
+    /// Read from checkpoints written before read-aloud uploads were removed.
+    #[serde(default, rename = "speech_intent", skip_serializing)]
+    _speech_intent: serde::de::IgnoredAny,
     #[serde(default)]
     project: String,
     #[serde(default)]
@@ -953,16 +953,6 @@ impl State {
                     "Invalid delivered final identity"
                 );
             }
-            if let Some(intent) = &topic.speech_intent {
-                intent.reference.validate()?;
-                ensure!(
-                    intent.conversation_key == topic.conversation_key
-                        && topic.destination.as_ref() == Some(&intent.destination)
-                        && intent.reference.conversation == topic.conversation_key
-                        && intent.reference.provider == topic.provider,
-                    "Invalid speech delivery intent"
-                );
-            }
             ensure!(
                 topic.card.as_ref().is_none_or(valid_receipt)
                     && topic
@@ -1257,31 +1247,6 @@ struct DeleteConfirmation {
     token: String,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SpeechBinding {
-    conversation_key: String,
-    destination: Destination,
-    reference: muxscope_protocol::FinalReference,
-}
-
-type SynthesisResult = (
-    Box<dyn crate::speech::Synthesizer>,
-    Box<dyn super::AudioSender>,
-    Result<crate::speech::Audio>,
-);
-
-enum SpeechJob {
-    Synthesis {
-        binding: SpeechBinding,
-        worker: std::thread::JoinHandle<SynthesisResult>,
-    },
-    Upload {
-        binding: SpeechBinding,
-        worker: std::thread::JoinHandle<Result<()>>,
-    },
-}
-
 pub(crate) struct Router {
     /// Where machine agents' pages are copied to, the app's pages folder.
     pages: PathBuf,
@@ -1300,9 +1265,6 @@ pub(crate) struct Router {
     spoken_flush_budget: Duration,
     /// `[plugins.messaging.voice] max_seconds`: a longer voice note is cut there.
     voice_max_seconds: u32,
-    synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
-    speech_job: Option<SpeechJob>,
-    speech_stop: Arc<AtomicBool>,
     master_project: String,
     /// The worker can start the Master (`[master.start]` is set).
     master_start: bool,
@@ -1445,9 +1407,6 @@ impl Router {
             spoken_deadline: crate::spoken::DEADLINE,
             spoken_flush_budget: Duration::from_secs(2),
             voice_max_seconds: crate::VoiceSettings::default().max_seconds,
-            synthesizer: None,
-            speech_job: None,
-            speech_stop: Arc::new(AtomicBool::new(false)),
             master_project,
             master_start: false,
             master_start_timeout: Duration::from_secs(30),
@@ -1684,13 +1643,6 @@ impl Router {
 
     pub(crate) fn configure_voice(&mut self, settings: crate::VoiceSettings) {
         self.voice_max_seconds = settings.max_seconds;
-    }
-
-    pub(crate) fn configure_speech(
-        &mut self,
-        synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
-    ) {
-        self.synthesizer = synthesizer;
     }
 
     fn valid_incoming_destination(&self, destination: &Destination) -> bool {
@@ -2065,9 +2017,6 @@ impl Router {
             let observed = self.discover_observed();
             let _ = self.sync_status(observed.as_deref().ok());
             self.active()?;
-        }
-        if discovery.is_ok() {
-            self.poll_speech()?;
         }
         ensure!(
             !failed,
@@ -2907,22 +2856,6 @@ fn fingerprint(parts: &[super::Rendered], images: &[Image]) -> Result<String> {
     }
     Ok(format!("{hash:016x}"))
 }
-impl Drop for Router {
-    fn drop(&mut self) {
-        self.speech_stop.store(true, Ordering::Release);
-        if let Some(job) = self.speech_job.take() {
-            match job {
-                SpeechJob::Synthesis { worker, .. } => {
-                    let _ = worker.join();
-                }
-                SpeechJob::Upload { worker, .. } => {
-                    let _ = worker.join();
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "lifecycle_smoke.rs"]
 mod lifecycle_smoke;

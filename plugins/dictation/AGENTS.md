@@ -6,7 +6,6 @@ Rules for dictation (`plugins/dictation`, `crates/dictation`, `plugins/dictation
 
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use, which calls the speech service through the worker; messaging voice notes and dictation use it.
 - `plugins/speech`: the `muxscope-speech` plugin: `[plugins.speech]`'s transcription (`crates/transcription`) and narration voice (`crates/voice`, ElevenLabs), served as the `speech` service (`offer`, `transcribe`, `narrate_start`/`piece`/`end`, readings scoped by caller). The core links neither crate.
-- `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, the JSON-line protocol to a desktop frontend, and `kept.rs`, recordings kept until their text is delivered.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.

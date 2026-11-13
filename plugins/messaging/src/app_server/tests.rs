@@ -1165,7 +1165,6 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("status", "muxscope"),
             ("stop", "muxscope"),
             ("todo", "muxscope"),
-            ("transcribe", "muxscope"),
             ("unkeep", "muxscope"),
             ("unmute", "muxscope"),
         ]

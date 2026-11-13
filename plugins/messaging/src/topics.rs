@@ -335,7 +335,7 @@ impl Router {
             control: None,
             latest_reply: None,
             final_reference: None,
-            speech_intent: None,
+            _speech_intent: serde::de::IgnoredAny,
             project: String::new(),
             title: String::new(),
             replies: Vec::new(),

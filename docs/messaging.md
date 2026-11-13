@@ -105,7 +105,6 @@ Discord layout and behavior:
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
 | `/photo <path>` | Send an image file from the agent's machine; a relative path starts at its directory |
-| `/transcribe` | Read the latest final answer aloud, on Telegram and in the app (see below) |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
 | `/keep`, `/unkeep` | Keep the topic's conversation from auto-delete, or stop keeping it |
@@ -196,23 +195,6 @@ Muxscope that takes the admin's services ([voice for people](voice.md#for-people
 ```toml
 [plugins.messaging.voice]
 max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
-```
-
-**Read aloud** (`/transcribe`) is experimental text-to-speech of the topic's
-latest final answer, sent as `reply.wav`. It uses the subscription GPT-Live
-route, needs Python 3.11+, and can paraphrase.
-
-```sh
-python3 -m venv ~/.local/share/muxscope/speech-venv
-~/.local/share/muxscope/speech-venv/bin/pip install -r plugins/messaging/src/speech/requirements.txt
-```
-
-```toml
-[plugins.messaging.speech]
-python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
-token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
-voice = "cove"   # arbor, breeze, cove, ember, juniper, maple, sol, spruce, vale
-timeout_seconds = 120
 ```
 
 ## Stopping and deleting

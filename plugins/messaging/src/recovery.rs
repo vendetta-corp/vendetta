@@ -66,7 +66,6 @@ fn create_shape(topic: &Topic) -> bool {
         && topic.control.is_none()
         && topic.latest_reply.is_none()
         && topic.final_reference.is_none()
-        && topic.speech_intent.is_none()
 }
 
 pub(super) fn quarantined_create(topic: &Topic) -> bool {

@@ -2782,12 +2782,6 @@ impl Transport for App {
         OWNER
     }
 
-    fn audio_sender(&self) -> Result<Box<dyn crate::AudioSender>> {
-        Ok(Box::new(AppAudio {
-            hub: self.hub.clone(),
-        }))
-    }
-
     fn poll(
         &mut self,
         offset: Option<i64>,
@@ -4260,55 +4254,6 @@ fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
         subtitles: Vec::new(),
         duration_ms: item.media.duration_ms,
         frame_rate: None,
-    }
-}
-
-struct AppAudio {
-    hub: Arc<Hub>,
-}
-
-impl crate::AudioSender for AppAudio {
-    fn send(&mut self, destination: &Destination, audio: &crate::speech::Audio) -> Result<()> {
-        let mut state = self.hub.lock();
-        let topic = App::check(&state, destination)?;
-        let id = state.next_id().to_string();
-        let blob = format!("b{id}");
-        state.add_blob(
-            blob.clone(),
-            Blob {
-                bytes: Arc::new(audio.bytes.clone()),
-                mime: "audio/wav".into(),
-                owner: false,
-                topic: topic.clone(),
-                file_name: Some("reply.wav".into()),
-                duration: None,
-            },
-        )?;
-        let mut message = wire::Message::new(
-            id,
-            topic,
-            Sender::Agent,
-            crate::app_devices::now_ms(),
-            Kind::Speech,
-            String::new(),
-        );
-        message.blobs.push(wire::BlobRef {
-            id: blob,
-            mime: "audio/wav".into(),
-            size: audio.bytes.len() as u32,
-            width: None,
-            height: None,
-            file_name: Some("reply.wav".into()),
-            duration: None,
-            subtitles: Vec::new(),
-            duration_ms: None,
-            frame_rate: None,
-        });
-        notify(&mut state, &message);
-        state.push_message(message);
-        drop(state);
-        self.hub.changed.notify_all();
-        Ok(())
     }
 }
 

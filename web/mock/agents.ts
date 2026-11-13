@@ -113,7 +113,6 @@ const muxscopeCommands = [
   cmd("unkeep", "Let auto-delete remove this conversation once stopped", "muxscope"),
   cmd("photo", "Send an image file from the agent's machine to this chat", "muxscope", "<path>"),
   cmd("queue", "Queue a prompt for after the agent's turn", "muxscope", "<prompt>"),
-  cmd("transcribe", "Read the agent's latest reply aloud", "muxscope"),
 ];
 
 /** What `agents commands` answers for each fixture chat: the provider's commands that run from a chat message, then Muxscope's, by name. */
