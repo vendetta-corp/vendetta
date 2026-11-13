@@ -82,6 +82,12 @@ A manager's team folds under it (its team button on the
 iPhone, its chevron on the web), remembered on the device; folded, it marks any member
 waiting on a question or approval.
 
+An agent may have several managers. It shows beneath each, marked there with the
+others' names ("also Docs lead"); elsewhere the mark names them all. Tapping the mark
+opens a manager's chat. **Managers…** in a chat's menu adds and removes its managers;
+**Remove from Manager** beneath a manager leaves that manager's team, and elsewhere
+every team. A choice that would make an agent its own manager is refused.
+
 Agents link other chats, or one reply in one, as `muxscope://conversation/…` links,
 as a manager does for its team's results. Tapping or clicking one opens that chat, scrolls to the
 reply, and highlights it for a moment; a reply no longer there opens the chat at its
