@@ -13,7 +13,6 @@ import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMen
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
-import { ManagersDialog } from "./ManagersDialog";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { type SwipeAction } from "./touch";
 import { UsageDialog } from "./Usage";
@@ -169,9 +168,6 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Changing what a manager's agents run on. */
   const [teamChoices, setTeamChoices] = useState(false);
   const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
-  /** Changing the agent's managers. */
-  const [editingManagers, setEditingManagers] = useState(false);
-  const closeManagers = useCallback(() => setEditingManagers(false), []);
   const managers = useApp((s) => managersOf(s.state, topic.id).join("\n"));
   const managerCount = managers ? managers.split("\n").length : 0;
   // Beneath one of its managers, a row leaves that one; elsewhere, every one.
@@ -210,7 +206,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "picture":
         return { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) };
       case "managers":
-        return { label: "Managers…", icon: <UsersRound size={15} />, onSelect: () => setEditingManagers(true) };
+        return { label: "Managers…", icon: <UsersRound size={15} />, onSelect: () => store.editManagers(topic.id) };
       case "removeFromManager":
         return {
           label: leaving && managerCount > 1 ? `Remove from ${leavingName}` : managerCount > 1 ? "Remove from All Managers" : "Remove from Manager",
@@ -267,7 +263,6 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
         {usage && <UsageDialog topic={topic.id} onClose={closeUsage} />}
         {teamChoices && <TeamChoicesDialog topic={topic.id} onClose={closeTeamChoices} />}
-        {editingManagers && <ManagersDialog topic={topic.id} onClose={closeManagers} />}
       </>
     ),
   };

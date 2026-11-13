@@ -60,7 +60,7 @@ export function ManagersDialog({ topic, onClose }: { topic: string; onClose: () 
         })}
       </div>
       {error && (
-        <p className="error small" role="alert">
+        <p className="field__help is-error" role="alert">
           {error}
         </p>
       )}
