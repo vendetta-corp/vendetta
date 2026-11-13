@@ -170,9 +170,17 @@ fn address(url: &str) -> Result<Address> {
     })
 }
 
+/// How long a server's `headersHelper` may run, and the most it may print.
+const HELPER_TIME: Duration = Duration::from_secs(10);
+const HELPER_OUTPUT: usize = 64 * 1024;
+
 /// The admin's headers for the server: its `headers`, then what its
-/// `headersHelper` prints, run as the admin.
+/// `headersHelper` prints, run as the admin within [`HELPER_TIME`].
 fn headers(definition: &Value) -> Result<Vec<(String, String)>> {
+    headers_within(definition, HELPER_TIME)
+}
+
+fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, String)>> {
     let mut headers: Vec<(String, String)> = definition["headers"]
         .as_object()
         .into_iter()
@@ -180,18 +188,15 @@ fn headers(definition: &Value) -> Result<Vec<(String, String)>> {
         .filter_map(|(name, value)| Some((name.clone(), string(value)?)))
         .collect();
     if let Some(helper) = definition["headersHelper"].as_str() {
-        let output = Command::new("/bin/sh")
-            .args(["-c", helper])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .context("Run the server's headers helper")?;
-        ensure!(
-            output.status.success(),
-            "The server's headers helper failed"
-        );
+        static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let command = muxscope_credentials::TokenSource::Command {
+            command: vec!["/bin/sh".into(), "-c".into(), helper.into()],
+        };
+        let output = command
+            .load_with_limits(&STOP, Instant::now() + limit, HELPER_OUTPUT)
+            .context("The server's headers helper")?;
         let printed: Value =
-            serde_json::from_slice(&output.stdout).context("The headers helper's output")?;
+            serde_json::from_str(&output).context("The headers helper's output")?;
         for (name, value) in printed.as_object().into_iter().flatten() {
             if let Some(value) = string(value) {
                 headers.retain(|(known, _)| !known.eq_ignore_ascii_case(name));
@@ -453,6 +458,32 @@ mod tests {
     use super::super::inventory::State;
     use super::*;
     use std::io::{BufRead, BufReader};
+
+    #[test]
+    fn the_headers_helper_is_bounded_and_wins_over_headers() {
+        let found = headers(&json!({
+            "headers": {"X-A": "kept", "X-B": "replaced"},
+            "headersHelper": r#"printf '{"x-b": "helper"}'"#,
+        }))
+        .unwrap();
+        assert_eq!(
+            found,
+            [
+                ("X-A".to_owned(), "kept".to_owned()),
+                ("x-b".to_owned(), "helper".to_owned())
+            ]
+        );
+        let started = Instant::now();
+        assert!(
+            headers_within(
+                &json!({"headersHelper": "sleep 30"}),
+                Duration::from_millis(300)
+            )
+            .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(headers(&json!({"headersHelper": "exit 1"})).is_err());
+    }
 
     fn server(transport: Transport, definition: Value) -> Server {
         Server {

@@ -42,7 +42,8 @@ different thing: they run inside an agent to report its status. See
 ```toml
 [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
-# claude = "~/.local/bin/claude"               # runs `claude auth status` near expiry
+# claude = "~/.local/bin/claude"               # runs `claude auth status` near expiry; default: on PATH, else this
+# upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
 
 # Your git login for a host, for every machine and every instance that takes it.
 [plugins.claude-proxy.git.hosts."git.example.dev"]
@@ -100,7 +101,7 @@ until you pick it.
   content's SHA-256 in `reviewed`; any change flags it again.
 - **MCP servers** run on your side, as you: a stdio server is started for each connection
   with its command and environment, an HTTP one reached with its `headers` (or what its
-  `headersHelper` prints). A server that won't start shows as unavailable ("Couldn't start") in
+  `headersHelper` prints within 10 seconds). A server that won't start shows as unavailable ("Couldn't start") in
   your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
   YOUR side", and it starts for them once it can. The target's Claude runs `muxscope mcp-bridge SOCKET`, its tools
   named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
