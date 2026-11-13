@@ -156,7 +156,7 @@
 
 .menu-layer {
   position: fixed;
-  z-index: var(--z-dropdown);
+  z-index: var(--z-menu);
   display: flex;
   align-items: flex-start;
   gap: var(--space-xs);
