@@ -65,7 +65,7 @@ const BOUNDS: Bounds = Bounds {
     slow: &[
         "create_agent",
         "resume_agent",
-        "delete_member",
+        "delete_agent",
         "close_agent",
         "close_idle_agent",
     ],
@@ -149,7 +149,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "release_agents" => return keys_call(control, &links, name, args, &["agents", "manager"]),
         "set_managers" => return keys_call(control, &links, name, args, &["agent", "managers"]),
         "assign_agents" => return keys_call(control, &links, name, args, &["members", "manager"]),
-        "delete_member" => return keys_call(control, &links, name, args, &["agent"]),
+        "delete_agent" => return keys_call(control, &links, name, args, &["agent"]),
         "team" => return keys_call(control, &links, name, args, &["manager"]),
         "process_replaced" => {
             return keys_call(control, &links, name, args, &["previous", "current"]);
@@ -399,7 +399,7 @@ fn keys_call(
     );
     if matches!(
         method,
-        "mute_agents" | "assign_agents" | "release_agents" | "delete_member" | "set_managers"
+        "mute_agents" | "assign_agents" | "release_agents" | "delete_agent" | "set_managers"
     ) && !control.owner_caller()
         && control.agent_caller()
     {

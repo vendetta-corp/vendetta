@@ -1589,17 +1589,21 @@ impl Control {
         )?)
     }
 
-    /// A manager deletes a member of its own team it no longer needs: stops
-    /// it, if live, with one SIGTERM once confirmed idle, then deletes the
-    /// exited conversation, its chats and topics, as the owner's deletion
-    /// does. Its conversation files stay. Refuses, changing nothing, any
-    /// other agent, a kept one, or a live one not idle.
-    fn delete_member(&mut self, key: &str) -> Result<Value> {
+    /// Deletes an agent: the owner any but the Master, a manager a member of
+    /// its own team it no longer needs. Stops it, if live, with one SIGTERM
+    /// once confirmed idle, then deletes the exited conversation, its chats
+    /// and topics, as the owner's deletion does. Its conversation files stay.
+    /// Refuses, changing nothing, a kept one, a live one not idle, a manager
+    /// whose team still has members, and, for a manager, any other agent.
+    fn delete_agent(&mut self, key: &str) -> Result<Value> {
         let rejected = |reason: &str| json!({"agent": key, "deleted": false, "rejected": true, "reason": reason});
-        let Some(caller) = self.launcher() else {
-            return Ok(rejected(
-                "Only an agent's manager deletes it this way; the owner deletes from a chooser or app",
-            ));
+        let caller = if self.is_owner() {
+            None
+        } else {
+            let Some(caller) = self.launcher() else {
+                return Ok(rejected("Only the owner or an agent's manager deletes it"));
+            };
+            Some(caller)
         };
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
@@ -1608,23 +1612,29 @@ impl Control {
             .transpose()?
             .with_context(|| format!("Unknown agent {key}"))?;
         let teams = crate::teams::current();
-        if !teams.manages(&caller, &conversation) {
-            return Ok(rejected("A manager deletes only members of its own team"));
-        }
-        if teams.managers_of(&conversation).len() > 1 {
-            return Ok(rejected(
-                "Another manager leads it too; release it from your team instead",
-            ));
+        if let Some(caller) = &caller {
+            if !teams.manages(caller, &conversation) {
+                return Ok(rejected("A manager deletes only members of its own team"));
+            }
+            if teams.managers_of(&conversation).len() > 1 {
+                return Ok(rejected(
+                    "Another manager leads it too; release it from your team instead",
+                ));
+            }
+            if crate::project_file::declared(&conversation).is_some() {
+                return Ok(rejected(
+                    "Its project's muxscope.toml declares it; only the owner deletes it",
+                ));
+            }
+        } else if self.master_conversation(&conversation)? {
+            return Ok(rejected("The Master is never deleted; stop it instead"));
         }
         if !teams.members(&conversation).is_empty() {
-            return Ok(rejected(
-                "It manages a team that still has members; it deletes or releases them first",
-            ));
-        }
-        if crate::project_file::declared(&conversation).is_some() {
-            return Ok(rejected(
-                "Its project's muxscope.toml declares it; only the owner deletes it",
-            ));
+            return Ok(rejected(if caller.is_some() {
+                "It manages a team that still has members; it deletes or releases them first"
+            } else {
+                "It manages a team that still has members; delete or release them first"
+            }));
         }
         let kept = crate::kept::checked().map_err(anyhow::Error::msg)?;
         let mut processes = live["agents"]
@@ -1637,7 +1647,11 @@ impl Control {
         if crate::kept::is_kept(&kept, &conversation, "")
             || processes.any(|process| kept.contains(process))
         {
-            return Ok(rejected("The owner keeps this conversation"));
+            return Ok(rejected(if caller.is_some() {
+                "The owner keeps this conversation"
+            } else {
+                "It is kept; stop keeping it first"
+            }));
         }
         let running: Vec<Value> = live["agents"]
             .as_array()

@@ -42,7 +42,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   is its own manager at any depth), and the Master neither manages nor joins one. A
   manager a manager creates is a muted member of its team; a member's events reach its
   direct managers only. An agent releases only its own members; the owner may name any
-  manager, or none (every team). `delete_member` refuses a member another manager
+  manager, or none (every team). `delete_agent` refuses a member another manager
   leads. Teams are kept by conversation key (process key until
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team
@@ -80,7 +80,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   idle for `[auto_delete] ephemeral_after`, auto-delete enabled or not and whatever its
   project filters say: a live one only when idle (state `idle`, no question, not
   starting, no prompt waiting or sent within that time), stopped with one SIGTERM through
-  `close_agent`'s idle guard, then deleted once seen exited, as `delete_member` does. The
+  `close_agent`'s idle guard, then deleted once seen exited, as `delete_agent` does. The
   same exclusions as auto-delete hold, Live aside. Keeping and ephemeral exclude each
   other: setting one clears the other. A check runs every minute while any is ephemeral,
   at most 4 deletions a check. `create_agent {ephemeral}` may come from any caller;

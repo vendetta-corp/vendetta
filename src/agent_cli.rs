@@ -16,7 +16,7 @@ use muxscope_protocol::rpc::{
     deletions::AutoDeletePlan,
     launch::ResumeAgent,
     teams::{
-        AssignAgents, DeleteMember, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
+        AssignAgents, DeleteAgent, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
         SetManagers, SetTeamChoice, Team,
     },
 };
@@ -741,7 +741,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             ephemeral: !off,
         })?,
         Command::AutoDelete { dry_run: _ } => typed(AutoDeletePlan {})?,
-        Command::Delete { agent } => typed(DeleteMember {
+        Command::Delete { agent } => typed(DeleteAgent {
             agent: conversation(client, &agent)?,
         })?,
         Command::Options => typed(LaunchOptions {})?,

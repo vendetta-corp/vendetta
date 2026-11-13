@@ -217,9 +217,6 @@ def delete_history(client, env, root, binary):
                                       and f'app-delete-{pid}' in item['conversation_key']), None),
                         'the fixture agent was not listed')
         conversation = live['conversation_key']
-        refused = agents('delete_plan', {'id': live['id']})
-        assert refused['type'] == 'agents_result' and not refused['ok'], refused
-        assert 'still running' in refused['message'], refused
         chat = wait_for(lambda: (entry(conversation) or {}).get('topic'), 'the fixture agent got no app chat')
         # A rename retitles the chat for every connected app within a second or so.
         retitled = lambda f: f['type'] == 'topic' and f['topic']['id'] == chat and f['topic']['title'] == 'Smoke name'
@@ -251,16 +248,21 @@ def delete_history(client, env, root, binary):
     exited = wait_for(lambda: (item := entry(conversation)) and item['state'] == 'exited' and item,
                       'the exited conversation left history')
 
-    planned = agents('delete_plan', {'id': exited['id']})
-    assert planned['ok'], planned
-    plan = planned['value']
-    assert isinstance(plan['plan'], str) and plan['title'], plan
-    assert plan['topics'] == [{'platform': 'app', 'name': plan['topics'][0]['name']}], plan
-    deleted = agents('delete', {'plan': plan['plan']})
-    assert deleted['ok'] and deleted['value'] == {}, deleted
+    # A kept conversation is refused, changing nothing.
+    assert agents('keep', {'topic': chat, 'kept': True})['ok']
+    refused = agents('delete', {'topic': chat})
+    assert refused['type'] == 'agents_result' and not refused['ok'], refused
+    assert refused['message'] == 'It is kept; stop keeping it first. Nothing was deleted.', refused
+    assert entry(conversation), 'a refused deletion removed the conversation'
+    assert agents('keep', {'topic': chat, 'kept': False})['ok']
+    start = len(seen)
+    deleted = agents('delete', {'topic': chat})
+    assert deleted['ok'] and deleted['value'] == {'conversation_key': conversation}, deleted
     # The app chat goes the normal way, and the entry leaves history for good.
     if not any(f['type'] == 'topic_deleted' and f['topic'] == chat for f in seen):
         client.until(lambda f: f['type'] == 'topic_deleted' and f['topic'] == chat, 'topic_deleted')
+    sent = [f for f in seen[start:] if f['type'] in ('message', 'messages')]
+    assert not sent, f'the deletion added chat messages: {sent}'
     assert entry(conversation) is None, 'deleted conversation still in history'
     lifecycle = Path(env['XDG_STATE_HOME']) / 'muxscope/notifications/lifecycle'
     receipts = wait_for(lambda: [receipt for path in lifecycle.glob('*.json')
@@ -269,13 +271,21 @@ def delete_history(client, env, root, binary):
                         'the app router did not settle its deletion')
     assert receipts[0]['topics'][0]['destination']['thread'] == chat, receipts
     wait_for(lambda: not picture.exists(), "the deleted chat's picture file was kept")
-    replayed = agents('delete', {'plan': plan['plan']})
-    assert not replayed['ok'] and 'no longer in the history' in replayed['message'], replayed
+    replayed = agents('delete', {'conversation_key': conversation})
+    assert not replayed['ok'], replayed
     saved = json.loads((Path(env['XDG_STATE_HOME']) / 'muxscope/teams.json').read_text())
     assert all(conversation not in team['members'] for team in saved['managers'].values()), saved
-    os.kill(lead, signal.SIGTERM)
-    print('PASS history deletes an exited conversation with its app chat, and refuses live agents and replays; '
-          'it leaves its team')
+    # A live idle agent is stopped first, then deleted with its chat.
+    led = next(item for item in agents('history')['value']['entries']
+               if f'app-delete-{lead}' in item['conversation_key'])
+    deleted = agents('delete', {'conversation_key': led['conversation_key']})
+    if not deleted['ok']:
+        os.kill(lead, signal.SIGTERM)
+    assert deleted['ok'] and deleted['value'] == {'conversation_key': led['conversation_key']}, deleted
+    wait_for(lambda: not Path(f'/proc/{lead}').exists(), 'the deleted agent kept running')
+    assert entry(led['conversation_key']) is None, 'the deleted live conversation stayed in history'
+    print('PASS delete removes an exited conversation with its app chat and stops and deletes an idle one, '
+          'sending nothing into the chat; it refuses a kept one and a replay, and leaves its team')
 
 
 def teams(agents, client, seen, env, root, hooks, entry, chat):

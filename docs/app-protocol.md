@@ -954,18 +954,18 @@ clients send a square of at most 512×512), and `{topic}` alone removes it. It
 replies `{}`, and every device gets the chat's `topic` event. Pictures stay
 with the chat across restarts and go when it is deleted.
 
-Deleting an exited conversation takes two steps. `delete_plan {id}` (a `history`
-`id`) replies `{plan, title, topics:[{platform, name}]}`: what the deletion
-removes, the conversation and each Telegram topic, Discord channel, and app chat
-with all its messages (`platform` `telegram`, `discord`, or `app`). Show it, and
-once the owner confirms, send `delete {plan}` with `plan`, an opaque string,
-unchanged; it replies `{}`. The conversation's files stay. The entry leaves
-`history`, its app chat goes with a `topic_deleted` event, and Telegram and
-Discord follow once their routers run. A live agent's `delete_plan` fails (stop
-it, or delete its chat), and so does a `delete` whose conversation or chats
-changed or that already ran; show the `message`, and plan again for a fresh
-confirmation. Auto-delete removes a conversation the same way, with the same
-`topic_deleted` event.
+`delete {topic}` or `{conversation_key}` (`delete_agent`) deletes the agent behind a
+chat, or a `history` entry without one, once the owner confirmed it where they chose
+Delete: it stops a live agent with one SIGTERM once it is idle, waits for its confirmed
+exit, then deletes the conversation with its app chat, Telegram topics, and Discord
+channels, with all their messages; its files stay. Nothing is sent into the chat. It
+replies `{conversation_key}`; the entry leaves `history`, the app chat goes with a
+`topic_deleted` event, and Telegram and Discord follow once their routers run. It is
+refused, changing nothing, for the Master, a kept conversation, a manager whose team
+still has members, an agent working, asking, or awaiting an approval, and another
+person's agent; show the `message` where Delete was chosen. Typing `/delete` in a chat
+still asks there; apps never send it. Auto-delete removes a conversation the same way,
+with the same `topic_deleted` event.
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents

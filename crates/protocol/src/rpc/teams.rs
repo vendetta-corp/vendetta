@@ -157,16 +157,16 @@ pub struct Muted {
     pub muted: bool,
 }
 
-/// A manager deletes a member of its own team.
+/// The owner, or one of its managers, deletes an agent.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeleteMember {
-    /// The member's conversation_key or process_key.
+pub struct DeleteAgent {
+    /// The agent's conversation_key or process_key.
     pub agent: String,
 }
 
-impl Request for DeleteMember {
-    const METHOD: &'static str = "delete_member";
+impl Request for DeleteAgent {
+    const METHOD: &'static str = "delete_agent";
     type Reply = Value;
 }
 
