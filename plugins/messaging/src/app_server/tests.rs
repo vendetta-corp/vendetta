@@ -24,11 +24,11 @@ impl Drop for Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_with(None, false)
+    fixture_with(None)
 }
 
 /// `control` names a socket under the fixture directory.
-fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
+fn fixture_with(control: Option<&str>) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
@@ -52,7 +52,6 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
     let options = Options {
         directory: state.clone(),
         control: state.join(control.unwrap_or("missing-control.sock")),
-        personal_hub,
         teams: false,
         voice_max_seconds: 900,
     };
@@ -451,6 +450,10 @@ fn serve_control(
     reply: impl Fn(u64, &str, &Value) -> Option<Result<Value, String>> + Send + 'static,
 ) {
     use std::io::{BufRead, BufReader, Write};
+    // A socket named `*tasks*` stands for a worker where a plugin serves tasks.
+    let tasks = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().contains("tasks"));
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     thread::spawn(move || {
         for (connection, stream) in (1..).zip(listener.incoming()) {
@@ -470,6 +473,14 @@ fn serve_control(
                     Some(Ok(
                         json!({"transcription": null, "narration": false, "rewrite": null}),
                     ))
+                } else if method == "services" {
+                    // Whether tasks are served: asked at start and every few seconds.
+                    let served = if tasks {
+                        json!([{"name": "tasks", "plugin": "hub"}])
+                    } else {
+                        json!([])
+                    };
+                    Some(Ok(json!({"services": served})))
                 } else if method == "providers" {
                     // The providers poll: a worker without the layer, unless a test says.
                     Some(Err("Unknown method".into()))
@@ -499,7 +510,7 @@ fn schedules_reach_the_scheduler_tools_once_and_lost_replies_stay_uncertain() {
         "run_schedule" => None,
         _ => Some(Ok(json!({"echo":params}))),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
@@ -569,7 +580,7 @@ fn schedules_reach_the_scheduler_tools_once_and_lost_replies_stay_uncertain() {
 #[test]
 fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
     let directory = tempfile::tempdir().unwrap();
-    let socket_path = directory.path().join("control.sock");
+    let socket_path = directory.path().join("control-tasks.sock");
     let complete = Arc::new(AtomicBool::new(true));
     let vault_complete = complete.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| {
@@ -586,7 +597,7 @@ fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
             _ => Some(Err("unexpected".into())),
         }
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), true);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     write(&mut socket, json!({"type":"tasks"}));
     let tasks = next_of(&mut socket, "tasks");
@@ -642,7 +653,7 @@ fn schedule_runs_link_to_the_chat_they_started() {
              "receipt":{"conversation_key":"conv-unknown"}}
         ]})))
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("dot").unwrap();
     let thread = app
@@ -680,7 +691,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         ]}))),
         _ => Some(Ok(json!({"ok":true}))),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("coach").unwrap();
     let thread = app
@@ -773,7 +784,7 @@ fn mute_names_the_chats_conversation_to_the_worker() {
         )),
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
     std::fs::write(
@@ -819,7 +830,7 @@ fn keep_names_a_chats_or_history_entrys_conversation_to_the_worker() {
         "keep_agents" => Some(Ok(json!({"agents":params["agents"],"kept":params["kept"]}))),
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
     std::fs::write(
@@ -891,7 +902,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
         }))),
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let thread = app.create("■ omp / Worker", None).unwrap().thread.unwrap();
     std::fs::write(
@@ -1004,7 +1015,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
             _ => Some(Err("unexpected".into())),
         }
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("muxscope").unwrap();
     let mut chats = std::collections::HashMap::new();
@@ -1157,7 +1168,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
             _ => Some(Err("unexpected".into())),
         }
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("muxscope").unwrap();
     let mut chats = std::collections::HashMap::new();
@@ -1401,7 +1412,7 @@ fn history_deletion_plans_then_deletes_with_the_plan_sent_back_unchanged() {
         "plan_history_deletion" => Some(Err("This agent is still running".into())),
         _ => Some(Ok(json!({}))),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
@@ -1474,7 +1485,7 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
         }))),
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("coach").unwrap();
     let thread = app
@@ -1549,7 +1560,7 @@ fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
         }
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("coach").unwrap();
     let mut chat = |name: &str| app.create(name, Some(&group)).unwrap().thread.unwrap();
@@ -1819,7 +1830,7 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
         "instances" => Some(Ok(json!({"instances": []}))),
         _ => Some(Err("unexpected".into())),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     // The plugin started believing it is not the admin; the worker now says it is.
     write(
@@ -1853,7 +1864,7 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
         )),
         _ => Some(Ok(json!({}))),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
@@ -2012,7 +2023,7 @@ fn a_burst_of_calls_waits_its_turn_and_every_one_is_answered() {
         }
         _ => Some(Ok(json!({}))),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     let answered = |socket: &mut Client, count: usize| {
         let mut ok = std::collections::HashSet::new();
@@ -2083,7 +2094,7 @@ fn a_received_project_with_no_agents_is_a_group_named_for_its_sharer() {
         )),
         _ => Some(Ok(json!({}))),
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,

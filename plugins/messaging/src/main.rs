@@ -249,8 +249,6 @@ fn serve(config: Option<PathBuf>) -> Result<()> {
     let runtime = Runtime::start(Options {
         settings: loaded.settings,
         master: loaded.master,
-        personal_hub: loaded.personal_hub,
-        default_provider: loaded.default_provider,
         directory,
         control,
     })?;

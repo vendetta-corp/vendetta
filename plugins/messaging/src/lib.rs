@@ -1051,8 +1051,6 @@ impl Platform {
 pub struct Options {
     pub settings: Settings,
     pub master: muxscope_protocol::Master,
-    pub personal_hub: bool,
-    pub default_provider: muxscope_protocol::Provider,
     /// The notification state directory holding router checkpoints.
     pub directory: PathBuf,
     /// The core's control socket.
@@ -1064,8 +1062,6 @@ impl Runtime {
         let Options {
             settings,
             master,
-            personal_hub,
-            default_provider,
             directory,
             control,
         } = options;
@@ -1090,7 +1086,6 @@ impl Runtime {
                     Arc::new(app_server::Options {
                         directory: directory.clone(),
                         control: control.clone(),
-                        personal_hub,
                         teams: true,
                         voice_max_seconds: settings.voice.max_seconds,
                     }),
@@ -1138,8 +1133,7 @@ impl Runtime {
                                 .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);
                             let mut router = router::Router::open(path, backend.clone(), transport,
                                 master.project.clone(), shutdown.clone(), transcriber)?;
-                            router.configure_personal_hub(personal_hub);
-                            router.configure_default_provider(default_provider);
+                            router.configure_default_provider(default_provider(&client));
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
@@ -1263,6 +1257,20 @@ const TICK: Duration = Duration::from_millis(500);
 
 /// Move core events into the router's inbox until the connection or the
 /// runtime ends. A closed connection still wakes the router to notice it.
+/// The provider new sessions start with, as the worker's `launch_options`
+/// says; Claude when it cannot say.
+fn default_provider(client: &muxscope_protocol::Client) -> muxscope_protocol::Provider {
+    client
+        .call("launch_options", serde_json::json!({}))
+        .ok()
+        .and_then(|options| {
+            options["default_provider"]
+                .as_str()
+                .and_then(muxscope_protocol::Provider::parse)
+        })
+        .unwrap_or(muxscope_protocol::Provider::Claude)
+}
+
 fn spawn_pump(
     client: Arc<muxscope_protocol::Client>,
     inbox: Arc<Inbox>,
@@ -1341,7 +1349,6 @@ mod tests {
                 Arc::new(app_server::Options {
                     directory: PathBuf::new(),
                     control: PathBuf::new(),
-                    personal_hub: false,
                     teams: false,
                     voice_max_seconds: VoiceSettings::default().max_seconds,
                 }),

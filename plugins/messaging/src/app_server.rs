@@ -60,7 +60,6 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 pub(crate) struct Options {
     pub directory: PathBuf,
     pub control: PathBuf,
-    pub personal_hub: bool,
     /// Keep each chat's place in a team current from the worker's `teams`,
     /// and devices' project files from its `project_files`.
     pub teams: bool,
@@ -78,7 +77,8 @@ struct Shared {
     directory: PathBuf,
     store: Store,
     control: PathBuf,
-    personal_hub: bool,
+    /// A plugin serves tasks, as `services` last said.
+    tasks: AtomicBool,
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     client: Mutex<Option<Arc<muxscope_protocol::Client>>>,
@@ -108,7 +108,7 @@ impl Shared {
 
     fn features(&self) -> wire::Features {
         wire::Features {
-            personal_hub: self.personal_hub,
+            personal_hub: self.tasks.load(Ordering::Relaxed),
             narration: self.narrator().is_some(),
             narration_rewrite: self.narrator().is_some_and(|narrator| narrator.rewrites()),
             transcription: self
@@ -184,7 +184,7 @@ pub(crate) fn start(
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
-        personal_hub: options.personal_hub,
+        tasks: AtomicBool::new(tasks_served(&options.control)),
         web,
         client: Mutex::new(None),
         calls: Mutex::new(Calls::default()),
@@ -202,9 +202,7 @@ pub(crate) fn start(
     #[cfg(not(test))]
     sharing::watch(shared.clone())?;
     watch_voice(shared.clone())?;
-    if shared.personal_hub {
-        watch_tasks(shared.clone())?;
-    }
+    watch_tasks(shared.clone())?;
     if options.teams {
         watch_teams(shared.clone())?;
         watch_project_files(shared.clone())?;
@@ -228,6 +226,13 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
             let mut events: Option<muxscope_protocol::Client> = None;
             let mut checked = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
+                // Listens only while a plugin serves tasks.
+                if !shared.tasks.load(Ordering::Relaxed) {
+                    events = None;
+                    last = None;
+                    thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
                 if events
                     .as_ref()
                     .is_none_or(muxscope_protocol::Client::closed)
@@ -1479,7 +1484,10 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 } else if kind == "agents" {
                     agents_call(action, &value["args"])?
                 } else {
-                    ensure!(shared.personal_hub, "The personal hub is not configured");
+                    ensure!(
+                        shared.tasks.load(Ordering::Relaxed),
+                        "No plugin serves tasks"
+                    );
                     ensure!(action == "mutate", "Unsupported task action");
                     (
                         "service_call",
@@ -2916,6 +2924,9 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                 thread::sleep(Duration::from_secs(1));
                 if checked.elapsed() >= crate::VOICE_RECHECK {
                     checked = Instant::now();
+                    shared
+                        .tasks
+                        .store(tasks_served(&shared.control), Ordering::Relaxed);
                     let offer = crate::narration::offer(&shared.control);
                     let mut narrator = shared.narrator.lock().unwrap();
                     match (&offer, narrator.is_some()) {
@@ -3011,6 +3022,19 @@ fn spawn_narration(
     Ok(())
 }
 
+/// Whether a plugin serves the `tasks` service now.
+fn tasks_served(control: &std::path::Path) -> bool {
+    muxscope_protocol::Client::connect(control, "messaging")
+        .and_then(|client| client.call_timeout("services", json!({}), CALL_TIMEOUT))
+        .is_ok_and(|listed| {
+            listed["services"].as_array().is_some_and(|services| {
+                services
+                    .iter()
+                    .any(|service| service["name"] == muxscope_protocol::tasks::SERVICE)
+            })
+        })
+}
+
 /// A call to the `tasks` service.
 pub(crate) fn tasks_call(method: &str, args: Value) -> Value {
     json!({"service": muxscope_protocol::tasks::SERVICE, "method": method, "args": args})
@@ -3019,8 +3043,8 @@ pub(crate) fn tasks_call(method: &str, args: Value) -> Value {
 /// The personal hub's active tasks for the Master's task view, with each
 /// task's hash so an edit conflicts instead of overwriting a newer version.
 fn tasks(shared: &Shared) -> Value {
-    if !shared.personal_hub {
-        return json!({"type":"tasks","available":false,"message":"The personal hub is not configured"});
+    if !shared.tasks.load(Ordering::Relaxed) {
+        return json!({"type":"tasks","available":false,"message":"No plugin serves tasks"});
     }
     let result = client(shared).and_then(|client| {
         client.call_timeout(
