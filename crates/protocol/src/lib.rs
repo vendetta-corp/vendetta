@@ -52,7 +52,7 @@ pub use messages::{
     trim_progress,
 };
 pub use pages::{linked_page, page_link, web_base};
-pub use photo::{PHOTO_FILE_LEAD, with_photo_file};
+pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use provider::Provider;
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,

@@ -1383,7 +1383,7 @@ impl Router {
         transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
     ) -> Result<Self> {
         ensure!(!stop.load(Ordering::Acquire), "Messaging router stopped");
-        let media_path = path.with_extension("media");
+        let media_path = muxscope_protocol::media_folder(&path);
         let (store, loaded) = StateFile::open(path)?;
         let media = Cache::new(media_path)?;
         let state = loaded.unwrap_or_else(|| State {
