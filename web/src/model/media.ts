@@ -110,6 +110,8 @@ export interface StreamSources {
   played?(blob: Blob, url: string): void;
   /** A kept copy that won't play: dropped, so the stream takes over. */
   spoiled?(blob: Blob): void;
+  /** The stream is short of data, or plays again: the copy's download waits meanwhile. */
+  starving?(blob: Blob, waiting: boolean): void;
   /** A player opened or let go of a kept copy: one open is never dropped to make room. */
   opened?(blob: Blob): void;
   closed?(blob: Blob): void;
@@ -151,6 +153,8 @@ export class Stream {
     element.addEventListener("loadedmetadata", this.loaded);
     element.addEventListener("error", this.failed);
     element.addEventListener("playing", this.playing);
+    element.addEventListener("waiting", this.waiting);
+    element.addEventListener("pause", this.unheld);
     this.element = element;
     if (blob.size === 0) this.state = { phase: "gone", message: NO_LONGER_KEPT };
   }
@@ -269,7 +273,23 @@ export class Stream {
     if (carry.play) this.element.play().catch(() => {});
   }
 
+  /** Whether this stream holds its copy's download, short of data. */
+  private starved = false;
+
+  private waiting = () => {
+    if (this.fromCopy || !this.streaming || this.starved) return;
+    this.starved = true;
+    this.sources.starving?.(this.blob, true);
+  };
+
+  private unheld = () => {
+    if (!this.starved) return;
+    this.starved = false;
+    this.sources.starving?.(this.blob, false);
+  };
+
   private playing = () => {
+    this.unheld();
     this.retries = 0;
     if (!this.fromCopy && this.streaming) this.sources.played?.(this.blob, this.streaming);
   };
@@ -324,6 +344,7 @@ export class Stream {
 
   /** Lets go of the source and its refresh; `start` loads it again. */
   stop() {
+    this.unheld();
     this.generation += 1;
     this.stopRefresh();
     this.loading = undefined;
