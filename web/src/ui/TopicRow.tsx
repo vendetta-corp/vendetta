@@ -7,7 +7,7 @@ import { isResolvedMenu } from "../kit/question";
 import { type Launch } from "../kit/support";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
-import { type Confirmation, DeclaredMark, DeletesIn, KeptMark, MachineMark, ReloadMark, MutedMark, TeamTags, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, TeamTags, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
@@ -177,6 +177,7 @@ export const TopicRow = memo(function TopicRow({
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && !simple && <KeptMark className="row__kept" />}
+          {topic.ephemeral && <EphemeralMark className="row__kept" />}
           {topic.reloadPending && !simple && <ReloadMark className="row__reload" />}
           {!simple && <DeclaredMark declared={topic.declared} />}
           {busy && <Spinner size={12} label={busy} className="row__busy" />}

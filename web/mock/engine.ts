@@ -4,7 +4,7 @@
 import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
-import { add, deletesAt, features, groups, kept, keyOf, machineOf, messages, queues, sharing, stoppedMs, topics } from "./world";
+import { add, deletesAt, ephemeral, features, groups, kept, keyOf, machineOf, messages, queues, sharing, stoppedMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -51,7 +51,7 @@ function wireTopic(t: J): J {
     manager: t.manager === true,
     muted: t.muted === true,
     kept: kept.has(key),
-    ephemeral: false,
+    ephemeral: ephemeral.has(key),
     reload_pending: t.reload_pending === true,
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...(managed_by && topics[managed_by] ? { managed_by } : {}),

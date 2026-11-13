@@ -1,11 +1,11 @@
 // An exited or live conversation in History, and the History list.
-import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Trash2 } from "lucide-react";
+import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Timer, TimerOff, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { machineDown, stateLabel } from "../kit/models";
 import { type HistoryEntry, historyMatches, resumeKey, shownEntry } from "../kit/support";
 import { isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
-import { type Confirmation, Empty, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, TeamTags, SkeletonRows, Spinner, StateDot, cx, separator, useMenu, ChatMark, age, ManagerMark, ProjectBar, ProviderIcon } from "./common";
+import { type Confirmation, Empty, Menu, type MenuItem, DeletesIn, EphemeralMark, KeptMark, MachineMark, MutedMark, TeamTags, SkeletonRows, Spinner, StateDot, cx, separator, useMenu, ChatMark, age, ManagerMark, ProjectBar, ProviderIcon } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark } from "./Sharing";
 import { groupTitle } from "../kit/sharing";
@@ -33,12 +33,17 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     const plan = await store.planDeletion(entry);
     if (plan) onConfirm(historyDeletionConfirmation(entry, plan));
   };
+  const ephemeraling = useApp((s) => s.ephemeraling.has(chat ?? entry.conversationKey));
   const keep = () => void store.keepAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.kept);
   const items: MenuItem[] = [
     ...(entry.exited ? [{ label: "Resume", icon: <Play size={15} />, disabled: !!deleting, onSelect: open }] : live ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open }] : []),
     // Without a key there is no conversation to keep.
     ...((entry.conversationKey || chat) && !master
-      ? [{ label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep }]
+      ? [
+          { label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep },
+          // Ephemeral and kept exclude each other: Muxscope clears the other.
+          { label: entry.ephemeral ? "Not ephemeral" : "Ephemeral", icon: entry.ephemeral ? <TimerOff size={15} /> : <Timer size={15} />, disabled: ephemeraling || !!deleting, onSelect: () => void store.ephemeralAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.ephemeral) },
+        ]
       : []),
     ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
   ];
@@ -81,6 +86,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
             <SharedMark shared={entry.shared} className="row__shared" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
+            {entry.ephemeral && <EphemeralMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
             {entry.state === "starting" && <span className="row__state">{stateLabel.starting}</span>}
           </span>

@@ -342,6 +342,7 @@
 /* A chat whose session reloads for new tools once idle: a quiet glyph, never a state; in words in Simple's row. */
 .muted-mark,
 .kept-mark,
+.ephemeral-mark,
 .reload-mark {
   display: inline-flex;
   flex: none;
@@ -351,7 +352,9 @@
 .inspector__who h2 .muted-mark,
 .overview__text strong .muted-mark,
 .inspector__who h2 .kept-mark,
-.overview__text strong .kept-mark {
+.overview__text strong .kept-mark,
+.inspector__who h2 .ephemeral-mark,
+.overview__text strong .ephemeral-mark {
   margin-left: 6px;
 }
 /* A project machine's agent: the machine's name as data; a machine that takes no input is dimmed, with its state. */

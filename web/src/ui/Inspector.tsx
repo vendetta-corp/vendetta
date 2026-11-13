@@ -7,7 +7,7 @@ import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateDot, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
+import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateDot, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
@@ -137,6 +137,7 @@ export function Inspector({ topic }: { topic?: string }) {
             <MachineMark machine={info.machine} />
             {info.muted && <MutedMark />}
             {info.kept && <KeptMark />}
+            {info.ephemeral && <EphemeralMark />}
           </h2>
           <p className="muted small">
             <TeamTags topic={topic} link className="line-tag" />

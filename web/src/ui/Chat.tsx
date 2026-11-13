@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Timer, TimerOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -117,6 +117,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
   });
   const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
+  const ephemeraling = useApp((s) => !!topic && s.ephemeraling.has(topic));
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
@@ -406,6 +407,17 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                   disabled: busy === "Keeping" || busy === "No longer keeping",
                   onSelect: () => void store.keepAgent({ topic }, !info?.kept),
                 },
+                // Ephemeral and kept exclude each other: Muxscope clears the other.
+                ...(info?.declared
+                  ? []
+                  : [
+                      {
+                        label: info?.ephemeral ? "Not ephemeral" : "Ephemeral",
+                        icon: info?.ephemeral ? <TimerOff size={15} /> : <Timer size={15} />,
+                        disabled: ephemeraling,
+                        onSelect: () => void store.ephemeralAgent({ topic }, !info?.ephemeral),
+                      },
+                    ]),
               ]),
           // Stopping and deleting stay with the sharer; the person may only leave.
           ...(shared
@@ -515,6 +527,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             {info?.kept && (
               <span className="chat__chip" role="img" aria-label="Kept" title="Kept: never deleted automatically">
                 <Chip active icon={<Bookmark size={12} aria-hidden />}>Kept</Chip>
+              </span>
+            )}
+            {info?.ephemeral && (
+              <span className="chat__chip" role="img" aria-label="Ephemeral" title="Ephemeral: deleted after a while idle">
+                <Chip active icon={<Timer size={12} aria-hidden />}>Ephemeral</Chip>
               </span>
             )}
             {info?.reloadPending && (

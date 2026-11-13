@@ -41,7 +41,7 @@ function world(): chat.ChatState {
   return state;
 }
 
-const entry = (id: string, project: string, state: HistoryEntry["state"], updatedMs: number, topicId?: string): HistoryEntry => ({ id, provider: "claude", project, title: id, state, updatedMs, exited: state === "exited", conversationKey: `k-${id}`, kept: false, ...(topicId ? { topic: topicId } : {}) });
+const entry = (id: string, project: string, state: HistoryEntry["state"], updatedMs: number, topicId?: string): HistoryEntry => ({ id, provider: "claude", project, title: id, state, updatedMs, exited: state === "exited", conversationKey: `k-${id}`, kept: false, ephemeral: false, ...(topicId ? { topic: topicId } : {}) });
 
 describe("the projects view", () => {
   const history = [

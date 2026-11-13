@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { add, blobs, day, delays, deletedHistory, deletesAt, demoEnded, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics } from "./world";
+import { add, blobs, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics } from "./world";
 import { timing } from "./schedules";
 import { canvas, colors, move, screens, tidy } from "./canvas";
 import { drainQueue, turns } from "./chat";
@@ -44,7 +44,7 @@ export const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
-    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ephemeral: false, ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
+    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
@@ -245,6 +245,8 @@ export function mute(topic: string, muted: boolean) {
 export function keep(key: string, value: boolean) {
   if (value) kept.add(key);
   else kept.delete(key);
+  // Keeping ends ephemeral.
+  if (value) ephemeral.delete(key);
   const topic = Object.keys(topics).find((id) => !topics[id].master && keyOf(id) === key);
   if (topic) emit({ type: "topic", topic: topics[topic] });
 }
@@ -436,6 +438,22 @@ export function handleAgents(ws: any, frame: J) {
       keep(byKey, frame.args.kept);
       return ok({ conversation_key: byKey, kept: frame.args.kept });
     }
+    case "ephemeral": {
+      // As the server: by a chat, or a history entry by its key; it stops keeping.
+      const topic = frame.args?.topic;
+      const byKey = frame.args?.conversation_key;
+      const on = frame.args?.ephemeral;
+      if (typeof on !== "boolean") return fail("Missing ephemeral");
+      const key = typeof topic === "string" ? (topics[topic] && !topics[topic].master ? keyOf(topic) : undefined) : typeof byKey === "string" && historyEntries().some((e) => e.conversation_key === byKey) ? byKey : undefined;
+      if (!key) return fail(typeof topic === "string" && topics[topic]?.master ? "The Master is never ephemeral" : "Unknown conversation");
+      if (on) {
+        ephemeral.add(key);
+        kept.delete(key);
+      } else ephemeral.delete(key);
+      const chat = Object.keys(topics).find((id) => !topics[id].master && keyOf(id) === key);
+      if (chat) emit({ type: "topic", topic: topics[chat] });
+      return ok({ conversation_key: key, ephemeral: on });
+    }
     case "project_files":
       return ok({ files: projectFiles });
     case "trust_project": {
@@ -557,7 +575,8 @@ export function handleAgents(ws: any, frame: J) {
         emit({ type: "group", group: g });
       }
       const topicId = "t" + newId();
-      const receipt = { target: "%99", server_key: "srv", launch_token: "tok", conversation_key: `k-${topicId}` };
+      if (args.ephemeral === true) ephemeral.add(keyOf(topicId));
+      const receipt = { target: "%99", server_key: "srv", launch_token: "tok", conversation_key: `k-${topicId}`, ephemeral: args.ephemeral === true };
       const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
       later(() => {
         topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };

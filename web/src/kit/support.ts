@@ -98,7 +98,9 @@ export interface HistoryEntry {
   topic?: string;
   /** The owner keeps the conversation: auto-delete never removes it. */
   kept: boolean;
-  /** When auto-delete will remove this stopped conversation; only while it would. */
+  /** It goes once idle for the server's `ephemeral_after_ms`. */
+  ephemeral: boolean;
+  /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
   machine?: AgentMachine;
@@ -122,7 +124,8 @@ export function parseHistory(value: unknown): HistoryEntry[] {
       conversationKey: entry.conversation_key,
       topic: entry.topic,
       kept: entry.kept === true,
-      ...(entry.state === "exited" && !entry.kept && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
+      ephemeral: entry.ephemeral === true,
+      ...((entry.ephemeral === true || (entry.state === "exited" && !entry.kept)) && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
       ...(machine ? { machine } : {}),
       ...(shared ? { shared } : {}),
     };
@@ -213,10 +216,10 @@ export function shownEntry(entry: HistoryEntry, resuming: ReadonlyMap<string, Re
   return resuming.has(resumeKey(entry)) ? live(kept, "starting") : kept;
 }
 
-function withKeep(entry: HistoryEntry, chat: { kept: boolean; deletesMs?: number }): HistoryEntry {
-  if (entry.kept === chat.kept && entry.deletesMs === chat.deletesMs) return entry;
+function withKeep(entry: HistoryEntry, chat: { kept: boolean; ephemeral: boolean; deletesMs?: number }): HistoryEntry {
+  if (entry.kept === chat.kept && entry.ephemeral === chat.ephemeral && entry.deletesMs === chat.deletesMs) return entry;
   const { deletesMs: _, ...rest } = entry;
-  return { ...rest, kept: chat.kept, ...(chat.deletesMs !== undefined ? { deletesMs: chat.deletesMs } : {}) };
+  return { ...rest, kept: chat.kept, ephemeral: chat.ephemeral, ...(chat.deletesMs !== undefined ? { deletesMs: chat.deletesMs } : {}) };
 }
 
 function withMachine(entry: HistoryEntry, chat: { machine?: AgentMachine }): HistoryEntry {

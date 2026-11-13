@@ -9,6 +9,7 @@ export type ChatAction =
   | "pin"
   | "mute"
   | "keep"
+  | "ephemeral"
   | "read"
   | "status"
   | "usage"
@@ -60,8 +61,8 @@ export interface ChatMenuOptions {
   working?: boolean;
 }
 
-/** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
-const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "read", "rename", "start", "stop", "delete"]);
+/** What Simple mode's menus keep: opening it, a voice note, muting, ephemeral, marking it read, renaming, starting, stopping, and deleting. */
+const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "ephemeral", "read", "rename", "start", "stop", "delete"]);
 
 /** Rules only between what is left, none first or last or twice. */
 const tidy = (actions: (ChatAction | typeof RULE)[]) => {
@@ -79,6 +80,7 @@ const SHARED: Record<ChatAction, ChatActionOfShare | "always" | "never"> = {
   pin: "always",
   mute: "always",
   keep: "never",
+  ephemeral: "never",
   read: "always",
   status: "always",
   usage: "always",
@@ -126,6 +128,8 @@ function menuActions({ window = false, interrupt = false, unread = false, master
     "mute",
     // Auto-delete never removes the Master, so it is never kept.
     ...(master ? [] : (["keep"] as const)),
+    // Ephemeral goes once idle; never the Master or an agent its project's file declares.
+    ...(master || declared ? [] : (["ephemeral"] as const)),
     ...(unread ? (["read"] as const) : []),
     RULE,
     "status",
