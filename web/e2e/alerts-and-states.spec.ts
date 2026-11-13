@@ -219,7 +219,7 @@ test("a reference in a manager's message opens the reply it names, scrolled to a
   await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
   // A link to a chat alone opens it.
   await row(page, "Fix the HUD resize").click();
-  await manager.getByRole("link", { name: "Resumed audit" }).click();
+  await manager.locator(".message--agent").getByRole("link", { name: "Resumed audit" }).click();
   await expect(page).toHaveURL(/#\/topic\/t6$/);
   await expect(page.getByRole("main", { name: "Resumed audit" })).toBeVisible();
 });
