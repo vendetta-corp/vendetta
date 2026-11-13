@@ -200,44 +200,69 @@ const spokenList = (names: string[]) => (names.length < 2 ? names.join("") : `${
  * first two names and how many more; read as "Managed by" or "Also managed by"
  * with every name. `link` makes each name open that manager's chat.
  */
-export function MemberTag({ tags, also = false, link = false, className, color }: { tags: [string, string][]; also?: boolean; link?: boolean; className?: string; color?: number }) {
+export function MemberTag({ tags, also = false, opens = false, className, color }: { tags: [string, string][]; also?: boolean; opens?: boolean; className?: string; color?: number }) {
+  const menu = useMenu();
   const names = tags.map(([, name]) => name);
   const says = `${also ? "Also managed by" : "Managed by"} ${spokenList(names)}`;
   const limit = tags.length > 1 ? MEMBER_REFERENCE_OF_TWO : MEMBER_REFERENCE;
   const shown = tags.slice(0, MEMBER_NAMED);
   const more = tags.length - shown.length;
-  return (
-    <span className={cx("team-tag", "team-tag--member", also && "team-also", className, ...colored(color))} style={colorStyle(color)} title={link ? `${says}. Open a manager's chat` : says}>
+  // One manager's chat at a tap; several from a short list of their names. Inside a row's link, never the row's.
+  const open = (event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (tags.length === 1) store.show({ kind: "topic", topic: tags[0][0] });
+    else {
+      const box = event.currentTarget.getBoundingClientRect();
+      menu.openAt({ x: box.left, y: box.bottom + 4 });
+    }
+  };
+  const content = (
+    <>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
-      <span className="team-tag__names" aria-hidden={!link}>
+      <span className="team-tag__names" aria-hidden>
         {also && "also "}
-        {shown.map(([id, name], i) => (
-          <span key={id}>
-            {i > 0 && ", "}
-            {link ? (
-              <a className="team-tag__name" href={`#/topic/${encodeURIComponent(id)}`} aria-label={`Open ${name}’s chat`}>
-                {clip(name, limit)}
-              </a>
-            ) : (
-              <span className="team-tag__name">{clip(name, limit)}</span>
-            )}
-          </span>
-        ))}
+        {shown.map(([, name]) => clip(name, limit)).join(", ")}
         {more > 0 && ` +${more}`}
       </span>
       <span className="visually-hidden">{says}</span>
-    </span>
+    </>
+  );
+  const classes = cx("team-tag", "team-tag--member", also && "team-also", opens && "is-opening", className, ...colored(color));
+  if (!opens)
+    return (
+      <span className={classes} style={colorStyle(color)} title={says}>
+        {content}
+      </span>
+    );
+  return (
+    <>
+      <span
+        className={classes}
+        style={colorStyle(color)}
+        title={`${says}. ${tags.length === 1 ? "Opens its manager’s chat" : "Opens one of its managers’ chats"}`}
+        role="button"
+        tabIndex={0}
+        aria-haspopup={tags.length > 1 ? "menu" : undefined}
+        onClick={open}
+        onPointerDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && open(e)}
+      >
+        {content}
+      </span>
+      {menu.at && <Menu at={menu.at} onClose={menu.close} title="Open a Manager's Chat" items={tags.map(([id, name]) => ({ label: name, onSelect: () => store.show({ kind: "topic", topic: id }) }))} />}
+    </>
   );
 }
 
 /**
  * A chat's team tags after its name: Manager on a manager; on a member, a
  * sub-manager too, its managers' names, each but `under`, the manager its row is
- * drawn beneath, where those read "also under". `link` makes each name open that
- * manager's chat, where nothing around it is a link. `part` draws only one of
+ * drawn beneath, where those read "also". `opens` makes the names open a
+ * manager's chat, as everywhere but a picker. `part` draws only one of
  * them, for a row that puts the member tags on their own line.
  */
-export function TeamTags({ topic, under, link = false, part, className }: { topic?: string; under?: string; link?: boolean; part?: "manager" | "member"; className?: string }) {
+export function TeamTags({ topic, under, opens = false, part, className }: { topic?: string; under?: string; opens?: boolean; part?: "manager" | "member"; className?: string }) {
   const simple = useApp((s) => s.simple);
   const manager = useApp((s) => isManager(topic ? s.state.topics[topic] : undefined));
   const size = useApp((s) => (manager && topic ? teamSize(s.state, topic) : 0));
@@ -249,7 +274,7 @@ export function TeamTags({ topic, under, link = false, part, className }: { topi
   const managerTag = manager && part !== "member" ? <ManagerTag className={className} color={own} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
   const tags = leads ? leads.split("\n").map((line) => line.split("\t") as [string, string]) : [];
   // A sub-manager wears both: Manager, and its managers' names where it is not beneath them.
-  const memberChip = tags.length && part !== "manager" ? <MemberTagOf tags={tags} also={!!under} link={link} className={className} /> : null;
+  const memberChip = tags.length && part !== "manager" ? <MemberTagOf tags={tags} also={!!under} opens={opens} className={className} /> : null;
   return managerTag && memberChip ? (
     <>
       {managerTag}
@@ -260,7 +285,7 @@ export function TeamTags({ topic, under, link = false, part, className }: { topi
   );
 }
 
-function MemberTagOf(props: { tags: [string, string][]; also: boolean; link: boolean; className?: string }) {
+function MemberTagOf(props: { tags: [string, string][]; also: boolean; opens: boolean; className?: string }) {
   const color = useManagerColor(props.tags[0][0]);
   return <MemberTag {...props} color={color} />;
 }
@@ -521,7 +546,7 @@ export const separator: MenuItem = { label: "", separator: true };
 
 /** A menu at a point: opened by a button, a right-click, or the keyboard. */
 /** `within` is where it goes instead of the page, such as the modal dialog its button is in. */
-export function Menu({ items, at, onClose, side, anchor, within }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null>; within?: Element | null }) {
+export function Menu({ items, at, onClose, side, anchor, within, title }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null>; within?: Element | null; title?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(at);
   const [open, setOpen] = useState<string | null>(null);
@@ -614,7 +639,12 @@ export function Menu({ items, at, onClose, side, anchor, within }: { items: Menu
     );
   return createPortal(
     <div className={cx("menu-layer", !!side && "has-side")} style={{ left: position.x, top: position.y }} ref={ref}>
-      <div className="menu" role="menu">
+      <div className="menu" role="menu" aria-label={title}>
+        {title && (
+          <div className="menu__title" aria-hidden>
+            {title}
+          </div>
+        )}
         {render(items)}
       </div>
       {side && <div className="menu-side">{side}</div>}

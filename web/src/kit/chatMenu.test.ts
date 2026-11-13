@@ -3,24 +3,24 @@ import { RULE, chatMenu } from "./chatMenu";
 
 describe("a chat's menu", () => {
   test("on a chat row: a voice note first, then its other actions", () => {
-    expect(chatMenu({ unread: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", "read", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "managers", RULE, "stop", "delete"]);
+    expect(chatMenu({ unread: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", "read", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", "managers", RULE, "stop", "delete"]);
     // Without transcription, neither a voice note nor voice mode.
-    expect(chatMenu({ unread: true, voice: false })).toEqual(["pin", "mute", "keep", "ephemeral", "read", RULE, "status", "usage", "terminal", "rename", "picture", RULE, "managers", RULE, "stop", "delete"]);
+    expect(chatMenu({ unread: true, voice: false })).toEqual(["pin", "mute", "keep", "ephemeral", "read", RULE, "status", "usage", "terminal", "rename", "picture", "managers", RULE, "stop", "delete"]);
     expect(chatMenu({ window: true, voice: false }).slice(0, 2)).toEqual(["open", RULE]);
   });
 
   test("on the board: its chat and a voice note first, then Interrupt and the rest in their order, the voice note not again", () => {
     const items = chatMenu({ window: true, interrupt: true, unread: true });
-    expect(items).toEqual(["open", "voice", RULE, "interrupt", RULE, "pin", "mute", "keep", "ephemeral", "read", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "managers", RULE, "stop", "delete"]);
+    expect(items).toEqual(["open", "voice", RULE, "interrupt", RULE, "pin", "mute", "keep", "ephemeral", "read", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", "managers", RULE, "stop", "delete"]);
     const actions = items.filter((item) => item !== RULE);
     expect(new Set(actions).size).toBe(actions.length);
   });
 
   test("a manager's changes what its agents run on and stops managing; a member's leaves its team", () => {
-    expect(chatMenu({ manager: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "managers", "teamChoices", "stopManaging", RULE, "stop", "delete"]);
+    expect(chatMenu({ manager: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", "managers", RULE, "teamChoices", "stopManaging", RULE, "stop", "delete"]);
     expect(chatMenu({ member: true })).toContain("removeFromManager");
     // A sub-manager leaves its manager's team and keeps its own; releasing it never dissolves that.
-    expect(chatMenu({ member: true, manager: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "managers", "removeFromManager", "teamChoices", RULE, "stop", "delete"]);
+    expect(chatMenu({ member: true, manager: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", "managers", RULE, "removeFromManager", "teamChoices", RULE, "stop", "delete"]);
     expect(chatMenu({ member: true })).not.toContain("teamChoices");
     // The Master is never in a team.
     expect(chatMenu({ master: true, manager: true })).not.toContain("teamChoices");

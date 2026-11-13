@@ -517,7 +517,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
-            {!tagBelow && <TeamTags topic={topic} link className="chat__tag" />}
+            {!tagBelow && <TeamTags topic={topic} opens className="chat__tag" />}
             <MachineMark machine={simple ? simpleMachine(info?.machine) : info?.machine} />
             <SharedMark shared={shared} />
             <DeclaredMark declared={info?.declared} />
@@ -544,7 +544,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}
           </div>
           <p>
-            {tagBelow && <TeamTags topic={topic} link className="chat__tag line-tag" />}
+            {tagBelow && <TeamTags topic={topic} opens className="chat__tag line-tag" />}
             {info ? (
               <>
                 {/* Simple says only that the agent works or needs you; ready and not running look alike. */}

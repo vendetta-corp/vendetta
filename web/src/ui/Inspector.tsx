@@ -141,7 +141,7 @@ export function Inspector({ topic }: { topic?: string }) {
             {info.ephemeral && <EphemeralMark />}
           </h2>
           <p className="muted small">
-            <TeamTags topic={topic} link className="line-tag" />
+            <TeamTags topic={topic} opens className="line-tag" />
             {project ?? (info.master ? "Your personal agent" : "No project")}
           </p>
         </div>

@@ -181,7 +181,7 @@ export const TopicRow = memo(function TopicRow({
         </span>
         <span className="row__bottom">
           {/* The name keeps the first line: its team tag leads the second. */}
-          {!simple && <TeamTags topic={topic.id} under={under} className="line-tag" />}
+          {!simple && <TeamTags topic={topic.id} under={under} opens className="line-tag" />}
           {needsAttention(topic.state) ? (
             // The mark's corner carries the glyph; the words take the colour.
             <TintedStatus state={topic.state} glyph={false} className="row__status">

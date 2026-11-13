@@ -102,7 +102,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
                 </span>
               )}
               {/* Its manager on this line, so the name keeps the first. */}
-              <TeamTags topic={live ? entry.topic : undefined} part="member" className="row__lead" />
+              <TeamTags topic={live ? entry.topic : undefined} part="member" opens className="row__lead" />
             </span>
             {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
             {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}

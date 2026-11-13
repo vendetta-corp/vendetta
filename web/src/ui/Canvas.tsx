@@ -1288,7 +1288,7 @@ function WindowFrame({
       <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${ended ? "Ended" : stateLabel[state]}. Drag to move; double-click to open the chat.`}>
         <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} dim={machineDown(machine)} />
         <span className="canvas-window__title">{title}</span>
-        <TeamTags topic={w.topic} className="canvas-window__tag" />
+        <TeamTags topic={w.topic} opens className="canvas-window__tag" />
         <MachineMark machine={machine} className="canvas-window__machine" />
         <SharedMark shared={w.shared} className="canvas-window__machine" />
         {topic?.muted && <MutedMark className="canvas-window__muted" />}
@@ -1437,7 +1437,7 @@ function Prompt({ window: w, onConfirm, onClose, onOpen }: { window: CanvasWindo
           <span className="canvas-prompt__meta small muted">
             <TeamTags topic={w.topic} part="manager" className="canvas-prompt__tag" />
             <span>{[w.exited ? "Ended" : stateLabel[state], w.project].filter(Boolean).join(" · ")}</span>
-            <TeamTags topic={w.topic} part="member" className="canvas-prompt__tag" />
+            <TeamTags topic={w.topic} part="member" opens className="canvas-prompt__tag" />
             {sent && (
               <>
                 <span aria-hidden>·</span>

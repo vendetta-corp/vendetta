@@ -225,6 +225,12 @@
   color: var(--color-muted);
   font-family: var(--font-mono);
 }
+.menu__title {
+  padding: 6px 10px 4px;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--color-muted);
+}
 .menu__rule {
   border: 0;
   height: 1px;

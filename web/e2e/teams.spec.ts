@@ -66,9 +66,9 @@ test("tags managers wherever their names show, and members wherever they are not
   await page.goto("/#/topic/t1");
   const member = page.getByRole("main", { name: "Web client parity" });
   const header = member.locator(".chat__head");
-  await expect(header.getByRole("link", { name: "Managed by Fix the HUD resize" })).toBeVisible();
+  await expect(header.getByRole("button", { name: "Managed by Fix the HUD resize" })).toBeVisible();
   await expect(header.locator(".team-tag--manager")).toHaveCount(0);
-  await header.getByRole("link", { name: "Managed by Fix the HUD resize" }).click();
+  await header.getByRole("button", { name: "Managed by Fix the HUD resize" }).click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
   await expect(page.getByRole("main", { name: "Fix the HUD resize" }).locator(".chat__head .team-tag--manager")).toHaveText("Manager");
   // The overview and the board tag them too, never the Master.
@@ -260,8 +260,8 @@ test("a sub-manager leaves its team keeping its own, and a manager never joins a
   // A sub-manager's menu offers leaving its team, never dissolving its own.
   await titled(docs, "API reference lead").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Stop Managing" })).toHaveCount(0);
-  await page.getByRole("menuitem", { name: "Remove from Manager" }).click();
-  await expect(page.locator(".toast")).toHaveText("Removed 1 agent from its manager");
+  await page.getByRole("menuitem", { name: "Remove from Docs lead’s Team" }).click();
+  await expect(page.locator(".toast")).toHaveText("Removed from Docs lead's team");
   const sub = titled(docs, "API reference lead");
   await expect(sub).not.toHaveClass(/row--member/);
   await expect(sub.locator(".team-tag--manager")).toHaveText("Manager");
@@ -337,8 +337,8 @@ test("removes agents from their manager, and confirms before dissolving a team",
   await open(page);
   // A member's own menu.
   await row(page, "Resumed audit").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Remove from Manager" }).click();
-  await expect(page.locator(".toast")).toHaveText("Removed 1 agent from its manager");
+  await page.getByRole("menuitem", { name: "Remove from Fix the HUD resize’s Team" }).click();
+  await expect(page.locator(".toast")).toHaveText("Removed from Fix the HUD resize's team");
   await expect(row(page, "Resumed audit")).not.toHaveClass(/row--member/);
   await expect(row(page, "Fix the HUD resize").locator(`.team-tag--manager[title="Manager of 1 agent"]`)).toBeVisible();
   // A selection with a manager: it may join a team, and its team ends only once confirmed.
@@ -354,7 +354,7 @@ test("removes agents from their manager, and confirms before dissolving a team",
   await expect(row(page, "Web client parity")).toHaveClass(/row--member/);
   await bar.getByRole("button", { name: "Remove from Manager" }).click();
   await page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" }).getByRole("button", { name: "Remove from Manager" }).click();
-  await expect(page.locator(".toast")).toHaveText("Dissolved 1 team");
+  await expect(page.locator(".toast")).toHaveText("Stopped managing");
   await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(0);
   await expect(row(page, "Fix the HUD resize").locator(".team-tag--manager")).toHaveCount(0);
   await expect(bar).toHaveCount(0);
@@ -367,12 +367,12 @@ test("stops a manager managing from its menu, once confirmed", async ({ page }) 
   const confirm = page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" });
   await expect(confirm).toContainText("2 agents leave the team");
   await confirm.getByRole("button", { name: "Stop Managing" }).click();
-  await expect(page.locator(".toast")).toHaveText("Dissolved 1 team");
+  await expect(page.locator(".toast")).toHaveText("Stopped managing");
   await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(0);
   // The Master's menu never offers it.
   await row(page, "Master").first().click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Stop Managing" })).toHaveCount(0);
-  await expect(page.getByRole("menuitem", { name: "Remove from Manager" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: /^Remove from / })).toHaveCount(0);
 });
 
 test("selects a range with Shift, and Escape stops selecting", async ({ page }) => {
