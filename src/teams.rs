@@ -535,10 +535,10 @@ pub fn brief(
         None => text.push_str(OWNER),
     }
     if let Some(task) = task.map(str::trim).filter(|task| !task.is_empty()) {
-        let from = if above.is_some() {
-            "Your managers'"
-        } else {
-            "The owner's"
+        let from = match above {
+            Some((above, _)) if above.len() > 1 => "Your managers'",
+            Some(_) => "Your manager's",
+            None => "The owner's",
         };
         text.push_str(&format!("\n\n{from} request:\n{task}"));
     } else if let Some((above, _)) = above {
@@ -855,7 +855,16 @@ mod tests {
         );
         assert!(sub.contains("reach it as \"Muxscope team update\" prompts, never the owner"));
         assert!(!sub.contains("Replies to the owner's prompts always reach them"));
-        assert!(sub.ends_with("Your managers' request:\nFix the API"));
+        assert!(sub.ends_with("Your manager's request:\nFix the API"));
+        assert!(
+            brief(
+                "web",
+                &[],
+                Some("Fix it"),
+                Some((&[lead.clone(), member.clone()], true))
+            )
+            .ends_with("Your managers' request:\nFix it")
+        );
         let waiting = brief("web", &[], None, Some((leads, true)));
         assert!(waiting.ends_with("wait for a request from Release lead."));
         // Several managers are each named, and each hears it.
