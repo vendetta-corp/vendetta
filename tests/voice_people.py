@@ -207,9 +207,9 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         # The admin serves its services by the socket a link arrives on, and
         # lists only the methods its plugins declare for people.
         call, connection = raw(links / ADMIN / 'ana.sock', 'ana')
-        shared = call('admin_services').get('result', {}).get('services', [])
-        methods = {m['name']: m['people'] for s in shared if s['name'] == 'speech' for m in s['methods']}
-        assert set(methods) == {'offer', 'transcribe', 'narrate_start', 'narrate_piece', 'narrate_end'}, shared
+        listed = call('admin_services').get('result', {}).get('services', [])
+        methods = {m['name']: m['people'] for s in listed if s['name'] == 'speech' for m in s['methods']}
+        assert set(methods) == {'offer', 'transcribe', 'narrate_start', 'narrate_piece', 'narrate_end'}, listed
         assert methods['offer']['fill'] is True and methods['transcribe']['each'] == 1, methods
         connection.close()
         call, connection = raw(links / ADMIN / 'bea.sock', 'bea')
