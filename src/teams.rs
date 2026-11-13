@@ -460,6 +460,11 @@ that turn: do so when the owner must know, grouping several members' news into o
 by what needs them, with each agent's and reply's link. Replies to the owner's prompts always \
 reach them.";
 
+/// How a member ends its turns, since each one it ends reaches its managers.
+const TURNS: &str = " End a turn only with a finished report, a blocker, or a question, \
+never to say you are still waiting or one check passed: wait for background work inside the \
+turn, and send one report per task, led by the result.";
+
 /// The managers above a sub-manager as a brief names them.
 fn naming(above: &[Listed]) -> String {
     let names: Vec<String> = above
@@ -496,6 +501,7 @@ members' news into one reply led by what needs them."
     } else {
         " You are not muted, so your own replies and alerts reach the owner as well.".to_owned()
     });
+    text.push_str(TURNS);
     if !muted {
         text.push_str(OWNER);
     }
@@ -575,6 +581,7 @@ when you run `muxscope agent notify` in that turn."
     } else {
         " You are not muted, so your replies and alerts still reach the owner as well."
     });
+    text.push_str(TURNS);
     text
 }
 
