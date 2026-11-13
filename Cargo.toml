@@ -77,3 +77,11 @@ tempfile.workspace = true
 [profile.release]
 strip = true
 lto = "thin"
+
+# The kit's WebAssembly for the web client: small over fast.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

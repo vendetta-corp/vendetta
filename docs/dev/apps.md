@@ -7,6 +7,8 @@ The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, 
 - `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests: its fixtures and state in `mock/world.ts`, frames and the event log in `mock/engine.ts`, and each area's requests in their own file (`agents`, `canvas`, `chat`, `questions`, `schedules`, `pages`, `sharing`, `providers`, `marks`).
 - `ios/`: the SwiftUI iOS app (`App/`) and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
+- `crates/app-wire`: the wire types, free of the server, so the kit and the plugin share them.
+- `crates/kit`: client logic both apps share, in Rust, with iOS's behaviour where the apps differed. It builds to WebAssembly for the web (`web/scripts/kit.sh`, loaded by `web/src/kit/rust.ts`) and to a static library with UniFFI Swift bindings for MuxscopeKit (`ios/scripts/kit.sh`). Each app keeps its own function names and calls the kit behind them. `fixtures/kit/*.json` hold its cases, which `cargo test -p muxscope-kit` replays. After changing its exported API, run `ios/scripts/kit.sh bindings` and commit `KitFFI.swift` and `MuxscopeKitFFI.h`.
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files;
   `crates/media/src/video.rs`, video and audio links and the MP4/QuickTime probe;
   `audio.rs`, the M4A, MP3, WAV, and FLAC probe.
@@ -41,6 +43,9 @@ which mutes real OMP through the CLI, the app, and `/mute`, and checks a long re
 anchor live and in history, with an isolated model configuration and loopback model.
 
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
-the end-to-end tests drive the dev server against the mock endpoint with system Chrome.
-iOS changes run `swift test --package-path ios/Packages/MuxscopeKit`; CI runs the
-app's tests and builds an unsigned IPA.
+each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknown` target and
+`wasm-bindgen` at the version `crates/kit/Cargo.toml` pins (binaryen's `wasm-opt` shrinks it
+when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server against the mock
+endpoint with system Chrome.
+iOS changes run `swift test --package-path ios/Packages/MuxscopeKit -Xlinker -L"$(ios/scripts/kit.sh linux)"`
+on Linux; on a Mac, `ios/scripts/kit.sh apple` first. CI runs the app's tests and builds an unsigned IPA.

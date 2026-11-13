@@ -1,0 +1,5 @@
+[bindings.swift]
+# The C module the generated Swift imports: MuxscopeKit's FFI target.
+ffi_module_name = "MuxscopeKitFFI"
+ffi_module_filename = "MuxscopeKitFFI"
+generate_module_map = false

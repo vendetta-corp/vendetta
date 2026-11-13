@@ -6,10 +6,11 @@
   "scripts": {
     "dev": "vite",
     "mock": "bun mock/server.ts",
-    "build": "tsc -p . && vite build",
-    "check": "tsc -p .",
-    "test": "vitest run",
-    "e2e": "playwright test"
+    "kit": "sh scripts/kit.sh",
+    "build": "sh scripts/kit.sh && tsc -p . && vite build",
+    "check": "sh scripts/kit.sh && tsc -p .",
+    "test": "sh scripts/kit.sh && vitest run",
+    "e2e": "sh scripts/kit.sh && playwright test"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.0",

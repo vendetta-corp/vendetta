@@ -1,0 +1,32 @@
+[package]
+name = "muxscope-kit"
+version = "0.1.0"
+edition = "2024"
+description = "Client logic shared by the Muxscope web and iOS apps"
+license = "AGPL-3.0-only"
+
+[lib]
+name = "muxscope_kit"
+# The bindings build it as a cdylib (WebAssembly) or a staticlib (iOS) with `cargo rustc --crate-type`.
+crate-type = ["rlib"]
+
+[features]
+# The web client's WebAssembly bindings.
+wasm = ["dep:wasm-bindgen"]
+# The iOS kit's Swift bindings.
+ffi = ["dep:uniffi"]
+# UniFFI's generator, which writes the Swift bindings.
+bindgen = ["ffi", "uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+muxscope-app-wire = { path = "../app-wire" }
+serde.workspace = true
+serde_json.workspace = true
+# Pinned to the wasm-bindgen CLI that generates the web bindings.
+wasm-bindgen = { version = "=0.2.128", optional = true }
+uniffi = { version = "=0.29.4", optional = true }
