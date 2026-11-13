@@ -233,9 +233,7 @@
   transition: background-color var(--q-dur) var(--q-ease);
 }
 /* A held press opens a chat's actions, so it is not also the browser's link preview. */
-.row,
-.overview__item,
-.canvas-window {
+.row {
   -webkit-touch-callout: none;
 }
 .row:hover {
@@ -350,11 +348,8 @@
   vertical-align: -1px;
 }
 .inspector__who h2 .muted-mark,
-.overview__text strong .muted-mark,
 .inspector__who h2 .kept-mark,
-.overview__text strong .kept-mark,
-.inspector__who h2 .ephemeral-mark,
-.overview__text strong .ephemeral-mark {
+.inspector__who h2 .ephemeral-mark {
   margin-left: 6px;
 }
 /* A project machine's agent: the machine's name as data; a machine that takes no input is dimmed, with its state. */
@@ -383,9 +378,6 @@
 }
 .inspector__who h2 .machine-mark {
   margin-left: 6px;
-}
-.overview__text .machine-mark {
-  vertical-align: -1px;
 }
 .reload-mark--words {
   align-items: center;
@@ -621,7 +613,7 @@ a.team-tag--member:hover {
   margin-right: 0;
 }
 /* Inline beside a name in running text. */
-:is(.overview__text strong, .inspector__who h2, .voice-pill__text strong, .voice-panel__who, .schedule-agent__tag, .canvas-prompt__to) .team-tag,
+:is(.inspector__who h2, .voice-pill__text strong, .voice-panel__who, .schedule-agent__tag) .team-tag,
 .schedule-agent__tag {
   margin-left: 6px;
 }

@@ -15,11 +15,11 @@ import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot } from "./engine";
-import { add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
-import { clearColors, screenExtra, tidy } from "./canvas";
+import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
@@ -83,9 +83,11 @@ function reset() {
   for (const key of INITIAL_KEPT) kept.add(key);
   for (const k of Object.keys(stoppedMs)) delete stoppedMs[k];
   Object.assign(stoppedMs, INITIAL_STOPPED);
-  tidy();
   clearColors();
-  for (const k of Object.keys(screenExtra)) delete screenExtra[k];
+  for (const k of Object.keys(todos)) delete todos[k];
+  Object.assign(todos, structuredClone(INITIAL_TODOS));
+  for (const k of Object.keys(startedBy)) delete startedBy[k];
+  Object.assign(startedBy, INITIAL_STARTED_BY);
   restartLog();
   for (const ws of sockets) ws.close();
 }
@@ -330,12 +332,34 @@ Bun.serve({
       setTools(topic, JSON.parse(url.searchParams.get("tools") ?? "[]"));
       return new Response("set");
     }
-    if (url.pathname === "/screen") {
-      // A line shows on a chat's terminal screen, as if the agent printed it.
+    if (url.pathname === "/state") {
+      // An agent changes state on its own: its chat's devices get its topic event.
       const topic = url.searchParams.get("topic") ?? "";
       if (!topics[topic]) return new Response("no such topic", { status: 404 });
-      (screenExtra[topic] ??= []).push(url.searchParams.get("line") ?? "");
-      return new Response("printed");
+      setState(topic, url.searchParams.get("state") ?? "idle");
+      return new Response("changed");
+    }
+    if (url.pathname === "/todo") {
+      // A live agent's todo list moves on; the next overview read says so.
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      todos[topic] = { done: Number(url.searchParams.get("done") ?? 0), total: Number(url.searchParams.get("total") ?? 0) };
+      emit({ type: "topic", topic: topics[topic] });
+      return new Response("changed");
+    }
+    if (url.pathname === "/many") {
+      // Many live agents across six projects and every state, for the dashboard's smoothness checks.
+      const n = Number(url.searchParams.get("n") ?? 120);
+      const states = ["running", "running", "idle", "idle", "question", "approval", "running", "idle"];
+      const names = ["atlas", "beacon", "cobalt", "delta", "ember", "fjord"];
+      for (const name of names) if (!groups.some((g) => g.id === `g-${name}`)) groups.push({ id: `g-${name}`, name });
+      for (let i = 0; i < n; i++) {
+        const id = `many${i}`;
+        topics[id] = { id, title: `Agent ${String(i + 1).padStart(3, "0")}`, state: states[i % states.length], group: `g-${names[i % names.length]}`, master: false, read: "0", created_ms: Date.now() - i * 60_000 };
+        if (i % 3 === 0) todos[id] = { done: i % 5, total: 5 };
+      }
+      for (const ws of sockets) ws.close();
+      return new Response("added");
     }
     if (url.pathname === "/exit") {
       // An agent exits on its own.
@@ -343,6 +367,7 @@ Bun.serve({
       if (!topic) return new Response("no such topic", { status: 404 });
       topic.state = "exited";
       delete topic.tools;
+      stoppedMs[topic.id] ??= Date.now();
       emit({ type: "topic", topic });
       return new Response("exited");
     }

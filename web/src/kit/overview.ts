@@ -21,24 +21,11 @@ export function parseOverview(value: unknown): Overview | undefined {
       const shared = parseShared(rawShared);
       return { ...rest, ...(machine ? { machine } : {}), ...(shared ? { shared } : {}) };
     });
-  return { ...parsed, attention: agents(parsed.attention), running: agents(parsed.running), ready: agents(parsed.ready), ended: agents(parsed.ended) };
-}
-
-/** The overview's one-line verdict. */
-export function headline(overview: Overview): string {
-  if (overview.attention.length) return overview.attention.length === 1 ? "one agent needs you" : `${overview.attention.length} agents need you`;
-  if (overview.running.length) return "agents at work";
-  return "all quiet";
-}
-
-/** How long ago, briefly; nothing when the time is unknown. */
-export function ago(ms: number, now = Date.now()): string {
-  if (ms <= 0) return "";
-  const seconds = Math.max(0, Math.floor((now - ms) / 1000));
-  if (seconds < 60) return "now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h`;
-  return `${Math.floor(seconds / 86_400)}d`;
+  // Colours this client cannot draw are left out.
+  const colors = (Array.isArray(overview.colors) ? (overview.colors as unknown as Partial<Wire.ProjectColor>[]) : []).filter(
+    (c): c is Wire.ProjectColor => typeof c?.project === "string" && Number.isInteger(c.color) && c.color! >= 0 && c.color! < 12 && (c.person === undefined || typeof c.person === "string"),
+  );
+  return { ...parsed, attention: agents(parsed.attention), running: agents(parsed.running), ready: agents(parsed.ready), ended: agents(parsed.ended), colors };
 }
 
 function dayKey(date: Date, zone?: string): string {

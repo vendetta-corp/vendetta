@@ -80,7 +80,7 @@ describe("usage formatting", () => {
     expect(providerName("acme")).toBe("Acme");
     expect(limitLabel({ name: "Weekly", scope: "Opus", usedPercent: 61 })).toBe("Weekly · Opus");
     expect(limitLabel({ name: "5-hour", usedPercent: 5 })).toBe("5-hour");
-    // The canvas's meter names them by their window.
+    // The dashboard's usage names them by their window.
     expect(shortLimit({ name: "5-hour", usedPercent: 5, windowMinutes: 300 })).toBe("5h");
     expect(shortLimit({ name: "Weekly", usedPercent: 61, windowMinutes: 10_080 })).toBe("wk");
     expect(shortLimit({ name: "Daily", usedPercent: 1, windowMinutes: 1440 })).toBe("day");

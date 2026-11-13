@@ -1,5 +1,5 @@
 // Following a press from pointer down to up: a click, a drag, or a hold.
-import type { Point } from "../kit/canvas";
+import type { Point } from "../kit/press";
 import { HOLD_MS, type PressState, afterMove, afterTime, slop } from "../kit/press";
 
 export interface PressHandlers {

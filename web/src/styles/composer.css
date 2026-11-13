@@ -202,8 +202,7 @@
 
 /* MARK: Full screen: the same composer over the chat, its field taking the height. */
 /* Over the whole chat, not only its bottom bar. */
-.chat__bottom:has(> .composer--expanded),
-.canvas-prompt:has(> .composer--expanded) {
+.chat__bottom:has(> .composer--expanded) {
   position: static;
 }
 .composer.composer--expanded {

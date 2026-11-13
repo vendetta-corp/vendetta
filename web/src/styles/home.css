@@ -35,12 +35,6 @@
   opacity: 0.6;
 }
 
-/* The overview's projects: each name, and its counts at the end of the row. */
-.overview__project .overview__counts {
-  flex: none;
-  margin-left: auto;
-}
-
 /* A project's page: its search on top, close to the shortcuts below it. */
 .project-search {
   margin-bottom: calc(-1 * var(--space-sm));
@@ -128,15 +122,4 @@
   from {
     opacity: 0;
   }
-}
-/* The board's prompt box for an ended conversation: what happened, and Resume beside it. */
-.canvas-prompt__ended {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  padding-right: 14px;
-}
-.canvas-prompt__ended .canvas-prompt__none {
-  padding-bottom: var(--space-2xs);
 }

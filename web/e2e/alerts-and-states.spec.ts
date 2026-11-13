@@ -1,14 +1,13 @@
 // The web client against the mock endpoint: mute, keep, auto-delete, cards from senders, references, alerts, and timers.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, canvasWindow, watchAlerts, refresh, fireAlert, titleCount } from "./helpers";
+import { MOCK, open, row, watchAlerts, refresh, fireAlert, titleCount } from "./helpers";
 
 test("mutes and unmutes a chat from its row and its chat: a muted glyph, no notification but its alerts, and none of the page's unread total", async ({ page }) => {
   const alerts = await watchAlerts(page);
   await open(page, "#/", { notifications: "true" });
   const muted = (scope: ReturnType<Page["locator"]>) => scope.getByRole("img", { name: "Muted" });
-  // Resumed audit's manager started it, so it came muted; its board window says so too.
+  // Resumed audit's manager started it, so it came muted.
   await expect(muted(row(page, "Resumed audit"))).toBeVisible();
-  await expect(muted(canvasWindow(page, "Resumed audit"))).toBeVisible();
   await expect(muted(row(page, "Checkout copy"))).toHaveCount(0);
   await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("2");
   const before = await titleCount(page);
@@ -52,12 +51,11 @@ test("keeps and stops keeping a chat from its row and its chat, and /keep does t
   await expect(page.getByRole("menuitem", { name: "Mute", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Keep", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  // The row's menu keeps it; its board window says so too.
+  // The row's menu keeps it.
   await row(page, "Training coach").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
   await expect(page.locator(".toast")).toHaveText("Keeping Training coach");
   await expect(kept(row(page, "Training coach"))).toBeVisible();
-  await expect(kept(canvasWindow(page, "Training coach"))).toBeVisible();
   // The chat's header shows it, and its menu stops keeping it.
   await row(page, "Training coach").click();
   const chat = page.getByRole("main", { name: "Training coach" });

@@ -215,6 +215,16 @@ export function handlePress(ws: any, frame: J) {
     return;
   }
   if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
+  if (frame.data.startsWith("a:")) {
+    // A permission dialog's Allow or Deny, answered once: its buttons go and a notice says what was done.
+    const allowed = frame.data.endsWith(":allow");
+    message.buttons = [];
+    emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
+    reply(message.topic, allowed ? "Allowed. The agent runs the call again." : "Denied. The agent was told no.", 200, { format: "plain" });
+    setState(message.topic, "running");
+    later(() => setState(message.topic, "idle"), 1500);
+    return;
+  }
   return out(ws, JSON.stringify({ type: "toast", text: "Reply with your answer" }));
 }
 

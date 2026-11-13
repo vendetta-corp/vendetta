@@ -65,10 +65,6 @@
   .chat__project {
     display: none;
   }
-  /* The agent's name keeps the room; beside it only how long ago. */
-  .overview__meta {
-    display: none;
-  }
   .composer .modes .btn {
     width: var(--control-sm);
     padding: 0;

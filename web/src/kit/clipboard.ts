@@ -80,7 +80,7 @@ export function pasteReaches(target: EventTarget | null, field: HTMLElement, doc
   // The field is rich text: a paste lands on whichever of its nodes holds the caret.
   if (target === field || (target instanceof Node && field.contains(target))) return true;
   if (doc.querySelector("dialog[open], [aria-modal='true']")) return false;
-  const scope = field.closest("main.chat, .canvas-prompt");
+  const scope = field.closest("main.chat");
   if (!scope) return false;
   // Focus nowhere in particular, as after tapping the conversation, is the chat's when one is open.
   if (target === doc.body || target === doc.documentElement || target === doc) return scope.matches("main.chat");

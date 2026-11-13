@@ -191,20 +191,6 @@ test("a project's page starts an agent there", async ({ page }) => {
   await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["acme-art.shop"]);
 });
 
-test("the overview lists each project with its agents that need you, work, and are ready, and opens it", async ({ page }) => {
-  await open(page);
-  const overview = page.getByRole("main", { name: "Overview" });
-  const projects = overview.getByRole("region", { name: "Projects" });
-  const muxscope = projects.getByRole("link", { name: /^muxscope/ });
-  await expect(muxscope).toBeVisible();
-  await expect(muxscope.locator(".state-counts")).toHaveAttribute("aria-label", /^\d+ need you(, \d+ working)?(, \d+ ready)?$/);
-  // Only the states it has, each with its dot.
-  const label = (await muxscope.locator(".state-counts").getAttribute("aria-label"))!;
-  await expect(muxscope.locator(".state-count")).toHaveCount(label.split(", ").length);
-  await muxscope.click();
-  await expect(page).toHaveURL(/#\/project\/muxscope$/);
-});
-
 test("a project's page searches its agents and earlier conversations by name", async ({ page }) => {
   await open(page, "#/project/muxscope");
   const screen = page.getByRole("main", { name: "muxscope" });
@@ -331,42 +317,6 @@ test("an on-demand schedule's next run says when it runs, and a reusing one says
   await row.click();
   const next = page.locator(".schedule-detail dl > div", { hasText: "Next run" });
   await expect(next.locator("dd")).toHaveText("When run by hand or a webhook");
-});
-
-test("the board's prompt box for an ended conversation offers Resume, as its window's menu does", async ({ page }) => {
-  await open(page, "#/", { canvasMode: JSON.stringify("terminal") });
-  await page.getByRole("button", { name: "Show ended agents" }).click();
-  const coach = page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Personal coach", exact: true });
-  await expect(coach).toHaveClass(/is-ended/);
-  await coach.locator(".canvas-window__title").click();
-  const prompt = page.getByRole("group", { name: "Prompt Personal coach" });
-  await expect(prompt).toContainText("This conversation has ended.");
-  await prompt.getByRole("button", { name: "Resume" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Resume Personal coach?" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-});
-
-test("Tidy asks first, and Cancel leaves the board as it was", async ({ page }) => {
-  const tidies: unknown[] = [];
-  page.on("websocket", (ws) =>
-    ws.on("framesent", ({ payload }) => {
-      try {
-        const frame = JSON.parse(String(payload));
-        if (frame.type === "agents" && frame.action === "canvas_tidy") tidies.push(frame);
-      } catch {}
-    }),
-  );
-  await open(page);
-  await page.getByRole("button", { name: "Tidy" }).click();
-  const dialog = page.getByRole("dialog", { name: "Tidy the board?" });
-  await expect(dialog).toContainText("Lays every window out again in its project’s frame, for every app. Undo puts them back.");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await page.waitForTimeout(300);
-  expect(tidies).toEqual([]);
-  await page.getByRole("button", { name: "Tidy" }).click();
-  await dialog.getByRole("button", { name: "Tidy" }).click();
-  await expect.poll(() => tidies.length).toBe(1);
 });
 
 test("a message's menu stays open and with its message while the agent replies", async ({ page }) => {

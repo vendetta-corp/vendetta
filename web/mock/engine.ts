@@ -43,7 +43,7 @@ export function later(fn: () => void, ms: number) {
 
 /** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managers` with those that have a chat, while any does, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managers, offBoard: _offBoard, peerMachine: _peerMachine, ...rest } = t;
+  const { managers, peerMachine: _peerMachine, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const project = groups.find((g) => g.id === t.group)?.name ?? "";
   return {

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { parseCanvas } from "./canvas";
 import * as chat from "./chatState";
 import { fromWireTopic, machineDown, parseMachine } from "./models";
 import { parseOverview } from "./overview";
@@ -23,7 +22,7 @@ describe("project machines", () => {
     expect(machineDown(undefined)).toBe(false);
   });
 
-  test("chats, history, overview agents, and canvas windows carry the machine; local agents have none", () => {
+  test("chats, history, and overview agents carry the machine; local agents have none", () => {
     expect(fromWireTopic(topic({ machine: { name: "groceries", state: "running" } })).machine).toEqual({ name: "groceries", state: "running" });
     expect("machine" in fromWireTopic(topic())).toBe(false);
 
@@ -44,20 +43,6 @@ describe("project machines", () => {
     expect(overview?.running.map((a) => a.machine)).toEqual([{ name: "groceries", state: "running" }, undefined]);
     expect(overview?.ended[0].machine).toEqual({ name: "groceries", state: "unreachable" });
 
-    // A machine agent has no host pane, and the server says whether its screen can be read.
-    const canvas = parseCanvas({
-      windows: [
-        { key: "k1", x: 0, y: 0, w: 80, h: 24, state: "running", terminal: true, topic: "t1", machine: { name: "groceries", state: "running" } },
-        { key: "k2", x: 0, y: 30, w: 80, h: 24, state: "idle", terminal: false, topic: "t2", machine: { name: "groceries", state: "unreachable" } },
-        { key: "k3", x: 0, y: 60, w: 80, h: 24, state: "idle", terminal: true, topic: "t3" },
-      ],
-      frames: [],
-    });
-    expect(canvas?.windows.map((w) => [w.terminal, w.machine?.state])).toEqual([
-      [true, "running"],
-      [false, "unreachable"],
-      [true, undefined],
-    ]);
   });
 
   test("history follows the chat's newer machine state", () => {

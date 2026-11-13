@@ -6,7 +6,6 @@ import { type SlashCommand, matchCommands, slashQuery, sourceBadge } from "./com
 import { blocks } from "./markdown";
 import * as kit from "./rust";
 import { type Mention, insertMention, mentionMatches, mentionRefs, queuedEdited, queuedShown, typingMention } from "./mentions";
-import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 import { parseRuns } from "./schedules";
@@ -16,6 +15,7 @@ import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
 import { parseVtt, roleWords, trackTitle } from "./vtt";
 import { arrange } from "./support";
+import { NO_FILTER, cardAgent, dashboardLanes } from "./dashboard";
 import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
@@ -141,24 +141,6 @@ describe("the shared kit's cases", () => {
     for (const { source, label } of cases.labels) expect(sourceBadge(source), source).toBe(label ?? undefined);
   });
 
-  it("glides as iOS does", () => {
-    for (const c of fixture("canvas").glide) {
-      const [x, y, zoom] = c.camera;
-      const content = c.content && { x: c.content[0], y: c.content[1], w: c.content[2], h: c.content[3] };
-      const g = glide({ x: c.velocity[0] / 1000, y: c.velocity[1] / 1000 }, { x, y, zoom }, content, { w: c.viewport[0], h: c.viewport[1] });
-      if (!c.glide) {
-        expect(g).toBeUndefined();
-        continue;
-      }
-      expect(g!.duration).toBeCloseTo(c.glide.duration, 9);
-      [0, 0.05, 0.2, 1, 10].forEach((t, i) => {
-        const at = glideOffset(g!, t * 1000);
-        expect(at.x).toBeCloseTo(c.glide.travel[i][0], 6);
-        expect(at.y).toBeCloseTo(c.glide.travel[i][1], 6);
-      });
-    }
-  });
-
   it("draws, times, and sums up marks", () => {
     const marks = fixture("marks");
     for (const s of marks.strokes) {
@@ -256,6 +238,20 @@ describe("the shared kit's cases", () => {
           expect(hidden.length).toBe(result.simple[i].hidden);
         });
       }
+    }
+  });
+});
+
+describe("the dashboard", () => {
+  it("lays out lanes and filters as iOS does, each card pointing at its agent", () => {
+    const { overview, cases } = fixture("dashboard");
+    const json = JSON.stringify(overview);
+    for (const c of cases) {
+      const got = dashboardLanes(json, { ...NO_FILTER, ...c.filter });
+      expect(Object.fromEntries(got.lanes.map((l) => [l.id, l.cards.map((card) => card.key)])), c.name).toEqual(c.lanes);
+      expect(got.projects, c.name).toEqual(c.projects);
+      expect(got.providers, c.name).toEqual(c.providers);
+      for (const lane of got.lanes) for (const card of lane.cards) expect(cardAgent(overview, card), c.name).toBeDefined();
     }
   });
 });

@@ -38,25 +38,24 @@ export const topics: Record<string, J> = {
   t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 1 * minute, muted: true },
   // Two pages pinned, the training log last; its fixtures follow the others'.
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
-  // Ended, after starting Release notes: on the canvas so that chain is whole.
+  // Ended, after starting Release notes.
   t8: { id: "t8", title: "Health check", state: "exited", group: "g-mux", master: false, read: "0", created_ms: now - 6 * 60 * minute },
   // In project machines: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
   t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute },
   t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute },
   // A manager in docs-site whose member runs in acme-art.shop: listed beneath it, tagged with its name everywhere else.
-  // Both stay off the board, whose fixtures lay out the agents above.
-  t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute, offBoard: true },
+  t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute },
   // Muted, as agents a manager starts are: its unread messages never join a total.
-  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managers: ["t11"], read: "0", created_ms: now - 19 * 60 * minute, offBoard: true, muted: true },
+  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managers: ["t11"], read: "0", created_ms: now - 19 * 60 * minute, muted: true },
   // A sub-manager in Docs lead's team, with a team of its own: three levels, as teams nest.
-  t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managers: ["t11"], read: "0", created_ms: now - 14 * 60 * minute, offBoard: true, muted: true },
-  t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 13 * 60 * minute, offBoard: true, muted: true },
+  t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managers: ["t11"], read: "0", created_ms: now - 14 * 60 * minute, muted: true },
+  t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 13 * 60 * minute, muted: true },
   // billing's muxscope.toml declares a team: its lead runs, one member is paused, one failed in a crash loop,
   // and a fourth, added after the folder was trusted, waits for approval with no chat yet.
-  t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, offBoard: true, declared: { folder: "/home/demo/billing", id: "lead", paused: false } },
-  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 29 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true } },
-  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 28 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, failed: "crash_loop" } },
-  t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, offBoard: true, muted: true },
+  t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, declared: { folder: "/home/demo/billing", id: "lead", paused: false } },
+  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 29 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true } },
+  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 28 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, failed: "crash_loop" } },
+  t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, muted: true },
 };
 
 /** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
@@ -264,6 +263,8 @@ add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after
 add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected", reason: "Nothing was submitted. It is waiting for an approval in its terminal." });
 add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
 add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
+// The permission dialog it waits on, as the router shows a Claude Code one: Allow and Deny bound to it.
+add({ topic: "t3", from: "agent", ts: now - 24 * minute, text: "Approval needed\nBash(git push origin main)", format: "plain", buttons: [[{ text: "Allow", data: "a:t3dialog:allow" }, { text: "Deny", data: "a:t3dialog:deny" }]] });
 add({ topic: "t8", from: "owner", ts: now - 5 * 60 * minute, text: "Check the cluster and report anything unusual.", format: "plain", history: true });
 add({ topic: "t8", from: "agent", ts: now - 4.8 * 60 * minute, text: "All nodes are healthy. The release needs notes, so I started **Release notes** to draft them.", history: true });
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
@@ -580,6 +581,12 @@ export const kept = new Set<string>(INITIAL_KEPT);
 export const ephemeral = new Set<string>();
 export const EPHEMERAL_AFTER = 30 * minute;
 /** When each stopped chat stopped, by chat. */
+/** Live agents' todo lists in their newest turn, as the overview's `todo`. */
+export const INITIAL_TODOS: Record<string, { done: number; total: number }> = { t1: { done: 2, total: 5 }, t6: { done: 0, total: 3 } };
+export const todos: Record<string, { done: number; total: number }> = structuredClone(INITIAL_TODOS);
+/** The schedule that started each live agent, as the overview's `schedule`. */
+export const INITIAL_STARTED_BY: Record<string, string> = { t6: "daily-health-check" };
+export const startedBy: Record<string, string> = { ...INITIAL_STARTED_BY };
 export const INITIAL_STOPPED: Record<string, number> = { t8: now - 4.8 * 60 * minute };
 export const stoppedMs: Record<string, number> = { ...INITIAL_STOPPED };
 /** When auto-delete removes a conversation, as `deletes_ms`: only one stopped, not kept, and in a project it covers. */
@@ -610,21 +617,6 @@ export const demoEnded: J[] = [
 
 /** What the server says an agent is doing, by state. */
 export const details: Record<string, string> = { question: "Which breakpoint should the HUD use?", approval: "Run git push origin main", running: "Editing src/ui/Overview.tsx" };
-/** A live agent without an app chat yet: a process before its provider names a conversation. */
-export const chatless: J[] = [{ key: "proc-b1-48211-7731", title: "aider", provider: "aider", project: "dot", state: "running", detail: "", updated_ms: now - 4 * minute, conversation_key: "", terminal: true }];
-/** Which window launched which, by key. */
-export const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1", "k-t3": "k-t8", "k-t8": "note:daily-health-check:muxscope" };
-/** What ended conversations without a chat last said, as their windows show it. */
-export const endedPeeks: Record<string, J[]> = {
-  "k-coach": [
-    { owner: true, response: false, text: "Plan this week's sessions.", ts_ms: now - 27 * 3_600_000 },
-    { owner: false, response: false, text: "Three sessions: Monday, Wednesday, and Friday. The plan is pinned to the coach's chat.", ts_ms: now - 26 * 3_600_000 },
-  ],
-  "k-old": [{ owner: false, response: false, text: "The cheaper bundle sold 12% more; the experiment is over.", ts_ms: now - 5 * 86_400_000 }],
-};
-/** Agents running outside tmux: no screen, so their windows show what they last said. */
-export const outsideTmux = new Set(["t5"]);
-
 /**
  * Project files, as `project_files` lists them: shop's and peak-coach's wait for trust, api's and
  * billing's are trusted with an agent (and billing's a schedule) added since, billing's with a declared
@@ -712,11 +704,6 @@ export function demoWorld() {
   topics.t2.managers = ["t8"];
   topics.t4.managers = ["t8"];
   Object.assign(providers, { master: "claude", t1: "claude", t2: "omp", t4: "codex", t3: "claude", t5: "codex", t6: "omp", t7: "claude", t8: "claude" });
-  for (const k of Object.keys(parents)) delete parents[k];
-  Object.assign(parents, { "k-t1": "k-master", "k-t3": "k-master", "k-t6": "k-master", "k-t8": "k-master", "k-t2": "k-t1", "k-t4": "k-t1", "k-t5": "k-t3", "k-t7": "note:nightly-audit:infra" });
-  chatless.length = 0;
-  outsideTmux.clear();
-  for (const k of Object.keys(endedPeeks)) delete endedPeeks[k];
 
   messages.length = 0;
   for (const k of Object.keys(drafts)) delete drafts[k];
