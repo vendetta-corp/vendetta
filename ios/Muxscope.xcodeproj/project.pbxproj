@@ -28,6 +28,7 @@
 		654D123879884BB877068E93 /* PlayerMarksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58CDDFF5E82FC65A46BF8585 /* PlayerMarksTests.swift */; };
 		16F0376644F1B0820B28A356 /* PlayerLifetimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0D8377543FB788788DEA8B9 /* PlayerLifetimeTests.swift */; };
 		9F250EFCACCD1AB0CFC7074D /* PasteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CFB99D98F2DB9DB8FBA096 /* PasteTests.swift */; };
+		F50D524C42130EDB85814CE5 /* ComposerFieldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDAB02E90FDD43B83FEA9BF7 /* ComposerFieldTests.swift */; };
 		2E5FFBCE9CBA21BA366957E8 /* NTSCFrameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F6E7A2CB9300B776ABEEDCB /* NTSCFrameTests.swift */; };
 		E500ABE40066D70178BFC22E /* MediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F4824F67C277D1FC1F6806D /* MediaTests.swift */; };
 		41C9F0D1C7ACA3C46698FDF5 /* MarkedFrameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2E5A1D8F3700B02D6E5625 /* MarkedFrameTests.swift */; };
@@ -138,6 +139,7 @@
 		58CDDFF5E82FC65A46BF8585 /* PlayerMarksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerMarksTests.swift; sourceTree = "<group>"; };
 		E0D8377543FB788788DEA8B9 /* PlayerLifetimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerLifetimeTests.swift; sourceTree = "<group>"; };
 		81CFB99D98F2DB9DB8FBA096 /* PasteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteTests.swift; sourceTree = "<group>"; };
+		DDAB02E90FDD43B83FEA9BF7 /* ComposerFieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerFieldTests.swift; sourceTree = "<group>"; };
 		3F6E7A2CB9300B776ABEEDCB /* NTSCFrameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NTSCFrameTests.swift; sourceTree = "<group>"; };
 		7F4824F67C277D1FC1F6806D /* MediaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaTests.swift; sourceTree = "<group>"; };
 		FC2E5A1D8F3700B02D6E5625 /* MarkedFrameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkedFrameTests.swift; sourceTree = "<group>"; };
@@ -344,6 +346,7 @@
 				58CDDFF5E82FC65A46BF8585 /* PlayerMarksTests.swift */,
 				E0D8377543FB788788DEA8B9 /* PlayerLifetimeTests.swift */,
 				81CFB99D98F2DB9DB8FBA096 /* PasteTests.swift */,
+				DDAB02E90FDD43B83FEA9BF7 /* ComposerFieldTests.swift */,
 				3F6E7A2CB9300B776ABEEDCB /* NTSCFrameTests.swift */,
 				7F4824F67C277D1FC1F6806D /* MediaTests.swift */,
 				FC2E5A1D8F3700B02D6E5625 /* MarkedFrameTests.swift */,
@@ -598,6 +601,7 @@
 				654D123879884BB877068E93 /* PlayerMarksTests.swift in Sources */,
 				16F0376644F1B0820B28A356 /* PlayerLifetimeTests.swift in Sources */,
 				9F250EFCACCD1AB0CFC7074D /* PasteTests.swift in Sources */,
+				F50D524C42130EDB85814CE5 /* ComposerFieldTests.swift in Sources */,
 				2E5FFBCE9CBA21BA366957E8 /* NTSCFrameTests.swift in Sources */,
 				E500ABE40066D70178BFC22E /* MediaTests.swift in Sources */,
 				41C9F0D1C7ACA3C46698FDF5 /* MarkedFrameTests.swift in Sources */,
