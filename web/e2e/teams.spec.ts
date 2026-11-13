@@ -695,3 +695,21 @@ test("providers show as their own marks in the chat's header and the new chat's 
   await codex.click();
   await expect(chip.locator("[data-provider=codex]")).toHaveCount(1);
 });
+
+test("tags that are no buttons look like none: Manager, declared, and a chat's states are plain labels", async ({ page }) => {
+  await open(page, "#/topic/t6");
+  const plain = async (selector: string) => {
+    const el = page.locator(selector).first();
+    await expect(el).toBeVisible();
+    const style = await el.evaluate((e) => {
+      const s = getComputedStyle(e);
+      return { shadow: s.boxShadow, border: s.borderTopStyle === "none" || s.borderTopWidth === "0px", background: s.backgroundColor };
+    });
+    expect(style, selector).toEqual({ shadow: "none", border: true, background: "rgba(0, 0, 0, 0)" });
+  };
+  await plain(".sidebar .row .team-tag--manager");
+  await plain(".chat__head .q-label");
+  await page.evaluate(() => (location.hash = "#/project/billing"));
+  await plain(".declared-mark");
+  await plain(".project-file__state");
+});
