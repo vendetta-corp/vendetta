@@ -566,5 +566,10 @@ paths = ["plugins/personal-hub/**", "src/schedule_dispatch.rs"]
 before = ["release"]
 
 [[test]]
+run = "python3 tests/hub_poll.py"
+paths = ["plugins/personal-hub/**", "src/scheduling.rs"]
+before = ["release"]
+
+[[test]]
 run = "python3 tests/install_binary.py"
 paths = ["install.sh"]

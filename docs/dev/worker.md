@@ -19,7 +19,9 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 - `plugins/personal-hub`: the `muxscope-personal-hub` plugin: the Personal Hub as the `personal-hub` service
   (`adapter.rs` runs the hub's executable; `mutation.rs` checks an owner's task edit), its reminders and
   captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement),
-  and `tasks` raised when the vault changes. The core's part is `src/schedule_dispatch.rs`'s `master`/`guard`.
+  and `tasks` raised when the vault changes; `gate.rs` skips a pass, and reuses the projection, while what the hub
+  reads is unchanged, for at most a minute, since each adapter call starts the hub's program. The core's part is
+  `src/schedule_dispatch.rs`'s `master`/`guard`.
 - `install.sh`: local binary, initial config, and integration installation.
 
 ## Validation
@@ -34,7 +36,8 @@ the real plugin against a loopback stand-in ntfy server: a post arrives with its
 server fails `muxscope notify test`, and no token in any log.
 Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
 plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
-service, and `cargo test -p muxscope-personal-hub` for its reminders' reconciliation.
+service, `python3 tests/hub_poll.py`, which checks quiet passes leave the hub unread while a scheduled
+reminder still runs on its second, and `cargo test -p muxscope-personal-hub` for its reminders' reconciliation.
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on

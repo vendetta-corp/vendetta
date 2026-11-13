@@ -25,6 +25,10 @@ How it works:
   task notes.
 - Checking a box completes its task.
 - Unclear captures go to the Master to clarify.
+- Every `poll_seconds` the plugin checks the vault, the hub's state, the Master, and its
+  schedules, and asks the hub again only when one changed, or a minute has passed. A
+  reminder already scheduled runs at its time; one the clock alone makes due, such as a
+  missed reminder caught up, may wait up to that minute.
 - Every Master message on Telegram lists your active tasks under **To-dos**.
 - In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
   open. See [Tasks in the chooser](#tasks-in-the-chooser).

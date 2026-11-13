@@ -6,6 +6,7 @@
 //! or inbox change.
 
 mod adapter;
+mod gate;
 mod hub;
 mod mutation;
 
@@ -18,8 +19,6 @@ use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -127,14 +126,27 @@ struct Plugin {
     project: String,
     path: PathBuf,
     state: Mutex<hub::State>,
+    /// What the last pass ran over.
+    gate: Mutex<gate::Gate>,
+    /// The owner's projection, as the hub last gave it.
+    projection: Mutex<gate::Cached>,
 }
 
 impl Plugin {
     fn answer(&self, call: &ServiceCall) -> Result<Value> {
         let args = &call.args;
         let operation = |name| self.adapter.call(name, args);
+        if !matches!(
+            call.method.as_str(),
+            "snapshot" | "projection" | "context" | "guard" | "reminder_status"
+        ) {
+            // It may change what the hub or this plugin holds.
+            self.projection.lock().unwrap().clear();
+            self.gate.lock().unwrap().forget();
+        }
         match call.method.as_str() {
-            "snapshot" | "projection" => self.adapter.call("snapshot", &json!({})),
+            "projection" => self.projection(),
+            "snapshot" => self.adapter.call("snapshot", &json!({})),
             "mutate" => operation("mutate"),
             "resolve" => operation("resolve"),
             "context" => operation("context"),
@@ -170,6 +182,58 @@ impl Plugin {
             "guard" => Ok(json!({"eligible": self.eligible(args)?})),
             other => anyhow::bail!("No method {other}"),
         }
+    }
+
+    /// The hub's snapshot for the owner's tasks, reused while the vault and
+    /// the hub's state are as they were, for at most [`gate::STALE`].
+    fn projection(&self) -> Result<Value> {
+        let inputs = gate::fingerprint(&(gate::vault(&self.adapter.vault), gate::hub_state()));
+        if let Some(held) = self.projection.lock().unwrap().get(inputs) {
+            return Ok(held);
+        }
+        let started = Instant::now();
+        let snapshot = self.adapter.call("snapshot", &json!({}))?;
+        self.projection
+            .lock()
+            .unwrap()
+            .put(inputs, started, snapshot.clone());
+        Ok(snapshot)
+    }
+
+    /// What a pass reads besides the clock: the vault, the hub's state, the
+    /// Master, the plugin's schedules, and its own state.
+    fn inputs(&self, control: &Client) -> Result<u64> {
+        let listed = control.call("list_agents", json!({}))?;
+        let agents = listed["agents"].as_array().cloned().unwrap_or_default();
+        let master = match hub::unique_master(&agents, &self.project) {
+            Ok(master) => master.map(|master| {
+                ["provider", "session_id", "cwd"].map(|name| master[name].to_string())
+            }),
+            Err(error) => Some([format!("{error:#}"), String::new(), String::new()]),
+        };
+        let records = serde_json::to_string(&own_records(control)?)?;
+        let state = serde_json::to_string(&*self.state.lock().unwrap())?;
+        Ok(gate::fingerprint(&(
+            gate::vault(&self.adapter.vault),
+            gate::hub_state(),
+            master,
+            records,
+            state,
+        )))
+    }
+
+    /// A pass, unless nothing it reads changed since the last, which ran less
+    /// than [`gate::STALE`] ago.
+    fn pass(&self, control: &Client) -> Result<()> {
+        let inputs = self.inputs(control)?;
+        {
+            let mut gate = self.gate.lock().unwrap();
+            if gate.unchanged(inputs) {
+                return Ok(());
+            }
+            gate.ran(inputs);
+        }
+        self.poll(control)
     }
 
     /// Whether a reminder or capture may prompt the Master now.
@@ -268,12 +332,6 @@ fn own_records(control: &Client) -> Result<Vec<Value>> {
         .collect())
 }
 
-fn fingerprint(value: &impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// The vault's tasks folder and inbox, as names, sizes, and times.
 fn vault_stamp(vault: &Path) -> u64 {
     let mut entries: Vec<_> = std::fs::read_dir(vault.join("Tasks"))
@@ -294,7 +352,7 @@ fn vault_stamp(vault: &Path) -> u64 {
     let inbox = std::fs::metadata(vault.join("Inbox.md"))
         .ok()
         .map(|meta| (meta.len(), meta.mtime(), meta.mtime_nsec()));
-    fingerprint(&(entries, inbox))
+    gate::fingerprint(&(entries, inbox))
 }
 
 fn main() {
@@ -321,6 +379,8 @@ fn run() -> Result<()> {
         project: file.master.project,
         state: Mutex::new(hub::load(&path)?),
         path,
+        gate: Mutex::default(),
+        projection: Mutex::default(),
     });
     // Calls are read and answered here; the passes use their own connection,
     // so a slow one never holds a call back.
@@ -328,6 +388,8 @@ fn run() -> Result<()> {
     service.call("set_services", json!({"services": declaration()}))?;
     service.subscribe(&[Topic::ServiceCalls])?;
     let control = Client::from_env("personal-hub-passes")?;
+    // A listening connection's listings reuse the worker's newest scan.
+    control.subscribe(&[Topic::Agents])?;
     service.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("Personal Hub", Duration::from_secs(120));
     let poll = Duration::from_secs(settings.poll_seconds);
@@ -339,6 +401,7 @@ fn run() -> Result<()> {
             !service.closed() && !control.closed(),
             "Control connection closed"
         );
+        while control.next_event(Duration::ZERO)?.is_some() {}
         while let Some(event) = service.next_event(VAULT_TICK)? {
             if let Event::ServiceCall { call, .. } = event {
                 let (service, plugin) = (service.clone(), plugin.clone());
@@ -358,7 +421,7 @@ fn run() -> Result<()> {
             last_poll = Some(Instant::now());
             // A vault or sync error must not end the plugin or reconcile from
             // a partial view.
-            if let Err(error) = plugin.poll(&control) {
+            if let Err(error) = plugin.pass(&control) {
                 eprintln!("muxscope-personal-hub: reconciliation: {error:#}");
             }
         }
