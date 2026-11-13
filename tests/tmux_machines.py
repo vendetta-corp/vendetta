@@ -274,7 +274,9 @@ listen = "{relay_socket}"
             before = {a['process_key'] for a in listed()}
             key('Enter')
             state['debug'] = probe_resume
-            resumed = waited(lambda: next((a for a in listed() if a['process_key'] not in before), None),
+            # A process is listed while starting, before its session is known: by its process key.
+            resumed = waited(lambda: next((a for a in listed() if a['process_key'] not in before
+                                           and not a.get('starting')), None),
                            'the restored conversation running in its machine', timeout=60)
             assert resumed['conversation_key'] == agent['conversation_key'], resumed
             waited(lambda: current() in host_attach_panes(), 'the restore to open the attach pane', timeout=60)
