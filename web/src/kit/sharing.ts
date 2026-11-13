@@ -1,6 +1,7 @@
 // People, shares, container projects, jobs, and the Claude login: what the
 // app wire says of them, parsed so a value this client cannot read is left out
 // rather than guessed (docs/app-protocol.md, People through Claude login).
+import * as kit from "./rust";
 import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
 import { parseProvider, parseProviderList } from "./providers";
 import type * as Wire from "./wire";
@@ -434,13 +435,9 @@ export function canShare(item: { machine?: AgentMachine; shared?: SharedFrom; sh
 
 export const ONLY_CONTAINERS = "Only container projects can be shared.";
 
-/** "Shared with Ana", "Shared with Ana and Ben", "Shared with Ana and 2 others". */
+/** "Shared with Ana", "Shared with Ana and Ben", "Shared with Ana, Ben, and Cy", "Shared with Ana, Ben, and 2 others". */
 export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
-  const names = [...new Set((shares ?? []).map((s) => s.name))];
-  if (!names.length) return undefined;
-  if (names.length === 1) return `Shared with ${names[0]}`;
-  if (names.length === 2) return `Shared with ${names[0]} and ${names[1]}`;
-  return `Shared with ${names[0]} and ${names.length - 1} others`;
+  return kit.sharedWith((shares ?? []).map((s) => s.name));
 }
 
 /**
@@ -451,20 +448,12 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
  * usable is left. `fixtures/machine-names.json` holds the cases all three share.
  */
 export function machineName(typed: string): string | undefined {
-  let folded = "";
-  for (const ch of typed) {
-    const c = ch >= "A" && ch <= "Z" ? ch.toLowerCase() : ch;
-    if (/^[a-z0-9_.-]$/.test(c)) folded += c;
-    else if (!folded.endsWith("-")) folded += "-";
-  }
-  const name = folded.replace(/^[_.-]+|[_.-]+$/g, "").slice(0, 63).replace(/[_.-]+$/, "");
-  return /^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name) ? name : undefined;
+  return kit.machineName(typed);
 }
 
 /** The project a clone URL names, as `git clone` would: its last part without `.git`. */
 export function cloneName(url: string): string {
-  const last = url.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "";
-  return last.replace(/\.git$/, "");
+  return kit.cloneName(url);
 }
 
 /** A folder's last part, as an existing project's machine is named from it. */
@@ -472,15 +461,14 @@ export function folderName(path: string): string {
   return path.trim().replace(/\/+$/, "").split("/").pop() ?? "";
 }
 
-/** Names `muxscope instance add` takes (`valid_person_name`, at most 31, not root): a lowercase letter, then lowercase letters, digits, dashes, and underscores. */
+/** Names `muxscope instance add` takes: a lowercase letter, then lowercase letters, digits, dashes, and underscores, at most 32. */
 export function validPersonName(name: string): boolean {
-  return /^[a-z][a-z0-9_-]{0,30}$/.test(name) && name !== "root";
+  return kit.instanceNameProblem(name) === undefined;
 }
 
 /** Display names: 1–40 characters, no newline, quote, or control character. */
 export function validDisplayName(name: string): boolean {
-  // biome-ignore lint: control characters are what is refused
-  return name.length >= 1 && name.length <= 40 && !/["\u0000-\u001f\u007f]/.test(name);
+  return kit.displayNameProblem(name) === undefined;
 }
 
 /** How long until a time ahead: "in 5 h", "in 12 min", "in 2 days"; a time passed reads "now". */

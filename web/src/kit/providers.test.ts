@@ -47,7 +47,7 @@ describe("providers", () => {
   test("status lines: known ones in words, an unknown one as its detail or Unavailable", () => {
     expect(statusLine(provider())).toBe("Not connected");
     expect(statusLine(provider({ state: { status: "connected", account: "octo", detail: "Expires in 3 days" } }))).toBe("Connected as octo · Expires in 3 days");
-    expect(statusLine(provider({ state: { status: "shared", detail: "From Georgi" } }))).toBe("From Georgi");
+    expect(statusLine(provider({ state: { status: "shared", detail: "From Georgi" } }))).toBe("On · From Georgi");
     expect(statusLine(provider({ state: { status: "unavailable" } }))).toBe("Unavailable");
     expect(statusLine(provider({ state: { status: "hibernating", detail: "Asleep until Monday" } }))).toBe("Asleep until Monday");
     expect(statusLine(provider({ state: { status: "hibernating" } }))).toBe("Unavailable");
@@ -59,11 +59,11 @@ describe("providers", () => {
   test("a person's own provider on People reads as one line", () => {
     expect(ownLine(provider({ state: { status: "connected", account: "octocat" } }))).toBe("Acme Code: connected as octocat");
     expect(ownLine(provider())).toBe("Acme Code: not connected");
-    expect(ownLine(provider({ state: { status: "weird", detail: "Asleep" } }))).toBe("Acme Code: Asleep");
+    expect(ownLine(provider({ state: { status: "weird", detail: "Asleep" } }))).toBe("Acme Code: asleep");
   });
 
   test("buttons: known ones only, and none for what the admin gives", () => {
-    expect(buttons(provider({ actions: ["disconnect", "submit", "connect", "share"] }))).toEqual(["connect", "disconnect"]);
+    expect(buttons(provider({ actions: ["disconnect", "submit", "connect", "share"] }))).toEqual(["disconnect", "connect"]);
     expect(buttons(provider({ origin: "admin", actions: ["connect"] }))).toEqual([]);
     expect(buttons(provider({ origin: "martian", actions: ["connect"] }))).toEqual([]);
     expect(isSwitch(provider({ origin: "admin", actions: ["share"] }))).toBe(true);
@@ -84,7 +84,7 @@ describe("providers", () => {
     expect(flowOf(provider({ state: { status: "connecting", flow: { kind: "secret", label: "Token", placeholder: "tok_…" } } }))).toMatchObject({ kind: "secret", label: "Token", placeholder: "tok_…" });
   });
 
-  test("project sources: connected own providers offering one", () => {
+  test("project sources: connected providers offering one, labelled by the offer", () => {
     const source = { kind: "project_source", label: "Copy from Acme" };
     const list = [
       provider({ state: { status: "connected" }, offers: [source] }),
@@ -92,7 +92,10 @@ describe("providers", () => {
       provider({ id: "given", origin: "admin", state: { status: "connected" }, offers: [source] }),
       provider({ id: "plain", state: { status: "connected" } }),
     ];
-    expect(projectSources(list)).toEqual([{ provider: "acme", label: "Copy from Acme" }]);
+    expect(projectSources(list)).toEqual([
+      { provider: "acme", label: "Copy from Acme" },
+      { provider: "given", label: "Copy from Acme" },
+    ]);
   });
 
   test("items need an id, a title, and something to clone", () => {
@@ -160,9 +163,9 @@ describe("providers", () => {
 
     test("status words, and an unknown one read as its detail", () => {
       const [one, two, three, four, five, six] = parseEntries(rows);
-      expect(entryStatus(one)).toEqual({ text: "Shared", tone: "live", known: true });
+      expect(entryStatus(one)).toEqual({ text: "On", tone: "live", known: true });
       expect(entryStatus(two).text).toBe("Off");
-      expect(entryStatus(three).text).toBe("Shared with everyone");
+      expect(entryStatus(three).text).toBe("On");
       expect(entryStatus(four).text).toBe("Unavailable");
       expect(entryStatus(six).text).toBe("Theirs wins");
       expect(entryStatus(five)).toEqual({ text: "Glows in the dark", tone: "muted", known: false });
@@ -201,8 +204,8 @@ describe("providers", () => {
       expect(reloadSummary({ name: "ana", sessions: [{ key: "a", state: "reloaded" }, { key: "b", state: "pending" }, { key: "c", state: "pending" }, { key: "d", state: "by_hand" }] })).toBe(
         "1 reloaded · 2 reload when idle · 1 started by hand, told to restart",
       );
-      expect(reloadSummary({ item: "mcp:one", on: true, reloads: [{ name: "ana", sessions: [{ key: "a", state: "pending" }] }, { name: "ben", error: "not reachable" }] })).toBe("1 reloads when idle · 1 person not reached");
-      expect(reloadSummary({ name: "ana", sessions: [] })).toBe("No running conversation needed a reload");
+      expect(reloadSummary({ item: "mcp:one", on: true, reloads: [{ name: "ana", sessions: [{ key: "a", state: "pending" }] }, { name: "ben", error: "not reachable" }] })).toBe("1 reloads when idle");
+      expect(reloadSummary({ name: "ana", sessions: [] })).toBe("No running conversations to reload");
       expect(reloadSummary({ sessions: [{ state: "melted" }] })).toBe("1 melted");
     });
 

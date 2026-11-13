@@ -58,6 +58,7 @@ futures-core.workspace = true
 libc.workspace = true
 muxscope-host = { path = "crates/host" }
 muxscope-media = { path = "crates/media" }
+muxscope-kit = { path = "crates/kit" }
 muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
 muxscope-credentials = { path = "crates/credentials" }
 muxscope-ui-common = { path = "crates/ui-common" }

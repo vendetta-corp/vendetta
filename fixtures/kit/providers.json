@@ -1,0 +1,937 @@
+{
+  "entries" : [
+    {
+      "detail" : null,
+      "entry" : {
+        "actions" : [
+          "unshare",
+          "share_all"
+        ],
+        "id" : "1",
+        "status" : "shared",
+        "title" : "1"
+      },
+      "everyone_on" : false,
+      "status" : "On",
+      "switch_on" : true
+    },
+    {
+      "detail" : null,
+      "entry" : {
+        "actions" : [
+          "share",
+          "unshare_all"
+        ],
+        "id" : "2",
+        "status" : "off",
+        "title" : "2"
+      },
+      "everyone_on" : true,
+      "status" : "Off",
+      "switch_on" : false
+    },
+    {
+      "detail" : null,
+      "entry" : {
+        "actions" : [
+
+        ],
+        "everyone" : true,
+        "id" : "3",
+        "status" : "shared",
+        "title" : "3"
+      },
+      "everyone_on" : null,
+      "status" : "On",
+      "switch_on" : true
+    },
+    {
+      "detail" : "Needs X",
+      "entry" : {
+        "actions" : [
+
+        ],
+        "detail" : "Needs X",
+        "id" : "4",
+        "status" : "weird",
+        "title" : "4"
+      },
+      "everyone_on" : null,
+      "status" : null,
+      "switch_on" : null
+    },
+    {
+      "detail" : "Unavailable",
+      "entry" : {
+        "actions" : [
+
+        ],
+        "id" : "5",
+        "status" : "weird",
+        "title" : "5"
+      },
+      "everyone_on" : null,
+      "status" : null,
+      "switch_on" : null
+    },
+    {
+      "detail" : null,
+      "entry" : {
+        "actions" : [
+
+        ],
+        "detail" : "",
+        "id" : "6",
+        "status" : "own",
+        "title" : "6"
+      },
+      "everyone_on" : null,
+      "status" : "Theirs wins",
+      "switch_on" : null
+    },
+    {
+      "detail" : "broken",
+      "entry" : {
+        "actions" : [
+          "share"
+        ],
+        "detail" : "broken",
+        "id" : "7",
+        "status" : "error",
+        "title" : "7"
+      },
+      "everyone_on" : null,
+      "status" : "Error",
+      "switch_on" : false
+    },
+    {
+      "detail" : null,
+      "entry" : {
+        "actions" : [
+
+        ],
+        "id" : "8",
+        "status" : "connecting",
+        "title" : "8"
+      },
+      "everyone_on" : null,
+      "status" : "Connecting",
+      "switch_on" : null
+    }
+  ],
+  "groups" : [
+    {
+      "groups" : [
+        {
+          "ids" : [
+            "r1",
+            "r2",
+            "r5"
+          ],
+          "title" : "Marketing"
+        },
+        {
+          "ids" : [
+            "r3",
+            "r4"
+          ],
+          "title" : null
+        }
+      ],
+      "query" : ""
+    },
+    {
+      "groups" : [
+        {
+          "ids" : [
+            "r1",
+            "r2",
+            "r5"
+          ],
+          "title" : "Marketing"
+        }
+      ],
+      "query" : "mark"
+    },
+    {
+      "groups" : [
+        {
+          "ids" : [
+            "r2"
+          ],
+          "title" : "Marketing"
+        }
+      ],
+      "query" : "resume"
+    },
+    {
+      "groups" : [
+        {
+          "ids" : [
+            "r4"
+          ],
+          "title" : null
+        }
+      ],
+      "query" : "CAFE"
+    },
+    {
+      "groups" : [
+        {
+          "ids" : [
+            "r2"
+          ],
+          "title" : "Marketing"
+        }
+      ],
+      "query" : "  seo "
+    },
+    {
+      "groups" : [
+
+      ],
+      "query" : "zzz"
+    }
+  ],
+  "providers" : [
+    {
+      "buttons" : [
+        "disconnect",
+        "connect"
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "Github: connected as octo",
+      "project_source" : "From GitHub",
+      "provider" : {
+        "actions" : [
+          "disconnect",
+          "connect",
+          "disconnect"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "github",
+        "name" : "Github",
+        "offers" : [
+          {
+            "kind" : "project_source",
+            "label" : "From GitHub"
+          }
+        ],
+        "origin" : "own",
+        "state" : {
+          "account" : "octo",
+          "status" : "connected"
+        }
+      },
+      "status_line" : "Connected as octo",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "Gitlab: connected · fine",
+      "project_source" : "Gitlab",
+      "provider" : {
+        "actions" : [
+
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "gitlab",
+        "name" : "Gitlab",
+        "offers" : [
+          {
+            "kind" : "project_source"
+          }
+        ],
+        "origin" : "own",
+        "state" : {
+          "detail" : "fine",
+          "status" : "connected"
+        }
+      },
+      "status_line" : "Connected · fine",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "Gitea: connected",
+      "project_source" : "Gitea",
+      "provider" : {
+        "actions" : [
+          "disconnect"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "gitea",
+        "name" : "Gitea",
+        "offers" : [
+          {
+            "kind" : "project_source",
+            "label" : ""
+          }
+        ],
+        "origin" : "admin",
+        "state" : {
+          "account" : "",
+          "status" : "connected"
+        }
+      },
+      "status_line" : "Connected",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+        "connect"
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "A: not connected",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "connect",
+          "weird"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "a",
+        "name" : "A",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "status" : "not_connected"
+        }
+      },
+      "status_line" : "Not connected",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : "Expires in 5 min",
+      "flow" : {
+        "code" : "ABCD",
+        "expires_ms" : 1000300000,
+        "kind" : "device_code",
+        "url" : "https://x.dev/device"
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "B: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "b",
+        "name" : "B",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "code" : "ABCD",
+            "expires_ms" : 1000300000,
+            "kind" : "device_code",
+            "url" : "https://x.dev/device"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : {
+        "kind" : "unknown"
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "C: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "c",
+        "name" : "C",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "code" : "",
+            "kind" : "device_code",
+            "url" : "https://x.dev/device"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : {
+        "kind" : "unknown"
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "D: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "d",
+        "name" : "D",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "expires_ms" : 1000030500,
+            "kind" : "open_url",
+            "url" : "javascript:alert(1)"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : "Expired",
+      "flow" : {
+        "expires_ms" : 999000000,
+        "kind" : "open_url",
+        "url" : "HTTP://x.dev/a?b=c"
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "E: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel",
+          "submit"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "e",
+        "name" : "E",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "expires_ms" : 999000000,
+            "kind" : "open_url",
+            "url" : "HTTP://x.dev/a?b=c"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : {
+        "help_url" : null,
+        "kind" : "secret",
+        "label" : "Secret",
+        "placeholder" : "sk-…"
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "F: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "f",
+        "name" : "F",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "help_url" : "ftp://x",
+            "kind" : "secret",
+            "label" : "",
+            "placeholder" : "sk-…"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : {
+        "help_url" : "https://help.dev",
+        "kind" : "secret",
+        "label" : "Token",
+        "placeholder" : null
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "G: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "g",
+        "name" : "G",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "help_url" : "https://help.dev",
+            "kind" : "secret",
+            "label" : "Token"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : {
+        "kind" : "unknown"
+      },
+      "now_ms" : 1000000000,
+      "person_line" : "H: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "h",
+        "name" : "H",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "flow" : {
+            "kind" : "new_kind"
+          },
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+        "cancel"
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "I: connecting",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "cancel"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "i",
+        "name" : "I",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "status" : "connecting"
+        }
+      },
+      "status_line" : "Connecting",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "J: error · token expired",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "j",
+        "name" : "J",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "detail" : "token expired",
+          "status" : "error"
+        }
+      },
+      "status_line" : "Error · token expired",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "K: on",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "unshare"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "k",
+        "name" : "K",
+        "offers" : [
+
+        ],
+        "origin" : "admin",
+        "state" : {
+          "status" : "shared"
+        }
+      },
+      "status_line" : "On",
+      "switch_on" : true
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "L: off",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "share"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "l",
+        "name" : "L",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "status" : "off"
+        }
+      },
+      "status_line" : "Off",
+      "switch_on" : false
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "M: unavailable",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "m",
+        "name" : "M",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "status" : "unavailable"
+        }
+      },
+      "status_line" : "Unavailable",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "N: theirs wins",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+          "share",
+          "reload"
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "n",
+        "name" : "N",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "status" : "own"
+        }
+      },
+      "status_line" : "Theirs wins",
+      "switch_on" : false
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "O: coming soon",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "o",
+        "name" : "O",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "detail" : "Coming soon",
+          "status" : "future_status"
+        }
+      },
+      "status_line" : "Coming soon",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "P: unavailable",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "p",
+        "name" : "P",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "status" : "future_status"
+        }
+      },
+      "status_line" : "Unavailable",
+      "switch_on" : null
+    },
+    {
+      "buttons" : [
+
+      ],
+      "expiry" : null,
+      "flow" : null,
+      "now_ms" : 1000000000,
+      "person_line" : "Q: connected as Ünï Name",
+      "project_source" : null,
+      "provider" : {
+        "actions" : [
+
+        ],
+        "icon" : {
+          "symbol" : "git"
+        },
+        "id" : "q",
+        "name" : "Q",
+        "offers" : [
+
+        ],
+        "origin" : "own",
+        "state" : {
+          "account" : "Ünï Name",
+          "detail" : "",
+          "status" : "connected"
+        }
+      },
+      "status_line" : "Connected as Ünï Name",
+      "switch_on" : null
+    }
+  ],
+  "reloads" : [
+    {
+      "states" : [
+
+      ],
+      "summary" : "No running conversations to reload"
+    },
+    {
+      "states" : [
+        "reloaded",
+        "reloaded",
+        "pending"
+      ],
+      "summary" : "2 reloaded · 1 reloads when idle"
+    },
+    {
+      "states" : [
+        "pending"
+      ],
+      "summary" : "1 reloads when idle"
+    },
+    {
+      "states" : [
+        "by_hand",
+        "uncertain",
+        "failed",
+        "new_state"
+      ],
+      "summary" : "1 started by hand, told to restart · 1 uncertain · 1 failed · 1 new state"
+    }
+  ],
+  "rows" : [
+    {
+      "actions" : [
+
+      ],
+      "id" : "r1",
+      "status" : "shared",
+      "subtitle" : "Marketing",
+      "title" : "Copywriting"
+    },
+    {
+      "actions" : [
+
+      ],
+      "detail" : "Résumé helper",
+      "id" : "r2",
+      "status" : "off",
+      "subtitle" : "Marketing",
+      "title" : "SEO audit"
+    },
+    {
+      "actions" : [
+
+      ],
+      "id" : "r3",
+      "status" : "off",
+      "subtitle" : "",
+      "title" : "Deploy"
+    },
+    {
+      "actions" : [
+
+      ],
+      "id" : "r4",
+      "status" : "shared",
+      "title" : "Café tool"
+    },
+    {
+      "actions" : [
+
+      ],
+      "id" : "r5",
+      "status" : "off",
+      "subtitle" : "Marketing",
+      "title" : "Ads"
+    }
+  ]
+}

@@ -49,15 +49,7 @@ extension WireSharedFrom {
 
 /// "Shared with Ana", "Shared with Ana and Ben", "Shared with Ana, Ben, and 2 others".
 public func sharedWith(_ shares: [WireShareTo]) -> String? {
-    var names: [String] = []
-    for share in shares where !names.contains(share.name) { names.append(share.name) }
-    switch names.count {
-    case 0: return nil
-    case 1: return "Shared with \(names[0])"
-    case 2: return "Shared with \(names[0]) and \(names[1])"
-    case 3: return "Shared with \(names[0]), \(names[1]), and \(names[2])"
-    default: return "Shared with \(names[0]), \(names[1]), and \(names.count - 2) others"
-    }
+    nameSharedWith(names: shares.map(\.name))
 }
 
 extension Topic {
@@ -236,24 +228,13 @@ extension WireInstanceAddress {
 /// A display name the worker takes: 1 to 40 characters, with no newline,
 /// quote, or control character. Nil when it is fine.
 public func displayNameProblem(_ name: String) -> String? {
-    let trimmed = name.trimmingCharacters(in: .whitespaces)
-    if trimmed.isEmpty { return "Give a name." }
-    if trimmed.count > 40 { return "At most 40 characters." }
-    if trimmed.unicodeScalars.contains(where: { $0 == "\"" || $0.properties.generalCategory == .control || $0 == "\n" }) {
-        return "No quotes or line breaks."
-    }
-    return nil
+    nameDisplayProblem(name: name)
 }
 
 /// A person's name on this computer, as `muxscope instance add` takes it: lowercase
-/// letters, digits, `-` and `_`, starting with a letter, at most 32. Nil when fine.
+/// letters, digits, `-` and `_`, starting with a letter, at most 31, never `root`. Nil when fine.
 public func instanceNameProblem(_ name: String) -> String? {
-    if name.isEmpty { return "Give a name." }
-    if name.count > 32 { return "At most 32 characters." }
-    guard let first = name.unicodeScalars.first, ("a"..."z").contains(first) else { return "Start with a lowercase letter." }
-    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_")
-    if !name.unicodeScalars.allSatisfy(allowed.contains) { return "Lowercase letters, digits, dashes, and underscores." }
-    return nil
+    nameInstanceProblem(name: name)
 }
 
 /// Whether a name typed for a new person is someone's already: a name
@@ -409,35 +390,12 @@ public enum ProjectSource: Equatable, Sendable {
     /// `-`; trimmed of separators at either end; at most 63. Nil when nothing
     /// usable is left. `fixtures/machine-names.json` holds the shared cases.
     public static func machineName(_ typed: String) -> String? {
-        let kept = Set("abcdefghijklmnopqrstuvwxyz0123456789_.-".unicodeScalars)
-        let separators = Set("_.-".unicodeScalars)
-        var folded: [Unicode.Scalar] = []
-        // By scalar, as the worker reads chars: "é" decomposed is "e" and a mark.
-        for scalar in typed.unicodeScalars {
-            let lower = ("A"..."Z").contains(scalar) ? Unicode.Scalar(scalar.value + 32)! : scalar
-            if kept.contains(lower) {
-                folded.append(lower)
-            } else if folded.last != "-" {
-                folded.append("-")
-            }
-        }
-        while let first = folded.first, separators.contains(first) { folded.removeFirst() }
-        while let last = folded.last, separators.contains(last) { folded.removeLast() }
-        folded = Array(folded.prefix(63))
-        while let last = folded.last, separators.contains(last) { folded.removeLast() }
-        guard let first = folded.first, !separators.contains(first) else { return nil }
-        var name = ""
-        name.unicodeScalars.append(contentsOf: folded)
-        return name
+        nameMachine(typed: typed)
     }
 
     /// `https://host/me/groceries.git` is `groceries`.
     public static func cloneName(_ url: String) -> String {
-        var last = url.trimmingCharacters(in: .whitespaces)
-        while last.hasSuffix("/") { last.removeLast() }
-        last = String(last.split(whereSeparator: { $0 == "/" || $0 == ":" }).last ?? "")
-        if last.hasSuffix(".git") { last.removeLast(4) }
-        return last
+        nameClone(url: url)
     }
 }
 

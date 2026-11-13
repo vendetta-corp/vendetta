@@ -290,7 +290,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
-    muxscope_protocol::valid_person_name(name) && name.len() <= 31 && name != "root"
+    muxscope_kit::names::instance_name_problem(name).is_none()
 }
 
 fn registered(store: &Store, name: &str) -> Result<Instance> {
