@@ -5,6 +5,11 @@ import { parseOverview } from "./overview";
 import { colorTarget, parseCanvas } from "./canvas";
 import {
   allows,
+  jobTitle,
+  machineError,
+  peopleJobs,
+  switchTitle,
+  type Job,
   canShare,
   cloneName,
   groupTitle,
@@ -357,5 +362,27 @@ describe("plainJobFailure", () => {
     expect(plainJobFailure("project_create", "write error: No space left on device")).toBe("This computer is out of disk space.");
     expect(plainJobFailure("project_create", "podman: image build failed")).toBe("Making the project didn't work.");
     expect(plainJobFailure("machine_recreate", "anything")).toBe("That didn't work.");
+  });
+});
+
+describe("people's jobs and machines, as iOS words them", () => {
+  const job = (kind: Job["kind"], target: string, state: Job["state"] = "running", started_ms = 1): Job => ({ id: `${kind}-${target}`, kind, target, steps: [], state, started_ms });
+  test("titles each job", () => {
+    expect(jobTitle(job("instance_add", "ana"))).toBe("Adding ana");
+    expect(jobTitle(job("instance_update", ""))).toBe("Updating everyone");
+    expect(jobTitle(job("instance_update", "all"))).toBe("Updating everyone");
+    expect(jobTitle(job("instance_update", "ana"))).toBe("Updating ana");
+    expect(jobTitle(job("instance_remove", "ana"))).toBe("Removing ana");
+    expect(switchTitle("Voice", false, "Ana")).toBe("Turning Voice off for Ana");
+  });
+  test("In progress lists people's jobs running or failed, newest first", () => {
+    const list = peopleJobs([job("instance_add", "a", "done", 1), job("instance_update", "b", "running", 2), job("project_create", "p", "running", 3), job("instance_remove", "c", "failed", 4)]);
+    expect(list.map((j) => j.target)).toEqual(["c", "b"]);
+  });
+  test("shows a machine's error in any state but while settling or for a closed link out of reach", () => {
+    expect(machineError({ state: "running", error: "disk full" }, false)).toBe("disk full");
+    expect(machineError({ state: "running", error: "disk full" }, true)).toBeUndefined();
+    expect(machineError({ state: "unreachable", error: "event channel closed" }, false)).toBeUndefined();
+    expect(machineError({ state: "stopped", error: " " }, false)).toBeUndefined();
   });
 });

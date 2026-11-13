@@ -1,7 +1,7 @@
 // People, container projects, and shares: the admin's People screen, the
 // machine panel, new container projects with their jobs, the share sheet, the
 // Claude login, and the marks shared chats carry (docs/app-protocol.md).
-import { ArrowLeftRight, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { ArrowLeftRight, ArrowUpCircle, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
@@ -31,6 +31,10 @@ import {
   tokens,
   type LoginTarget,
   plainJobFailure,
+  machineError,
+  jobTitle,
+  peopleJobs,
+  switchTitle,
   type Instance,
   OWN_MACHINES,
 } from "../kit/sharing";
@@ -39,7 +43,7 @@ import { type Provider, type ProviderEntry, type ProviderItem, isSwitch, needsRe
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
-import { ProviderEntries, ProviderGlyph, SourcePicker } from "./Connections";
+import { ProviderEntries, ProviderGlyph, ProviderItemsLink, SourcePicker } from "./Connections";
 
 // MARK: Marks
 
@@ -217,8 +221,8 @@ export function People() {
   const [removing, setRemoving] = useState<{ name: string; display: string; plan: RemovalPlan }>();
   const [renaming, setRenaming] = useState<{ name: string; display: string }>();
   const [machine, setMachine] = useState<{ instance: string; display: string; project: string }>();
-  const [updateJob, setUpdateJob] = useState<string>();
-  const job = useJob(updateJob);
+  const allJobs = useApp((s) => s.state.jobs);
+  const jobs = useMemo(() => peopleJobs(allJobs), [allJobs]);
   useEffect(() => {
     if (online && admin) void store.refreshInstances();
   }, [online, admin]);
@@ -241,8 +245,22 @@ export function People() {
   }
   const behind = (instances ?? []).filter((i) => !i.current).length;
   const update = async (name?: string) => {
-    const outcome = await store.sharing("people", "update", name ? { name } : {}, name ? `update:${name}` : "update", undefined, 60);
-    setUpdateJob(jobId(outcome));
+    await store.sharing("people", "update", name ? { name } : {}, name ? `update:${name}` : "update", undefined, 60);
+  };
+  const displayOf = (name: string) => instances?.find((i) => i.name === name)?.display_name ?? name;
+  /** A job's row title: a switch started here says what it switches; the worker calls it an update. */
+  const titleOf = (job: Job) => {
+    const share = startedSwitches.get(job.id);
+    return share ? switchTitle(share.name, share.on, displayOf(share.instance)) : jobTitle(job);
+  };
+  const retry = (job: Job) => {
+    const share = startedSwitches.get(job.id);
+    if (share) return void store.sharing("people", "share", { name: share.instance, provider: share.provider, on: share.on }, `share:${share.instance}:${share.provider}`, undefined, 60, true).then((outcome) => {
+      const again = jobId(outcome);
+      if (again) startedSwitches.set(again, share);
+    });
+    if (job.kind === "instance_add") return void store.sharing("people", "add", { name: job.target }, "add", undefined, 60);
+    if (job.kind === "instance_update") return void update(!job.target || job.target === "all" ? undefined : job.target);
   };
   const pair = async (name: string, display: string) => {
     const result = await store.pairPerson(name);
@@ -264,10 +282,15 @@ export function People() {
       </header>
       <div className="screen__body">
         <div className="people">
-          {job && (
-            <section className="panel">
-              <h2>Updating {job.target === "all" ? "everyone" : job.target}</h2>
-              <JobProgress job={job} onRetry={() => void update(job.target === "all" ? undefined : job.target)} />
+          {jobs.length > 0 && (
+            <section className="panel" aria-label="In progress">
+              <h2>In progress</h2>
+              {jobs.map((job) => (
+                <div key={job.id} className="people__job">
+                  <strong>{titleOf(job)}</strong>
+                  <JobProgress job={job} onRetry={job.kind === "instance_remove" && !startedSwitches.has(job.id) ? undefined : () => retry(job)} />
+                </div>
+              ))}
             </section>
           )}
           {machinesShared?.items && (
@@ -278,7 +301,7 @@ export function People() {
                   <strong>Your container projects</strong>
                 </div>
               </div>
-              <SharedPicker provider={machinesShared} name={OWN_MACHINES} their="Your container projects’" everyone={false} />
+              <ProviderItemsLink provider={machinesShared} owner={OWN_MACHINES} />
             </section>
           )}
           {!instances && !error && <SkeletonRows count={3} label="Loading people" />}
@@ -318,7 +341,7 @@ export function People() {
               {i.providers
                 .filter((p) => p.items && p.origin !== "own")
                 .map((p) => (
-                  <SharedPicker key={p.id} provider={p} name={i.name} their="Their" everyone />
+                  <ProviderItemsLink key={p.id} provider={p} owner={i.name} />
                 ))}
               {!simple && <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
@@ -381,6 +404,9 @@ export function People() {
   );
 }
 
+/** The provider switches this device started, by job: the worker calls each an update, so In progress says what it switches. */
+const startedSwitches = new Map<string, { instance: string; provider: string; name: string; on: boolean }>();
+
 /**
  * What a person takes from the admin: one switch per provider the admin gives
  * (its actions `share`/`unshare`), and a line for each of their own. A switch
@@ -391,7 +417,6 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
   const simple = useApp((s) => s.simple);
   const [asked, setAsked] = useState<{ id: string; on: boolean; job?: string }>();
   const [refusal, setRefusal] = useState<string>();
-  const [failed, setFailed] = useState<string>();
   const job = useJob(asked?.job);
   const sending = useApp((s) => !!asked && s.sharingBusy.has(`share:${instance.name}:${asked.id}`));
   const working = sending || job?.state === "running" || (!!asked?.job && !job);
@@ -399,7 +424,6 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
   const [rereading, setRereading] = useState<string>();
   useEffect(() => {
     if (!job || job.state === "running") return;
-    if (job.state === "failed") setFailed(job.id);
     setRereading(asked?.id);
     setAsked(undefined);
   }, [job?.state]);
@@ -410,17 +434,17 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
     const t = setTimeout(() => setRereading(undefined), 10_000);
     return () => clearTimeout(t);
   }, [rereading]);
-  const failedJob = useJob(failed);
   const switches = instance.providers.filter((p) => isSwitch(p) && !p.items);
   const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own" && !p.items);
   if (!switches.length && !lines.length) return null;
   const share = async (id: string, on: boolean) => {
     setRefusal(undefined);
-    setFailed(undefined);
     setAsked({ id, on });
     const outcome = await store.sharing("people", "share", { name: instance.name, provider: id, on }, `share:${instance.name}:${id}`, undefined, 60, true);
     const jobOf = jobId(outcome);
     if (jobOf) {
+      const provider = instance.providers.find((p) => p.id === id);
+      startedSwitches.set(jobOf, { instance: instance.name, provider: id, name: provider?.name ?? id, on });
       setAsked({ id, on, job: jobOf });
       return;
     }
@@ -461,8 +485,6 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
           ))}
         </ul>
       )}
-      {job?.state === "running" && <JobProgress job={job} />}
-      {failedJob?.state === "failed" && <JobProgress job={failedJob} />}
       {refusal && (
         <p className="small tone-alarm-text" role="alert">
           {refusal}
@@ -479,6 +501,63 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
  * reload asks whether to reload now. What shows is `instances` read again,
  * never what was asked.
  */
+/**
+ * A provider's rows on their own screen: for a person or the admin's container
+ * projects, "For {whom}" with each row's switch and "Share with everyone"; on
+ * this person's own Connections, read-only.
+ */
+export function ProviderItems({ provider: id, owner }: { provider: string; owner: string }) {
+  const online = useApp((s) => s.link.kind === "online");
+  const admin = useApp((s) => s.state.admin);
+  const machines = owner === OWN_MACHINES;
+  const instance = useApp((s) => (owner && !machines ? s.instances?.find((i) => i.name === owner) : undefined));
+  const found = useApp((s) => (!owner ? s.state.providers?.find((p) => p.id === id) : machines ? (s.machinesShared?.id === id ? s.machinesShared : undefined) : instance?.providers.find((p) => p.id === id)));
+  const read = useApp((s) => (!owner ? !!s.state.providers : !!s.instances));
+  const error = useApp((s) => (!owner ? s.providersError : s.instancesError));
+  useEffect(() => {
+    if (!online) return;
+    if (!owner) void store.refreshProviders();
+    else if (admin) void store.refreshInstances();
+  }, [online, owner, admin]);
+  const whom = machines ? "your container projects" : instance?.display_name ?? owner;
+  return (
+    <main className="screen screen--items" aria-label={found?.name ?? "Shared"}>
+      <header className="screen__head">
+        <h1>{found?.name ?? "Shared"}</h1>
+      </header>
+      <div className="screen__body">
+        <div className="settings">
+          {found ? (
+            owner ? (
+              <section className="panel" aria-label={`For ${whom}`}>
+                <h2>For {whom}</h2>
+                {found.description && <p className="small muted">{found.description}</p>}
+                <SharedPicker provider={found} name={owner} their={machines ? "Your container projects’" : "Their"} everyone={!machines} />
+              </section>
+            ) : (
+              <section className="panel" aria-label={found.name}>
+                <div role="group" aria-label={found.name}>
+                  {found.description && <p className="small muted">{found.description}</p>}
+                  <p className={cx("small", statusTone(found) === "alarm" ? "tone-alarm-text" : "muted")}>{statusLine(found)}</p>
+                  <ProviderEntries entries={found.items ?? []} label={found.name} />
+                </div>
+              </section>
+            )
+          ) : error ? (
+            <p className="small tone-alarm-text" role="alert">
+              {error}
+            </p>
+          ) : read ? (
+            <p className="small muted">This is no longer here.</p>
+          ) : (
+            <SkeletonRows count={3} label="Loading" />
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function SharedPicker({ provider, name, their, everyone }: { provider: Provider; name: string; their: string; everyone: boolean }) {
   const [pending, setPending] = useState<{ id: string; on: boolean; everyone: boolean }>();
   const [asking, setAsking] = useState<{ entry: ProviderEntry; on: boolean; everyone: boolean }>();
@@ -791,6 +870,8 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const p = list?.find((x) => x.name === project);
   const [id, setId] = useState<string>();
   const [recreating, setRecreating] = useState(false);
+  /** What the last fetch said, shown here rather than in a toast behind the panel. */
+  const [said, setSaid] = useState<string>();
   // Simple mode: its state, agents, Start or Stop, Remove, and Update once its image is old.
   const simple = useApp((s) => s.simple);
   /** The project being removed, as it was: once it goes from the list, its removal still shows. */
@@ -822,10 +903,10 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
     const started = jobId(outcome);
     if (started) setId(started);
     if (outcome.kind === "done" && (action === "start" || action === "stop")) expect(action === "start" ? "running" : "stopped");
-    // Fetch says what it did, in the worker's words: how many branches, and where.
+    // Fetch says what it brought over, in the worker's words, in the panel, as on iOS.
     if (outcome.kind === "done" && action === "fetch") {
-      const said = (outcome.value as { said?: unknown } | undefined)?.said;
-      store.showToast(typeof said === "string" && said.trim() ? said.trim() : `Fetched ${project}’s branches`);
+      const text = (outcome.value as { said?: unknown } | undefined)?.said;
+      setSaid(typeof text === "string" && text.trim() ? text.trim() : "Fetched");
     }
     void store.refreshContainers(instance);
   };
@@ -878,9 +959,14 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             </p>
           ) : null}
           {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
-          {p.error && !expecting && p.state === "unavailable" && <p className="small tone-alarm-text">{p.error}</p>}
+          {machineError(p, !!expecting) && <p className="small tone-alarm-text">{machineError(p, !!expecting)}</p>}
           {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
           {absent && !job && (creating ? <p className="small muted">Its machine is being made.</p> : <p className="small tone-alarm-text">Its machine was never finished. Finish creating it, or remove it.</p>)}
+          {said && (
+            <p className="small muted machine-panel__said" role="status">
+              <Check size={13} aria-hidden /> {said}
+            </p>
+          )}
           <div className="machine-panel__actions">
             {absent ? (
               !creating && (
@@ -888,18 +974,27 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
                   Finish creating
                 </Button>
               )
-            ) : running ? (
-              <Button size="sm" icon={<Square size={14} />} busy={busy.has(`machine:stop:${project}`)} onClick={() => void act("stop", `Stopped ${project}`)}>
-                Stop
-              </Button>
             ) : (
-              <Button size="sm" icon={<Play size={14} />} busy={busy.has(`machine:start:${project}`)} onClick={() => void act("start", `Started ${project}`)}>
-                Start
+              // As iOS: Start only when stopped, Stop when running or out of reach, neither while a start or stop settles or when unavailable.
+              !expecting &&
+              (p.state === "stopped" ? (
+                <Button size="sm" icon={<Play size={14} />} busy={busy.has(`machine:start:${project}`)} onClick={() => void act("start", `${project} is starting`)}>
+                  Start
+                </Button>
+              ) : p.state === "running" || p.state === "unreachable" ? (
+                <Button size="sm" icon={<Square size={14} />} busy={busy.has(`machine:stop:${project}`)} onClick={() => void act("stop", `${project} is stopping`)}>
+                  Stop
+                </Button>
+              ) : null)
+            )}
+            {!absent && !simple && (p.state === "running" || p.state === "stopped") && (
+              <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
+                Fetch branches
               </Button>
             )}
             {!absent && !simple && (
-              <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
-                Fetch
+              <Button size="sm" icon={<ArrowUpCircle size={14} />} busy={busy.has(`machine:update:${project}`)} onClick={() => void act("update", `${project}: update muxscope inside done`)}>
+                Update Muxscope inside
               </Button>
             )}
             {/* Simple mode recreates only to update an old image, and says so. */}
