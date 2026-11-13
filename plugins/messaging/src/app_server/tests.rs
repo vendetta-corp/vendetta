@@ -1007,9 +1007,9 @@ fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
     assert!(created.ephemeral);
     // The worker sends the photo with the first message; the document is a
     // private file the prompt names, as a chat's send gives it.
-    let calls = calls.lock().unwrap().clone();
-    let [(method, sent)] = calls.as_slice() else {
-        panic!("{calls:?}");
+    let recorded = calls.lock().unwrap().clone();
+    let [(method, sent)] = recorded.as_slice() else {
+        panic!("{recorded:?}");
     };
     assert_eq!(method, "create_agent");
     assert_eq!(
@@ -1085,6 +1085,43 @@ fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
                 .count()),
         1
     );
+    // An uploaded video goes as a private file the prompt names.
+    let video = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+    )
+    .unwrap();
+    write(
+        &mut socket,
+        json!({"type":"upload_start","upload":"first","kind":"video","mime":"video/mp4",
+               "size":video.len(),"file_name":"first.mp4"}),
+    );
+    next_of(&mut socket, "upload_status");
+    write(
+        &mut socket,
+        json!({"type":"upload_chunk","upload":"first","offset":0,"data":STANDARD.encode(&video)}),
+    );
+    assert_eq!(next_of(&mut socket, "upload_status")["complete"], true);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"v","action":"create","args":{"cwd":"/tmp","project":"p",
+            "prompt":"Edit this","attachments":[{"kind":"video","mime":"video/mp4","upload":"first"}]}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    let sent = calls.lock().unwrap().last().unwrap().1.clone();
+    let prompt = sent["prompt"].as_str().unwrap();
+    assert!(
+        prompt.starts_with("Current video:\nOriginal filename (quoted): \"first.mp4\""),
+        "{prompt}"
+    );
+    let path: String = serde_json::from_str(
+        prompt
+            .lines()
+            .find_map(|line| line.strip_prefix("Private local path (quoted): "))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(path.ends_with(".mp4"), "{path}");
+    assert_eq!(std::fs::read(&path).unwrap(), video);
     // A project machine refuses files on this computer, as a chat's send does;
     // the files written for it go.
     let cache = fixture.directory.join("messaging-app-native-owner.media");
