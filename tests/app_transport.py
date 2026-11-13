@@ -238,7 +238,7 @@ def delete_history(client, env, root, binary):
         assert refused['message'] == "The agent isn't working on a turn. Nothing was interrupted.", refused
         assert Path(f'/proc/{pid}').exists(), 'the refused interrupt touched the agent'
         print('PASS interrupt refuses an agent that is not running, through the worker')
-        canvas(agents, chat)
+        overview_colors(agents, chat)
         lead = teams(agents, client, seen, env, root, hooks, entry, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
@@ -580,45 +580,32 @@ def timers(client, seen, env, root, binary, chat):
     print('PASS a timer rings in place when it ends')
 
 
-def canvas(agents, chat):
-    """The canvas places the chat's agent in its project's frame, keeps where
-    it is moved, and lays it out again; outside tmux it has no screen."""
-    def window():
-        reply = agents('canvas')
+def overview_colors(agents, chat):
+    """The overview lists the chat's agent and its project's colour, which it
+    gives a project the first time it sees it; any project takes another,
+    live or not. The board's own requests are not the app's."""
+    def overview():
+        reply = agents('overview')
         assert reply['type'] == 'agents_result' and reply['ok'], reply
-        board = reply['value']
-        found = next(item for item in board['windows'] if item.get('topic') == chat)
-        return found, next(frame for frame in board['frames'] if frame['project'] == found['project'])
-    placed, frame = window()
-    assert (placed['w'], placed['h'], placed['terminal']) == (80, 24, False), placed
-    assert (frame['x'], frame['y'], frame['w'], frame['h']) == (
-        placed['x'] - 2, placed['y'] - 3, 84, 28), (frame, placed)
-    # Its project's own color; a lone project heads the tree.
-    assert frame['color'] in range(12) and 'parent' not in frame, frame
-    assert 'pane' not in placed and 'id' not in placed, placed
-    moved = agents('canvas_move', {'moves': [{'key': placed['key'], 'x': placed['x'] + 100,
-                                              'y': placed['y'] - 7}]})
-    assert moved['ok'], moved
-    again, _ = window()
-    assert (again['x'], again['y']) == (placed['x'] + 100, placed['y'] - 7), again
-    screens = agents('screens', {'topics': [{'topic': chat}]})
-    assert screens['ok'] and screens['value']['screens'] == [
-        {'topic': chat, 'unavailable': 'no_terminal'}], screens
-    assert agents('canvas_tidy')['ok']
-    tidied, _ = window()
-    assert (tidied['x'], tidied['y']) == (2, 3), tidied
-    # Any project takes a colour, live or not, and every kept one is listed.
-    recolored = (frame['color'] + 5) % 12
-    for project, color in [(frame['project'], recolored), ('no-live-agent', 4)]:
+        return reply['value']
+    first = overview()
+    lists = [first[key] for key in ('attention', 'running', 'ready')]
+    found = next(item for items in lists for item in items if item.get('topic') == chat)
+    assert 'pane' not in found and 'process_key' not in found, found
+    kept = {entry['project']: entry['color'] for entry in first['colors']}
+    assert kept.get(found['project']) in range(12), first['colors']
+    recolored = (kept[found['project']] + 5) % 12
+    for project, color in [(found['project'], recolored), ('no-live-agent', 4)]:
         assert agents('canvas_color', {'project': project, 'color': color})['ok']
-    board = agents('canvas')['value']
-    kept = {entry['project']: entry['color'] for entry in board['colors']}
-    assert kept[frame['project']] == recolored and kept['no-live-agent'] == 4, board['colors']
-    assert next(f for f in board['frames'] if f['project'] == frame['project'])['color'] == recolored
+    kept = {entry['project']: entry['color'] for entry in overview()['colors']}
+    assert kept[found['project']] == recolored and kept['no-live-agent'] == 4, kept
     refused = agents('canvas_color', {'project': 'no-live-agent', 'color': 12})
     assert not refused['ok'], refused
-    print('PASS the canvas places, moves, and tidies the chat\'s window; outside tmux it has no screen; '
-          'any project keeps the colour it is given')
+    for gone in ('canvas', 'canvas_move', 'canvas_tidy', 'screens'):
+        reply = agents(gone)
+        assert reply['type'] == 'error' and reply['message'] == 'Unsupported agent action', reply
+    print('PASS the overview lists the chat\'s agent with its project\'s colour, and any project '
+          'keeps the colour it is given')
 
 
 def stop_agent(agents, client, seen, chat, pid):
@@ -636,16 +623,14 @@ def stop_agent(agents, client, seen, chat, pid):
              and chat in (f.get('message', {}).get('topic'), *(m.get('topic') for m in f.get('messages', [])))]
     assert not added, f'the stop added chat messages: {added}'
     print('PASS stop ends the exact agent and its chat turns exited without a message')
-    # The canvas shows it as ended only when asked for ended agents.
-    def ended(exited):
-        reply = agents('canvas', {'exited': exited})
+    # The overview lists it among the agents that ended today.
+    def ended():
+        reply = agents('overview')
         assert reply['ok'], reply
-        return [w for w in reply['value']['windows'] if w.get('topic') == chat]
-    shown = wait_for(lambda: ended(True) or None, 'the canvas did not show the ended agent')
-    assert len(shown) == 1 and shown[0]['exited'] and shown[0]['state'] == 'exited', shown
-    assert not shown[0]['terminal'], shown
-    assert ended(False) == [], 'an ended agent that started nothing showed without being asked for'
-    print('PASS the canvas shows an ended agent when asked for ended ones')
+        return [a for a in reply['value']['ended'] if a.get('topic') == chat]
+    shown = wait_for(lambda: ended() or None, 'the overview did not list the ended agent')
+    assert len(shown) == 1 and shown[0]['state'] == 'exited', shown
+    print('PASS the overview lists the stopped agent among those that ended')
 
 
 def owner_media(client, port):
