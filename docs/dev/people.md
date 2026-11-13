@@ -43,8 +43,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   project. Removal plans list each machine and goes only as planned; `--keep-state` exports
   volumes first.
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
-  and machine targets; history: the history and overview; providers: their summaries; shares,
-  people, or a resync: everything), at most every 300 ms, and everything at least every 15 s.
+  and machine targets; history: the history and overview; both with the shares; providers: their
+  summaries; shares, people, or a resync: everything), at most every 300 ms, and everything at
+  least every 15 s.
 - A person (instance) has the admin's capabilities through the admin by default: Claude, git,
   voice (transcription and narration), and any added later, each on unless the admin turns it
   off (`instance add/update --claude-login|--git|--voice own`, or the People screen's switch per
