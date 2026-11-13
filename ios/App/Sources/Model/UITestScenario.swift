@@ -228,7 +228,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// A chat's conversation key, as history lists it.
     static func conversationKey(_ topic: String) -> String { topic == "t-docs" ? "conv-docs" : "conv-\(topic)" }
 
-    /// A chat, history entry, overview agent, or board window, kept or not as
+    /// A chat, history entry, or overview agent, kept or not as
     /// the owner chose, and when stopped and not kept, when auto-delete removes
     /// it; never the Master.
     static func withKeep(_ value: JSON) -> JSON {
@@ -586,7 +586,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "format": .string(reply.format), "text": .string(reply.text),
             ]])
         case "press":
-            press(frame["data"].string ?? "", on: frame["message"].string ?? "")
+            if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
+                press(frame["data"].string ?? "", on: frame["message"].string ?? "")
+            }
         case "media":
             // Videos stream from MUX_MEDIA, an http server with the test videos.
             let blob = frame["blob"].string ?? ""
@@ -855,29 +857,6 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value])
                 event(["type": "project_files", "files": .array(Self.projectFiles)])
                 return
-            case "canvas":
-                Self.take(sizes: frame["args"]["sizes"])
-                Self.canvasReads += 1
-                Self.exitedSent["canvas"] = frame["args"]["exited"] == true
-                value = canvas(exited: frame["args"]["exited"] == true)
-            case "canvas_move":
-                // As the worker: saves where live windows were dropped, in whole cells.
-                guard let moves = frame["args"]["moves"].array, !moves.isEmpty,
-                    moves.allSatisfy({ $0["key"].string != nil && $0["x"].number != nil && $0["y"].number != nil })
-                else {
-                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
-                          "message": "canvas_move needs moves, each with a key and whole-cell x and y"])
-                    return
-                }
-                let windows = canvasWindows(exited: frame["args"]["exited"] == true)
-                let live = Set((windows + Self.notes(windows)).compactMap { $0["key"].string })
-                Self.take(sizes: frame["args"]["sizes"])
-                Self.exitedSent["canvas_move"] = frame["args"]["exited"] == true
-                for move in moves where live.contains(move["key"].string ?? "") {
-                    Self.placed[move["key"].string ?? ""] = (move["x"].int ?? 0, move["y"].int ?? 0)
-                }
-                Self.canvasMoves += 1
-                value = [:]
             case "canvas_color":
                 // As the worker: any project, live or not, takes another of the 12 colors.
                 let project = frame["args"]["project"].string ?? ""
@@ -890,17 +869,6 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 let person = frame["args"]["person"].string
                 if !project.isEmpty { Self.projectColors[person.map { "\(project)@\($0)" } ?? project] = UInt32(color) }
                 value = [:]
-            case "canvas_tidy":
-                Self.exitedSent["canvas_tidy"] = frame["args"]["exited"] == true
-                tidy(canvasWindows())
-                value = [:]
-            case "screens":
-                guard let list = frame["args"]["topics"].array, list.count <= 24 else {
-                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
-                          "message": "screens takes at most 24 topics"])
-                    return
-                }
-                value = screens(list)
             case "mute":
                 // As the server: the chat's topic event follows the answer.
                 let topic = frame["args"]["topic"].string ?? ""

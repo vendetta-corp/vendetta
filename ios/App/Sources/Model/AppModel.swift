@@ -32,8 +32,8 @@ enum Route: Hashable {
     /// A provider's rows: `owner` a person, `_machines` for the admin's
     /// container projects (both from People), or "" for this person's own (Connections).
     case providerItems(provider: String, owner: String)
-    /// Every agent's terminal on the canvas, with what needs you, works,
-    /// ended, and comes up, across every project.
+    /// The dashboard: every agent by what needs you, works, waits, or ended
+    /// today, and what comes up, across every project.
     case overview
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
@@ -305,6 +305,15 @@ final class AppModel {
     var historyError: String?
     var overview: Overview?
     var overviewError: String?
+    /// Needs-you cards answered from the dashboard, by card key, until the
+    /// overview moves them on or the answer turns out not taken.
+    var answered: [String: DashboardAnswer] = [:]
+    /// Why a card's answer came back, by card key.
+    var answerErrors: [String: String] = [:]
+    /// The dashboard last laid out, for the overview and filter it was laid out for.
+    @ObservationIgnored var laidOut: (overview: WireOverview, filter: DashboardFilter, dashboard: Dashboard)?
+    /// When the home list last read the overview for its project colours.
+    @ObservationIgnored var colorsRead: Date?
     /// Every project's muxscope.toml, as the server last listed or pushed them.
     var projectFiles = ProjectFiles()
     /// Project files and declared agents with a trust, approval, or start on its way.
@@ -342,39 +351,13 @@ final class AppModel {
     @ObservationIgnored var leftShares: Set<String> = []
     /// Why the worker refused each request it refused, by request ID, until read.
     @ObservationIgnored var refusals: [String: WireRefusal] = [:]
-    var canvas: Board?
-    var canvasError: String?
-    /// Canvas reads finished, whatever came of them, so a board just opened knows when one has come since.
-    var canvasReads = 0
-    /// The window heights the canvas was last laid out with, as `sizes` sent them.
-    var canvasLaidOut: [WireCanvasSize]?
-    /// Windows dropped on this device, shown where they went until the reread that follows their move.
-    var heldMoves: [String: (cell: CanvasCell, drop: UUID)] = [:]
-    @ObservationIgnored var canvasRead: Task<Void, Never>?
-    /// When the home list last read the board for its project colours.
-    @ObservationIgnored var colorsRead: Date?
-    @ObservationIgnored var canvasStale = false
-    /// The terminal screens the canvas shows, each window watching its own.
-    @ObservationIgnored let screens = ScreenFeed()
-    /// Canvas windows' bodies kept as pictures while the board zooms.
-    @ObservationIgnored let rasters = RasterCache()
-    /// Every recent ended agent on the board, not only those that started live
-    /// ones; kept on this device, off at first, and said with every canvas
-    /// read, move, and tidy.
-    var canvasExited = UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey)
-    static let canvasExitedKey = "canvasExited"
     /// Simple mode: chats grouped by project and what a person needs to talk
-    /// to them, without models, managers, history, the board, tasks, or
+    /// to them, without models, managers, history, the overview, tasks, or
     /// schedules. This device's own choice, Simple until switched in Settings.
     var simple: Bool = UserDefaults.standard.object(forKey: AppModel.simpleKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(simple, forKey: Self.simpleKey) }
     }
     static let simpleKey = "simpleMode"
-    /// The heights, in rows, this device draws canvas windows at, by key; sent
-    /// with every canvas read and move.
-    @ObservationIgnored var canvasRows: [String: Int] = [:]
-    @ObservationIgnored var proposedRows: Task<Void, Never>?
-    static let rowsSettle: UInt64 = 300_000_000
     /// Chats of just-resumed conversations, empty until their history arrives.
     var awaitingHistory: Set<String> = []
     /// Conversations resumed from this device, by conversation key and chat,
@@ -685,11 +668,8 @@ final class AppModel {
         tasks = nil
         schedules = nil
         overview = nil
-        canvas = nil
-        canvasRows = [:]
-        heldMoves = [:]
-        screens.clear()
-        rasters.clear()
+        answered = [:]
+        answerErrors = [:]
         endVoiceMode()
         speaker.stop()
         drafts = [:]
