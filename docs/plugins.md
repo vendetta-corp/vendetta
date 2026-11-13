@@ -177,7 +177,7 @@ your state folder, each person's in theirs), never in a config. New pairing code
 links, page links, and web addresses use the name from then on; messaging reads it when
 it starts and when pairing (`app_address`), and a person's worker restarts to take it.
 The port entry stays, so devices paired at it keep working. A name that misses three
-checks in a row goes back to the port. Only an address that is a target's own port or
+checks in a row, at least five seconds apart, goes back to the port. Only an address that is a target's own port or
 name address moves; a `public_url` you set to anything else stays in use.
 
 The plugin changes only what it serves for a target (`tailscale/owned.json` in the state

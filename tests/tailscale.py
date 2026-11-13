@@ -173,9 +173,10 @@ def scenario(fixture, control, admin_port):
     sync()
     time.sleep(1)
     check(moved(their_state) == name_url, f'one miss switched back: {moved(their_state)}')
+    # Misses count at most once in 5 s, however many passes events bring.
     for _ in range(3):
+        time.sleep(5.5)
         sync()
-        time.sleep(0.5)
     wait('ana back on the port', lambda: moved(their_state) == port_url, timeout=90)
     check(config.read_text() == their_config, 'their config was rewritten')
 

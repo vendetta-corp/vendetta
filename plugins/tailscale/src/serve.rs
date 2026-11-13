@@ -20,6 +20,8 @@ const LIMIT: Duration = Duration::from_secs(20);
 const OUTPUT: u64 = 16 * 1024 * 1024;
 /// A name that answered reads as lost only after this many misses in a row.
 const MISSES: u32 = 3;
+/// Misses closer together than this count as one.
+const MISS_SPACING: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Target {
@@ -178,6 +180,8 @@ fn output(argv: &[String]) -> Result<String> {
 struct Seen {
     answering: bool,
     misses: u32,
+    /// When the last miss counted: passes on a burst of events count once.
+    missed: Option<Instant>,
 }
 
 pub(crate) struct Server {
@@ -409,9 +413,13 @@ impl Server {
                         *seen = Seen {
                             answering: true,
                             misses: 0,
+                            missed: None,
                         };
-                    } else if seen.answering {
+                    } else if seen.answering
+                        && seen.missed.is_none_or(|at| at.elapsed() >= MISS_SPACING)
+                    {
                         seen.misses += 1;
+                        seen.missed = Some(Instant::now());
                         if seen.misses >= MISSES {
                             *seen = Seen::default();
                         }

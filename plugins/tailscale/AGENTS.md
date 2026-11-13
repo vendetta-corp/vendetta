@@ -15,7 +15,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   It changes only entries it made or took over for a target (`tailscale/owned.json`),
   never another, and never changes the tailnet's policy or approves anything. A name
   becomes the address in use only once it answers from this machine, and goes back to
-  the port after three misses; only an address that is a target's own port or name
+  the port after three misses at least five seconds apart; only an address that is a target's own port or name
   address changes. The port entry stays while the target lives, so no paired device
   loses its address. A name waiting for approval says so, with the one-time step, in
   `instance list` and the apps' People.
