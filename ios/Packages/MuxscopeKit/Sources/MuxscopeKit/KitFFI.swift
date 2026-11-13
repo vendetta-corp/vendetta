@@ -8400,6 +8400,16 @@ public func taskStatusLabel(status: String) -> String  {
     )
 })
 }
+/**
+ * A team update as the apps show it, as Markdown; none when the text is not one.
+ */
+public func teamShown(text: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_team_shown(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
 public func timerClock(seconds: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_timer_clock(
@@ -8991,6 +9001,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_task_status_label() != 48288) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_team_shown() != 11462) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_timer_clock() != 3548) {

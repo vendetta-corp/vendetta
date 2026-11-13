@@ -524,6 +524,45 @@ mod tests {
         assert!(sub.contains("which sends it to your manager") && !sub.contains("owner must know"));
     }
 
+    /// The apps read this prompt back (crates/kit/src/team.rs): the kit's
+    /// fixture holds what it gives for these events.
+    #[test]
+    fn the_notice_is_what_the_apps_fixture_reads() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/kit/team_updates.json");
+        let cases: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let member = |kind, title: &str, text: &str, key: &str| {
+            let mut event = event(kind, title, text);
+            event.member = key.into();
+            event.provider = "claude".into();
+            event.project = "muxscope".into();
+            event
+        };
+        let notices = [
+            notice(
+                &[
+                    member(
+                        Kind::Finished,
+                        "Fix the [login]",
+                        "Done: the **login** works.\n\nAll tests pass.",
+                        "muxscope:conversation:v1/6:claude/1:a",
+                    ),
+                    member(Kind::Question, "plugins-h", "Which branch?", "k-b"),
+                    member(Kind::Approval, "Deploy", "", "k-c"),
+                    member(Kind::Error, "Build", "cargo failed", "k-d"),
+                    member(Kind::Exited, "Old", "", "k-e"),
+                    member(Kind::Finished, "Quiet", "", "k-f"),
+                ],
+                false,
+            ),
+            notice(&[member(Kind::Exited, "Sub", "", "k-g")], true),
+        ];
+        for (index, text) in notices.iter().enumerate() {
+            assert_eq!(cases[index]["text"].as_str(), Some(text.as_str()), "{text}");
+        }
+    }
+
     #[test]
     fn an_update_started_turn_is_quiet_until_the_next_turn_unless_flagged() {
         let listing = |state: &str, updated_ms: i64| {

@@ -24,6 +24,7 @@ pub mod sharing;
 pub mod speakable;
 pub mod subtitles;
 pub mod tasks;
+pub mod team;
 mod text;
 pub mod tree;
 pub mod words;

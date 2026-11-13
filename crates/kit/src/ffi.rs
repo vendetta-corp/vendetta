@@ -74,6 +74,12 @@ pub fn mention_shown(text: String) -> Option<String> {
         .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
 }
 
+/// A team update as the apps show it, as Markdown; none when the text is not one.
+#[uniffi::export]
+pub fn team_shown(text: String) -> Option<String> {
+    crate::team::shown(&text)
+}
+
 #[uniffi::export]
 pub fn slash_typing(text: String) -> Option<String> {
     commands::typing(&text).map(str::to_owned)
