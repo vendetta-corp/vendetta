@@ -100,6 +100,21 @@
   color: var(--q-ink-2);
   white-space: nowrap;
 }
+/* A state shown, not a button: icon and words, no outline or fill, so it never reads as one. */
+.q-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: var(--q-chip);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--q-muted);
+  white-space: nowrap;
+}
+.q-label.is-active {
+  color: var(--q-ink-2);
+}
 .q-chip.is-active {
   border-color: transparent;
   background: var(--q-paper-3);
@@ -439,7 +454,7 @@
   color: var(--pc);
   background: color-mix(in srgb, var(--pc) var(--q-tint), var(--q-paper));
 }
-/* A team's glyph on its Manager chip and its members' references, in the manager's colour; the words stay grey. */
+/* A team's glyph on its Manager label and its members' references, in the manager's colour; Manager's words too. */
 .team-tag {
   gap: 4px;
 }
@@ -452,7 +467,7 @@
 }
 :is(.row, .chat__head, .inspector) .team-tag--manager.has-pc,
 .team-tag--manager.has-pc {
-  box-shadow: inset 0 0 0 var(--rule-hair) var(--pc);
+  color: var(--pc);
 }
 .team-tag__name {
   min-width: 0;

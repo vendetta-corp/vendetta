@@ -936,7 +936,7 @@ export function MetaLine({ parts, className }: { parts: (string | undefined | nu
 /** A small property chip, like Linear's: provider, model, mode. Outlined; filled only when active (muted, kept). */
 export function Chip({ children, icon, active = false, title, className }: { children: ReactNode; icon?: ReactNode; active?: boolean; title?: string; className?: string }) {
   return (
-    <span className={cx("q-chip", active && "is-active", className)} title={title}>
+    <span className={cx("q-label", active && "is-active", className)} title={title}>
       {icon}
       {children}
     </span>

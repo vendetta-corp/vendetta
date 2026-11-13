@@ -97,13 +97,10 @@
   gap: var(--space-xs);
 }
 
-/* An agent its project's muxscope.toml declares: a quiet outlined tag, with its paused or failed state; failure alone takes colour. */
+/* An agent its project's muxscope.toml declares: a quiet label, no outline, as it is no button, with its paused or failed state; failure alone takes colour. */
 .declared-mark {
   gap: 4px;
-  padding: 2px 5px;
-  border-radius: var(--radius-tag);
   color: var(--color-muted);
-  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule);
 }
 .declared-mark__state::before {
   content: "· ";
@@ -333,14 +330,10 @@ li.file-info__pending .file-info__detail {
 }
 /* A project row's muxscope.toml waiting on the owner: asked, like a question; broken, in the alarm tone. */
 .file-need {
-  padding: 2px 5px;
-  border-radius: var(--radius-tag);
   color: var(--tone-ask);
-  box-shadow: inset 0 0 0 var(--rule-hair) color-mix(in oklab, var(--tone-ask) 45%, transparent);
 }
 .file-need.is-alarm {
   color: var(--tone-alarm);
-  box-shadow: inset 0 0 0 var(--rule-hair) color-mix(in oklab, var(--tone-alarm) 45%, transparent);
 }
 
 /* Team tags in the chat list, a chat's header, and its details: sans chips, as Linear's properties. */
@@ -349,10 +342,7 @@ li.file-info__pending .file-info__detail {
   font-size: var(--q-chip);
 }
 :is(.row, .chat__head, .inspector) .team-tag--manager {
-  padding: 1px 6px;
-  border-radius: var(--q-chip-radius);
   color: var(--q-ink-2);
-  box-shadow: inset 0 0 0 var(--rule-hair) var(--q-rule-2);
 }
 
 /* A chat's own picture inside its mark. */
