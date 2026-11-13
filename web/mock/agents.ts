@@ -44,7 +44,7 @@ export const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
-    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
+    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ephemeral: false, ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */

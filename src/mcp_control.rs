@@ -1129,6 +1129,8 @@ impl Control {
         receipt: &crate::host::LaunchReceipt,
         started: &str,
         prompt: &str,
+        provider: Provider,
+        images: &[muxscope_media::Image],
     ) -> (String, std::result::Result<(), String>) {
         let (key, ready) = self.await_input(receipt, started, "agent");
         let id = match ready {
@@ -1140,22 +1142,35 @@ impl Control {
                 );
             }
         };
-        let sent = self
-            .call(
-                "send_message",
-                json!({"id": id, "text": prompt, "require_idle": false}),
-            )
-            .map_err(|error| format!("{error:#}"))
-            .and_then(|sent| {
-                if sent["submitted"] == true {
-                    Ok(())
-                } else {
-                    Err(sent["reason"]
-                        .as_str()
-                        .unwrap_or("The agent did not take the first message")
-                        .to_owned())
-                }
-            });
+        // Photos go as a chat sends them: natively where the provider takes
+        // images, else as private files the prompt names.
+        let sent = if images.is_empty() || provider.has_native_images() {
+            if images.is_empty() {
+                self.call(
+                    "send_message",
+                    json!({"id": id, "text": prompt, "require_idle": false}),
+                )
+            } else {
+                self.send_image(&id, images, prompt)
+            }
+        } else {
+            crate::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
+                self.call(
+                    "send_message",
+                    json!({"id": id, "text": prompt, "require_idle": false}),
+                )
+            })
+        };
+        let sent = sent.map_err(|error| format!("{error:#}")).and_then(|sent| {
+            if sent["submitted"] == true {
+                Ok(())
+            } else {
+                Err(sent["reason"]
+                    .as_str()
+                    .unwrap_or("The agent did not take the first message")
+                    .to_owned())
+            }
+        });
         (key, sent)
     }
 

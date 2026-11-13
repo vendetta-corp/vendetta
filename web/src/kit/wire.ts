@@ -1112,7 +1112,10 @@ export interface Upload {
 export interface CreatedAgent {
 	/** Present once the agent's conversation is known. */
 	conversation_key?: string;
-	/** The new agent's chat, when a first message with attachments went to it. */
+	/**
+	 * The new agent's chat, when it already exists; else find it by
+	 * `conversation_key` once it appears.
+	 */
 	topic?: string;
 	ephemeral?: boolean;
 	/** The first message was sent; absent when there was none. */

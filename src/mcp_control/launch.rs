@@ -147,6 +147,30 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A first message needs the project's Agents tab, not a terminal window"
     );
     ensure!(
+        args.images.len() <= 10 && (args.images.is_empty() || !args.manager),
+        "A first message carries at most ten photos, and a manager's none"
+    );
+    ensure!(
+        args.images.is_empty() || args.placement != Placement::Terminal,
+        "A first message needs the project's Agents tab, not a terminal window"
+    );
+    // Checked before anything starts.
+    let images = args
+        .images
+        .iter()
+        .map(|image| {
+            let decoded = muxscope_media::Image::from_bytes(base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                &image.data,
+            )?)?;
+            ensure!(
+                decoded.mime() == image.mime_type,
+                "Image type does not match its bytes"
+            );
+            Ok(decoded)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
         !args.ephemeral || args.placement != Placement::Terminal,
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
     );
@@ -311,9 +335,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             Err(_) => false,
         };
     // The caller's first message, once the agent takes input.
-    if let Some(prompt) = args.prompt.as_deref() {
+    if args.prompt.is_some() || !images.is_empty() {
+        let prompt = args.prompt.as_deref().unwrap_or_default();
         prompted = Some(match &started {
-            Ok(key) => control.first_prompt(&receipt, key, prompt),
+            Ok(key) => control.first_prompt(&receipt, key, prompt, provider, &images),
             Err(error) => (
                 String::new(),
                 Err(format!(

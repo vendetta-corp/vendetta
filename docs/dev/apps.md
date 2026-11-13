@@ -19,6 +19,10 @@ The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, 
 
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Changes to an app's `agents create` with photos or voice also run
+`python3 tests/app_create_attachments.py`, which has an owned worker and the real plugin start a
+fixture agent with a captioned photo and checks the agent gets both, and that refused
+attachments start nothing.
 Web Push changes also run `python3 tests/web_push.py`, which pairs with the real plugin
 against a stand-in worker and a stand-in push service on loopback, and decrypts and checks
 each push with WebCrypto in Bun (`tests/web_push_browser.ts`).
