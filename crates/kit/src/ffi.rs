@@ -758,3 +758,33 @@ pub fn provider_entry_groups(
 pub fn provider_reload_summary(states: Vec<String>) -> String {
     providers::reload_summary(&strs(&states))
 }
+
+/// "12s", "1m 20s", "1h 3m".
+#[uniffi::export]
+pub fn elapsed_text(seconds: f64) -> String {
+    crate::models::elapsed_text(seconds)
+}
+
+#[uniffi::export]
+pub fn timer_clock(seconds: i64) -> String {
+    crate::models::timer_clock(seconds)
+}
+
+#[uniffi::export]
+pub fn timer_widest(seconds: i64) -> String {
+    crate::models::timer_widest(seconds)
+}
+
+/// An origin card's label: a lead, and the sender's name after it.
+#[derive(uniffi::Record)]
+pub struct KitOriginLabel {
+    pub lead: String,
+    pub name: Option<String>,
+}
+
+/// `kind` as the wire names it; one the kit does not know reads as an agent's.
+#[uniffi::export]
+pub fn origin_label(kind: String, name: Option<String>) -> KitOriginLabel {
+    let (lead, name) = crate::models::origin_label(&crate::models::origin(&kind, name));
+    KitOriginLabel { lead, name }
+}

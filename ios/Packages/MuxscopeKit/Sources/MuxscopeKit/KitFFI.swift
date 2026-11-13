@@ -1180,6 +1180,79 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 }
 
 
+/**
+ * An origin card's label: a lead, and the sender's name after it.
+ */
+public struct KitOriginLabel {
+    public var lead: String
+    public var name: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lead: String, name: String?) {
+        self.lead = lead
+        self.name = name
+    }
+}
+
+#if compiler(>=6)
+extension KitOriginLabel: Sendable {}
+#endif
+
+
+extension KitOriginLabel: Equatable, Hashable {
+    public static func ==(lhs: KitOriginLabel, rhs: KitOriginLabel) -> Bool {
+        if lhs.lead != rhs.lead {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(lead)
+        hasher.combine(name)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitOriginLabel: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitOriginLabel {
+        return
+            try KitOriginLabel(
+                lead: FfiConverterString.read(from: &buf), 
+                name: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitOriginLabel, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.lead, into: &buf)
+        FfiConverterOptionString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitOriginLabel_lift(_ buf: RustBuffer) throws -> KitOriginLabel {
+    return try FfiConverterTypeKitOriginLabel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitOriginLabel_lower(_ value: KitOriginLabel) -> RustBuffer {
+    return FfiConverterTypeKitOriginLabel.lower(value)
+}
+
+
 public struct KitPoint {
     public var x: Double
     public var y: Double
@@ -2311,6 +2384,16 @@ public func canvasTreeRoute(parent: KitRect, child: KitRect) -> [KitPoint]  {
 })
 }
 /**
+ * "12s", "1m 20s", "1h 3m".
+ */
+public func elapsedText(seconds: Double) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_elapsed_text(
+        FfiConverterDouble.lower(seconds),$0
+    )
+})
+}
+/**
  * Whether the text has the query, ignoring case and diacritics.
  */
 public func foldMatches(query: String, text: String) -> Bool  {
@@ -2529,6 +2612,17 @@ public func nameSharedWith(names: [String]) -> String?  {
     )
 })
 }
+/**
+ * `kind` as the wire names it; one the kit does not know reads as an agent's.
+ */
+public func originLabel(kind: String, name: String?) -> KitOriginLabel  {
+    return try!  FfiConverterTypeKitOriginLabel_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_origin_label(
+        FfiConverterString.lower(kind),
+        FfiConverterOptionString.lower(name),$0
+    )
+})
+}
 public func providerButtons(origin: String, actions: [String], showingFlow: Bool) -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_provider_buttons(
@@ -2690,6 +2784,20 @@ public func speakable(markdown: String) -> String  {
     )
 })
 }
+public func timerClock(seconds: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_timer_clock(
+        FfiConverterInt64.lower(seconds),$0
+    )
+})
+}
+public func timerWidest(seconds: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_timer_widest(
+        FfiConverterInt64.lower(seconds),$0
+    )
+})
+}
 public func videoFrameAttempts(time: Double, fps: Double, tries: UInt32) -> [Double]  {
     return try!  FfiConverterSequenceDouble.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_video_frame_attempts(
@@ -2818,6 +2926,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_canvas_tree_route() != 1761) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_elapsed_text() != 64520) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_fold_matches() != 32952) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2899,6 +3010,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_name_shared_with() != 42422) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_origin_label() != 49723) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_provider_buttons() != 19498) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2954,6 +3068,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_speakable() != 24278) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_timer_clock() != 3548) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_timer_widest() != 7465) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_video_frame_attempts() != 61161) {

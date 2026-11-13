@@ -1,0 +1,927 @@
+//! The apps' local views of the wire's chats and messages, built from the
+//! `muxscope-app-wire` types as the iOS kit built them, with what both apps
+//! derive from them: previews, the lines a working agent shows, how a running
+//! turn is displayed, albums, folded responses, and origins.
+use muxscope_app_wire as wire;
+use serde::Serialize;
+
+pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
+
+/// A chat's state as the app shows it; one the app does not know is `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    Running,
+    Idle,
+    Question,
+    Approval,
+    Starting,
+    Unknown,
+    Exited,
+}
+
+impl AgentState {
+    pub const ALL: [AgentState; 7] = [
+        AgentState::Running,
+        AgentState::Idle,
+        AgentState::Question,
+        AgentState::Approval,
+        AgentState::Starting,
+        AgentState::Unknown,
+        AgentState::Exited,
+    ];
+
+    pub fn parse(name: &str) -> AgentState {
+        AgentState::ALL
+            .into_iter()
+            .find(|state| state.name() == name)
+            .unwrap_or(AgentState::Unknown)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentState::Running => "running",
+            AgentState::Idle => "idle",
+            AgentState::Question => "question",
+            AgentState::Approval => "approval",
+            AgentState::Starting => "starting",
+            AgentState::Unknown => "unknown",
+            AgentState::Exited => "exited",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentState::Running => "Running",
+            AgentState::Idle => "Ready",
+            AgentState::Question => "Question waiting",
+            AgentState::Approval => "Approval required",
+            AgentState::Starting => "Starting…",
+            AgentState::Unknown => "Unknown",
+            AgentState::Exited => "Exited",
+        }
+    }
+
+    /// Approval and questions need the owner; they sort and badge first.
+    pub fn needs_attention(self) -> bool {
+        matches!(self, AgentState::Approval | AgentState::Question)
+    }
+}
+
+impl From<wire::TopicState> for AgentState {
+    fn from(state: wire::TopicState) -> AgentState {
+        use wire::TopicState as W;
+        match state {
+            W::Approval => AgentState::Approval,
+            W::Question => AgentState::Question,
+            W::Running => AgentState::Running,
+            W::Idle => AgentState::Idle,
+            W::Starting => AgentState::Starting,
+            W::Unknown => AgentState::Unknown,
+            W::Exited => AgentState::Exited,
+        }
+    }
+}
+
+/// Local delivery progress for the owner's own messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    Sending,
+    Queued,
+    Delivered,
+    Accepted,
+    Rejected,
+    Failed,
+}
+
+/// A tool call of the running agent: `⏺ Bash(cargo test)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ToolCall {
+    pub name: String,
+    pub detail: Option<String>,
+    pub done: bool,
+}
+
+/// A chat's picture: an emoji, or an image blob.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Picture {
+    Emoji(String),
+    Image(String),
+}
+
+/// An agent chat.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Topic {
+    pub id: String,
+    pub title: String,
+    pub state: AgentState,
+    pub group: Option<String>,
+    pub master: bool,
+    pub manager: bool,
+    pub managed_by: Option<String>,
+    /// The newest message read on any device.
+    pub read: u64,
+    pub created_ms: i64,
+    pub picture: Option<Picture>,
+    /// Live state, never saved.
+    pub tools: Vec<ToolCall>,
+    pub pins: Vec<wire::Pin>,
+    pub muted: bool,
+    pub kept: bool,
+    /// Live state, never saved.
+    pub reload_pending: bool,
+    /// Only while it is exited and not kept.
+    pub deletes_ms: Option<i64>,
+    pub machine: Option<wire::AgentMachine>,
+    pub declared: Option<wire::Declared>,
+    pub shared: Option<wire::SharedFrom>,
+    pub shares: Vec<wire::ShareTo>,
+}
+
+impl Topic {
+    pub fn from_wire(topic: wire::Topic) -> Topic {
+        let state = AgentState::from(topic.state);
+        let picture = topic
+            .avatar
+            .and_then(|avatar| match (avatar.emoji, avatar.image) {
+                (Some(emoji), _) => Some(Picture::Emoji(emoji)),
+                (None, Some(image)) => Some(Picture::Image(image)),
+                _ => None,
+            });
+        Topic {
+            id: topic.id,
+            title: topic.title,
+            state,
+            group: topic.group,
+            master: topic.master,
+            manager: topic.manager,
+            managed_by: topic.managed_by,
+            read: topic.read.parse().unwrap_or(0),
+            created_ms: topic.created_ms,
+            picture,
+            tools: topic.tools.into_iter().map(tool_call).collect(),
+            pins: topic.pins,
+            muted: topic.muted,
+            kept: topic.kept,
+            reload_pending: topic.reload_pending,
+            deletes_ms: topic
+                .deletes_ms
+                .filter(|_| state == AgentState::Exited && !topic.kept),
+            machine: topic.machine,
+            declared: topic.declared,
+            shared: topic.shared,
+            shares: topic.shares,
+        }
+    }
+
+    /// The newest call in flight while the agent runs, and how many others
+    /// are; with none open, the turn's newest, done, alone.
+    pub fn current_tool(&self) -> Option<(&ToolCall, usize)> {
+        if self.state != AgentState::Running {
+            return None;
+        }
+        current_tool(&self.tools)
+    }
+}
+
+/// The newest open call and how many more are open; with none open, the newest, done.
+pub fn current_tool(tools: &[ToolCall]) -> Option<(&ToolCall, usize)> {
+    let open: Vec<&ToolCall> = tools.iter().filter(|tool| !tool.done).collect();
+    let call = open.last().copied().or(tools.last())?;
+    Some((call, open.len().saturating_sub(1)))
+}
+
+/// A blank summary is none: the line reads "AskUserQuestion, done", never " , done".
+fn tool_call(call: wire::ToolCall) -> ToolCall {
+    let detail = call
+        .detail
+        .map(|detail| detail.trim().to_owned())
+        .filter(|detail| !detail.is_empty());
+    ToolCall {
+        name: call.name,
+        detail,
+        done: call.done,
+    }
+}
+
+/// A button of a message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub text: String,
+    pub data: String,
+    pub role: Option<wire::ButtonRole>,
+}
+
+/// A message as the app holds it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Message {
+    pub id: String,
+    pub topic: Option<String>,
+    pub from: Sender,
+    pub ts: i64,
+    pub kind: Kind,
+    pub text: String,
+    pub format: Format,
+    pub bold: Vec<[u32; 2]>,
+    pub footer: Option<wire::Styled>,
+    /// Rows of buttons; none is empty.
+    pub buttons: Vec<Vec<Choice>>,
+    pub reply_prompt: bool,
+    pub reply_to: Option<String>,
+    pub blobs: Vec<Blob>,
+    pub client_id: Option<String>,
+    pub edited: Option<i64>,
+    pub delivery: Option<Delivery>,
+    pub receipt: Option<wire::Receipt>,
+    pub error: Option<String>,
+    /// Why the worker refused it, while `rejected`.
+    pub reason: Option<String>,
+    pub refusal: Option<wire::Refusal>,
+    pub history: bool,
+    pub transcript: Option<String>,
+    pub interrupted: bool,
+    pub responses: Option<Vec<String>>,
+    pub thinking: Option<Vec<u32>>,
+    /// One response of a running turn that is the agent's thinking.
+    pub is_thinking: bool,
+    pub plan: Option<wire::Plan>,
+    pub question: Option<wire::Question>,
+    pub answered: Option<wire::Answered>,
+    pub links: Option<Vec<String>>,
+    pub same: Option<Vec<String>>,
+    /// One response of a running turn, as `displayed` shows it.
+    pub step: bool,
+    pub alert: Option<wire::AlertSound>,
+    pub page: Option<String>,
+    pub timer: Option<wire::Timer>,
+    pub anchor: Option<String>,
+    pub refs: Option<Vec<wire::Ref>>,
+    /// Who sent an owner-side message in the owner's place.
+    pub origin: Option<wire::Origin>,
+    pub marks: Option<Vec<wire::Mark>>,
+    pub marked: Option<Vec<Blob>>,
+    pub spoken: Option<Vec<wire::Spoken>>,
+    pub rev: u64,
+}
+
+fn some_vec<T>(list: Vec<T>) -> Option<Vec<T>> {
+    (!list.is_empty()).then_some(list)
+}
+
+/// How long after an alert was due it may still sound, in milliseconds.
+pub const ALERT_WINDOW_MS: i64 = 60_000;
+
+impl Message {
+    pub fn from_wire(message: wire::Message) -> Message {
+        let delivery = match message.outcome {
+            Some(wire::Outcome::Accepted) => Some(Delivery::Accepted),
+            Some(wire::Outcome::Rejected) => Some(Delivery::Rejected),
+            None if message.from == Sender::Owner && !message.history => Some(Delivery::Queued),
+            None => None,
+        };
+        let reason = message
+            .reason
+            .filter(|_| delivery == Some(Delivery::Rejected));
+        let mut shown = Message {
+            id: message.id,
+            topic: message.topic,
+            from: message.from,
+            ts: message.ts,
+            kind: message.kind,
+            text: message.text,
+            format: message.format,
+            bold: message.bold,
+            footer: message.footer,
+            buttons: message
+                .buttons
+                .into_iter()
+                .filter(|row| !row.is_empty())
+                .map(|row| {
+                    row.into_iter()
+                        .map(|button| Choice {
+                            text: button.text,
+                            data: button.data,
+                            role: button.role,
+                        })
+                        .collect()
+                })
+                .collect(),
+            reply_prompt: message.reply_prompt,
+            reply_to: message.reply_to,
+            blobs: message.blobs,
+            client_id: message.client_id,
+            edited: message.edited,
+            delivery,
+            receipt: message.receipt,
+            error: None,
+            reason,
+            refusal: None,
+            history: message.history,
+            transcript: message.transcript,
+            interrupted: message.interrupted,
+            responses: some_vec(message.responses),
+            thinking: some_vec(message.thinking),
+            is_thinking: false,
+            plan: message.plan,
+            question: message.question,
+            answered: message.answered,
+            links: some_vec(message.links),
+            same: some_vec(message.same),
+            step: false,
+            alert: message.alert,
+            page: message.page,
+            timer: message.timer,
+            anchor: message.anchor,
+            refs: some_vec(message.refs),
+            origin: None,
+            marks: some_vec(message.marks),
+            marked: some_vec(message.marked),
+            spoken: some_vec(message.spoken),
+            rev: message.rev,
+        };
+        if shown.from == Sender::Owner
+            && let Some(origin) = message.origin
+        {
+            // A prompt someone else sent is not the owner's to track.
+            shown.origin = Some(wire::Origin {
+                kind: origin.kind,
+                name: origin.name.filter(|name| !name.trim().is_empty()),
+                topic: origin.topic.filter(|topic| !topic.is_empty()),
+                via: origin.via,
+            });
+            shown.delivery = None;
+            shown.receipt = None;
+        }
+        shown
+    }
+
+    /// A message frame's payload, when it is one. An origin of a kind this
+    /// app does not know yet leaves the rest of the message, shown as the owner's.
+    pub fn from_json(mut value: serde_json::Value) -> Option<Message> {
+        if let Ok(message) = serde_json::from_value::<wire::Message>(value.clone()) {
+            return Some(Message::from_wire(message));
+        }
+        value.as_object_mut()?.remove("origin")?;
+        serde_json::from_value(value).ok().map(Message::from_wire)
+    }
+
+    pub fn is_own(&self) -> bool {
+        self.from == Sender::Owner && self.origin.is_none()
+    }
+
+    pub fn numeric_id(&self) -> u64 {
+        numeric_id(&self.id)
+    }
+
+    /// The sound its alert makes when it arrives live at `now_ms`: within a
+    /// minute of when it was due, a timer's end or else its time, never as
+    /// transcript history.
+    pub fn live_alert(&self, now_ms: i64) -> Option<wire::AlertSound> {
+        if self.from != Sender::Agent || self.history {
+            return None;
+        }
+        let alert = self.alert?;
+        let due = self.timer.as_ref().map_or(self.ts, |timer| timer.ends_ms);
+        (now_ms - due <= ALERT_WINDOW_MS).then_some(alert)
+    }
+
+    /// Shown between a prompt and its final reply: a turn's response or live progress.
+    pub fn is_in_between(&self) -> bool {
+        self.step || (self.format == Format::Progress && !self.text.is_empty())
+    }
+
+    /// The agent's final reply, the one that notifies; only finals are Markdown.
+    pub fn is_final(&self) -> bool {
+        self.from == Sender::Agent && self.format == Format::Markdown && !self.step
+    }
+
+    /// The status and plan that remain of progress once its responses are shown.
+    pub fn is_status(&self) -> bool {
+        self.format == Format::Progress && self.text.is_empty()
+    }
+
+    fn thought(&self, index: usize) -> bool {
+        self.thinking
+            .as_ref()
+            .is_some_and(|list| list.contains(&(index as u32)))
+    }
+
+    /// Its responses without the agent's thinking.
+    pub fn said(&self) -> Vec<&str> {
+        self.responses
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter(|(index, _)| !self.thought(*index))
+            .map(|(_, text)| text.as_str())
+            .collect()
+    }
+
+    fn may_speak(&self) -> bool {
+        self.from == Sender::Agent && self.kind == Kind::Text && !self.is_thinking
+    }
+
+    /// The prose it reads aloud: of its text, or of each response of a running turn.
+    pub fn spoken_text(&self) -> String {
+        if !self.may_speak() {
+            return String::new();
+        }
+        let parts = if self.format == Format::Progress {
+            self.said()
+        } else {
+            vec![self.text.as_str()]
+        };
+        parts
+            .into_iter()
+            .map(crate::speakable::speakable)
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Whether it may have prose to read aloud, without deriving it.
+    pub fn may_be_spoken(&self) -> bool {
+        if !self.may_speak() {
+            return false;
+        }
+        if self.format == Format::Progress {
+            self.said().iter().any(|text| !text.is_empty())
+        } else {
+            !self.text.is_empty()
+        }
+    }
+
+    /// The newest line it says, as plain text: what a working agent is on.
+    pub fn latest_line(&self) -> String {
+        let text = self
+            .responses
+            .as_ref()
+            .and_then(|list| list.last())
+            .unwrap_or(&self.text);
+        // Quoted reasoning counts too, without its quote marks.
+        let line = lines(text)
+            .map(|line| line.trim_start_matches(['>', ' ']))
+            .rfind(|line| !line.is_empty())
+            .unwrap_or("");
+        plain_line(line)
+    }
+
+    /// A one-line preview for lists and notifications.
+    pub fn preview(&self) -> String {
+        let first_file = || self.blobs.first().and_then(|blob| blob.file_name.clone());
+        let voice = |transcript: &Option<String>| {
+            transcript
+                .as_ref()
+                .map_or("Voice message".to_owned(), |text| format!("🎤 {text}"))
+        };
+        match self.kind {
+            Kind::Image if self.text.is_empty() => "Photo".to_owned(),
+            Kind::Image => format!("Photo · {}", self.text),
+            Kind::Video if self.text.is_empty() => "Video".to_owned(),
+            Kind::Video => format!("Video · {}", self.text),
+            Kind::Album if self.text.is_empty() => format!("{} attachments", self.blobs.len()),
+            Kind::Album => self.text.clone(),
+            Kind::Speech => "Spoken reply".to_owned(),
+            Kind::Audio => first_file().unwrap_or_else(|| "Audio".to_owned()),
+            Kind::Voice => voice(&self.transcript),
+            Kind::Document => first_file().unwrap_or_else(|| "Document".to_owned()),
+            Kind::Text => {
+                // A turn's newest reply, never its thinking; one that has
+                // only thought so far says so.
+                if self.is_thinking {
+                    return "Thinking…".to_owned();
+                }
+                if self.text.is_empty()
+                    && let Some(reply) = self.spoken.iter().flatten().find(|s| s.mark.is_none())
+                {
+                    return voice(&reply.transcript);
+                }
+                if let Some(marks) = &self.marks
+                    && self.text.is_empty()
+                {
+                    return match marks.len() {
+                        1 => "1 mark".to_owned(),
+                        count => format!("{count} marks"),
+                    };
+                }
+                if self.alert.is_some() {
+                    return format!("🔔 {}", self.text);
+                }
+                if self.timer.is_some() {
+                    return format!("⏱ {}", self.text);
+                }
+                let shown = match &self.responses {
+                    Some(_) => self.said().last().copied().unwrap_or("Thinking…"),
+                    None => &self.text,
+                };
+                plain_line(lines(shown).next().unwrap_or(""))
+            }
+        }
+    }
+
+    /// Whether it, or its turn, has said nothing but its thinking.
+    pub fn only_thought(&self) -> bool {
+        self.kind == Kind::Text
+            && (self.is_thinking
+                || self
+                    .responses
+                    .as_ref()
+                    .is_some_and(|list| !list.is_empty() && self.said().is_empty()))
+    }
+
+    /// What a chat's row says under its title while its agent is in `state`.
+    pub fn row_preview(&self, state: AgentState) -> String {
+        if state != AgentState::Running && self.only_thought() {
+            state.label().to_owned()
+        } else {
+            self.preview()
+        }
+    }
+
+    /// A text message without text, media, or buttons; a timer or an alert
+    /// shows without text.
+    pub fn is_blank(&self) -> bool {
+        self.kind == Kind::Text
+            && self.text.chars().all(char::is_whitespace)
+            && self.blobs.is_empty()
+            && self.buttons.is_empty()
+            && self.footer.is_none()
+            && self.plan.is_none()
+            && self.responses.as_ref().is_none_or(Vec::is_empty)
+            && self.timer.is_none()
+            && self.alert.is_none()
+            && self.marks.as_ref().is_none_or(Vec::is_empty)
+            && self.spoken.as_ref().is_none_or(Vec::is_empty)
+    }
+
+    /// Its photos and videos, in order: what the gallery lists.
+    pub fn media(&self) -> impl Iterator<Item = &Blob> {
+        self.blobs.iter().filter(|blob| is_media(blob))
+    }
+
+    /// Photos and videos alone, with nothing else to show.
+    pub fn is_images_only(&self) -> bool {
+        let media = self.media().count();
+        matches!(self.kind, Kind::Image | Kind::Video | Kind::Album)
+            && self.text.is_empty()
+            && self.buttons.is_empty()
+            && self.reply_to.is_none()
+            && media > 0
+            && media == self.blobs.len()
+    }
+
+    /// Whether a send that failed or was refused offers Send again: never one
+    /// the worker refused for a project machine, which says why instead.
+    pub fn offers_send_again(&self) -> bool {
+        matches!(self.delivery, Some(Delivery::Failed | Delivery::Rejected))
+            && self.refusal.is_none()
+    }
+
+    /// What sending a dropped prompt again sends: its text, or a voice note's
+    /// transcript; none when there is none.
+    pub fn resend_text(&self) -> Option<String> {
+        let text = match self.kind {
+            Kind::Voice => self.transcript.as_deref().unwrap_or(""),
+            _ => &self.text,
+        };
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    /// How the chat shows it. Each response of a running turn becomes its
+    /// own agent message, followed by the turn's status and plan.
+    pub fn displayed(&self) -> Vec<Message> {
+        let Some(responses) = self.responses.as_ref().filter(|list| !list.is_empty()) else {
+            return vec![self.clone()];
+        };
+        let mut shown = Vec::with_capacity(responses.len() + 1);
+        for (index, part) in responses.iter().enumerate() {
+            let mut response = self.clone();
+            response.id = format!("{}~{index}", self.id);
+            response.text = part.clone();
+            response.format = Format::Markdown;
+            response.responses = None;
+            response.thinking = None;
+            response.is_thinking = self.thought(index);
+            response.plan = None;
+            response.footer = None;
+            response.buttons = Vec::new();
+            response.step = true;
+            // An interrupted turn is marked once, after its last response.
+            response.interrupted = index == responses.len() - 1 && self.interrupted;
+            shown.push(response);
+        }
+        let mut status = self.clone();
+        status.text = String::new();
+        status.responses = None;
+        status.interrupted = false;
+        shown.push(status);
+        shown
+    }
+}
+
+/// A decimal message ID's number; 0 for any other.
+pub fn numeric_id(id: &str) -> u64 {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    id.parse().unwrap_or(0)
+}
+
+pub fn is_image(blob: &Blob) -> bool {
+    blob.mime.starts_with("image/")
+}
+
+pub fn is_video(blob: &Blob) -> bool {
+    blob.mime.starts_with("video/")
+}
+
+/// A photo or video: what the viewer and gallery show.
+pub fn is_media(blob: &Blob) -> bool {
+    is_image(blob) || is_video(blob)
+}
+
+/// An agent's audio file Muxscope keeps, not a voice note or spoken reply.
+pub fn is_audio_file(blob: &Blob) -> bool {
+    blob.mime.starts_with("audio/") && blob.id.starts_with("m-")
+}
+
+/// What marks can go on: a photo, a video, or an audio file.
+pub fn is_markable(blob: &Blob) -> bool {
+    is_media(blob) || is_audio_file(blob)
+}
+
+/// Listed but no longer kept by Muxscope.
+pub fn is_gone(blob: &Blob) -> bool {
+    blob.size == 0
+}
+
+pub fn aspect_ratio(blob: &Blob) -> Option<f64> {
+    match (blob.width, blob.height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => {
+            Some(f64::from(width) / f64::from(height))
+        }
+        _ => None,
+    }
+}
+
+/// A page's file name without `.html`, as pins name it.
+pub fn page_name(blob: &Blob) -> Option<&str> {
+    let name = blob.file_name.as_deref().filter(|name| !name.is_empty())?;
+    (blob.mime == "text/html").then(|| name.strip_suffix(".html").unwrap_or(name))
+}
+
+/// A video's tracks still kept, with cues to show, each once.
+pub fn tracks(blob: &Blob) -> Vec<&wire::Subtitle> {
+    let mut seen = Vec::new();
+    blob.subtitles
+        .iter()
+        .filter(|track| {
+            let first = track.cues > 0 && !seen.contains(&&track.id);
+            if first {
+                seen.push(&track.id);
+            }
+            first
+        })
+        .collect()
+}
+
+/// Runs of image-only messages from one sender become one album.
+pub fn grouping_images(messages: &[Message]) -> Vec<Message> {
+    let mut grouped: Vec<Message> = Vec::with_capacity(messages.len());
+    for message in messages {
+        if let Some(last) = grouped.last_mut()
+            && message.is_images_only()
+            && last.is_images_only()
+            && last.from == message.from
+            && last.delivery.is_none()
+            && message.delivery.is_none()
+        {
+            last.kind = Kind::Album;
+            last.blobs.extend(message.blobs.iter().cloned());
+            last.ts = message.ts;
+        } else {
+            grouped.push(message.clone());
+        }
+    }
+    grouped
+}
+
+/// A chat row: one message, or a run of in-between responses shown folded,
+/// as indexes into the messages given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Message(usize),
+    Responses(Vec<usize>),
+}
+
+/// Runs of in-between responses fold into one row; everything else stays a message.
+pub fn folding_responses(messages: &[Message]) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        match rows.last_mut() {
+            Some(Row::Responses(run)) if message.is_in_between() => run.push(index),
+            _ if message.is_in_between() => rows.push(Row::Responses(vec![index])),
+            _ => rows.push(Row::Message(index)),
+        }
+    }
+    rows
+}
+
+/// A row's ID: its message's, or `responses-` and its first's.
+pub fn row_id(row: &Row, messages: &[Message]) -> String {
+    match row {
+        Row::Message(index) => messages[*index].id.clone(),
+        Row::Responses(run) => format!("responses-{}", messages[run[0]].id),
+    }
+}
+
+/// The shown messages an "Interrupted" mark goes under: each interrupted
+/// message's own place, or, for one not shown, the last shown at or before it.
+pub fn interrupted_at(all: &[Message], shown: &[Message]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for message in all.iter().filter(|message| message.interrupted) {
+        if let Some(at) = shown
+            .iter()
+            .rev()
+            .find(|m| m.id == message.id || m.ts <= message.ts)
+            && !ids.contains(&at.id)
+        {
+            ids.push(at.id.clone());
+        }
+    }
+    ids
+}
+
+/// When the running turn began: the newest owner message, when no final
+/// reply came after it, never after `seen_ms`; else `seen_ms`.
+pub fn turn_start(messages: &[Message], seen_ms: i64) -> i64 {
+    let Some(owner) = messages.iter().rposition(|m| m.from == Sender::Owner) else {
+        return seen_ms;
+    };
+    if messages[owner + 1..].iter().any(Message::is_final) {
+        return seen_ms;
+    }
+    messages[owner].ts.min(seen_ms)
+}
+
+/// A running turn's elapsed time: "12s", "1m 20s", "1h 3m".
+pub fn elapsed_text(seconds: f64) -> String {
+    let total = if seconds > 0.0 { seconds as i64 } else { 0 };
+    let (hours, minutes, rest) = (total / 3600, total % 3600 / 60, total % 60);
+    if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {rest}s")
+    } else {
+        format!("{rest}s")
+    }
+}
+
+/// A timer's clock: `m:ss`, or `h:mm:ss` from an hour.
+pub fn timer_clock(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{rest:02}")
+    } else {
+        format!("{minutes}:{rest:02}")
+    }
+}
+
+/// The widest the clock gets counting down from `seconds`, in digits of one width.
+pub fn timer_widest(seconds: i64) -> String {
+    timer_clock(seconds)
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
+}
+
+/// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
+pub fn timer_remaining(ends_ms: i64, now_ms: i64) -> i64 {
+    ((ends_ms - now_ms) as f64 / 1000.0).ceil().max(0.0) as i64
+}
+
+/// How much of a countdown that started at `start_ms` has passed, 0 to 1.
+pub fn timer_elapsed(ends_ms: i64, now_ms: i64, start_ms: i64) -> f64 {
+    let total = (ends_ms - start_ms) as f64;
+    if total <= 0.0 {
+        return 1.0;
+    }
+    ((now_ms - start_ms) as f64 / total).clamp(0.0, 1.0)
+}
+
+pub fn alert_label(sound: wire::AlertSound) -> &'static str {
+    match sound {
+        wire::AlertSound::Ping => "Ping",
+        wire::AlertSound::Chime => "Chime",
+        wire::AlertSound::Bell => "Bell",
+        wire::AlertSound::Alarm => "Alarm",
+    }
+}
+
+/// An origin card's label: a lead, and the sender's name after it, which
+/// opens the sender's chat when it has one.
+pub fn origin_label(origin: &wire::Origin) -> (String, Option<String>) {
+    use wire::OriginKind as K;
+    let name = origin.name.clone();
+    match origin.kind {
+        K::Worker => (name.unwrap_or_else(|| "Muxscope".to_owned()), None),
+        K::Agent => match name {
+            Some(name) => ("From".to_owned(), Some(name)),
+            None => ("From another agent".to_owned(), None),
+        },
+        K::Schedule => ("Schedule".to_owned(), name),
+        K::Dictation => ("Dictation".to_owned(), None),
+        K::Person => match name {
+            Some(name) => ("From".to_owned(), Some(name)),
+            None => ("From someone else".to_owned(), None),
+        },
+    }
+}
+
+/// The label as one line, for screen readers and quotes.
+pub fn origin_title(origin: &wire::Origin) -> String {
+    match origin_label(origin) {
+        (lead, Some(name)) => format!("{lead} {name}"),
+        (lead, None) => lead,
+    }
+}
+
+/// Lines as Swift's `isNewline` splits them, empty ones left out.
+fn lines(text: &str) -> impl DoubleEndedIterator<Item = &str> {
+    text.split([
+        '\n', '\r', '\u{0B}', '\u{0C}', '\u{85}', '\u{2028}', '\u{2029}',
+    ])
+    .filter(|line| !line.is_empty())
+}
+
+/// Tabs and space separators, which a preview trims.
+fn is_space(c: char) -> bool {
+    c == '\t'
+        || (c.is_whitespace() && !matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}'))
+}
+
+/// A line as a preview shows it: links as their labels, without bold or code marks.
+fn plain_line(line: &str) -> String {
+    link_labels(line)
+        .replace("**", "")
+        .replace('`', "")
+        .trim_matches(is_space)
+        .to_owned()
+}
+
+/// Markdown links and images as their labels: `[label](target)`, the target
+/// without spaces.
+pub fn link_labels(text: &str) -> String {
+    if !text.contains("](") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let bang = open > 0 && rest.as_bytes()[open - 1] == b'!';
+        let after = &rest[open + 1..];
+        let link = after.find(']').and_then(|close| {
+            let label = &after[..close];
+            let target = after[close + 1..].strip_prefix('(')?;
+            let end = target.find(|c: char| c == ')' || c.is_whitespace())?;
+            target[end..]
+                .starts_with(')')
+                .then(|| (label, close + 1 + 1 + end + 1))
+        });
+        match link {
+            Some((label, used)) => {
+                out.push_str(&rest[..if bang { open - 1 } else { open }]);
+                out.push_str(label);
+                rest = &after[used..];
+            }
+            None => {
+                out.push_str(&rest[..open + 1]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// An origin of `kind`, as the wire names it; one the kit does not know reads as an agent's.
+pub fn origin(kind: &str, name: Option<String>) -> wire::Origin {
+    use wire::OriginKind as K;
+    let kind = match kind {
+        "worker" => K::Worker,
+        "schedule" => K::Schedule,
+        "dictation" => K::Dictation,
+        "person" => K::Person,
+        _ => K::Agent,
+    };
+    wire::Origin {
+        kind,
+        name,
+        topic: None,
+        via: None,
+    }
+}

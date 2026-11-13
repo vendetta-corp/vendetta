@@ -1,5 +1,6 @@
 // Agents' timers: a countdown to an alert, as a message the server edits when
 // it rings or is cancelled.
+import { timerClock } from "./rust";
 import type * as Wire from "./wire";
 
 export type TimerState = Wire.TimerState;
@@ -29,11 +30,7 @@ export function secondsLeft(timer: Timer, now: number): number {
 
 /** `m:ss`, or `h:mm:ss` from an hour on. */
 export function countdown(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(s / 3600);
-  const minutes = Math.floor((s % 3600) / 60);
-  const rest = String(s % 60).padStart(2, "0");
-  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+  return timerClock(Math.floor(seconds));
 }
 
 /** How much of the countdown has passed, from 0 to 1, since `startedMs`, when the agent set it. */

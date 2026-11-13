@@ -283,18 +283,11 @@ public struct AgentTimer: Codable, Equatable, Sendable {
     }
 
     /// `m:ss`, or `h:mm:ss` from an hour.
-    public static func clock(_ seconds: Int) -> String {
-        let seconds = max(0, seconds)
-        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
-    }
+    public static func clock(_ seconds: Int) -> String { timerClock(seconds: Int64(seconds)) }
 
     /// The widest the clock gets counting down from `seconds`, in digits that
     /// share one width, so it can hold its width while it ticks.
-    public static func widest(_ seconds: Int) -> String {
-        clock(seconds).map { $0.isNumber ? "0" : $0 }.reduce("") { $0 + String($1) }
-    }
+    public static func widest(_ seconds: Int) -> String { timerWidest(seconds: Int64(seconds)) }
 }
 
 /// The sounds an agent's alert can make.
@@ -857,13 +850,8 @@ extension WireOrigin {
     /// sender's chat when it has one: "Team update", "From Review agent",
     /// "Schedule daily-seo", "Dictation".
     public var label: (lead: String, name: String?) {
-        switch kind {
-        case .worker: return (name ?? "Muxscope", nil)
-        case .agent: return name.map { ("From", $0) } ?? ("From another agent", nil)
-        case .schedule: return ("Schedule", name)
-        case .dictation: return ("Dictation", nil)
-        case .person: return name.map { ("From", $0) } ?? ("From someone else", nil)
-        }
+        let label = originLabel(kind: kind.rawValue, name: name)
+        return (label.lead, label.name)
     }
 
     /// The label as one line, for VoiceOver and quotes.

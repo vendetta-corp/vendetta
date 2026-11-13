@@ -331,6 +331,11 @@ int64_t uniffi_muxscope_kit_fn_func_canvas_rows(double content, int64_t columns,
 RustBuffer uniffi_muxscope_kit_fn_func_canvas_tree_route(RustBuffer parent, RustBuffer child, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ELAPSED_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ELAPSED_TEXT
+RustBuffer uniffi_muxscope_kit_fn_func_elapsed_text(double seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
 int8_t uniffi_muxscope_kit_fn_func_fold_matches(RustBuffer query, RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -467,6 +472,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_name_machine(RustBuffer typed, RustCallSt
 RustBuffer uniffi_muxscope_kit_fn_func_name_shared_with(RustBuffer names_, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_origin_label(RustBuffer kind, RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_BUTTONS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_BUTTONS
 RustBuffer uniffi_muxscope_kit_fn_func_provider_buttons(RustBuffer origin, RustBuffer actions, int8_t showing_flow, RustCallStatus *_Nonnull out_status
@@ -560,6 +570,16 @@ RustBuffer uniffi_muxscope_kit_fn_func_slash_typing(RustBuffer text, RustCallSta
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SPEAKABLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SPEAKABLE
 RustBuffer uniffi_muxscope_kit_fn_func_speakable(RustBuffer markdown, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
+RustBuffer uniffi_muxscope_kit_fn_func_timer_clock(int64_t seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_WIDEST
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_WIDEST
+RustBuffer uniffi_muxscope_kit_fn_func_timer_widest(int64_t seconds, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
@@ -973,6 +993,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_canvas_tree_route(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ELAPSED_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ELAPSED_TEXT
+uint16_t uniffi_muxscope_kit_checksum_func_elapsed_text(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 uint16_t uniffi_muxscope_kit_checksum_func_fold_matches(void
@@ -1135,6 +1161,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_name_shared_with(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ORIGIN_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ORIGIN_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_origin_label(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_BUTTONS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_BUTTONS
 uint16_t uniffi_muxscope_kit_checksum_func_provider_buttons(void
@@ -1246,6 +1278,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_slash_typing(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
 uint16_t uniffi_muxscope_kit_checksum_func_speakable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_CLOCK
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_CLOCK
+uint16_t uniffi_muxscope_kit_checksum_func_timer_clock(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_WIDEST
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_WIDEST
+uint16_t uniffi_muxscope_kit_checksum_func_timer_widest(void
     
 );
 #endif

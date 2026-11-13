@@ -1,0 +1,10400 @@
+{
+ "alerts": [
+  {
+   "file": "alert-ping",
+   "label": "Ping",
+   "sound": "ping"
+  },
+  {
+   "file": "alert-chime",
+   "label": "Chime",
+   "sound": "chime"
+  },
+  {
+   "file": "alert-bell",
+   "label": "Bell",
+   "sound": "bell"
+  },
+  {
+   "file": "alert-alarm",
+   "label": "Alarm",
+   "sound": "alarm"
+  }
+ ],
+ "clocks": [
+  {
+   "clock": "0:00",
+   "elapsed": "0s",
+   "elapsedFrac": "0s",
+   "seconds": -5,
+   "widest": "0:00"
+  },
+  {
+   "clock": "0:00",
+   "elapsed": "0s",
+   "elapsedFrac": "0s",
+   "seconds": 0,
+   "widest": "0:00"
+  },
+  {
+   "clock": "0:07",
+   "elapsed": "7s",
+   "elapsedFrac": "7s",
+   "seconds": 7,
+   "widest": "0:00"
+  },
+  {
+   "clock": "0:59",
+   "elapsed": "59s",
+   "elapsedFrac": "59s",
+   "seconds": 59,
+   "widest": "0:00"
+  },
+  {
+   "clock": "1:00",
+   "elapsed": "1m 0s",
+   "elapsedFrac": "1m 0s",
+   "seconds": 60,
+   "widest": "0:00"
+  },
+  {
+   "clock": "1:01",
+   "elapsed": "1m 1s",
+   "elapsedFrac": "1m 1s",
+   "seconds": 61,
+   "widest": "0:00"
+  },
+  {
+   "clock": "9:59",
+   "elapsed": "9m 59s",
+   "elapsedFrac": "9m 59s",
+   "seconds": 599,
+   "widest": "0:00"
+  },
+  {
+   "clock": "59:59",
+   "elapsed": "59m 59s",
+   "elapsedFrac": "59m 59s",
+   "seconds": 3599,
+   "widest": "00:00"
+  },
+  {
+   "clock": "1:00:00",
+   "elapsed": "1h 0m",
+   "elapsedFrac": "1h 0m",
+   "seconds": 3600,
+   "widest": "0:00:00"
+  },
+  {
+   "clock": "1:01:01",
+   "elapsed": "1h 1m",
+   "elapsedFrac": "1h 1m",
+   "seconds": 3661,
+   "widest": "0:00:00"
+  },
+  {
+   "clock": "10:00:00",
+   "elapsed": "10h 0m",
+   "elapsedFrac": "10h 0m",
+   "seconds": 36000,
+   "widest": "00:00:00"
+  },
+  {
+   "clock": "100:00:00",
+   "elapsed": "100h 0m",
+   "elapsedFrac": "100h 0m",
+   "seconds": 360000,
+   "widest": "000:00:00"
+  }
+ ],
+ "lists": [
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "100",
+     "ids": [
+      "100"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "101",
+     "ids": [
+      "101"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "102",
+     "ids": [
+      "102"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "100",
+     "kind": "text",
+     "ts": 1700000000000
+    },
+    {
+     "blobs": [],
+     "id": "101",
+     "kind": "text",
+     "ts": 1700000060000
+    },
+    {
+     "blobs": [],
+     "id": "102",
+     "kind": "text",
+     "ts": 1700000120000
+    }
+   ],
+   "ids": [
+    "100",
+    "101",
+    "102"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "100",
+     "ids": [
+      "100"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "101",
+     "ids": [
+      "101"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "102",
+     "ids": [
+      "102"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "103",
+     "ids": [
+      "103"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "104",
+     "ids": [
+      "104"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "105",
+     "ids": [
+      "105"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "106",
+     "ids": [
+      "106"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "107",
+     "ids": [
+      "107"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "108",
+     "ids": [
+      "108"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "100",
+     "kind": "text",
+     "ts": 1700000000000
+    },
+    {
+     "blobs": [],
+     "id": "101",
+     "kind": "text",
+     "ts": 1700000060000
+    },
+    {
+     "blobs": [],
+     "id": "102",
+     "kind": "text",
+     "ts": 1700000120000
+    },
+    {
+     "blobs": [],
+     "id": "103",
+     "kind": "text",
+     "ts": 1700000180000
+    },
+    {
+     "blobs": [],
+     "id": "104",
+     "kind": "text",
+     "ts": 1700000240000
+    },
+    {
+     "blobs": [
+      "b1"
+     ],
+     "id": "105",
+     "kind": "image",
+     "ts": 1700000300000
+    },
+    {
+     "blobs": [
+      "b2"
+     ],
+     "id": "106",
+     "kind": "image",
+     "ts": 1700000360000
+    },
+    {
+     "blobs": [
+      "m-v1"
+     ],
+     "id": "107",
+     "kind": "video",
+     "ts": 1700000420000
+    },
+    {
+     "blobs": [],
+     "id": "108",
+     "kind": "video",
+     "ts": 1700000480000
+    }
+   ],
+   "ids": [
+    "100",
+    "101",
+    "102",
+    "103",
+    "104",
+    "105",
+    "106",
+    "107",
+    "108"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "100",
+     "ids": [
+      "100"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "101",
+     "ids": [
+      "101"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "102",
+     "ids": [
+      "102"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "103",
+     "ids": [
+      "103"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "104",
+     "ids": [
+      "104"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "105",
+     "ids": [
+      "105"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "106",
+     "ids": [
+      "106"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "107",
+     "ids": [
+      "107"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "108",
+     "ids": [
+      "108"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "109",
+     "ids": [
+      "109"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "110",
+     "ids": [
+      "110"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "111",
+     "ids": [
+      "111"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "112",
+     "ids": [
+      "112"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "113",
+     "ids": [
+      "113"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "114",
+     "ids": [
+      "114"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "115",
+     "ids": [
+      "115"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "116",
+     "ids": [
+      "116"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "117",
+     "ids": [
+      "117"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "118",
+     "ids": [
+      "118"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "119",
+     "ids": [
+      "119"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "100",
+     "kind": "text",
+     "ts": 1700000000000
+    },
+    {
+     "blobs": [],
+     "id": "101",
+     "kind": "text",
+     "ts": 1700000060000
+    },
+    {
+     "blobs": [],
+     "id": "102",
+     "kind": "text",
+     "ts": 1700000120000
+    },
+    {
+     "blobs": [],
+     "id": "103",
+     "kind": "text",
+     "ts": 1700000180000
+    },
+    {
+     "blobs": [],
+     "id": "104",
+     "kind": "text",
+     "ts": 1700000240000
+    },
+    {
+     "blobs": [
+      "b1"
+     ],
+     "id": "105",
+     "kind": "image",
+     "ts": 1700000300000
+    },
+    {
+     "blobs": [
+      "b2"
+     ],
+     "id": "106",
+     "kind": "image",
+     "ts": 1700000360000
+    },
+    {
+     "blobs": [
+      "m-v1"
+     ],
+     "id": "107",
+     "kind": "video",
+     "ts": 1700000420000
+    },
+    {
+     "blobs": [],
+     "id": "108",
+     "kind": "video",
+     "ts": 1700000480000
+    },
+    {
+     "blobs": [
+      "b3",
+      "b4"
+     ],
+     "id": "109",
+     "kind": "album",
+     "ts": 1700000540000
+    },
+    {
+     "blobs": [],
+     "id": "110",
+     "kind": "album",
+     "ts": 1700000600000
+    },
+    {
+     "blobs": [
+      "sp"
+     ],
+     "id": "111",
+     "kind": "speech",
+     "ts": 1700000660000
+    },
+    {
+     "blobs": [
+      "m-a"
+     ],
+     "id": "112",
+     "kind": "audio",
+     "ts": 1700000720000
+    },
+    {
+     "blobs": [],
+     "id": "113",
+     "kind": "audio",
+     "ts": 1700000780000
+    },
+    {
+     "blobs": [
+      "v"
+     ],
+     "id": "114",
+     "kind": "voice",
+     "ts": 1700000840000
+    },
+    {
+     "blobs": [],
+     "id": "115",
+     "kind": "voice",
+     "ts": 1700000900000
+    },
+    {
+     "blobs": [
+      "d"
+     ],
+     "id": "116",
+     "kind": "document",
+     "ts": 1700000960000
+    },
+    {
+     "blobs": [],
+     "id": "117",
+     "kind": "document",
+     "ts": 1700001020000
+    },
+    {
+     "blobs": [
+      "pg"
+     ],
+     "id": "118",
+     "kind": "document",
+     "ts": 1700001080000
+    },
+    {
+     "blobs": [
+      "pg2"
+     ],
+     "id": "119",
+     "kind": "document",
+     "ts": 1700001140000
+    }
+   ],
+   "ids": [
+    "100",
+    "101",
+    "102",
+    "103",
+    "104",
+    "105",
+    "106",
+    "107",
+    "108",
+    "109",
+    "110",
+    "111",
+    "112",
+    "113",
+    "114",
+    "115",
+    "116",
+    "117",
+    "118",
+    "119"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "107",
+     "ids": [
+      "107"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "108",
+     "ids": [
+      "108"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "109",
+     "ids": [
+      "109"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [
+      "m-v1"
+     ],
+     "id": "107",
+     "kind": "video",
+     "ts": 1700000420000
+    },
+    {
+     "blobs": [],
+     "id": "108",
+     "kind": "video",
+     "ts": 1700000480000
+    },
+    {
+     "blobs": [
+      "b3",
+      "b4"
+     ],
+     "id": "109",
+     "kind": "album",
+     "ts": 1700000540000
+    }
+   ],
+   "ids": [
+    "107",
+    "108",
+    "109"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "107",
+     "ids": [
+      "107"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "108",
+     "ids": [
+      "108"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "109",
+     "ids": [
+      "109"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "110",
+     "ids": [
+      "110"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "111",
+     "ids": [
+      "111"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "112",
+     "ids": [
+      "112"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "113",
+     "ids": [
+      "113"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "114",
+     "ids": [
+      "114"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "115",
+     "ids": [
+      "115"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [
+      "m-v1"
+     ],
+     "id": "107",
+     "kind": "video",
+     "ts": 1700000420000
+    },
+    {
+     "blobs": [],
+     "id": "108",
+     "kind": "video",
+     "ts": 1700000480000
+    },
+    {
+     "blobs": [
+      "b3",
+      "b4"
+     ],
+     "id": "109",
+     "kind": "album",
+     "ts": 1700000540000
+    },
+    {
+     "blobs": [],
+     "id": "110",
+     "kind": "album",
+     "ts": 1700000600000
+    },
+    {
+     "blobs": [
+      "sp"
+     ],
+     "id": "111",
+     "kind": "speech",
+     "ts": 1700000660000
+    },
+    {
+     "blobs": [
+      "m-a"
+     ],
+     "id": "112",
+     "kind": "audio",
+     "ts": 1700000720000
+    },
+    {
+     "blobs": [],
+     "id": "113",
+     "kind": "audio",
+     "ts": 1700000780000
+    },
+    {
+     "blobs": [
+      "v"
+     ],
+     "id": "114",
+     "kind": "voice",
+     "ts": 1700000840000
+    },
+    {
+     "blobs": [],
+     "id": "115",
+     "kind": "voice",
+     "ts": 1700000900000
+    }
+   ],
+   "ids": [
+    "107",
+    "108",
+    "109",
+    "110",
+    "111",
+    "112",
+    "113",
+    "114",
+    "115"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "107",
+     "ids": [
+      "107"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "108",
+     "ids": [
+      "108"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "109",
+     "ids": [
+      "109"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "110",
+     "ids": [
+      "110"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "111",
+     "ids": [
+      "111"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "112",
+     "ids": [
+      "112"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "113",
+     "ids": [
+      "113"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "114",
+     "ids": [
+      "114"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "115",
+     "ids": [
+      "115"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "116",
+     "ids": [
+      "116"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "117",
+     "ids": [
+      "117"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "118",
+     "ids": [
+      "118"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "119",
+     "ids": [
+      "119"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-120~0",
+     "ids": [
+      "120~0",
+      "120~1",
+      "120~2"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "120",
+     "ids": [
+      "120"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-121~0",
+     "ids": [
+      "121~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "121",
+     "ids": [
+      "121"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-122~0",
+     "ids": [
+      "122~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "122",
+     "ids": [
+      "122"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-123",
+     "ids": [
+      "123"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "124",
+     "ids": [
+      "124"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "125",
+     "ids": [
+      "125"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "126",
+     "ids": [
+      "126"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [
+      "m-v1"
+     ],
+     "id": "107",
+     "kind": "video",
+     "ts": 1700000420000
+    },
+    {
+     "blobs": [],
+     "id": "108",
+     "kind": "video",
+     "ts": 1700000480000
+    },
+    {
+     "blobs": [
+      "b3",
+      "b4"
+     ],
+     "id": "109",
+     "kind": "album",
+     "ts": 1700000540000
+    },
+    {
+     "blobs": [],
+     "id": "110",
+     "kind": "album",
+     "ts": 1700000600000
+    },
+    {
+     "blobs": [
+      "sp"
+     ],
+     "id": "111",
+     "kind": "speech",
+     "ts": 1700000660000
+    },
+    {
+     "blobs": [
+      "m-a"
+     ],
+     "id": "112",
+     "kind": "audio",
+     "ts": 1700000720000
+    },
+    {
+     "blobs": [],
+     "id": "113",
+     "kind": "audio",
+     "ts": 1700000780000
+    },
+    {
+     "blobs": [
+      "v"
+     ],
+     "id": "114",
+     "kind": "voice",
+     "ts": 1700000840000
+    },
+    {
+     "blobs": [],
+     "id": "115",
+     "kind": "voice",
+     "ts": 1700000900000
+    },
+    {
+     "blobs": [
+      "d"
+     ],
+     "id": "116",
+     "kind": "document",
+     "ts": 1700000960000
+    },
+    {
+     "blobs": [],
+     "id": "117",
+     "kind": "document",
+     "ts": 1700001020000
+    },
+    {
+     "blobs": [
+      "pg"
+     ],
+     "id": "118",
+     "kind": "document",
+     "ts": 1700001080000
+    },
+    {
+     "blobs": [
+      "pg2"
+     ],
+     "id": "119",
+     "kind": "document",
+     "ts": 1700001140000
+    },
+    {
+     "blobs": [],
+     "id": "120",
+     "kind": "text",
+     "ts": 1700001200000
+    },
+    {
+     "blobs": [],
+     "id": "121",
+     "kind": "text",
+     "ts": 1700001260000
+    },
+    {
+     "blobs": [],
+     "id": "122",
+     "kind": "text",
+     "ts": 1700001320000
+    },
+    {
+     "blobs": [],
+     "id": "123",
+     "kind": "text",
+     "ts": 1700001380000
+    },
+    {
+     "blobs": [],
+     "id": "124",
+     "kind": "text",
+     "ts": 1700001440000
+    },
+    {
+     "blobs": [],
+     "id": "125",
+     "kind": "text",
+     "ts": 1700001500000
+    },
+    {
+     "blobs": [],
+     "id": "126",
+     "kind": "text",
+     "ts": 1700001560000
+    }
+   ],
+   "ids": [
+    "107",
+    "108",
+    "109",
+    "110",
+    "111",
+    "112",
+    "113",
+    "114",
+    "115",
+    "116",
+    "117",
+    "118",
+    "119",
+    "120",
+    "121",
+    "122",
+    "123",
+    "124",
+    "125",
+    "126"
+   ],
+   "interruptedAt": [
+    "122"
+   ],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "114",
+     "ids": [
+      "114"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "115",
+     "ids": [
+      "115"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "116",
+     "ids": [
+      "116"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [
+      "v"
+     ],
+     "id": "114",
+     "kind": "voice",
+     "ts": 1700000840000
+    },
+    {
+     "blobs": [],
+     "id": "115",
+     "kind": "voice",
+     "ts": 1700000900000
+    },
+    {
+     "blobs": [
+      "d"
+     ],
+     "id": "116",
+     "kind": "document",
+     "ts": 1700000960000
+    }
+   ],
+   "ids": [
+    "114",
+    "115",
+    "116"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "114",
+     "ids": [
+      "114"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "115",
+     "ids": [
+      "115"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "116",
+     "ids": [
+      "116"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "117",
+     "ids": [
+      "117"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "118",
+     "ids": [
+      "118"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "119",
+     "ids": [
+      "119"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-120~0",
+     "ids": [
+      "120~0",
+      "120~1",
+      "120~2"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "120",
+     "ids": [
+      "120"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-121~0",
+     "ids": [
+      "121~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "121",
+     "ids": [
+      "121"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-122~0",
+     "ids": [
+      "122~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "122",
+     "ids": [
+      "122"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [
+      "v"
+     ],
+     "id": "114",
+     "kind": "voice",
+     "ts": 1700000840000
+    },
+    {
+     "blobs": [],
+     "id": "115",
+     "kind": "voice",
+     "ts": 1700000900000
+    },
+    {
+     "blobs": [
+      "d"
+     ],
+     "id": "116",
+     "kind": "document",
+     "ts": 1700000960000
+    },
+    {
+     "blobs": [],
+     "id": "117",
+     "kind": "document",
+     "ts": 1700001020000
+    },
+    {
+     "blobs": [
+      "pg"
+     ],
+     "id": "118",
+     "kind": "document",
+     "ts": 1700001080000
+    },
+    {
+     "blobs": [
+      "pg2"
+     ],
+     "id": "119",
+     "kind": "document",
+     "ts": 1700001140000
+    },
+    {
+     "blobs": [],
+     "id": "120",
+     "kind": "text",
+     "ts": 1700001200000
+    },
+    {
+     "blobs": [],
+     "id": "121",
+     "kind": "text",
+     "ts": 1700001260000
+    },
+    {
+     "blobs": [],
+     "id": "122",
+     "kind": "text",
+     "ts": 1700001320000
+    }
+   ],
+   "ids": [
+    "114",
+    "115",
+    "116",
+    "117",
+    "118",
+    "119",
+    "120",
+    "121",
+    "122"
+   ],
+   "interruptedAt": [
+    "122"
+   ],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "114",
+     "ids": [
+      "114"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "115",
+     "ids": [
+      "115"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "116",
+     "ids": [
+      "116"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "117",
+     "ids": [
+      "117"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "118",
+     "ids": [
+      "118"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "119",
+     "ids": [
+      "119"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-120~0",
+     "ids": [
+      "120~0",
+      "120~1",
+      "120~2"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "120",
+     "ids": [
+      "120"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-121~0",
+     "ids": [
+      "121~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "121",
+     "ids": [
+      "121"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-122~0",
+     "ids": [
+      "122~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "122",
+     "ids": [
+      "122"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-123",
+     "ids": [
+      "123"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "124",
+     "ids": [
+      "124"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "125",
+     "ids": [
+      "125"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "126",
+     "ids": [
+      "126"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "127",
+     "ids": [
+      "127"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "128",
+     "ids": [
+      "128"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "129",
+     "ids": [
+      "129"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "130",
+     "ids": [
+      "130"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "131",
+     "ids": [
+      "131"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "132",
+     "ids": [
+      "132"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "133",
+     "ids": [
+      "133"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [
+      "v"
+     ],
+     "id": "114",
+     "kind": "voice",
+     "ts": 1700000840000
+    },
+    {
+     "blobs": [],
+     "id": "115",
+     "kind": "voice",
+     "ts": 1700000900000
+    },
+    {
+     "blobs": [
+      "d"
+     ],
+     "id": "116",
+     "kind": "document",
+     "ts": 1700000960000
+    },
+    {
+     "blobs": [],
+     "id": "117",
+     "kind": "document",
+     "ts": 1700001020000
+    },
+    {
+     "blobs": [
+      "pg"
+     ],
+     "id": "118",
+     "kind": "document",
+     "ts": 1700001080000
+    },
+    {
+     "blobs": [
+      "pg2"
+     ],
+     "id": "119",
+     "kind": "document",
+     "ts": 1700001140000
+    },
+    {
+     "blobs": [],
+     "id": "120",
+     "kind": "text",
+     "ts": 1700001200000
+    },
+    {
+     "blobs": [],
+     "id": "121",
+     "kind": "text",
+     "ts": 1700001260000
+    },
+    {
+     "blobs": [],
+     "id": "122",
+     "kind": "text",
+     "ts": 1700001320000
+    },
+    {
+     "blobs": [],
+     "id": "123",
+     "kind": "text",
+     "ts": 1700001380000
+    },
+    {
+     "blobs": [],
+     "id": "124",
+     "kind": "text",
+     "ts": 1700001440000
+    },
+    {
+     "blobs": [],
+     "id": "125",
+     "kind": "text",
+     "ts": 1700001500000
+    },
+    {
+     "blobs": [],
+     "id": "126",
+     "kind": "text",
+     "ts": 1700001560000
+    },
+    {
+     "blobs": [],
+     "id": "127",
+     "kind": "text",
+     "ts": 1700001620000
+    },
+    {
+     "blobs": [],
+     "id": "128",
+     "kind": "text",
+     "ts": 1700001680000
+    },
+    {
+     "blobs": [],
+     "id": "129",
+     "kind": "text",
+     "ts": 1700001740000
+    },
+    {
+     "blobs": [],
+     "id": "130",
+     "kind": "text",
+     "ts": 1700001800000
+    },
+    {
+     "blobs": [],
+     "id": "131",
+     "kind": "text",
+     "ts": 1700001860000
+    },
+    {
+     "blobs": [],
+     "id": "132",
+     "kind": "text",
+     "ts": 1700001920000
+    },
+    {
+     "blobs": [],
+     "id": "133",
+     "kind": "text",
+     "ts": 1700001980000
+    }
+   ],
+   "ids": [
+    "114",
+    "115",
+    "116",
+    "117",
+    "118",
+    "119",
+    "120",
+    "121",
+    "122",
+    "123",
+    "124",
+    "125",
+    "126",
+    "127",
+    "128",
+    "129",
+    "130",
+    "131",
+    "132",
+    "133"
+   ],
+   "interruptedAt": [
+    "122"
+   ],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": true,
+     "id": "responses-121~0",
+     "ids": [
+      "121~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "121",
+     "ids": [
+      "121"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-122~0",
+     "ids": [
+      "122~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "122",
+     "ids": [
+      "122"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-123",
+     "ids": [
+      "123"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "121",
+     "kind": "text",
+     "ts": 1700001260000
+    },
+    {
+     "blobs": [],
+     "id": "122",
+     "kind": "text",
+     "ts": 1700001320000
+    },
+    {
+     "blobs": [],
+     "id": "123",
+     "kind": "text",
+     "ts": 1700001380000
+    }
+   ],
+   "ids": [
+    "121",
+    "122",
+    "123"
+   ],
+   "interruptedAt": [
+    "122"
+   ],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": true,
+     "id": "responses-121~0",
+     "ids": [
+      "121~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "121",
+     "ids": [
+      "121"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-122~0",
+     "ids": [
+      "122~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "122",
+     "ids": [
+      "122"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-123",
+     "ids": [
+      "123"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "124",
+     "ids": [
+      "124"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "125",
+     "ids": [
+      "125"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "126",
+     "ids": [
+      "126"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "127",
+     "ids": [
+      "127"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "128",
+     "ids": [
+      "128"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "129",
+     "ids": [
+      "129"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "121",
+     "kind": "text",
+     "ts": 1700001260000
+    },
+    {
+     "blobs": [],
+     "id": "122",
+     "kind": "text",
+     "ts": 1700001320000
+    },
+    {
+     "blobs": [],
+     "id": "123",
+     "kind": "text",
+     "ts": 1700001380000
+    },
+    {
+     "blobs": [],
+     "id": "124",
+     "kind": "text",
+     "ts": 1700001440000
+    },
+    {
+     "blobs": [],
+     "id": "125",
+     "kind": "text",
+     "ts": 1700001500000
+    },
+    {
+     "blobs": [],
+     "id": "126",
+     "kind": "text",
+     "ts": 1700001560000
+    },
+    {
+     "blobs": [],
+     "id": "127",
+     "kind": "text",
+     "ts": 1700001620000
+    },
+    {
+     "blobs": [],
+     "id": "128",
+     "kind": "text",
+     "ts": 1700001680000
+    },
+    {
+     "blobs": [],
+     "id": "129",
+     "kind": "text",
+     "ts": 1700001740000
+    }
+   ],
+   "ids": [
+    "121",
+    "122",
+    "123",
+    "124",
+    "125",
+    "126",
+    "127",
+    "128",
+    "129"
+   ],
+   "interruptedAt": [
+    "122"
+   ],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": true,
+     "id": "responses-121~0",
+     "ids": [
+      "121~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "121",
+     "ids": [
+      "121"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-122~0",
+     "ids": [
+      "122~0"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "122",
+     "ids": [
+      "122"
+     ]
+    },
+    {
+     "folded": true,
+     "id": "responses-123",
+     "ids": [
+      "123"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "124",
+     "ids": [
+      "124"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "125",
+     "ids": [
+      "125"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "126",
+     "ids": [
+      "126"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "127",
+     "ids": [
+      "127"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "128",
+     "ids": [
+      "128"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "129",
+     "ids": [
+      "129"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "130",
+     "ids": [
+      "130"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "131",
+     "ids": [
+      "131"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "132",
+     "ids": [
+      "132"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "133",
+     "ids": [
+      "133"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "134",
+     "ids": [
+      "134"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "135",
+     "ids": [
+      "135"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "136",
+     "ids": [
+      "136"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "137",
+     "ids": [
+      "137"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "138",
+     "ids": [
+      "138"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "139",
+     "ids": [
+      "139"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "140",
+     "ids": [
+      "140"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "121",
+     "kind": "text",
+     "ts": 1700001260000
+    },
+    {
+     "blobs": [],
+     "id": "122",
+     "kind": "text",
+     "ts": 1700001320000
+    },
+    {
+     "blobs": [],
+     "id": "123",
+     "kind": "text",
+     "ts": 1700001380000
+    },
+    {
+     "blobs": [],
+     "id": "124",
+     "kind": "text",
+     "ts": 1700001440000
+    },
+    {
+     "blobs": [],
+     "id": "125",
+     "kind": "text",
+     "ts": 1700001500000
+    },
+    {
+     "blobs": [],
+     "id": "126",
+     "kind": "text",
+     "ts": 1700001560000
+    },
+    {
+     "blobs": [],
+     "id": "127",
+     "kind": "text",
+     "ts": 1700001620000
+    },
+    {
+     "blobs": [],
+     "id": "128",
+     "kind": "text",
+     "ts": 1700001680000
+    },
+    {
+     "blobs": [],
+     "id": "129",
+     "kind": "text",
+     "ts": 1700001740000
+    },
+    {
+     "blobs": [],
+     "id": "130",
+     "kind": "text",
+     "ts": 1700001800000
+    },
+    {
+     "blobs": [],
+     "id": "131",
+     "kind": "text",
+     "ts": 1700001860000
+    },
+    {
+     "blobs": [],
+     "id": "132",
+     "kind": "text",
+     "ts": 1700001920000
+    },
+    {
+     "blobs": [],
+     "id": "133",
+     "kind": "text",
+     "ts": 1700001980000
+    },
+    {
+     "blobs": [],
+     "id": "134",
+     "kind": "text",
+     "ts": 1700002040000
+    },
+    {
+     "blobs": [],
+     "id": "135",
+     "kind": "text",
+     "ts": 1700002100000
+    },
+    {
+     "blobs": [],
+     "id": "136",
+     "kind": "text",
+     "ts": 1700002160000
+    },
+    {
+     "blobs": [],
+     "id": "137",
+     "kind": "text",
+     "ts": 1700002220000
+    },
+    {
+     "blobs": [],
+     "id": "138",
+     "kind": "text",
+     "ts": 1700002280000
+    },
+    {
+     "blobs": [],
+     "id": "139",
+     "kind": "text",
+     "ts": 1700002340000
+    },
+    {
+     "blobs": [],
+     "id": "140",
+     "kind": "text",
+     "ts": 1700002400000
+    }
+   ],
+   "ids": [
+    "121",
+    "122",
+    "123",
+    "124",
+    "125",
+    "126",
+    "127",
+    "128",
+    "129",
+    "130",
+    "131",
+    "132",
+    "133",
+    "134",
+    "135",
+    "136",
+    "137",
+    "138",
+    "139",
+    "140"
+   ],
+   "interruptedAt": [
+    "122"
+   ],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "128",
+     "ids": [
+      "128"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "129",
+     "ids": [
+      "129"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "130",
+     "ids": [
+      "130"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "128",
+     "kind": "text",
+     "ts": 1700001680000
+    },
+    {
+     "blobs": [],
+     "id": "129",
+     "kind": "text",
+     "ts": 1700001740000
+    },
+    {
+     "blobs": [],
+     "id": "130",
+     "kind": "text",
+     "ts": 1700001800000
+    }
+   ],
+   "ids": [
+    "128",
+    "129",
+    "130"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "128",
+     "ids": [
+      "128"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "129",
+     "ids": [
+      "129"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "130",
+     "ids": [
+      "130"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "131",
+     "ids": [
+      "131"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "132",
+     "ids": [
+      "132"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "133",
+     "ids": [
+      "133"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "134",
+     "ids": [
+      "134"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "135",
+     "ids": [
+      "135"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "136",
+     "ids": [
+      "136"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "128",
+     "kind": "text",
+     "ts": 1700001680000
+    },
+    {
+     "blobs": [],
+     "id": "129",
+     "kind": "text",
+     "ts": 1700001740000
+    },
+    {
+     "blobs": [],
+     "id": "130",
+     "kind": "text",
+     "ts": 1700001800000
+    },
+    {
+     "blobs": [],
+     "id": "131",
+     "kind": "text",
+     "ts": 1700001860000
+    },
+    {
+     "blobs": [],
+     "id": "132",
+     "kind": "text",
+     "ts": 1700001920000
+    },
+    {
+     "blobs": [],
+     "id": "133",
+     "kind": "text",
+     "ts": 1700001980000
+    },
+    {
+     "blobs": [],
+     "id": "134",
+     "kind": "text",
+     "ts": 1700002040000
+    },
+    {
+     "blobs": [],
+     "id": "135",
+     "kind": "text",
+     "ts": 1700002100000
+    },
+    {
+     "blobs": [],
+     "id": "136",
+     "kind": "text",
+     "ts": 1700002160000
+    }
+   ],
+   "ids": [
+    "128",
+    "129",
+    "130",
+    "131",
+    "132",
+    "133",
+    "134",
+    "135",
+    "136"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "128",
+     "ids": [
+      "128"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "129",
+     "ids": [
+      "129"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "130",
+     "ids": [
+      "130"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "131",
+     "ids": [
+      "131"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "132",
+     "ids": [
+      "132"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "133",
+     "ids": [
+      "133"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "134",
+     "ids": [
+      "134"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "135",
+     "ids": [
+      "135"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "136",
+     "ids": [
+      "136"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "137",
+     "ids": [
+      "137"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "138",
+     "ids": [
+      "138"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "139",
+     "ids": [
+      "139"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "140",
+     "ids": [
+      "140"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "141",
+     "ids": [
+      "141"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "142",
+     "ids": [
+      "142"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "143",
+     "ids": [
+      "143"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "144",
+     "ids": [
+      "144"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "145",
+     "ids": [
+      "145"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "146",
+     "ids": [
+      "146"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "147",
+     "ids": [
+      "147"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "128",
+     "kind": "text",
+     "ts": 1700001680000
+    },
+    {
+     "blobs": [],
+     "id": "129",
+     "kind": "text",
+     "ts": 1700001740000
+    },
+    {
+     "blobs": [],
+     "id": "130",
+     "kind": "text",
+     "ts": 1700001800000
+    },
+    {
+     "blobs": [],
+     "id": "131",
+     "kind": "text",
+     "ts": 1700001860000
+    },
+    {
+     "blobs": [],
+     "id": "132",
+     "kind": "text",
+     "ts": 1700001920000
+    },
+    {
+     "blobs": [],
+     "id": "133",
+     "kind": "text",
+     "ts": 1700001980000
+    },
+    {
+     "blobs": [],
+     "id": "134",
+     "kind": "text",
+     "ts": 1700002040000
+    },
+    {
+     "blobs": [],
+     "id": "135",
+     "kind": "text",
+     "ts": 1700002100000
+    },
+    {
+     "blobs": [],
+     "id": "136",
+     "kind": "text",
+     "ts": 1700002160000
+    },
+    {
+     "blobs": [],
+     "id": "137",
+     "kind": "text",
+     "ts": 1700002220000
+    },
+    {
+     "blobs": [],
+     "id": "138",
+     "kind": "text",
+     "ts": 1700002280000
+    },
+    {
+     "blobs": [],
+     "id": "139",
+     "kind": "text",
+     "ts": 1700002340000
+    },
+    {
+     "blobs": [],
+     "id": "140",
+     "kind": "text",
+     "ts": 1700002400000
+    },
+    {
+     "blobs": [],
+     "id": "141",
+     "kind": "text",
+     "ts": 1700002460000
+    },
+    {
+     "blobs": [],
+     "id": "142",
+     "kind": "text",
+     "ts": 1700002520000
+    },
+    {
+     "blobs": [],
+     "id": "143",
+     "kind": "text",
+     "ts": 1700002580000
+    },
+    {
+     "blobs": [],
+     "id": "144",
+     "kind": "text",
+     "ts": 1700002640000
+    },
+    {
+     "blobs": [],
+     "id": "145",
+     "kind": "text",
+     "ts": 1700002700000
+    },
+    {
+     "blobs": [],
+     "id": "146",
+     "kind": "text",
+     "ts": 1700002760000
+    },
+    {
+     "blobs": [],
+     "id": "147",
+     "kind": "text",
+     "ts": 1700002820000
+    }
+   ],
+   "ids": [
+    "128",
+    "129",
+    "130",
+    "131",
+    "132",
+    "133",
+    "134",
+    "135",
+    "136",
+    "137",
+    "138",
+    "139",
+    "140",
+    "141",
+    "142",
+    "143",
+    "144",
+    "145",
+    "146",
+    "147"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "135",
+     "ids": [
+      "135"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "136",
+     "ids": [
+      "136"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "137",
+     "ids": [
+      "137"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "135",
+     "kind": "text",
+     "ts": 1700002100000
+    },
+    {
+     "blobs": [],
+     "id": "136",
+     "kind": "text",
+     "ts": 1700002160000
+    },
+    {
+     "blobs": [],
+     "id": "137",
+     "kind": "text",
+     "ts": 1700002220000
+    }
+   ],
+   "ids": [
+    "135",
+    "136",
+    "137"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "135",
+     "ids": [
+      "135"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "136",
+     "ids": [
+      "136"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "137",
+     "ids": [
+      "137"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "138",
+     "ids": [
+      "138"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "139",
+     "ids": [
+      "139"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "140",
+     "ids": [
+      "140"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "141",
+     "ids": [
+      "141"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "142",
+     "ids": [
+      "142"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "143",
+     "ids": [
+      "143"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "135",
+     "kind": "text",
+     "ts": 1700002100000
+    },
+    {
+     "blobs": [],
+     "id": "136",
+     "kind": "text",
+     "ts": 1700002160000
+    },
+    {
+     "blobs": [],
+     "id": "137",
+     "kind": "text",
+     "ts": 1700002220000
+    },
+    {
+     "blobs": [],
+     "id": "138",
+     "kind": "text",
+     "ts": 1700002280000
+    },
+    {
+     "blobs": [],
+     "id": "139",
+     "kind": "text",
+     "ts": 1700002340000
+    },
+    {
+     "blobs": [],
+     "id": "140",
+     "kind": "text",
+     "ts": 1700002400000
+    },
+    {
+     "blobs": [],
+     "id": "141",
+     "kind": "text",
+     "ts": 1700002460000
+    },
+    {
+     "blobs": [],
+     "id": "142",
+     "kind": "text",
+     "ts": 1700002520000
+    },
+    {
+     "blobs": [],
+     "id": "143",
+     "kind": "text",
+     "ts": 1700002580000
+    }
+   ],
+   "ids": [
+    "135",
+    "136",
+    "137",
+    "138",
+    "139",
+    "140",
+    "141",
+    "142",
+    "143"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "135",
+     "ids": [
+      "135"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "136",
+     "ids": [
+      "136"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "137",
+     "ids": [
+      "137"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "138",
+     "ids": [
+      "138"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "139",
+     "ids": [
+      "139"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "140",
+     "ids": [
+      "140"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "141",
+     "ids": [
+      "141"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "142",
+     "ids": [
+      "142"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "143",
+     "ids": [
+      "143"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "144",
+     "ids": [
+      "144"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "145",
+     "ids": [
+      "145"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "146",
+     "ids": [
+      "146"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "147",
+     "ids": [
+      "147"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "148",
+     "ids": [
+      "148"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "149",
+     "ids": [
+      "149"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "150",
+     "ids": [
+      "150"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "151",
+     "ids": [
+      "151"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "152",
+     "ids": [
+      "152"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "153",
+     "ids": [
+      "153"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "154",
+     "ids": [
+      "154"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "135",
+     "kind": "text",
+     "ts": 1700002100000
+    },
+    {
+     "blobs": [],
+     "id": "136",
+     "kind": "text",
+     "ts": 1700002160000
+    },
+    {
+     "blobs": [],
+     "id": "137",
+     "kind": "text",
+     "ts": 1700002220000
+    },
+    {
+     "blobs": [],
+     "id": "138",
+     "kind": "text",
+     "ts": 1700002280000
+    },
+    {
+     "blobs": [],
+     "id": "139",
+     "kind": "text",
+     "ts": 1700002340000
+    },
+    {
+     "blobs": [],
+     "id": "140",
+     "kind": "text",
+     "ts": 1700002400000
+    },
+    {
+     "blobs": [],
+     "id": "141",
+     "kind": "text",
+     "ts": 1700002460000
+    },
+    {
+     "blobs": [],
+     "id": "142",
+     "kind": "text",
+     "ts": 1700002520000
+    },
+    {
+     "blobs": [],
+     "id": "143",
+     "kind": "text",
+     "ts": 1700002580000
+    },
+    {
+     "blobs": [],
+     "id": "144",
+     "kind": "text",
+     "ts": 1700002640000
+    },
+    {
+     "blobs": [],
+     "id": "145",
+     "kind": "text",
+     "ts": 1700002700000
+    },
+    {
+     "blobs": [],
+     "id": "146",
+     "kind": "text",
+     "ts": 1700002760000
+    },
+    {
+     "blobs": [],
+     "id": "147",
+     "kind": "text",
+     "ts": 1700002820000
+    },
+    {
+     "blobs": [],
+     "id": "148",
+     "kind": "text",
+     "ts": 1700002880000
+    },
+    {
+     "blobs": [],
+     "id": "149",
+     "kind": "text",
+     "ts": 1700002940000
+    },
+    {
+     "blobs": [],
+     "id": "150",
+     "kind": "text",
+     "ts": 1700003000000
+    },
+    {
+     "blobs": [],
+     "id": "151",
+     "kind": "text",
+     "ts": 1700003060000
+    },
+    {
+     "blobs": [],
+     "id": "152",
+     "kind": "text",
+     "ts": 1700003120000
+    },
+    {
+     "blobs": [],
+     "id": "153",
+     "kind": "text",
+     "ts": 1700003180000
+    },
+    {
+     "blobs": [
+      "o1"
+     ],
+     "id": "154",
+     "kind": "image",
+     "ts": 1700003240000
+    }
+   ],
+   "ids": [
+    "135",
+    "136",
+    "137",
+    "138",
+    "139",
+    "140",
+    "141",
+    "142",
+    "143",
+    "144",
+    "145",
+    "146",
+    "147",
+    "148",
+    "149",
+    "150",
+    "151",
+    "152",
+    "153",
+    "154"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "142",
+     "ids": [
+      "142"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "143",
+     "ids": [
+      "143"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "144",
+     "ids": [
+      "144"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "142",
+     "kind": "text",
+     "ts": 1700002520000
+    },
+    {
+     "blobs": [],
+     "id": "143",
+     "kind": "text",
+     "ts": 1700002580000
+    },
+    {
+     "blobs": [],
+     "id": "144",
+     "kind": "text",
+     "ts": 1700002640000
+    }
+   ],
+   "ids": [
+    "142",
+    "143",
+    "144"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "142",
+     "ids": [
+      "142"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "143",
+     "ids": [
+      "143"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "144",
+     "ids": [
+      "144"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "145",
+     "ids": [
+      "145"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "146",
+     "ids": [
+      "146"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "147",
+     "ids": [
+      "147"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "148",
+     "ids": [
+      "148"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "149",
+     "ids": [
+      "149"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "150",
+     "ids": [
+      "150"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "142",
+     "kind": "text",
+     "ts": 1700002520000
+    },
+    {
+     "blobs": [],
+     "id": "143",
+     "kind": "text",
+     "ts": 1700002580000
+    },
+    {
+     "blobs": [],
+     "id": "144",
+     "kind": "text",
+     "ts": 1700002640000
+    },
+    {
+     "blobs": [],
+     "id": "145",
+     "kind": "text",
+     "ts": 1700002700000
+    },
+    {
+     "blobs": [],
+     "id": "146",
+     "kind": "text",
+     "ts": 1700002760000
+    },
+    {
+     "blobs": [],
+     "id": "147",
+     "kind": "text",
+     "ts": 1700002820000
+    },
+    {
+     "blobs": [],
+     "id": "148",
+     "kind": "text",
+     "ts": 1700002880000
+    },
+    {
+     "blobs": [],
+     "id": "149",
+     "kind": "text",
+     "ts": 1700002940000
+    },
+    {
+     "blobs": [],
+     "id": "150",
+     "kind": "text",
+     "ts": 1700003000000
+    }
+   ],
+   "ids": [
+    "142",
+    "143",
+    "144",
+    "145",
+    "146",
+    "147",
+    "148",
+    "149",
+    "150"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "142",
+     "ids": [
+      "142"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "143",
+     "ids": [
+      "143"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "144",
+     "ids": [
+      "144"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "145",
+     "ids": [
+      "145"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "146",
+     "ids": [
+      "146"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "147",
+     "ids": [
+      "147"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "148",
+     "ids": [
+      "148"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "149",
+     "ids": [
+      "149"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "150",
+     "ids": [
+      "150"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "151",
+     "ids": [
+      "151"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "152",
+     "ids": [
+      "152"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "153",
+     "ids": [
+      "153"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "154",
+     "ids": [
+      "154"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "155",
+     "ids": [
+      "155"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "156",
+     "ids": [
+      "156"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "157",
+     "ids": [
+      "157"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "142",
+     "kind": "text",
+     "ts": 1700002520000
+    },
+    {
+     "blobs": [],
+     "id": "143",
+     "kind": "text",
+     "ts": 1700002580000
+    },
+    {
+     "blobs": [],
+     "id": "144",
+     "kind": "text",
+     "ts": 1700002640000
+    },
+    {
+     "blobs": [],
+     "id": "145",
+     "kind": "text",
+     "ts": 1700002700000
+    },
+    {
+     "blobs": [],
+     "id": "146",
+     "kind": "text",
+     "ts": 1700002760000
+    },
+    {
+     "blobs": [],
+     "id": "147",
+     "kind": "text",
+     "ts": 1700002820000
+    },
+    {
+     "blobs": [],
+     "id": "148",
+     "kind": "text",
+     "ts": 1700002880000
+    },
+    {
+     "blobs": [],
+     "id": "149",
+     "kind": "text",
+     "ts": 1700002940000
+    },
+    {
+     "blobs": [],
+     "id": "150",
+     "kind": "text",
+     "ts": 1700003000000
+    },
+    {
+     "blobs": [],
+     "id": "151",
+     "kind": "text",
+     "ts": 1700003060000
+    },
+    {
+     "blobs": [],
+     "id": "152",
+     "kind": "text",
+     "ts": 1700003120000
+    },
+    {
+     "blobs": [],
+     "id": "153",
+     "kind": "text",
+     "ts": 1700003180000
+    },
+    {
+     "blobs": [
+      "o1"
+     ],
+     "id": "154",
+     "kind": "image",
+     "ts": 1700003240000
+    },
+    {
+     "blobs": [
+      "o2"
+     ],
+     "id": "155",
+     "kind": "image",
+     "ts": 1700003300000
+    },
+    {
+     "blobs": [],
+     "id": "156",
+     "kind": "text",
+     "ts": 1700003360000
+    },
+    {
+     "blobs": [],
+     "id": "157",
+     "kind": "text",
+     "ts": 1700003420000
+    }
+   ],
+   "ids": [
+    "142",
+    "143",
+    "144",
+    "145",
+    "146",
+    "147",
+    "148",
+    "149",
+    "150",
+    "151",
+    "152",
+    "153",
+    "154",
+    "155",
+    "156",
+    "157"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "149",
+     "ids": [
+      "149"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "150",
+     "ids": [
+      "150"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "151",
+     "ids": [
+      "151"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "149",
+     "kind": "text",
+     "ts": 1700002940000
+    },
+    {
+     "blobs": [],
+     "id": "150",
+     "kind": "text",
+     "ts": 1700003000000
+    },
+    {
+     "blobs": [],
+     "id": "151",
+     "kind": "text",
+     "ts": 1700003060000
+    }
+   ],
+   "ids": [
+    "149",
+    "150",
+    "151"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "149",
+     "ids": [
+      "149"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "150",
+     "ids": [
+      "150"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "151",
+     "ids": [
+      "151"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "152",
+     "ids": [
+      "152"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "153",
+     "ids": [
+      "153"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "154",
+     "ids": [
+      "154"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "155",
+     "ids": [
+      "155"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "156",
+     "ids": [
+      "156"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "157",
+     "ids": [
+      "157"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "149",
+     "kind": "text",
+     "ts": 1700002940000
+    },
+    {
+     "blobs": [],
+     "id": "150",
+     "kind": "text",
+     "ts": 1700003000000
+    },
+    {
+     "blobs": [],
+     "id": "151",
+     "kind": "text",
+     "ts": 1700003060000
+    },
+    {
+     "blobs": [],
+     "id": "152",
+     "kind": "text",
+     "ts": 1700003120000
+    },
+    {
+     "blobs": [],
+     "id": "153",
+     "kind": "text",
+     "ts": 1700003180000
+    },
+    {
+     "blobs": [
+      "o1"
+     ],
+     "id": "154",
+     "kind": "image",
+     "ts": 1700003240000
+    },
+    {
+     "blobs": [
+      "o2"
+     ],
+     "id": "155",
+     "kind": "image",
+     "ts": 1700003300000
+    },
+    {
+     "blobs": [],
+     "id": "156",
+     "kind": "text",
+     "ts": 1700003360000
+    },
+    {
+     "blobs": [],
+     "id": "157",
+     "kind": "text",
+     "ts": 1700003420000
+    }
+   ],
+   "ids": [
+    "149",
+    "150",
+    "151",
+    "152",
+    "153",
+    "154",
+    "155",
+    "156",
+    "157"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "149",
+     "ids": [
+      "149"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "150",
+     "ids": [
+      "150"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "151",
+     "ids": [
+      "151"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "152",
+     "ids": [
+      "152"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "153",
+     "ids": [
+      "153"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "154",
+     "ids": [
+      "154"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "155",
+     "ids": [
+      "155"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "156",
+     "ids": [
+      "156"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "157",
+     "ids": [
+      "157"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "149",
+     "kind": "text",
+     "ts": 1700002940000
+    },
+    {
+     "blobs": [],
+     "id": "150",
+     "kind": "text",
+     "ts": 1700003000000
+    },
+    {
+     "blobs": [],
+     "id": "151",
+     "kind": "text",
+     "ts": 1700003060000
+    },
+    {
+     "blobs": [],
+     "id": "152",
+     "kind": "text",
+     "ts": 1700003120000
+    },
+    {
+     "blobs": [],
+     "id": "153",
+     "kind": "text",
+     "ts": 1700003180000
+    },
+    {
+     "blobs": [
+      "o1"
+     ],
+     "id": "154",
+     "kind": "image",
+     "ts": 1700003240000
+    },
+    {
+     "blobs": [
+      "o2"
+     ],
+     "id": "155",
+     "kind": "image",
+     "ts": 1700003300000
+    },
+    {
+     "blobs": [],
+     "id": "156",
+     "kind": "text",
+     "ts": 1700003360000
+    },
+    {
+     "blobs": [],
+     "id": "157",
+     "kind": "text",
+     "ts": 1700003420000
+    }
+   ],
+   "ids": [
+    "149",
+    "150",
+    "151",
+    "152",
+    "153",
+    "154",
+    "155",
+    "156",
+    "157"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "156",
+     "ids": [
+      "156"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "157",
+     "ids": [
+      "157"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "156",
+     "kind": "text",
+     "ts": 1700003360000
+    },
+    {
+     "blobs": [],
+     "id": "157",
+     "kind": "text",
+     "ts": 1700003420000
+    }
+   ],
+   "ids": [
+    "156",
+    "157"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "156",
+     "ids": [
+      "156"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "157",
+     "ids": [
+      "157"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "156",
+     "kind": "text",
+     "ts": 1700003360000
+    },
+    {
+     "blobs": [],
+     "id": "157",
+     "kind": "text",
+     "ts": 1700003420000
+    }
+   ],
+   "ids": [
+    "156",
+    "157"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  },
+  {
+   "folded": [
+    {
+     "folded": false,
+     "id": "156",
+     "ids": [
+      "156"
+     ]
+    },
+    {
+     "folded": false,
+     "id": "157",
+     "ids": [
+      "157"
+     ]
+    }
+   ],
+   "grouped": [
+    {
+     "blobs": [],
+     "id": "156",
+     "kind": "text",
+     "ts": 1700003360000
+    },
+    {
+     "blobs": [],
+     "id": "157",
+     "kind": "text",
+     "ts": 1700003420000
+    }
+   ],
+   "ids": [
+    "156",
+    "157"
+   ],
+   "interruptedAt": [],
+   "turnStart": 1700000500000,
+   "turnStartEarly": 1600000000000
+  }
+ ],
+ "messages": [
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "100",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "Hello **world** and `code`",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "Hello world and code",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "100",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "Hello **world** and `code`",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Hello world and code",
+   "resendText": "Hello **world** and `code`",
+   "rowPreview": {
+    "approval": "Hello world and code",
+    "exited": "Hello world and code",
+    "idle": "Hello world and code",
+    "question": "Hello world and code",
+    "running": "Hello world and code",
+    "starting": "Hello world and code",
+    "unknown": "Hello world and code"
+   },
+   "spokenText": "Hello world and code.",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "100",
+    "kind": "text",
+    "rev": 0,
+    "text": "Hello **world** and `code`",
+    "ts": 1700000000000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "101",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "[Docs](https://x.y/a) and ![img](https://i/p.png) here",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": true,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "Docs and img here",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "markdown",
+    "from": "agent",
+    "history": null,
+    "id": "101",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "[Docs](https://x.y/a) and ![img](https://i/p.png) here",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Docs and img here",
+   "resendText": "[Docs](https://x.y/a) and ![img](https://i/p.png) here",
+   "rowPreview": {
+    "approval": "Docs and img here",
+    "exited": "Docs and img here",
+    "idle": "Docs and img here",
+    "question": "Docs and img here",
+    "running": "Docs and img here",
+    "starting": "Docs and img here",
+    "unknown": "Docs and img here"
+   },
+   "spokenText": "Docs and img here.",
+   "status": false,
+   "wire": {
+    "format": "markdown",
+    "from": "agent",
+    "id": "101",
+    "kind": "text",
+    "rev": 0,
+    "text": "[Docs](https://x.y/a) and ![img](https://i/p.png) here",
+    "ts": 1700000060000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "102",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "\n\n  first line\nsecond",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": true,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "second",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "markdown",
+    "from": "agent",
+    "history": null,
+    "id": "102",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "\n\n  first line\nsecond",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "first line",
+   "resendText": "first line\nsecond",
+   "rowPreview": {
+    "approval": "first line",
+    "exited": "first line",
+    "idle": "first line",
+    "question": "first line",
+    "running": "first line",
+    "starting": "first line",
+    "unknown": "first line"
+   },
+   "spokenText": "first line second.",
+   "status": false,
+   "wire": {
+    "format": "markdown",
+    "from": "agent",
+    "id": "102",
+    "kind": "text",
+    "rev": 0,
+    "text": "\n\n  first line\nsecond",
+    "ts": 1700000120000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "103",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "> quoted reasoning\n> more\n",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "more",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "103",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "> quoted reasoning\n> more\n",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "> quoted reasoning",
+   "resendText": "> quoted reasoning\n> more",
+   "rowPreview": {
+    "approval": "> quoted reasoning",
+    "exited": "> quoted reasoning",
+    "idle": "> quoted reasoning",
+    "question": "> quoted reasoning",
+    "running": "> quoted reasoning",
+    "starting": "> quoted reasoning",
+    "unknown": "> quoted reasoning"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "103",
+    "kind": "text",
+    "rev": 0,
+    "text": "> quoted reasoning\n> more\n",
+    "ts": 1700000180000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "104",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "# Heading\nbody",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": true,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "body",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "markdown",
+    "from": "agent",
+    "history": null,
+    "id": "104",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "# Heading\nbody",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "# Heading",
+   "resendText": "# Heading\nbody",
+   "rowPreview": {
+    "approval": "# Heading",
+    "exited": "# Heading",
+    "idle": "# Heading",
+    "question": "# Heading",
+    "running": "# Heading",
+    "starting": "# Heading",
+    "unknown": "# Heading"
+   },
+   "spokenText": "Heading. body.",
+   "status": false,
+   "wire": {
+    "format": "markdown",
+    "from": "agent",
+    "id": "104",
+    "kind": "text",
+    "rev": 0,
+    "text": "# Heading\nbody",
+    "ts": 1700000240000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": 2,
+     "audioFile": false,
+     "gone": false,
+     "id": "b1",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "105",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "image",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": true,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [
+    "b1"
+   ],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "105",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "image",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Photo",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Photo",
+    "exited": "Photo",
+    "idle": "Photo",
+    "question": "Photo",
+    "running": "Photo",
+    "starting": "Photo",
+    "unknown": "Photo"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "height": 20,
+      "id": "b1",
+      "mime": "image/png",
+      "size": 10,
+      "width": 40
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "105",
+    "kind": "image",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000300000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "b2",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "106",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "image",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "a cap",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "a cap",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [
+    "b2"
+   ],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "106",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "image",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "a cap",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Photo · a cap",
+   "resendText": "a cap",
+   "rowPreview": {
+    "approval": "Photo · a cap",
+    "exited": "Photo · a cap",
+    "idle": "Photo · a cap",
+    "question": "Photo · a cap",
+    "running": "Photo · a cap",
+    "starting": "Photo · a cap",
+    "unknown": "Photo · a cap"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "id": "b2",
+      "mime": "image/jpeg",
+      "size": 10
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "106",
+    "kind": "image",
+    "rev": 0,
+    "text": "a cap",
+    "ts": 1700000360000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "m-v1",
+     "markable": true,
+     "page": null,
+     "tracks": [
+      "m-s1"
+     ]
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "107",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "video",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": true,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [
+    "m-v1"
+   ],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "107",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "video",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Video",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Video",
+    "exited": "Video",
+    "idle": "Video",
+    "question": "Video",
+    "running": "Video",
+    "starting": "Video",
+    "unknown": "Video"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "duration_ms": 3000,
+      "frame_rate": 29.97,
+      "height": 5,
+      "id": "m-v1",
+      "mime": "video/mp4",
+      "size": 10,
+      "subtitles": [
+       {
+        "cues": 3,
+        "file_name": "a.en.vtt",
+        "id": "m-s1",
+        "label": "English",
+        "language": "en",
+        "role": "subtitles"
+       },
+       {
+        "cues": 3,
+        "file_name": "a.en.vtt",
+        "id": "m-s1",
+        "label": "English",
+        "role": "subtitles"
+       },
+       {
+        "cues": 0,
+        "file_name": "b.vtt",
+        "id": "m-s2",
+        "label": "Narr",
+        "role": "narration"
+       }
+      ],
+      "width": 0
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "107",
+    "kind": "video",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000420000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "108",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "video",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "clip",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "clip",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "108",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "video",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "clip",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Video · clip",
+   "resendText": "clip",
+   "rowPreview": {
+    "approval": "Video · clip",
+    "exited": "Video · clip",
+    "idle": "Video · clip",
+    "question": "Video · clip",
+    "running": "Video · clip",
+    "starting": "Video · clip",
+    "unknown": "Video · clip"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "108",
+    "kind": "video",
+    "rev": 0,
+    "text": "clip",
+    "ts": 1700000480000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "b3",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    },
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "b4",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 2,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "109",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "album",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": true,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [
+    "b3",
+    "b4"
+   ],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 2,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "109",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "album",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "2 attachments",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "2 attachments",
+    "exited": "2 attachments",
+    "idle": "2 attachments",
+    "question": "2 attachments",
+    "running": "2 attachments",
+    "starting": "2 attachments",
+    "unknown": "2 attachments"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "id": "b3",
+      "mime": "image/png",
+      "size": 1
+     },
+     {
+      "id": "b4",
+      "mime": "image/png",
+      "size": 1
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "109",
+    "kind": "album",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000540000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "110",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "album",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "Trip",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "Trip",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "110",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "album",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "Trip",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Trip",
+   "resendText": "Trip",
+   "rowPreview": {
+    "approval": "Trip",
+    "exited": "Trip",
+    "idle": "Trip",
+    "question": "Trip",
+    "running": "Trip",
+    "starting": "Trip",
+    "unknown": "Trip"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "110",
+    "kind": "album",
+    "rev": 0,
+    "text": "Trip",
+    "ts": 1700000600000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "sp",
+     "markable": false,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "111",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "speech",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "111",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "speech",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Spoken reply",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Spoken reply",
+    "exited": "Spoken reply",
+    "idle": "Spoken reply",
+    "question": "Spoken reply",
+    "running": "Spoken reply",
+    "starting": "Spoken reply",
+    "unknown": "Spoken reply"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "duration": 4,
+      "id": "sp",
+      "mime": "audio/mpeg",
+      "size": 3
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "111",
+    "kind": "speech",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000660000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": true,
+     "gone": false,
+     "id": "m-a",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "112",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "audio",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "112",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "audio",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "song.mp3",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "song.mp3",
+    "exited": "song.mp3",
+    "idle": "song.mp3",
+    "question": "song.mp3",
+    "running": "song.mp3",
+    "starting": "song.mp3",
+    "unknown": "song.mp3"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "duration_ms": 5000,
+      "file_name": "song.mp3",
+      "id": "m-a",
+      "mime": "audio/mpeg",
+      "size": 3
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "112",
+    "kind": "audio",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000720000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "113",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "audio",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "113",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "audio",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Audio",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Audio",
+    "exited": "Audio",
+    "idle": "Audio",
+    "question": "Audio",
+    "running": "Audio",
+    "starting": "Audio",
+    "unknown": "Audio"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "113",
+    "kind": "audio",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000780000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "v",
+     "markable": false,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "114",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "voice",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": "hi there"
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "114",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "voice",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": "hi there"
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "🎤 hi there",
+   "resendText": "hi there",
+   "rowPreview": {
+    "approval": "🎤 hi there",
+    "exited": "🎤 hi there",
+    "idle": "🎤 hi there",
+    "question": "🎤 hi there",
+    "running": "🎤 hi there",
+    "starting": "🎤 hi there",
+    "unknown": "🎤 hi there"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "duration": 2,
+      "id": "v",
+      "mime": "audio/m4a",
+      "size": 3
+     }
+    ],
+    "format": "plain",
+    "from": "owner",
+    "id": "114",
+    "kind": "voice",
+    "rev": 0,
+    "text": "",
+    "transcript": "hi there",
+    "ts": 1700000840000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "115",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "voice",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "115",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "voice",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Voice message",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Voice message",
+    "exited": "Voice message",
+    "idle": "Voice message",
+    "question": "Voice message",
+    "running": "Voice message",
+    "starting": "Voice message",
+    "unknown": "Voice message"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "115",
+    "kind": "voice",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000900000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": true,
+     "id": "d",
+     "markable": false,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "116",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "document",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "116",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "document",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "r.pdf",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "r.pdf",
+    "exited": "r.pdf",
+    "idle": "r.pdf",
+    "question": "r.pdf",
+    "running": "r.pdf",
+    "starting": "r.pdf",
+    "unknown": "r.pdf"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "file_name": "r.pdf",
+      "id": "d",
+      "mime": "application/pdf",
+      "size": 0
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "116",
+    "kind": "document",
+    "rev": 0,
+    "text": "",
+    "ts": 1700000960000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "117",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "document",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "117",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "document",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Document",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Document",
+    "exited": "Document",
+    "idle": "Document",
+    "question": "Document",
+    "running": "Document",
+    "starting": "Document",
+    "unknown": "Document"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "117",
+    "kind": "document",
+    "rev": 0,
+    "text": "",
+    "ts": 1700001020000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "pg",
+     "markable": false,
+     "page": "plan",
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "118",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "document",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "118",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "document",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "plan.html",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "plan.html",
+    "exited": "plan.html",
+    "idle": "plan.html",
+    "question": "plan.html",
+    "running": "plan.html",
+    "starting": "plan.html",
+    "unknown": "plan.html"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "file_name": "plan.html",
+      "id": "pg",
+      "mime": "text/html",
+      "size": 9
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "118",
+    "kind": "document",
+    "rev": 0,
+    "text": "",
+    "ts": 1700001080000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "pg2",
+     "markable": false,
+     "page": "noext",
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "119",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "document",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "119",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "document",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "noext",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "noext",
+    "exited": "noext",
+    "idle": "noext",
+    "question": "noext",
+    "running": "noext",
+    "starting": "noext",
+    "unknown": "noext"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "file_name": "noext",
+      "id": "pg2",
+      "mime": "text/html",
+      "size": 9
+     }
+    ],
+    "format": "plain",
+    "from": "agent",
+    "id": "119",
+    "kind": "document",
+    "rev": 0,
+    "text": "",
+    "ts": 1700001140000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "120~0",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": true,
+     "text": "one",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    },
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "120~1",
+     "interrupted": null,
+     "isThinking": true,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": true,
+     "text": "thinking here",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    },
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "120~2",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": true,
+     "text": "two\nlines",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    },
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "progress",
+     "from": "agent",
+     "history": null,
+     "id": "120",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": [
+      1
+     ],
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "lines",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "progress",
+    "from": "agent",
+    "history": null,
+    "id": "120",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": [
+     "one",
+     "thinking here",
+     "two\nlines"
+    ],
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": [
+     1
+    ],
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "two",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "two",
+    "exited": "two",
+    "idle": "two",
+    "question": "two",
+    "running": "two",
+    "starting": "two",
+    "unknown": "two"
+   },
+   "spokenText": "one. two lines.",
+   "status": true,
+   "wire": {
+    "footer": {
+     "bold": [
+      [
+       0,
+       3
+      ]
+     ],
+     "text": "Working"
+    },
+    "format": "progress",
+    "from": "agent",
+    "id": "120",
+    "kind": "text",
+    "plan": {
+     "done": 1,
+     "phases": [
+      {
+       "items": [
+        {
+         "status": "done",
+         "text": "a"
+        }
+       ],
+       "name": "x"
+      }
+     ],
+     "title": "P",
+     "total": 2
+    },
+    "responses": [
+     "one",
+     "thinking here",
+     "two\nlines"
+    ],
+    "rev": 0,
+    "text": "",
+    "thinking": [
+     1
+    ],
+    "ts": 1700001200000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "121~0",
+     "interrupted": null,
+     "isThinking": true,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": true,
+     "text": "only thought",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    },
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "progress",
+     "from": "agent",
+     "history": null,
+     "id": "121",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": [
+      0
+     ],
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "only thought",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "progress",
+    "from": "agent",
+    "history": null,
+    "id": "121",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": [
+     "only thought"
+    ],
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": [
+     0
+    ],
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": true,
+   "preview": "Thinking…",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Approval required",
+    "exited": "Exited",
+    "idle": "Ready",
+    "question": "Question waiting",
+    "running": "Thinking…",
+    "starting": "Starting…",
+    "unknown": "Unknown"
+   },
+   "spokenText": "",
+   "status": true,
+   "wire": {
+    "format": "progress",
+    "from": "agent",
+    "id": "121",
+    "kind": "text",
+    "responses": [
+     "only thought"
+    ],
+    "rev": 0,
+    "text": "",
+    "thinking": [
+     0
+    ],
+    "ts": 1700001260000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "122~0",
+     "interrupted": true,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": true,
+     "text": "a",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    },
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "progress",
+     "from": "agent",
+     "history": null,
+     "id": "122",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "a",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "progress",
+    "from": "agent",
+    "history": null,
+    "id": "122",
+    "interrupted": true,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": [
+     "a"
+    ],
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "a",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "a",
+    "exited": "a",
+    "idle": "a",
+    "question": "a",
+    "running": "a",
+    "starting": "a",
+    "unknown": "a"
+   },
+   "spokenText": "a.",
+   "status": true,
+   "wire": {
+    "format": "progress",
+    "from": "agent",
+    "id": "122",
+    "interrupted": true,
+    "kind": "text",
+    "responses": [
+     "a"
+    ],
+    "rev": 0,
+    "text": "",
+    "ts": 1700001320000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "progress",
+     "from": "agent",
+     "history": null,
+     "id": "123",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "status line",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": true,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "status line",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "progress",
+    "from": "agent",
+    "history": null,
+    "id": "123",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "status line",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "status line",
+   "resendText": "status line",
+   "rowPreview": {
+    "approval": "status line",
+    "exited": "status line",
+    "idle": "status line",
+    "question": "status line",
+    "running": "status line",
+    "starting": "status line",
+    "unknown": "status line"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "progress",
+    "from": "agent",
+    "id": "123",
+    "kind": "text",
+    "rev": 0,
+    "text": "status line",
+    "ts": 1700001380000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "progress",
+     "from": "agent",
+     "history": null,
+     "id": "124",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": true,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "progress",
+    "from": "agent",
+    "history": null,
+    "id": "124",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "",
+    "exited": "",
+    "idle": "",
+    "question": "",
+    "running": "",
+    "starting": "",
+    "unknown": ""
+   },
+   "spokenText": "",
+   "status": true,
+   "wire": {
+    "format": "progress",
+    "from": "agent",
+    "id": "124",
+    "kind": "text",
+    "rev": 0,
+    "text": "",
+    "ts": 1700001440000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "125",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "  \n ",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": true,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "125",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "  \n ",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "",
+    "exited": "",
+    "idle": "",
+    "question": "",
+    "running": "",
+    "starting": "",
+    "unknown": ""
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "125",
+    "kind": "text",
+    "rev": 0,
+    "text": "  \n ",
+    "ts": 1700001500000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": "chime",
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "126",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "",
+   "liveAlert": "chime",
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": "chime",
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "126",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "🔔 ",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "🔔 ",
+    "exited": "🔔 ",
+    "idle": "🔔 ",
+    "question": "🔔 ",
+    "running": "🔔 ",
+    "starting": "🔔 ",
+    "unknown": "🔔 "
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "alert": "chime",
+    "format": "plain",
+    "from": "agent",
+    "id": "126",
+    "kind": "text",
+    "rev": 0,
+    "text": "",
+    "ts": 1700001560000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": "bell",
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "127",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "Ring",
+     "thinking": null,
+     "timer": "running",
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "Ring",
+   "liveAlert": "bell",
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": "bell",
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "127",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "Ring",
+    "thinking": null,
+    "timer": "running",
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "🔔 Ring",
+   "resendText": "Ring",
+   "rowPreview": {
+    "approval": "🔔 Ring",
+    "exited": "🔔 Ring",
+    "idle": "🔔 Ring",
+    "question": "🔔 Ring",
+    "running": "🔔 Ring",
+    "starting": "🔔 Ring",
+    "unknown": "🔔 Ring"
+   },
+   "spokenText": "Ring.",
+   "status": false,
+   "wire": {
+    "alert": "bell",
+    "format": "plain",
+    "from": "agent",
+    "id": "127",
+    "kind": "text",
+    "rev": 0,
+    "text": "Ring",
+    "timer": {
+     "ends_ms": 1700000100000,
+     "id": "t1",
+     "state": "running"
+    },
+    "ts": 1700001620000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "128",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "Tea",
+     "thinking": null,
+     "timer": "done",
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "Tea",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "128",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "Tea",
+    "thinking": null,
+    "timer": "done",
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "⏱ Tea",
+   "resendText": "Tea",
+   "rowPreview": {
+    "approval": "⏱ Tea",
+    "exited": "⏱ Tea",
+    "idle": "⏱ Tea",
+    "question": "⏱ Tea",
+    "running": "⏱ Tea",
+    "starting": "⏱ Tea",
+    "unknown": "⏱ Tea"
+   },
+   "spokenText": "Tea.",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "128",
+    "kind": "text",
+    "rev": 0,
+    "text": "Tea",
+    "timer": {
+     "ends_ms": 1700000000000,
+     "id": "t2",
+     "state": "done"
+    },
+    "ts": 1700001680000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "129",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": 1,
+     "marks": 1,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "129",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": 1,
+    "marks": 1,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "1 mark",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "1 mark",
+    "exited": "1 mark",
+    "idle": "1 mark",
+    "question": "1 mark",
+    "running": "1 mark",
+    "starting": "1 mark",
+    "unknown": "1 mark"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "129",
+    "kind": "text",
+    "marked": [
+     {
+      "id": "m-x",
+      "mime": "video/mp4",
+      "size": 3
+     }
+    ],
+    "marks": [
+     {
+      "at_ms": 1500,
+      "blob": "m-x",
+      "note": "n",
+      "number": 1
+     }
+    ],
+    "rev": 0,
+    "text": "",
+    "ts": 1700001740000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "130",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": 2,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "130",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": 2,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "2 marks",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "2 marks",
+    "exited": "2 marks",
+    "idle": "2 marks",
+    "question": "2 marks",
+    "running": "2 marks",
+    "starting": "2 marks",
+    "unknown": "2 marks"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "130",
+    "kind": "text",
+    "marks": [
+     {
+      "blob": "m-x",
+      "note": "n",
+      "number": 1
+     },
+     {
+      "blob": "m-x",
+      "note": "z",
+      "number": 2,
+      "rect": {
+       "h": 0.2,
+       "w": 0.2,
+       "x": 0.1,
+       "y": 0.1
+      }
+     }
+    ],
+    "rev": 0,
+    "text": "",
+    "ts": 1700001800000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "131",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": 1,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "131",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": 1,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "🎤 said this",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "🎤 said this",
+    "exited": "🎤 said this",
+    "idle": "🎤 said this",
+    "question": "🎤 said this",
+    "running": "🎤 said this",
+    "starting": "🎤 said this",
+    "unknown": "🎤 said this"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "131",
+    "kind": "text",
+    "rev": 0,
+    "spoken": [
+     {
+      "transcript": "said this"
+     }
+    ],
+    "text": "",
+    "ts": 1700001860000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "132",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": 2,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "132",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": 2,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Voice message",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Voice message",
+    "exited": "Voice message",
+    "idle": "Voice message",
+    "question": "Voice message",
+    "running": "Voice message",
+    "starting": "Voice message",
+    "unknown": "Voice message"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "132",
+    "kind": "text",
+    "rev": 0,
+    "spoken": [
+     {
+      "mark": 1,
+      "transcript": "x"
+     },
+     {}
+    ],
+    "text": "",
+    "ts": 1700001920000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 1,
+     "delivery": null,
+     "format": "question",
+     "from": "agent",
+     "history": null,
+     "id": "133",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "question?",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "question?",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 1,
+    "delivery": null,
+    "format": "question",
+    "from": "agent",
+    "history": null,
+    "id": "133",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "question?",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "question?",
+   "resendText": "question?",
+   "rowPreview": {
+    "approval": "question?",
+    "exited": "question?",
+    "idle": "question?",
+    "question": "question?",
+    "running": "question?",
+    "starting": "question?",
+    "unknown": "question?"
+   },
+   "spokenText": "question?",
+   "status": false,
+   "wire": {
+    "buttons": [
+     [
+      {
+       "data": "a",
+       "text": "A"
+      },
+      {
+       "data": "b",
+       "role": "destructive",
+       "text": "B"
+      }
+     ],
+     []
+    ],
+    "format": "question",
+    "from": "agent",
+    "id": "133",
+    "kind": "text",
+    "question": {
+     "actions": [],
+     "extras": [],
+     "freeform": false,
+     "multi": false,
+     "options": [
+      {
+       "data": "a",
+       "label": "A",
+       "number": 1,
+       "recommended": true,
+       "selected": false
+      }
+     ],
+     "prompt": "Pick",
+     "review": false,
+     "submits_on_pick": true
+    },
+    "rev": 0,
+    "text": "question?",
+    "ts": 1700001980000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "134",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "answered",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "answered",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "134",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "answered",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "answered",
+   "resendText": "answered",
+   "rowPreview": {
+    "approval": "answered",
+    "exited": "answered",
+    "idle": "answered",
+    "question": "answered",
+    "running": "answered",
+    "starting": "answered",
+    "unknown": "answered"
+   },
+   "spokenText": "answered.",
+   "status": false,
+   "wire": {
+    "answered": {
+     "cancelled": false,
+     "items": [
+      {
+       "choices": [
+        "x"
+       ],
+       "question": "Q?"
+      }
+     ]
+    },
+    "format": "plain",
+    "from": "agent",
+    "id": "134",
+    "kind": "text",
+    "rev": 0,
+    "text": "answered",
+    "ts": 1700002040000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "135",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "my prompt",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "my prompt",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "135",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "my prompt",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "my prompt",
+   "resendText": "my prompt",
+   "rowPreview": {
+    "approval": "my prompt",
+    "exited": "my prompt",
+    "idle": "my prompt",
+    "question": "my prompt",
+    "running": "my prompt",
+    "starting": "my prompt",
+    "unknown": "my prompt"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "client_id": "c1",
+    "format": "plain",
+    "from": "owner",
+    "id": "135",
+    "kind": "text",
+    "rev": 0,
+    "text": "my prompt",
+    "ts": 1700002100000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "rejected",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "136",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": "busy\nmore",
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "refused",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "refused",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "rejected",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "136",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": "busy\nmore",
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "refused",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": true,
+   "onlyThought": false,
+   "preview": "refused",
+   "resendText": "refused",
+   "rowPreview": {
+    "approval": "refused",
+    "exited": "refused",
+    "idle": "refused",
+    "question": "refused",
+    "running": "refused",
+    "starting": "refused",
+    "unknown": "refused"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "136",
+    "kind": "text",
+    "outcome": "rejected",
+    "reason": "busy\nmore",
+    "rev": 0,
+    "text": "refused",
+    "ts": 1700002160000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "accepted",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "137",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": "read",
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "ok",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "ok",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "accepted",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "137",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": "read",
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "ok",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "ok",
+   "resendText": "ok",
+   "rowPreview": {
+    "approval": "ok",
+    "exited": "ok",
+    "idle": "ok",
+    "question": "ok",
+    "running": "ok",
+    "starting": "ok",
+    "unknown": "ok"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "137",
+    "kind": "text",
+    "outcome": "accepted",
+    "receipt": "read",
+    "rev": 0,
+    "text": "ok",
+    "ts": 1700002220000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "accepted",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "138",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "ok",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "ok",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "accepted",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "138",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "ok",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "ok",
+   "resendText": "ok",
+   "rowPreview": {
+    "approval": "ok",
+    "exited": "ok",
+    "idle": "ok",
+    "question": "ok",
+    "running": "ok",
+    "starting": "ok",
+    "unknown": "ok"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "138",
+    "kind": "text",
+    "outcome": "accepted",
+    "reason": "ignored",
+    "rev": 0,
+    "text": "ok",
+    "ts": 1700002280000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": true,
+     "id": "139",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "hist",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "hist",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": true,
+    "id": "139",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "hist",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "hist",
+   "resendText": "hist",
+   "rowPreview": {
+    "approval": "hist",
+    "exited": "hist",
+    "idle": "hist",
+    "question": "hist",
+    "running": "hist",
+    "starting": "hist",
+    "unknown": "hist"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "history": true,
+    "id": "139",
+    "kind": "text",
+    "rev": 0,
+    "text": "hist",
+    "ts": 1700002340000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "140",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "agent",
+      "label": "Reviewer",
+      "lead": "From",
+      "name": "Reviewer",
+      "title": "From Reviewer",
+      "topic": "7"
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "from agent",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "from agent",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "140",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "agent",
+     "label": "Reviewer",
+     "lead": "From",
+     "name": "Reviewer",
+     "title": "From Reviewer",
+     "topic": "7"
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "from agent",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "from agent",
+   "resendText": "from agent",
+   "rowPreview": {
+    "approval": "from agent",
+    "exited": "from agent",
+    "idle": "from agent",
+    "question": "from agent",
+    "running": "from agent",
+    "starting": "from agent",
+    "unknown": "from agent"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "140",
+    "kind": "text",
+    "origin": {
+     "kind": "agent",
+     "name": "Reviewer",
+     "topic": "7"
+    },
+    "outcome": "accepted",
+    "receipt": "read",
+    "rev": 0,
+    "text": "from agent",
+    "ts": 1700002400000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "141",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "worker",
+      "label": null,
+      "lead": "Muxscope",
+      "name": null,
+      "title": "Muxscope",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "from w",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "from w",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "141",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "worker",
+     "label": null,
+     "lead": "Muxscope",
+     "name": null,
+     "title": "Muxscope",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "from w",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "from w",
+   "resendText": "from w",
+   "rowPreview": {
+    "approval": "from w",
+    "exited": "from w",
+    "idle": "from w",
+    "question": "from w",
+    "running": "from w",
+    "starting": "from w",
+    "unknown": "from w"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "141",
+    "kind": "text",
+    "origin": {
+     "kind": "worker",
+     "name": " "
+    },
+    "rev": 0,
+    "text": "from w",
+    "ts": 1700002460000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "142",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "worker",
+      "label": null,
+      "lead": "Muxscope",
+      "name": null,
+      "title": "Muxscope",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "from w2",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "from w2",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "142",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "worker",
+     "label": null,
+     "lead": "Muxscope",
+     "name": null,
+     "title": "Muxscope",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "from w2",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "from w2",
+   "resendText": "from w2",
+   "rowPreview": {
+    "approval": "from w2",
+    "exited": "from w2",
+    "idle": "from w2",
+    "question": "from w2",
+    "running": "from w2",
+    "starting": "from w2",
+    "unknown": "from w2"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "142",
+    "kind": "text",
+    "origin": {
+     "kind": "worker"
+    },
+    "rev": 0,
+    "text": "from w2",
+    "ts": 1700002520000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "143",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "schedule",
+      "label": "daily",
+      "lead": "Schedule",
+      "name": "daily",
+      "title": "Schedule daily",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "sched",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "sched",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "143",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "schedule",
+     "label": "daily",
+     "lead": "Schedule",
+     "name": "daily",
+     "title": "Schedule daily",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "sched",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "sched",
+   "resendText": "sched",
+   "rowPreview": {
+    "approval": "sched",
+    "exited": "sched",
+    "idle": "sched",
+    "question": "sched",
+    "running": "sched",
+    "starting": "sched",
+    "unknown": "sched"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "143",
+    "kind": "text",
+    "origin": {
+     "kind": "schedule",
+     "name": "daily"
+    },
+    "rev": 0,
+    "text": "sched",
+    "ts": 1700002580000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "144",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "schedule",
+      "label": null,
+      "lead": "Schedule",
+      "name": null,
+      "title": "Schedule",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "sched",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "sched",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "144",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "schedule",
+     "label": null,
+     "lead": "Schedule",
+     "name": null,
+     "title": "Schedule",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "sched",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "sched",
+   "resendText": "sched",
+   "rowPreview": {
+    "approval": "sched",
+    "exited": "sched",
+    "idle": "sched",
+    "question": "sched",
+    "running": "sched",
+    "starting": "sched",
+    "unknown": "sched"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "144",
+    "kind": "text",
+    "origin": {
+     "kind": "schedule"
+    },
+    "rev": 0,
+    "text": "sched",
+    "ts": 1700002640000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "145",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "dictation",
+      "label": null,
+      "lead": "Dictation",
+      "name": null,
+      "title": "Dictation",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "dict",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "dict",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "145",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "dictation",
+     "label": null,
+     "lead": "Dictation",
+     "name": null,
+     "title": "Dictation",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "dict",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "dict",
+   "resendText": "dict",
+   "rowPreview": {
+    "approval": "dict",
+    "exited": "dict",
+    "idle": "dict",
+    "question": "dict",
+    "running": "dict",
+    "starting": "dict",
+    "unknown": "dict"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "145",
+    "kind": "text",
+    "origin": {
+     "kind": "dictation"
+    },
+    "rev": 0,
+    "text": "dict",
+    "ts": 1700002700000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "146",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "person",
+      "label": "Nora",
+      "lead": "From",
+      "name": "Nora",
+      "title": "From Nora",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "person",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "person",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "146",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "person",
+     "label": "Nora",
+     "lead": "From",
+     "name": "Nora",
+     "title": "From Nora",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "person",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "person",
+   "resendText": "person",
+   "rowPreview": {
+    "approval": "person",
+    "exited": "person",
+    "idle": "person",
+    "question": "person",
+    "running": "person",
+    "starting": "person",
+    "unknown": "person"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "146",
+    "kind": "text",
+    "origin": {
+     "kind": "person",
+     "name": "Nora",
+     "via": {
+      "kind": "agent",
+      "name": "helper"
+     }
+    },
+    "rev": 0,
+    "text": "person",
+    "ts": 1700002760000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "147",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": {
+      "kind": "person",
+      "label": null,
+      "lead": "From someone else",
+      "name": null,
+      "title": "From someone else",
+      "topic": null
+     },
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "person",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "person",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "147",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": {
+     "kind": "person",
+     "label": null,
+     "lead": "From someone else",
+     "name": null,
+     "title": "From someone else",
+     "topic": null
+    },
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "person",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "person",
+   "resendText": "person",
+   "rowPreview": {
+    "approval": "person",
+    "exited": "person",
+    "idle": "person",
+    "question": "person",
+    "running": "person",
+    "starting": "person",
+    "unknown": "person"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "147",
+    "kind": "text",
+    "origin": {
+     "kind": "person",
+     "topic": ""
+    },
+    "rev": 0,
+    "text": "person",
+    "ts": 1700002820000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "148",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "unknown origin",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "unknown origin",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "148",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "unknown origin",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "unknown origin",
+   "resendText": "unknown origin",
+   "rowPreview": {
+    "approval": "unknown origin",
+    "exited": "unknown origin",
+    "idle": "unknown origin",
+    "question": "unknown origin",
+    "running": "unknown origin",
+    "starting": "unknown origin",
+    "unknown": "unknown origin"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "148",
+    "kind": "text",
+    "origin": {
+     "kind": "martian"
+    },
+    "rev": 0,
+    "text": "unknown origin",
+    "ts": 1700002880000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "149",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": "My page",
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "page",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "page",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "149",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": "My page",
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "page",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "page",
+   "resendText": "page",
+   "rowPreview": {
+    "approval": "page",
+    "exited": "page",
+    "idle": "page",
+    "question": "page",
+    "running": "page",
+    "starting": "page",
+    "unknown": "page"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "owner",
+    "id": "149",
+    "kind": "text",
+    "page": "My page",
+    "rev": 0,
+    "text": "page",
+    "ts": 1700002940000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "150",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": "x",
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "page agent",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "page agent",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "150",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": "x",
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "page agent",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "page agent",
+   "resendText": "page agent",
+   "rowPreview": {
+    "approval": "page agent",
+    "exited": "page agent",
+    "idle": "page agent",
+    "question": "page agent",
+    "running": "page agent",
+    "starting": "page agent",
+    "unknown": "page agent"
+   },
+   "spokenText": "page agent.",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "150",
+    "kind": "text",
+    "page": "x",
+    "rev": 0,
+    "text": "page agent",
+    "ts": 1700003000000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": "r1",
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "151",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "refs [a](muxscope://conversation/abc)",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "refs a",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": "r1",
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "151",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "refs [a](muxscope://conversation/abc)",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "refs a",
+   "resendText": "refs [a](muxscope://conversation/abc)",
+   "rowPreview": {
+    "approval": "refs a",
+    "exited": "refs a",
+    "idle": "refs a",
+    "question": "refs a",
+    "running": "refs a",
+    "starting": "refs a",
+    "unknown": "refs a"
+   },
+   "spokenText": "refs a.",
+   "status": false,
+   "wire": {
+    "anchor": "r1",
+    "edited": 1700000000500,
+    "format": "plain",
+    "from": "agent",
+    "id": "151",
+    "kind": "text",
+    "links": [
+     "https://a"
+    ],
+    "refs": [
+     {
+      "link": "muxscope://conversation/abc",
+      "topic": "3"
+     }
+    ],
+    "rev": 5,
+    "same": [
+     "k1"
+    ],
+    "text": "refs [a](muxscope://conversation/abc)",
+    "ts": 1700003060000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "152",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "reply",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "reply",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "152",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "reply",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "reply",
+   "resendText": "reply",
+   "rowPreview": {
+    "approval": "reply",
+    "exited": "reply",
+    "idle": "reply",
+    "question": "reply",
+    "running": "reply",
+    "starting": "reply",
+    "unknown": "reply"
+   },
+   "spokenText": "reply.",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "152",
+    "kind": "text",
+    "reply_prompt": true,
+    "reply_to": "100",
+    "rev": 0,
+    "text": "reply",
+    "ts": 1700003120000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "styled",
+     "from": "agent",
+     "history": null,
+     "id": "153",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "styled",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "styled",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "styled",
+    "from": "agent",
+    "history": null,
+    "id": "153",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "styled",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "styled",
+   "resendText": "styled",
+   "rowPreview": {
+    "approval": "styled",
+    "exited": "styled",
+    "idle": "styled",
+    "question": "styled",
+    "running": "styled",
+    "starting": "styled",
+    "unknown": "styled"
+   },
+   "spokenText": "styled.",
+   "status": false,
+   "wire": {
+    "bold": [
+     [
+      0,
+      2
+     ]
+    ],
+    "format": "styled",
+    "from": "agent",
+    "id": "153",
+    "kind": "text",
+    "rev": 0,
+    "text": "styled",
+    "ts": 1700003180000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "o1",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "154",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "image",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": true,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [
+    "o1"
+   ],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "154",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "image",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Photo",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Photo",
+    "exited": "Photo",
+    "idle": "Photo",
+    "question": "Photo",
+    "running": "Photo",
+    "starting": "Photo",
+    "unknown": "Photo"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "id": "o1",
+      "mime": "image/png",
+      "size": 1
+     }
+    ],
+    "format": "plain",
+    "from": "owner",
+    "id": "154",
+    "kind": "image",
+    "rev": 0,
+    "text": "",
+    "ts": 1700003240000
+   }
+  },
+  {
+   "blobs": [
+    {
+     "aspect": null,
+     "audioFile": false,
+     "gone": false,
+     "id": "o2",
+     "markable": true,
+     "page": null,
+     "tracks": []
+    }
+   ],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 1,
+     "buttonRows": 0,
+     "delivery": "queued",
+     "format": "plain",
+     "from": "owner",
+     "history": null,
+     "id": "155",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "image",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": true,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": true,
+   "latestLine": "",
+   "liveAlert": null,
+   "mayBeSpoken": false,
+   "media": [
+    "o2"
+   ],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 1,
+    "buttonRows": 0,
+    "delivery": "queued",
+    "format": "plain",
+    "from": "owner",
+    "history": null,
+    "id": "155",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "image",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "Photo",
+   "resendText": null,
+   "rowPreview": {
+    "approval": "Photo",
+    "exited": "Photo",
+    "idle": "Photo",
+    "question": "Photo",
+    "running": "Photo",
+    "starting": "Photo",
+    "unknown": "Photo"
+   },
+   "spokenText": "",
+   "status": false,
+   "wire": {
+    "blobs": [
+     {
+      "id": "o2",
+      "mime": "image/png",
+      "size": 1
+     }
+    ],
+    "format": "plain",
+    "from": "owner",
+    "id": "155",
+    "kind": "image",
+    "rev": 0,
+    "text": "",
+    "ts": 1700003300000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "markdown",
+     "from": "agent",
+     "history": null,
+     "id": "156",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "**bold** first\nsecond line `x`",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": true,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "second line x",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "markdown",
+    "from": "agent",
+    "history": null,
+    "id": "156",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "**bold** first\nsecond line `x`",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "bold first",
+   "resendText": "**bold** first\nsecond line `x`",
+   "rowPreview": {
+    "approval": "bold first",
+    "exited": "bold first",
+    "idle": "bold first",
+    "question": "bold first",
+    "running": "bold first",
+    "starting": "bold first",
+    "unknown": "bold first"
+   },
+   "spokenText": "bold first second line x.",
+   "status": false,
+   "wire": {
+    "format": "markdown",
+    "from": "agent",
+    "id": "156",
+    "kind": "text",
+    "rev": 0,
+    "text": "**bold** first\nsecond line `x`",
+    "ts": 1700003360000
+   }
+  },
+  {
+   "blobs": [],
+   "displayed": [
+    {
+     "alert": null,
+     "anchor": null,
+     "blobs": 0,
+     "buttonRows": 0,
+     "delivery": null,
+     "format": "plain",
+     "from": "agent",
+     "history": null,
+     "id": "157",
+     "interrupted": null,
+     "isThinking": null,
+     "kind": "text",
+     "marked": null,
+     "marks": null,
+     "origin": null,
+     "page": null,
+     "reason": null,
+     "receipt": null,
+     "responses": null,
+     "spoken": null,
+     "step": null,
+     "text": "see [link](http://a.b/c d) ok",
+     "thinking": null,
+     "timer": null,
+     "transcript": null
+    }
+   ],
+   "final": false,
+   "imagesOnly": false,
+   "inBetween": false,
+   "isBlank": false,
+   "isOwn": false,
+   "latestLine": "see [link](http://a.b/c d) ok",
+   "liveAlert": null,
+   "mayBeSpoken": true,
+   "media": [],
+   "message": {
+    "alert": null,
+    "anchor": null,
+    "blobs": 0,
+    "buttonRows": 0,
+    "delivery": null,
+    "format": "plain",
+    "from": "agent",
+    "history": null,
+    "id": "157",
+    "interrupted": null,
+    "isThinking": null,
+    "kind": "text",
+    "marked": null,
+    "marks": null,
+    "origin": null,
+    "page": null,
+    "reason": null,
+    "receipt": null,
+    "responses": null,
+    "spoken": null,
+    "step": null,
+    "text": "see [link](http://a.b/c d) ok",
+    "thinking": null,
+    "timer": null,
+    "transcript": null
+   },
+   "offersSendAgain": false,
+   "onlyThought": false,
+   "preview": "see [link](http://a.b/c d) ok",
+   "resendText": "see [link](http://a.b/c d) ok",
+   "rowPreview": {
+    "approval": "see [link](http://a.b/c d) ok",
+    "exited": "see [link](http://a.b/c d) ok",
+    "idle": "see [link](http://a.b/c d) ok",
+    "question": "see [link](http://a.b/c d) ok",
+    "running": "see [link](http://a.b/c d) ok",
+    "starting": "see [link](http://a.b/c d) ok",
+    "unknown": "see [link](http://a.b/c d) ok"
+   },
+   "spokenText": "see link ok.",
+   "status": false,
+   "wire": {
+    "format": "plain",
+    "from": "agent",
+    "id": "157",
+    "kind": "text",
+    "rev": 0,
+    "text": "see [link](http://a.b/c d) ok",
+    "ts": 1700003420000
+   }
+  }
+ ],
+ "timer": [
+  {
+   "elapsed": 0,
+   "nowMs": 1700000000000,
+   "remaining": 11
+  },
+  {
+   "elapsed": 0.9523809523809523,
+   "nowMs": 1700000010000,
+   "remaining": 1
+  },
+  {
+   "elapsed": 0.9999047688075474,
+   "nowMs": 1700000010499,
+   "remaining": 1
+  },
+  {
+   "elapsed": 1,
+   "nowMs": 1700000010500,
+   "remaining": 0
+  },
+  {
+   "elapsed": 1,
+   "nowMs": 1700000020000,
+   "remaining": 0
+  }
+ ],
+ "topics": [
+  {
+   "attention": false,
+   "currentTool": {
+    "name": "Bash",
+    "others": 0
+   },
+   "deletesMs": null,
+   "label": "Running",
+   "picture": {
+    "emoji": "🚀"
+   },
+   "read": 12,
+   "state": "running",
+   "tools": [
+    {
+     "detail": "cargo test",
+     "done": false,
+     "name": "Bash"
+    },
+    {
+     "detail": null,
+     "done": true,
+     "name": "Read"
+    }
+   ],
+   "wire": {
+    "avatar": {
+     "emoji": "🚀"
+    },
+    "created_ms": 5,
+    "id": "1",
+    "kept": false,
+    "manager": false,
+    "master": false,
+    "muted": false,
+    "pins": [
+     {
+      "blob": "pg",
+      "page": "plan",
+      "title": "Plan"
+     }
+    ],
+    "read": "12",
+    "reload_pending": true,
+    "state": "running",
+    "title": "Alpha",
+    "tools": [
+     {
+      "detail": " cargo test ",
+      "name": "Bash"
+     },
+     {
+      "detail": "  ",
+      "done": true,
+      "name": "Read"
+     }
+    ]
+   }
+  },
+  {
+   "attention": false,
+   "currentTool": null,
+   "deletesMs": 99,
+   "label": "Exited",
+   "picture": null,
+   "read": 0,
+   "state": "exited",
+   "tools": [],
+   "wire": {
+    "created_ms": 6,
+    "declared": {
+     "folder": "/p",
+     "id": "a",
+     "paused": true
+    },
+    "deletes_ms": 99,
+    "group": "g1",
+    "id": "2",
+    "kept": false,
+    "machine": {
+     "name": "box",
+     "state": "stopped"
+    },
+    "manager": true,
+    "master": true,
+    "muted": true,
+    "read": "x",
+    "reload_pending": false,
+    "state": "exited",
+    "title": "Beta"
+   }
+  },
+  {
+   "attention": false,
+   "currentTool": null,
+   "deletesMs": null,
+   "label": "Exited",
+   "picture": {
+    "image": "img1"
+   },
+   "read": 0,
+   "state": "exited",
+   "tools": [],
+   "wire": {
+    "avatar": {
+     "image": "img1"
+    },
+    "created_ms": 7,
+    "deletes_ms": 99,
+    "id": "3",
+    "kept": true,
+    "managed_by": "2",
+    "manager": false,
+    "master": false,
+    "muted": false,
+    "read": "0",
+    "reload_pending": false,
+    "shared": {
+     "by": "Nora",
+     "state": "linked"
+    },
+    "shares": [
+     {
+      "id": "a",
+      "name": "A"
+     }
+    ],
+    "state": "exited",
+    "title": "Gamma"
+   }
+  },
+  {
+   "attention": false,
+   "currentTool": {
+    "name": "Edit",
+    "others": 0
+   },
+   "deletesMs": null,
+   "label": "Running",
+   "picture": null,
+   "read": 3,
+   "state": "running",
+   "tools": [
+    {
+     "detail": null,
+     "done": true,
+     "name": "Edit"
+    }
+   ],
+   "wire": {
+    "created_ms": 8,
+    "id": "4",
+    "kept": false,
+    "manager": false,
+    "master": false,
+    "muted": false,
+    "read": "3",
+    "reload_pending": false,
+    "state": "running",
+    "title": "Delta",
+    "tools": [
+     {
+      "done": true,
+      "name": "Edit"
+     }
+    ]
+   }
+  },
+  {
+   "attention": false,
+   "currentTool": null,
+   "deletesMs": null,
+   "label": "Ready",
+   "picture": null,
+   "read": 3,
+   "state": "idle",
+   "tools": [
+    {
+     "detail": null,
+     "done": false,
+     "name": "Edit"
+    }
+   ],
+   "wire": {
+    "created_ms": 8,
+    "id": "5",
+    "kept": false,
+    "manager": false,
+    "master": false,
+    "muted": false,
+    "read": "3",
+    "reload_pending": false,
+    "state": "idle",
+    "title": "Eps",
+    "tools": [
+     {
+      "name": "Edit"
+     }
+    ]
+   }
+  }
+ ]
+}
