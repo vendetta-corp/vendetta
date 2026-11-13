@@ -352,7 +352,8 @@ test("keeps usage current while it shows, and says when its figures were read", 
   );
   const show = (shown: boolean) => page.evaluate((shown) => (window as unknown as { show: (s: boolean) => void }).show(shown), shown);
   await page.clock.install();
-  await open(page, "#/topic/t1", {}, { "agents.info": 300 });
+  // The inspector hidden, as its own Usage & Context reads too: only the dialog's are counted.
+  await open(page, "#/topic/t1", { inspectorOpen: "false" }, { "agents.info": 300 });
   await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Usage & Context" }).click();
   const dialog = page.getByRole("dialog", { name: "Web client parity" });

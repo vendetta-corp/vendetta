@@ -111,7 +111,8 @@ test("checks status and the terminal without posting in the chat", async ({ page
 });
 
 test("shows status in a dialog on a narrower window", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // Below 1280 pixels there is no inspector beside the chat.
+  await page.setViewportSize({ width: 1200, height: 800 });
   await open(page, "#/topic/t4");
   await page.getByRole("button", { name: "Check status" }).click();
   await expect(page.getByRole("dialog")).toContainText("Working on the web client");
