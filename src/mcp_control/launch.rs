@@ -11,8 +11,8 @@ pub(super) const METHODS: &[Method] = &[
 ];
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let request: crate::master_start::Request = serde_json::from_value(arguments)?;
-    let (project, settings) = request.settings()?;
+    empty(&arguments)?;
+    let (project, settings) = crate::master_start::settings()?;
     let guard = crate::master_start::Guard::acquire(control.host.socket(), &project)?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
         return Ok(Control::master_result(&project, &pane, false));

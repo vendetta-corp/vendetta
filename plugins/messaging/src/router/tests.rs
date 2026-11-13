@@ -4019,6 +4019,8 @@ fn open_with(
                 )
             }
             "start_master" => {
+                // The worker starts what its own `[master.start]` says.
+                assert_eq!(args, json!({}));
                 if let Some(path) = &harness.master_start_state {
                     let state: State = serde_json::from_slice(&fs::read(path)?)?;
                     assert_eq!(state.offset, Some(2));
@@ -11822,10 +11824,7 @@ fn router_resume_owned_control_smoke() {
     println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
     if std::env::var("MUXSCOPE_MASTER_START_SMOKE").as_deref() == Ok("1") {
         router.master_project = "muxscope-owned-master".into();
-        router.configure_master_start(Some(muxscope_protocol::MasterStart {
-            cwd: owned.join("master-project"),
-            command: vec![owned.join("bin/omp").to_str().unwrap().into()],
-        }));
+        router.configure_master_start(true);
         let prior = router.discover().unwrap();
         harness
             .lock()
@@ -11949,10 +11948,7 @@ fn master_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
         h.master_start_state = Some(directory.path().join("state.json"));
     }
     router.master_project = "project".into();
-    router.configure_master_start(Some(muxscope_protocol::MasterStart {
-        cwd: directory.path().into(),
-        command: vec!["omp".into()],
-    }));
+    router.configure_master_start(true);
     (directory, harness, router)
 }
 
@@ -12173,7 +12169,7 @@ fn root_master_start_requires_ordinary_valid_authorized_prompt() {
                     message_id: "question".into(),
                 })
             }
-            _ => router.configure_master_start(None),
+            _ => router.configure_master_start(false),
         }
         harness.lock().rich_updates.push(incoming);
         let _ = router.tick();
@@ -12226,7 +12222,7 @@ fn root_master_failed_start_consumes_prompt_across_restart_but_allows_new_live_i
         let _ = router.tick();
         assert!(mutations(&harness).is_empty(), "{blocked}");
         assert_eq!(master_launch_count(&harness), 1);
-        let config = router.master_start.clone();
+        let config = router.master_start;
         drop(router);
         {
             let mut h = harness.lock();
@@ -12264,7 +12260,7 @@ fn root_master_failed_start_consumes_prompt_across_restart_but_allows_new_live_i
 #[test]
 fn root_master_interrupted_wait_never_replays_claim_on_restart() {
     let (directory, harness, mut router) = master_fixture();
-    let config = router.master_start.clone();
+    let config = router.master_start;
     harness.lock().stop_on_read = Some(router.stop.clone());
     update(
         &mut router,

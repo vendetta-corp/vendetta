@@ -70,7 +70,11 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     )
     .unwrap();
     router.configure_sessions(loaded.master.sessions.clone());
-    router.configure_default_provider(crate::default_provider(&worker));
+    let options = worker
+        .call("launch_options", serde_json::json!({}))
+        .unwrap();
+    router.configure_default_provider(crate::default_provider(&options));
+    router.configure_master_start(options["master_start"] == true);
     (owned, router)
 }
 

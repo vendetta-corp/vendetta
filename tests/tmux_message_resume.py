@@ -203,6 +203,13 @@ def main():
                          'MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
                          'MUXSCOPE_RESUME_SMOKE_REBOOT': '1',
                          'MUXSCOPE_MASTER_START_SMOKE': '1'}
+            # The worker starts the Master from its own [master.start].
+            owned = root.resolve()
+            (root / 'config/muxscope').mkdir(parents=True, exist_ok=True)
+            (root / 'config/muxscope/config.toml').write_text(
+                '[master]\nproject = "muxscope-owned-master"\n[master.start]\n'
+                f'cwd = {json.dumps(str(owned / "master-project"))}\n'
+                f'command = [{json.dumps(str(owned / "bin/omp"))}]\n')
             # The test is the messaging plugin of an owned worker on this tmux socket. It
             # has no tmux access, so the driver restarts the owned server when asked.
             with (root / 'smoke.log').open('w+') as smoke_log:

@@ -78,19 +78,9 @@ impl Router {
     /// Called only for a freshly claimed, validated root prompt. The update claim
     /// is already durable; neither the prompt nor startup is replayed on restart.
     pub(super) fn start_root_master(&mut self) -> Result<Agent> {
-        let settings = self
-            .master_start
-            .as_ref()
-            .context("Master startup is not configured")?;
-        settings.validate()?;
-        let receipt = self.call(
-            "start_master",
-            json!({
-                "project": self.master_project,
-                "cwd": settings.cwd,
-                "command": settings.command,
-            }),
-        )?;
+        ensure!(self.master_start, "Master startup is not configured");
+        // The worker launches what its own `[master.start]` says.
+        let receipt = self.call("start_master", json!({}))?;
         let field = |name: &str| -> Result<String> {
             receipt[name]
                 .as_str()
