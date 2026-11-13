@@ -157,13 +157,18 @@ extension WireProvider {
     /// The buttons beside it: connect, disconnect, and cancel; a flow shown
     /// carries its own Cancel. Providers from the admin have none.
     public var buttons: [ProviderAction] {
-        providerButtons(origin: origin, actions: actions, showingFlow: flow != nil).compactMap(ProviderAction.init(rawValue:))
+        let showing = flow != nil
+        return Memo.buttons([showing ? "flow" : nil, origin] + actions) { _ in
+            providerButtons(origin: origin, actions: actions, showingFlow: showing).compactMap(ProviderAction.init(rawValue:))
+        }
     }
 
     /// Its status in words, with `detail` after it; an unknown status is its
     /// `detail`, else "Unavailable".
     public var statusLine: String {
-        providerStatusLine(status: state.status, account: state.account, detail: state.detail)
+        Memo.statusLine([state.status, state.account, state.detail]) { _ in
+            providerStatusLine(status: state.status, account: state.account, detail: state.detail)
+        }
     }
 
     /// Whether the status line says something is wrong.
@@ -171,19 +176,23 @@ extension WireProvider {
 
     /// The admin's People screen line for a person's own provider: "Name: connected as octo".
     public var personLine: String {
-        providerPersonLine(name: name, status: state.status, account: state.account, detail: state.detail)
+        Memo.personLine([name, state.status, state.account, state.detail]) { _ in
+            providerPersonLine(name: name, status: state.status, account: state.account, detail: state.detail)
+        }
     }
 
     /// A switch the admin turns for a person: present when its actions say
     /// `share` or `unshare`; on while it is `shared`.
     public var switchOn: Bool? {
-        providerSwitchOn(actions: actions, status: state.status)
+        Memo.switchOn([state.status] + actions) { _ in providerSwitchOn(actions: actions, status: state.status) }
     }
 
     /// The `project_source` it offers, while connected.
     public var projectSource: ProviderSource? {
-        providerProjectSource(status: state.status, name: name, kinds: offers.map(\.kind), labels: offers.map(\.label))
-            .map { ProviderSource(provider: id, label: $0, icon: icon) }
+        Memo.projectSource([state.status, name] + offers.flatMap { [$0.kind, $0.label] }) { _ in
+            providerProjectSource(status: state.status, name: name, kinds: offers.map(\.kind), labels: offers.map(\.label))
+        }
+        .map { ProviderSource(provider: id, label: $0, icon: icon) }
     }
 
     /// The providers in a list, each decoded on its own: one this app cannot
@@ -419,7 +428,9 @@ extension WireProviderEntry {
     /// Its switch, from `share` (off) or `unshare` (on); locked on while it is
     /// shared with everyone. Nil: no switch.
     public var switchOn: Bool? {
-        providerEntrySwitch(actions: actions, everyone: forEveryone)
+        Memo.entrySwitch([forEveryone ? "everyone" : nil] + actions) { _ in
+            providerEntrySwitch(actions: actions, everyone: forEveryone)
+        }
     }
 
     /// The switch cannot be turned: everyone has it.
@@ -427,18 +438,18 @@ extension WireProviderEntry {
 
     /// "Share with everyone", from `share_all` (off) or `unshare_all` (on); nil without either.
     public var everyoneOn: Bool? {
-        providerEntryEveryone(actions: actions)
+        Memo.entryEveryone(actions) { providerEntryEveryone(actions: $0) }
     }
 
     /// Its status in words; nil for one this app does not know, which its detail stands for.
     public var statusLabel: String? {
-        providerEntryStatus(status: status)
+        Memo.entryStatus(status) { providerEntryStatus(status: $0) }
     }
 
     /// The line under its title: `detail`, and for an unknown status its detail
     /// alone, or "Unavailable" with none.
     public var detailLine: String? {
-        providerEntryDetail(status: status, detail: detail)
+        Memo.entryDetail([status, detail]) { _ in providerEntryDetail(status: status, detail: detail) }
     }
 
     /// Turning it on asks whether to reload the person's sessions now: the row
@@ -537,4 +548,17 @@ public struct ProviderEntrySwitches: Equatable, Sendable {
 /// `reload`'s answer in words: "2 reloaded · 1 reloads when idle".
 public func reloadSummary(_ value: JSON) -> String {
     providerReloadSummary(states: (value["sessions"].array ?? []).map { $0["state"].string ?? "" })
+}
+
+/// The kit's answers for provider and entry rows, by what each reads.
+private enum Memo {
+    static let buttons = KitMemo<[String?], [ProviderAction]>()
+    static let statusLine = KitMemo<[String?], String>()
+    static let personLine = KitMemo<[String?], String>()
+    static let switchOn = KitMemo<[String?], Bool?>()
+    static let projectSource = KitMemo<[String?], String?>()
+    static let entrySwitch = KitMemo<[String?], Bool?>()
+    static let entryEveryone = KitMemo<[String], Bool?>()
+    static let entryStatus = KitMemo<String, String?>()
+    static let entryDetail = KitMemo<[String?], String?>()
 }
