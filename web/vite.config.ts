@@ -36,8 +36,14 @@ export default defineConfig({
     // Media streams on the same port as the socket, as the plugin serves it.
     proxy: { "/v1": { target: backend, ws: true }, "/media": { target: backend.replace(/^ws/, "http") } },
   },
-  // Fonts and icons inline, so the plugin serves only the page, one script, and one stylesheet.
-  build: { outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 900, assetsInlineLimit: 100_000 },
+  // Fonts and icons inline, so the plugin serves only the page, one script, one stylesheet, and the
+  // kit's WebAssembly, which the page's policy lets it fetch but not read from a data URL.
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+    chunkSizeWarningLimit: 900,
+    assetsInlineLimit: (file: string, content: Buffer) => !file.endsWith(".wasm") && content.length < 100_000,
+  },
   // The module cache keeps a test's old glob, which would skip new server fixtures.
   test: { include: ["src/**/*.test.ts"], fsModuleCache: false },
 });

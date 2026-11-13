@@ -26,7 +26,7 @@ const CHUNK: usize = 64 * 1024;
 /// one stylesheet, and a few small files.
 const COMPRESSED: usize = 16;
 
-const PAGE_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+const PAGE_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob:; \
 frame-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
@@ -171,7 +171,7 @@ pub(crate) fn serve(mut stream: TcpStream, root: &Path, head_length: usize) -> R
 fn compressible(extension: &str) -> bool {
     matches!(
         extension,
-        "html" | "js" | "mjs" | "css" | "json" | "webmanifest" | "svg" | "txt"
+        "html" | "js" | "mjs" | "css" | "json" | "webmanifest" | "svg" | "txt" | "wasm"
     )
 }
 
@@ -281,6 +281,7 @@ fn content_type(extension: &str) -> &'static str {
         "png" => "image/png",
         "ico" => "image/x-icon",
         "woff2" => "font/woff2",
+        "wasm" => "application/wasm",
         "txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

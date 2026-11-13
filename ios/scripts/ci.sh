@@ -45,6 +45,15 @@ step "toolchain"
 } 2>&1 | tee "$OUT/toolchain.txt"
 [ -e "$OUT/.no-simulators" ] && simulators=0 && rm "$OUT/.no-simulators"
 
+step "Rust kit"
+# The shared Rust kit, as MuxscopeKit's XCFramework: iOS device, simulator, and macOS.
+if bounded 1200 env PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" scripts/kit.sh apple > "$OUT/kit-rust.log" 2>&1; then
+  echo "rust kit: built" | tee -a "$OUT/summary.txt"
+else
+  echo "rust kit: FAILED" | tee -a "$OUT/summary.txt"; status=1
+fi
+tail -5 "$OUT/kit-rust.log"
+
 step "MuxscopeKit tests"
 if bounded 900 swift test --package-path Packages/MuxscopeKit > "$OUT/kit.log" 2>&1; then
   echo "kit: passed" | tee -a "$OUT/summary.txt"

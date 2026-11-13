@@ -6,6 +6,8 @@ OUTPUT=${1:?usage: build-ipa.sh /absolute/path/Muxscope.ipa [build-number]}
 case "$OUTPUT" in /*) ;; *) echo "IPA output must be an absolute path" >&2; exit 2 ;; esac
 BUILD=${2:-}
 cd "$(dirname "$0")/.."
+# The shared Rust kit, which MuxscopeKit links as an XCFramework.
+PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" scripts/kit.sh apple
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 if ! xcodebuild archive -project Muxscope.xcodeproj -scheme Muxscope -configuration Release \

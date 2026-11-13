@@ -127,6 +127,10 @@ install_web() (
         printf 'Bun not found; skipping the web client.\n'
         return 0
     fi
+    if ! command -v wasm-bindgen >/dev/null 2>&1; then
+        printf 'wasm-bindgen not found; skipping the web client (docs/install.md).\n'
+        return 0
+    fi
     (cd -- "$source" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null)
     mkdir -p -- "$(dirname -- "$destination")"
     staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"

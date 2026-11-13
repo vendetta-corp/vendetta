@@ -1,0 +1,4 @@
+module MuxscopeKitFFI {
+    header "MuxscopeKitFFI.h"
+    export *
+}

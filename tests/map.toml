@@ -296,25 +296,29 @@ before = ["release"]
 needs = "Docker or Podman"
 
 [[test]]
+run = "cargo test -p muxscope-kit --locked"
+paths = ["fixtures/kit/**"]
+
+[[test]]
 run = "cd web && bun run check"
-paths = ["web/**"]
+paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
 before = ["web"]
 
 [[test]]
 run = "cd web && bun run test"
-paths = ["web/**", "fixtures/app/**"]
+paths = ["web/**", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
 before = ["web"]
 
 [[test]]
 run = "cd web && bun run e2e"
-paths = ["web/**"]
+paths = ["web/**", "crates/kit/**"]
 before = ["web"]
 needs = "Chrome"
 note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it too."
 
 [[test]]
-run = "swift test --package-path ios/Packages/MuxscopeKit"
-paths = ["ios/Packages/**", "fixtures/app/**"]
+run = "swift test --package-path ios/Packages/MuxscopeKit -Xlinker -L\"$(ios/scripts/kit.sh linux)\""
+paths = ["ios/Packages/**", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
 needs = "Swift"
 note = "CI runs the app's tests and builds an unsigned IPA."
 
