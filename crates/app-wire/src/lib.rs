@@ -2511,10 +2511,11 @@ mod tests {
             "given": [{"id": "s-1", "project": "groceries",
                        "person": "ana", "name": "Ana", "created_ms": 1}],
             "received": [{"id": "s-2", "project": "site", "group": "7",
-                          "by": "Georgi", "state": "unreachable"}]}))
+                          "by": "Georgi", "person": "georgi", "state": "unreachable"}]}))
         .unwrap();
         assert_eq!(shares.given[0].project, "groceries");
         assert_eq!(shares.received[0].state, PeerState::Unreachable);
+        assert_eq!(shares.received[0].person, "georgi");
         let origin: Origin = serde_json::from_value(serde_json::json!({
             "kind": "person", "name": "Ana", "via": {"kind": "agent", "name": "Shopper"}}))
         .unwrap();
