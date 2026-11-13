@@ -67,7 +67,7 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(
             state.find("t1", id: "102"),
             edited(turn(5, ["Looking", "Found it in app.rs", "Thinking", "Done"]), edited: 5_014))
-        XCTAssertTrue(state.awaiting.isEmpty)
+        XCTAssertTrue(state.awaitingCopies == 0)
     }
 
     func testAnEventThatDoesNotApplyAsksOnceAndHoldsTheRest() {
@@ -83,7 +83,7 @@ final class ProgressTests: XCTestCase {
         _ = state.apply(["type": "message_copy", "topic": "t1", "id": "102", "message": turn(3, ["a", "b"])])
         XCTAssertEqual(state.find("t1", id: "102")?.revision, UInt64(Self.clock) + 5)
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c", "d"])
-        XCTAssertTrue(state.awaiting.isEmpty)
+        XCTAssertTrue(state.awaitingCopies == 0)
         // Events now apply as usual.
         _ = state.apply(delta(15, base: 5, rev: 6, from: 4, ["e"]))
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c", "d", "e"])
@@ -98,19 +98,19 @@ final class ProgressTests: XCTestCase {
         // A copy the server no longer has leaves nothing to apply to.
         _ = empty.apply(["type": "message_copy", "topic": "t1", "id": "102"])
         XCTAssertNil(empty.find("t1", id: "102"))
-        XCTAssertTrue(empty.awaiting.isEmpty)
+        XCTAssertTrue(empty.awaitingCopies == 0)
     }
 
     func testAFullEditReplacesAndANewConnectionForgetsWhatWasAskedFor() {
         var state = state(turn(1, ["Looking"]))
         _ = state.apply(delta(12, base: 5, rev: 6, from: 1, ["b"]))
-        XCTAssertFalse(state.awaiting.isEmpty)
+        XCTAssertFalse(state.awaitingCopies == 0)
         _ = state.apply(["type": "edit", "seq": 13, "message": turn(6, ["a", "b"])])
         XCTAssertEqual(state.find("t1", id: "102")?.revision, UInt64(Self.clock) + 6)
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b"])
         // The copy asked for on a dropped connection never comes; the welcome forgets it.
         _ = state.apply(["type": "welcome", "epoch": "e", "seq": "13", "device": "d", "features": ["personal_hub": false, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900]])
-        XCTAssertTrue(state.awaiting.isEmpty)
+        XCTAssertTrue(state.awaitingCopies == 0)
         _ = state.apply(delta(14, base: 6, rev: 7, from: 2, ["c"]))
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c"])
     }
@@ -161,7 +161,7 @@ final class ProgressTests: XCTestCase {
         let state = state(turn(4, ["a"]))
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
         XCTAssertEqual(saved.find("t1", id: "102")?.revision, UInt64(Self.clock) + 4)
-        XCTAssertTrue(saved.awaiting.isEmpty)
+        XCTAssertTrue(saved.awaitingCopies == 0)
     }
 
     /// A live turn's keys retire the transcript's copies of the same responses, as a full edit's do.

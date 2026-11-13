@@ -79,28 +79,23 @@ final class StatePersistence: @unchecked Sendable {
     func load() -> ChatState? {
         queue.sync {
             let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-            guard let data = try? Data(contentsOf: url), var state = try? JSONDecoder().decode(ChatState.self, from: data)
+            var chats: [String: String] = [:]
+            for file in files {
+                guard let key = Self.key(of: file), let data = try? Data(contentsOf: file) else {
+                    try? FileManager.default.removeItem(at: file)
+                    continue
+                }
+                chats[key] = String(decoding: data, as: UTF8.self)
+            }
+            // The engine reads them all at once; a state saved in another format starts over.
+            guard let data = try? Data(contentsOf: url),
+                let state = ChatState(meta: String(decoding: data, as: UTF8.self), chats: chats)
             else {
                 // Chats of a state that cannot be read would mix into the next one.
                 try? FileManager.default.removeItem(at: directory)
                 return nil
             }
-            // Each chat decodes on its own core.
-            var lists = [[Message]?](repeating: nil, count: files.count)
-            lists.withUnsafeMutableBufferPointer { lists in
-                DispatchQueue.concurrentPerform(iterations: files.count) { index in
-                    lists[index] = (try? Data(contentsOf: files[index]))
-                        .flatMap { try? JSONDecoder().decode([Message].self, from: $0) }
-                }
-            }
-            for (file, messages) in zip(files, lists) {
-                guard let key = Self.key(of: file), let messages else {
-                    try? FileManager.default.removeItem(at: file)
-                    continue
-                }
-                state.messages[key] = messages
-                written[key] = messages
-            }
+            written = state.messages
             return state
         }
     }
@@ -124,13 +119,11 @@ final class StatePersistence: @unchecked Sendable {
     }
 
     private func write(_ state: ChatState) {
-        var rest = state
-        rest.messages = [:]
-        guard Self.store(rest, at: url) else { return }
+        guard Self.store(Data(state.savedMeta().utf8), at: url) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Unchanged lists share storage with what was written, so comparing them is quick.
         for (key, messages) in state.messages where written[key] != messages {
-            if Self.store(messages, at: file(key)) { written[key] = messages }
+            if Self.store(Data(state.savedChat(key).utf8), at: file(key)) { written[key] = messages }
         }
         for key in written.keys where state.messages[key] == nil {
             try? FileManager.default.removeItem(at: file(key))
@@ -155,8 +148,7 @@ final class StatePersistence: @unchecked Sendable {
         return String(bytes: bytes, encoding: .utf8)
     }
 
-    private static func store(_ value: some Encodable, at url: URL) -> Bool {
-        guard let data = try? JSONEncoder().encode(value) else { return false }
+    private static func store(_ data: Data, at url: URL) -> Bool {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
         else { return false }

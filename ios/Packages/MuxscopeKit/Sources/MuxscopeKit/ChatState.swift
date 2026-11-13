@@ -150,17 +150,21 @@ public struct SearchHit: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The app's synchronized view of the server, merged into local history.
+/// The app's synchronized view of the server, merged into local history: a
+/// copy of what the app's one Rust chat engine (`ChatEngine`) holds. Every
+/// change goes through the engine, which says what it changed; only those
+/// chats, topics, and messages change here, in place. A copy that changes on
+/// its own takes a copy of the engine first, so copies stay values.
 public struct ChatState: Codable, Equatable, Sendable {
     public static let rootKey = ""
     public static let maxMessages = 1500
 
     public var epoch = ""
     public var seq: UInt64 = 0
-    public var groups: [String: ProjectGroup] = [:]
-    public var topics: [String: Topic] = [:]
-    public var messages: [String: [Message]] = [:]
-    public var rootRead: UInt64 = 0
+    public internal(set) var groups: [String: ProjectGroup] = [:]
+    public internal(set) var topics: [String: Topic] = [:]
+    public internal(set) var messages: [String: [Message]] = [:]
+    public internal(set) var rootRead: UInt64 = 0
     public var personalHub = false
     /// The server reads replies aloud with a voice service.
     public var narration = false
@@ -173,10 +177,10 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var voiceMaxSeconds: Int?
     public var device: String?
     /// Messages queued per agent chat for after the agent's turn, as the server holds them.
-    public var queues: [String: MessageQueue] = [:]
+    public internal(set) var queues: [String: MessageQueue] = [:]
     /// Queued messages a server restart dropped before they were sent, kept so
     /// the owner can choose to queue them again.
-    public var droppedQueues: [String: [MessageQueue.Item]] = [:]
+    public internal(set) var droppedQueues: [String: [MessageQueue.Item]] = [:]
     /// Every project file, as the server last listed or pushed them; asked
     /// for again on each connection, so never saved.
     public var projectFiles = ProjectFiles()
@@ -185,45 +189,21 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// The providers layer's version; 0 when the server has none, and the
     /// provider screens hide.
     public var providersVersion = 0
+    /// How many messages' copies asked for with `get_message` are still on their way.
+    public internal(set) var awaitingCopies = 0
 
-    /// Messages whose copy was asked for with `get_message`, by `awaitingKey`,
-    /// with the `progress` events held back meanwhile. Only for this connection.
-    var awaiting: [String: Awaiting] = [:]
-    /// How many messages' copies are still on their way.
-    public var awaitingCopies: Int { awaiting.count }
-
-    /// The saved state's format; a state saved in another one starts over from the server.
-    public static let format = 2
-    var version = ChatState.format
+    /// The engine this copy reads; shared by copies until one changes.
+    var engine = EngineBox()
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey {
-        case version, epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite, transcription
-        case voiceMaxSeconds
-        case device, queues, droppedQueues
-    }
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        guard try values.decodeIfPresent(Int.self, forKey: .version) == Self.format else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .version, in: values, debugDescription: "Saved in another format")
-        }
-        epoch = try values.decode(String.self, forKey: .epoch)
-        seq = try values.decode(UInt64.self, forKey: .seq)
-        groups = try values.decode([String: ProjectGroup].self, forKey: .groups)
-        topics = try values.decode([String: Topic].self, forKey: .topics)
-        messages = try values.decode([String: [Message]].self, forKey: .messages)
-        rootRead = try values.decode(UInt64.self, forKey: .rootRead)
-        personalHub = try values.decode(Bool.self, forKey: .personalHub)
-        narration = try values.decode(Bool.self, forKey: .narration)
-        narrationRewrite = try values.decode(Bool.self, forKey: .narrationRewrite)
-        transcription = try values.decodeIfPresent(Bool.self, forKey: .transcription) ?? false
-        voiceMaxSeconds = try values.decodeIfPresent(Int.self, forKey: .voiceMaxSeconds)
-        device = try values.decodeIfPresent(String.self, forKey: .device)
-        queues = try values.decode([String: MessageQueue].self, forKey: .queues)
-        droppedQueues = try values.decode([String: [MessageQueue.Item]].self, forKey: .droppedQueues)
+    public static func == (a: ChatState, b: ChatState) -> Bool {
+        a.epoch == b.epoch && a.seq == b.seq && a.groups == b.groups && a.topics == b.topics && a.messages == b.messages
+            && a.rootRead == b.rootRead && a.personalHub == b.personalHub && a.narration == b.narration
+            && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
+            && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
+            && a.droppedQueues == b.droppedQueues && a.projectFiles == b.projectFiles && a.admin == b.admin
+            && a.providersVersion == b.providersVersion && a.awaitingCopies == b.awaitingCopies
     }
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
@@ -247,457 +227,45 @@ public struct ChatState: Codable, Equatable, Sendable {
         return Array(keys.prefix(limit))
     }
 
-    // MARK: Server frames
-
-    public mutating func apply(_ frame: JSON) -> [Effect] {
-        switch frame["type"].string {
-        case "paired":
-            guard let device = frame["device"].string, let token = frame["token"].string else {
-                return []
-            }
-            self.device = device
-            return [.paired(device: device, token: token)]
-        case "snapshot":
-            // A new connection: copies asked for on the last one never come.
-            awaiting = [:]
-            applySnapshot(frame)
-            return [.connected, .resynced]
-        case "message_copy":
-            applyMessageCopy(frame)
-            return []
-        case "welcome":
-            awaiting = [:]
-            guard let welcome = try? frame.decode(WireWelcome.self) else { return [.connected] }
-            epoch = welcome.epoch
-            device = welcome.device
-            apply(welcome.features)
-            return [.connected]
-        case "error":
-            let code = frame["code"].string ?? "error"
-            let message = frame["message"].string ?? "Request failed"
-            if code == "request" || code == "busy", let id = frame["id"].string {
-                // Refused before it ran: certainly not applied.
-                return [.result(RequestResult(request: id, ok: false, message: message, busy: code == "busy"))]
-            }
-            if code == "request" {
-                return [.requestFailed(request: frame["request"].string ?? "", message: message)]
-            }
-            return [.rejected(code: code, message: message)]
-        case "sent":
-            guard let client = frame["client_id"].string, let id = frame["id"].id else { return [] }
-            confirmSent(clientId: client, id: id)
-            return [.sent(clientId: client, id: id)]
-        case "send_failed":
-            guard let client = frame["client_id"].string else { return [] }
-            let message = frame["message"].string ?? "Not sent"
-            let refusal = WireRefusal(frame: frame)
-            updateLocal(clientId: client) {
-                $0.delivery = .failed
-                $0.error = message
-                $0.refusal = refusal
-            }
-            return [.sendFailed(clientId: client, message: message)]
-        case "toast":
-            return frame["text"].string.map { [.toast($0)] } ?? []
-        case "blob":
-            guard let id = frame["blob"].string, let encoded = frame["data"].string,
-                let data = Data(base64Encoded: encoded)
-            else { return [] }
-            return [
-                .blob(
-                    id: id, mime: frame["mime"].string ?? "application/octet-stream", data: data,
-                    fileName: frame["file_name"].string)
-            ]
-        case "tasks":
-            // Pushed lists are events; a replayed one is already applied.
-            if let seq = frame["seq"].number.map({ UInt64($0) }) {
-                if seq <= self.seq { return [] }
-                self.seq = seq
-            }
-            return [.tasks(TaskList(frame: frame))]
-        case "narration_part":
-            guard let request = frame["request"].string, let index = frame["index"].number,
-                let data = frame["data"].string.flatMap({ Data(base64Encoded: $0) })
-            else { return [] }
-            return [.narrationPart(request: request, index: Int(index), data: data, length: frame["length"].number)]
-        case "narration_result":
-            guard let request = frame["request"].string else { return [] }
-            let ok = frame["ok"].bool == true
-            return [.result(RequestResult(request: request, ok: ok, value: frame, message: ok ? nil : frame["message"].string))]
-        case "queue_result":
-            guard let request = frame["request"].string else { return [] }
-            return [.result(RequestResult(request: request, ok: true, value: frame))]
-        case "timer_result":
-            // The timer's `edit` follows.
-            guard let request = frame["request"].string else { return [] }
-            let ok = frame["ok"].bool == true
-            return [
-                .result(
-                    RequestResult(
-                        request: request, ok: ok, message: ok ? nil : frame["message"].string ?? "Request failed",
-                        refusal: WireRefusal(frame: frame)))
-            ]
-        case "page_result":
-            // A page's saved state, or a pin; `data` is absent when nothing was saved.
-            guard let request = frame["request"].string else { return [] }
-            let ok = frame["ok"].bool == true
-            return [
-                .result(
-                    RequestResult(
-                        request: request, ok: ok, value: frame["data"],
-                        message: ok ? nil : frame["message"].string ?? "Request failed",
-                        refusal: WireRefusal(frame: frame)))
-            ]
-        case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
-            "jobs_result", "claude_login_result", "providers_result":
-            guard let request = frame["request"].string else { return [] }
-            let ok = frame["ok"].bool == true
-            return [
-                .result(
-                    RequestResult(
-                        request: request, ok: ok, value: frame["value"],
-                        message: ok ? nil : frame["message"].string ?? "Request failed",
-                        uncertain: frame["uncertain"].bool == true, refusal: WireRefusal(frame: frame)))
-            ]
-        case "features":
-            // What the server can do changed while connected, such as a
-            // person's voice coming from the admin.
-            if let seq = frame["seq"].number.map({ UInt64($0) }) {
-                if seq <= self.seq { return [] }
-                self.seq = seq
-            }
-            if let features = try? frame["features"].decode(WireFeatures.self) { apply(features) }
-            return []
-        case "jobs", "shares", "people", "claude_login", "machines", "providers":
-            // Pushed whole, so a replayed one only repeats what is held.
-            if let seq = frame["seq"].number.map({ UInt64($0) }) {
-                if seq <= self.seq { return [] }
-                self.seq = seq
-            }
-            return applySharing(frame)
-        case "push_registered":
-            return [.pushRegistered]
-        case "pong":
-            return []
-        case "events":
-            // Several events at once, such as the missed ones after a reconnect.
-            var effects: [Effect] = []
-            for event in frame["events"].array ?? [] { effects += apply(event) }
-            if let seq = frame["seq"].number.map({ UInt64($0) }) { self.seq = max(self.seq, seq) }
-            return effects
-        default:
-            guard let seq = frame["seq"].number.map({ UInt64($0) }) else { return [] }
-            if seq <= self.seq { return [] }
-            self.seq = seq
-            return applyEvent(frame)
-        }
-    }
-
-    mutating func apply(_ features: WireFeatures) {
-        personalHub = features.personal_hub
-        narration = features.narration
-        narrationRewrite = features.narration_rewrite
-        transcription = features.transcription ?? false
-        if features.voice_max_seconds > 0 { voiceMaxSeconds = Int(features.voice_max_seconds) }
-        admin = features.admin ?? false
-        providersVersion = Int(features.providers ?? 0)
-    }
-
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
     static func each<T: Decodable>(_ json: JSON, _ type: T.Type) -> [T] {
         (json.array ?? []).compactMap { try? $0.decode(type) }
     }
 
-    mutating func applySnapshot(_ frame: JSON) {
-        guard let epoch = frame["epoch"].string, let seq = frame["seq"].number else { return }
-        let restarted = epoch != self.epoch
-        var queues: [String: MessageQueue] = [:]
-        for queue in Self.each(frame["queues"], WireQueue.self) { queues[queue.topic] = MessageQueue(wire: queue) }
-        if restarted {
-            // Items the old server still held were never sent: it would have removed them.
-            for (topic, old) in self.queues where !old.items.isEmpty && queues[topic] == nil {
-                droppedQueues[topic, default: []] += old.items
-            }
-        }
-        self.queues = queues
-        self.epoch = epoch
-        self.seq = UInt64(seq)
-        device = frame["device"].string ?? device
-        if let features = try? frame["features"].decode(WireFeatures.self) { apply(features) }
-        groups = Dictionary(
-            Self.each(frame["groups"], WireGroup.self).map { ($0.id, ProjectGroup(wire: $0)) }, uniquingKeysWith: { $1 })
-        var topics: [String: Topic] = [:]
-        for wire in Self.each(frame["topics"], WireTopic.self) {
-            var topic = Topic(wire: wire)
-            topic.read = max(topic.read, self.topics[topic.id]?.read ?? 0)
-            topics[topic.id] = topic
-        }
-        // Topics missing from a snapshot were deleted on the server.
-        for key in messages.keys where key != Self.rootKey && topics[key] == nil {
-            messages[key] = nil
-        }
-        self.topics = topics
-        rootRead = max(rootRead, UInt64(frame["root_read"].string ?? "") ?? 0)
-        // Read whole, revisions included.
-        upsert(contentsOf: (frame["messages"].array ?? []).compactMap(Message.init(json:)))
+    // MARK: Changes, through the engine
+
+    /// This copy's own engine, copied first when another copy shares it.
+    mutating func own() -> ChatEngine {
+        if !isKnownUniquelyReferenced(&engine) { engine = EngineBox(engine.engine.copy()) }
+        return engine.engine
     }
 
-    mutating func applyEvent(_ frame: JSON) -> [Effect] {
-        switch frame["type"].string {
-        case "queue":
-            if let wire = try? frame.decode(WireQueue.self) {
-                let queue = MessageQueue(wire: wire)
-                queues[queue.topic] = queue.items.isEmpty && queue.sending == nil && !queue.paused ? nil : queue
-            }
-        case "group":
-            if let group = try? frame["group"].decode(WireGroup.self) {
-                groups[group.id] = ProjectGroup(wire: group)
-            }
-        case "topic":
-            if let wire = try? frame["topic"].decode(WireTopic.self) {
-                var topic = Topic(wire: wire)
-                topic.read = max(topic.read, topics[topic.id]?.read ?? 0)
-                topics[topic.id] = topic
-            }
-        case "project_files":
-            projectFiles = ProjectFiles(json: frame)
-        case "topic_deleted":
-            if let id = frame["topic"].string {
-                let gone = topics.removeValue(forKey: id)
-                messages[id] = nil
-                if let gone, let shared = gone.shared {
-                    let project = gone.group.flatMap { groups[$0]?.name } ?? gone.title
-                    return [.unshared(topic: id, project: project, by: shared.by)]
-                }
-            }
-        case "message":
-            guard let message = Message(json: frame["message"]) else { return [] }
-            let previous = find(message.topic, id: message.id)
-            upsert(message)
-            var effects: [Effect] = []
-            if message.from == .agent && previous == nil && !message.isBlank && !message.isHistory {
-                effects.append(.incoming(message))
-            }
-            if Self.bringsAlert(message, over: previous) { effects.append(.alerted(message)) }
-            return effects
-        case "messages":
-            // A revived conversation's transcript, all at once; never incoming.
-            upsert(contentsOf: (frame["messages"].array ?? []).compactMap(Message.init(json:)))
-        case "progress":
-            return applyProgress(frame)
-        case "edit":
-            guard let message = Message(json: frame["message"]) else { return [] }
-            let previous = find(message.topic, id: message.id)
-            upsert(message)
-            if Self.bringsAlert(message, over: previous) { return [.alerted(message)] }
-        case "buttons_cleared":
-            // A question menu that loses its buttons takes no more answers.
-            if let id = frame["id"].id {
-                update(frame["topic"].string, id: id) { $0.resolveQuestion() }
-            }
-        case "outcome":
-            if let id = frame["id"].id, let outcome = Outcome(rawValue: frame["outcome"].string ?? "") {
-                // A refusal comes twice: first alone, then with why. As the
-                // server keeps it, each outcome replaces the reason.
-                let reason = outcome == .rejected ? frame["reason"].string.flatMap { $0.isEmpty ? nil : $0 } : nil
-                update(frame["topic"].string, id: id) {
-                    $0.delivery = outcome == .accepted ? .accepted : .rejected
-                    $0.reason = reason
-                }
-            }
-        case "delivered":
-            if let id = frame["id"].id {
-                for key in Array(messages.keys) {
-                    guard let index = messages[key]?.firstIndex(where: { $0.id == id }) else {
-                        continue
-                    }
-                    if messages[key]![index].delivery == .queued || messages[key]![index].delivery == .sending {
-                        messages[key]![index].delivery = .delivered
-                    }
-                }
-            }
-        case "read":
-            if let upto = frame["upto"].id.flatMap(UInt64.init) {
-                markRead(frame["topic"].string, upto: upto)
-            }
-        default:
-            break
-        }
-        return []
+    /// Applies a server frame.
+    @discardableResult
+    public mutating func apply(_ frame: JSON) -> [Effect] {
+        applying(frame).effects
     }
 
-    /// The sharing events: pushed whole, each replacing what was held.
-    mutating func applySharing(_ frame: JSON) -> [Effect] {
-        switch frame["type"].string {
-        case "jobs": [.jobs(Jobs(json: frame))]
-        case "shares": [.shares(WireShares(json: frame))]
-        case "people": [.people(People(json: frame))]
-        case "claude_login": [.claudeLoginChanged]
-        case "machines": [.machinesChanged]
-        case "providers": [.providers(Providers(json: frame))]
-        default: []
-        }
-    }
-
-    // MARK: Messages
-
-    /// A live agent message with an alert its earlier copy lacked, as a
-    /// timer's edit when it rings.
-    static func bringsAlert(_ message: Message, over previous: Message?) -> Bool {
-        message.from == .agent && message.alert != nil && !message.isHistory && previous?.alert == nil
-    }
-
-    public func find(_ topic: String?, id: String) -> Message? {
-        messages[Self.key(topic)]?.first { $0.id == id }
-    }
-
-    mutating func update(_ topic: String?, id: String, _ change: (inout Message) -> Void) {
-        let key = Self.key(topic)
-        guard let index = messages[key]?.firstIndex(where: { $0.id == id }) else { return }
-        change(&messages[key]![index])
-    }
-
-    mutating func updateLocal(clientId: String, _ change: (inout Message) -> Void) {
-        for key in Array(messages.keys) {
-            if let index = messages[key]?.firstIndex(where: { $0.clientId == clientId && $0.from == .owner }) {
-                change(&messages[key]![index])
-                return
-            }
-        }
-    }
-
-    /// The server's content keys say when transcript history repeats a live message.
-    static func sameContent(_ a: Message, _ b: Message) -> Bool {
-        let other = b.same ?? []
-        return (a.same ?? []).contains(where: other.contains)
-    }
-
-    static func sortKey(_ message: Message) -> UInt64 {
-        message.numericId > 0 ? message.numericId : UInt64(max(message.ts, 0)) * 1000 + 999
+    /// Applies a server frame, and says what it changed. `text` is the frame
+    /// as it arrived, which the engine reads without writing `frame` out again.
+    public mutating func applying(_ frame: JSON, text: String? = nil) -> (effects: [Effect], changes: Changes) {
+        let report = own().apply(frame: text ?? frame.serialized())
+        var changes = take(report)
+        let effects = effects(report.effects, frame: frame)
+        changes.projectFiles = report.effects.contains { $0.kind == "project_files" }
+        return (effects, changes)
     }
 
     /// Insert or replace by ID; owner echoes replace their local placeholder.
-    public mutating func upsert(_ incoming: Message) {
+    @discardableResult
+    public mutating func upsert(_ incoming: Message) -> Changes {
         upsert(contentsOf: [incoming])
     }
 
-    /// Insert or replace each message in order, as `upsert` does one. Each
-    /// chat's list is changed in place and sorted at most once, so a batch,
-    /// such as a snapshot or a conversation's history, costs about as much as
-    /// one message.
-    public mutating func upsert<Messages: Sequence>(contentsOf incoming: Messages) where Messages.Element == Message {
-        var batches: [String: [Message]] = [:]
-        var order: [String] = []
-        for message in incoming {
-            let key = Self.key(message.topic)
-            if batches[key] == nil { order.append(key) }
-            batches[key, default: []].append(message)
-        }
-        for key in order {
-            // Taken out of the dictionary, the list is changed in place.
-            var list = messages.removeValue(forKey: key) ?? []
-            let batch = batches[key] ?? []
-            // A large batch looks up IDs and live content by hash, built once; a
-            // removal shifts positions, so the next lookup rebuilds them. A few
-            // messages, as most frames carry, scan instead.
-            let hashed = batch.count >= 16
-            var positions: [String: Int]?
-            var live: Set<String>?
-            var sorted = true
-            func position(_ id: String) -> Int? {
-                guard hashed else { return list.firstIndex { $0.id == id } }
-                if positions == nil {
-                    positions = Dictionary(list.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { $1 })
-                }
-                return positions?[id]
-            }
-            func repeatsLive(_ message: Message) -> Bool {
-                guard hashed else { return list.contains { !$0.isHistory && Self.sameContent($0, message) } }
-                if live == nil { live = Set(list.lazy.filter { !$0.isHistory }.flatMap { $0.same ?? [] }) }
-                return (message.same ?? []).contains { live?.contains($0) == true }
-            }
-            for incoming in batch {
-                var message = incoming
-                // Nothing to show; an edit that empties a message removes it.
-                if message.isBlank {
-                    if let index = position(message.id) {
-                        list.remove(at: index)
-                        positions = nil
-                    }
-                    continue
-                }
-                // Transcript history and live delivery can carry the same message.
-                if message.isHistory {
-                    if repeatsLive(message) {
-                        // A corrected copy of a history message that matches a live one
-                        // also retires the earlier copy.
-                        if let index = position(message.id), list[index].isHistory {
-                            list.remove(at: index)
-                            positions = nil
-                        }
-                        continue
-                    }
-                } else if let same = message.same, !same.isEmpty {
-                    let before = list.count
-                    list.removeAll { $0.isHistory && Self.sameContent($0, message) }
-                    if list.count != before { positions = nil }
-                    live?.formUnion(same)
-                }
-                if let index = position(message.id) {
-                    let previous = list[index]
-                    if message.from == .owner {
-                        message.delivery = Self.delivery(previous, message)
-                        message.reason = Self.reason(previous, message)
-                    }
-                    if Self.sortKey(previous) != Self.sortKey(message) { sorted = false }
-                    list[index] = message
-                    continue
-                }
-                if message.from == .owner, let client = message.clientId,
-                    let index = list.firstIndex(where: { $0.clientId == client && $0.from == .owner })
-                {
-                    message.delivery = Self.delivery(list[index], message)
-                    message.reason = Self.reason(list[index], message)
-                    list.remove(at: index)
-                    positions = nil
-                }
-                if let last = list.last, Self.sortKey(last) > Self.sortKey(message) { sorted = false }
-                positions?[message.id] = list.count
-                list.append(message)
-            }
-            if !sorted { list.sort { Self.sortKey($0) < Self.sortKey($1) } }
-            if list.count > Self.maxMessages { list.removeFirst(list.count - Self.maxMessages) }
-            messages[key] = list.isEmpty ? nil : list
-        }
-    }
-
-    static func rank(_ delivery: Delivery?) -> Int {
-        switch delivery {
-        case .none: return 0
-        case .sending: return 1
-        case .queued: return 2
-        case .delivered: return 3
-        case .failed: return 4
-        case .accepted, .rejected: return 5
-        }
-    }
-
-    static func later(_ left: Delivery?, _ right: Delivery?) -> Delivery? {
-        rank(left) >= rank(right) ? left : right
-    }
-
-    /// An owner message's delivery as a new copy of it arrives. The server's
-    /// own copy means the server has it, whatever this device last feared.
-    static func delivery(_ previous: Message, _ incoming: Message) -> Delivery? {
-        if previous.delivery == .failed, !incoming.id.hasPrefix("local-") { return incoming.delivery }
-        return later(previous.delivery, incoming.delivery)
-    }
-
-    /// Why a refused owner message was refused, as a new copy of it arrives:
-    /// the copy's own, else the one already known while it stays refused.
-    static func reason(_ previous: Message, _ incoming: Message) -> String? {
-        guard incoming.delivery == .rejected else { return nil }
-        return incoming.reason ?? previous.reason
+    /// Insert or replace each message in order, as `upsert` does one.
+    @discardableResult
+    public mutating func upsert<Messages: Sequence>(contentsOf incoming: Messages) -> Changes where Messages.Element == Message {
+        take(own().upsert(messages: incoming.map(\.kit)))
     }
 
     /// What a send says when nothing confirmed it: the connection that carried
@@ -711,34 +279,71 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Returns their client IDs.
     @discardableResult
     public mutating func failUnconfirmed() -> [String] {
-        var failed: [String] = []
-        for key in Array(messages.keys) {
-            guard messages[key]?.contains(where: { $0.from == .owner && $0.delivery == .sending }) == true else { continue }
-            for index in messages[key]!.indices where messages[key]![index].from == .owner && messages[key]![index].delivery == .sending {
-                messages[key]![index].delivery = .failed
-                messages[key]![index].error = Self.unconfirmed
-                if let client = messages[key]![index].clientId { failed.append(client) }
-            }
-        }
-        return failed
+        failingUnconfirmed().clients
+    }
+
+    public mutating func failingUnconfirmed() -> (clients: [String], changes: Changes) {
+        let failed = own().failUnconfirmed()
+        return (failed.clients, take(failed.report))
     }
 
     /// A local placeholder for a message being sent; `page` is the title of
     /// the page it is sent from.
+    @discardableResult
     public mutating func addOutgoing(
         clientId: String, topic: String?, text: String, kind: MessageKind = .text,
         blobs: [Blob] = [], replyTo: String? = nil, page: String? = nil, marks: [Mark]? = nil, marked: [Blob]? = nil,
         spoken: [Spoken]? = nil, now: Date = Date()
-    ) {
-        var message = Message(
-            id: "local-\(clientId)", topic: topic, from: .owner,
-            ts: Int64(now.timeIntervalSince1970 * 1000), kind: kind, text: text,
-            replyTo: replyTo, blobs: blobs, clientId: clientId, delivery: .sending)
-        message.page = page
-        message.marks = marks
-        message.marked = marked
-        message.spoken = spoken
-        upsert(message)
+    ) -> Changes {
+        var fields: [String: JSON] = [
+            "ts": .number(Double(Int64(now.timeIntervalSince1970 * 1000))), "kind": .string(kind.rawValue), "text": .string(text),
+        ]
+        if let topic { fields["topic"] = .string(topic) }
+        if !blobs.isEmpty { fields["blobs"] = .array(blobs.map(\.wire)) }
+        if let replyTo { fields["reply_to"] = .string(replyTo) }
+        if let page { fields["page"] = .string(page) }
+        if let marks { fields["marks"] = .array(marks.map(\.json)) }
+        if let marked { fields["marked"] = .array(marked.map(\.wire)) }
+        if let spoken { fields["spoken"] = .array(spoken.map(\.wire)) }
+        return take(own().addOutgoing(clientId: clientId, outgoing: JSON.object(fields).serialized()))
+    }
+
+    /// Removes messages the app presents elsewhere, such as a terminal snapshot it showed in a sheet.
+    @discardableResult
+    public mutating func remove(_ topic: String?, where matches: (Message) -> Bool) -> Changes {
+        let ids = (messages[Self.key(topic)] ?? []).filter(matches).map(\.id)
+        guard !ids.isEmpty else { return Changes() }
+        return take(own().remove(topic: topic, ids: ids))
+    }
+
+    /// A failed message is only ever resent by the owner, never automatically.
+    @discardableResult
+    public mutating func discard(clientId: String) -> Changes {
+        take(own().discard(clientId: clientId))
+    }
+
+    /// Forgets the queued messages a server restart dropped from a chat, and returns them.
+    public mutating func forgetDropped(_ topic: String) -> (items: [MessageQueue.Item], changes: Changes) {
+        let items = droppedQueues[topic] ?? []
+        return (items, take(own().forgetDropped(topic: topic)))
+    }
+
+    @discardableResult
+    public mutating func markRead(_ topic: String?, upto: UInt64) -> Changes {
+        take(own().markRead(topic: topic, upto: upto))
+    }
+
+    /// Mark everything read and return the server marker to send, if it advanced.
+    public mutating func markAllRead(_ topic: String?) -> UInt64? {
+        let marked = own().markAllRead(topic: topic)
+        take(marked.report)
+        return marked.upto
+    }
+
+    // MARK: Messages
+
+    public func find(_ topic: String?, id: String) -> Message? {
+        messages[Self.key(topic)]?.first { $0.id == id }
     }
 
     /// The owner's message a client sent, as a local placeholder or as the server's copy.
@@ -755,52 +360,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         return list[(index + 1)...].filter { $0.from == .agent && !$0.isHistory }
     }
 
-    mutating func confirmSent(clientId: String, id: String) {
-        for key in Array(messages.keys) {
-            guard var list = messages[key],
-                let index = list.firstIndex(where: { $0.clientId == clientId && $0.from == .owner })
-            else { continue }
-            if list.contains(where: { $0.id == id && $0.clientId != clientId }) { return }
-            if list[index].id.hasPrefix("local-") { list[index].id = id }
-            // Muxscope took it, whatever this device last feared.
-            if list[index].delivery == .failed {
-                list[index].delivery = .queued
-                list[index].error = nil
-            } else {
-                list[index].delivery = Self.later(list[index].delivery, .queued)
-            }
-            list.sort { Self.sortKey($0) < Self.sortKey($1) }
-            messages[key] = list
-            return
-        }
-    }
-
-    /// A failed message is only ever resent by the owner, never automatically.
-    /// Removes messages the app presents elsewhere, such as a terminal snapshot it showed in a sheet.
-    public mutating func remove(_ topic: String?, where matches: (Message) -> Bool) {
-        let key = Self.key(topic)
-        messages[key]?.removeAll(where: matches)
-        if messages[key]?.isEmpty == true { messages[key] = nil }
-    }
-
-    public mutating func discard(clientId: String) {
-        for key in Array(messages.keys) {
-            messages[key]?.removeAll { $0.clientId == clientId && $0.delivery == .failed }
-        }
-    }
-
     // MARK: Reading
 
     public func readMarker(_ topic: String?) -> UInt64 {
         topic.map { topics[$0]?.read ?? 0 } ?? rootRead
-    }
-
-    public mutating func markRead(_ topic: String?, upto: UInt64) {
-        if let topic {
-            if let current = topics[topic]?.read, upto > current { topics[topic]?.read = upto }
-        } else if upto > rootRead {
-            rootRead = upto
-        }
     }
 
     /// The marker that would mark everything read, if it is past the current one.
@@ -808,13 +371,6 @@ public struct ChatState: Codable, Equatable, Sendable {
         guard let newest = messages[Self.key(topic)]?.last(where: { $0.from == .agent && $0.numericId > 0 })
         else { return nil }
         return newest.numericId > readMarker(topic) ? newest.numericId : nil
-    }
-
-    /// Mark everything read and return the server marker to send, if it advanced.
-    public mutating func markAllRead(_ topic: String?) -> UInt64? {
-        guard let upto = unreadUpto(topic) else { return nil }
-        markRead(topic, upto: upto)
-        return upto
     }
 
     public func unread(_ topic: String?) -> Int {

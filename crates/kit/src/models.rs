@@ -3,12 +3,12 @@
 //! derive from them: previews, the lines a working agent shows, how a running
 //! turn is displayed, albums, folded responses, and origins.
 use muxscope_app_wire as wire;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
 
 /// A chat's state as the app shows it; one the app does not know is `Unknown`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Running,
@@ -84,7 +84,7 @@ impl From<wire::TopicState> for AgentState {
 }
 
 /// Local delivery progress for the owner's own messages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
     Sending,
@@ -96,7 +96,7 @@ pub enum Delivery {
 }
 
 /// A tool call of the running agent: `⏺ Bash(cargo test)`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub name: String,
     pub detail: Option<String>,
@@ -104,7 +104,7 @@ pub struct ToolCall {
 }
 
 /// A chat's picture: an emoji, or an image blob.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Picture {
     Emoji(String),
@@ -112,7 +112,7 @@ pub enum Picture {
 }
 
 /// An agent chat.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Topic {
     pub id: String,
     pub title: String,
@@ -207,7 +207,7 @@ fn tool_call(call: wire::ToolCall) -> ToolCall {
 }
 
 /// A button of a message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub text: String,
     pub data: String,
@@ -215,7 +215,7 @@ pub struct Choice {
 }
 
 /// A message as the app holds it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub topic: Option<String>,

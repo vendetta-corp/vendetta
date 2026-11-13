@@ -5,6 +5,7 @@
 //! apps differed, the kit does what iOS did.
 
 pub mod canvas;
+pub mod chat;
 pub mod clock;
 pub mod commands;
 pub mod files;
@@ -34,6 +35,8 @@ uniffi::setup_scaffolding!();
 mod ffi;
 #[cfg(any(feature = "ffi", test))]
 mod ffi_c;
+#[cfg(feature = "ffi")]
+mod ffi_chat;
 #[cfg(feature = "wasm")]
 mod wasm;
 

@@ -33,7 +33,7 @@ public struct SessionError: Error, Equatable {
 
 /// Keeps one authenticated connection alive with reconnect and resume.
 public actor Session {
-    public typealias FrameHandler = @Sendable (JSON) async -> Void
+    public typealias FrameHandler = @Sendable (JSON, String) async -> Void
     public typealias StateHandler = @Sendable (LinkState) async -> Void
     public typealias ResumePoint = @Sendable () async -> (epoch: String, seq: UInt64)
 
@@ -274,7 +274,7 @@ public actor Session {
                 // A busy server is temporary; a refused device is not.
                 if code == "busy" { return false }
                 await set(.refused(code: code, message: message))
-                await onFrame(frame)
+                await onFrame(frame, text)
                 return true
             }
             if type == "paired", let token = frame["token"].string {
@@ -286,7 +286,7 @@ public actor Session {
                 backoff.reset()
                 await set(.online)
             }
-            await onFrame(frame)
+            await onFrame(frame, text)
         }
         return false
     }
