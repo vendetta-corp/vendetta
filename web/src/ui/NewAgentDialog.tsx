@@ -6,7 +6,7 @@ import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, keepCho
 import { LAUNCHABLE_PROVIDERS } from "../kit/support";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, Dialog, Empty, Segmented, TeamTags, Spinner, cx } from "./common";
+import { Avatar, Button, Dialog, Empty, ProviderIcon, Segmented, TeamTags, Spinner, cx } from "./common";
 import { finePointer } from "./viewport";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { ContainerDialog } from "./Sharing";
@@ -223,7 +223,13 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           onChange={changeProvider}
           options={(inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
             value: p,
-            label: PROVIDER_NAMES[p] ?? p,
+            label: p ? (
+              <>
+                <ProviderIcon provider={p} decorative /> {PROVIDER_NAMES[p] ?? p}
+              </>
+            ) : (
+              (PROVIDER_NAMES[p] ?? p)
+            ),
             title: p ? undefined : options?.default_provider ? `The server’s default: ${PROVIDER_NAMES[options.default_provider] ?? options.default_provider}` : "The server’s default",
           }))}
         />

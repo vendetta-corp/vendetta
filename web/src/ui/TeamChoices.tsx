@@ -6,7 +6,7 @@ import { providerName } from "../kit/usage";
 import type * as Wire from "../kit/wire";
 import { displayName } from "../kit/chatState";
 import { store, useApp } from "../model/store";
-import { Button, Dialog, Empty, Segmented, Spinner } from "./common";
+import { Button, Dialog, Empty, ProviderIcon, Segmented, Spinner } from "./common";
 
 /** The model choice that reveals a field for typing any other model. */
 const OTHER_MODEL = "\u0000other";
@@ -166,6 +166,7 @@ function TeamProvider({ topic, provider, saved, onSaved }: { topic: string; prov
   return (
     <section className="team-choices__provider" aria-label={name} aria-busy={saving}>
       <h3>
+        <ProviderIcon provider={provider.provider} size={13} decorative />
         {name}
         {saving && <Spinner size={12} label={`Saving ${name}`} />}
       </h3>

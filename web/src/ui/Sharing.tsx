@@ -1,7 +1,7 @@
 // People, container projects, and shares: the admin's People screen, the
 // machine panel, new container projects with their jobs, the share sheet, the
 // Claude login, and the marks shared chats carry (docs/app-protocol.md).
-import { ArrowLeftRight, ArrowUpCircle, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { ArrowLeftRight, ArrowUpCircle, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
@@ -41,7 +41,7 @@ import * as kit from "../kit/rust";
 import { relative } from "../kit/time";
 import { type Provider, type ProviderEntry, type ProviderItem, isSwitch, needsReload, ownLine, projectSources, reloadSummary, statusLine, statusTone } from "../kit/providers";
 import { type RequestOutcome, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, ProviderIcon, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
 import { ProviderEntries, ProviderGlyph, ProviderItemsLink, SourcePicker } from "./Connections";
 
@@ -1626,7 +1626,7 @@ export function ClaudeLoginPanel() {
     <section className="panel" aria-label="Claude login">
       <h2>Claude login</h2>
       <div className="setting">
-        <KeyRound size={18} aria-hidden />
+        <ProviderIcon provider="claude" size={18} decorative />
         <div className="setting__text">
           <strong>Your Claude login</strong>
           <span className={cx("small", source && (!source.present || source.refresh === "failed") ? "tone-alarm-text" : "muted")}>
