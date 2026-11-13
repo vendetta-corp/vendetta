@@ -7,7 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::{Caller, MethodDeclaration, PeopleDeclaration, ServiceDeclaration};
 use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber};
 use muxscope_voice::{CHUNK_CHARS, Reading, Voice};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -36,57 +36,6 @@ const PIECE_RESULT: usize = (muxscope_voice::MAX_AUDIO_BYTES as usize).div_ceil(
 /// The largest recording, as base64 in JSON.
 const TRANSCRIBE_ARGS: usize = MAX_AUDIO_BYTES.div_ceil(3) * 4 + 4096;
 
-/// `[plugins.speech.narration.rewrite]`: which model rewrites replies for
-/// listening. The messaging plugin runs it; this plugin only hands it over.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Rewrite {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub command: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_seconds: Option<u64>,
-}
-
-impl Rewrite {
-    pub fn validate(&self) -> Result<()> {
-        match (&self.provider, self.command.is_empty()) {
-            (Some(provider), true) => ensure!(
-                matches!(provider.as_str(), "claude" | "codex" | "omp"),
-                "narration.rewrite.provider is claude, codex, or omp"
-            ),
-            (None, false) => ensure!(
-                !self.command[0].is_empty() && self.command.iter().all(|arg| !arg.contains('\0')),
-                "narration.rewrite.command must be a nonempty argv without NUL bytes"
-            ),
-            _ => bail!("narration.rewrite sets either a provider or a command"),
-        }
-        ensure!(
-            self.timeout_seconds
-                .is_none_or(|seconds| (5..=120).contains(&seconds)),
-            "narration.rewrite.timeout_seconds is 5 to 120"
-        );
-        ensure!(
-            self.effort
-                .as_deref()
-                .is_none_or(|effort| matches!(effort, "minimal" | "low" | "medium" | "high")),
-            "narration.rewrite.effort is minimal, low, medium, or high"
-        );
-        Ok(())
-    }
-}
-
-/// The voice that reads aloud, and the rewrite it hands over.
-pub struct Narration {
-    pub voice: Box<dyn Voice>,
-    pub rewrite: Option<Rewrite>,
-}
-
 /// One caller's open reading.
 struct Open {
     caller: String,
@@ -100,7 +49,7 @@ struct Open {
 /// the readings open.
 pub struct Speech {
     transcriber: Option<(Arc<dyn Transcriber>, &'static str)>,
-    narration: Option<Narration>,
+    narration: Option<Box<dyn Voice>>,
     readings: Mutex<HashMap<String, Open>>,
     next: AtomicU64,
 }
@@ -140,7 +89,7 @@ struct End {
 impl Speech {
     pub fn new(
         transcriber: Option<(Arc<dyn Transcriber>, &'static str)>,
-        narration: Option<Narration>,
+        narration: Option<Box<dyn Voice>>,
     ) -> Self {
         Self {
             transcriber,
@@ -222,7 +171,7 @@ impl Speech {
         stop: &AtomicBool,
     ) -> Result<Value> {
         match method {
-            "offer" => Ok(self.offer(caller)),
+            "offer" => Ok(self.offer()),
             "transcribe" => self.transcribe(serde_json::from_value(args)?, stop),
             "narrate_start" => self.narrate_start(caller, stop),
             "narrate_piece" => self.narrate_piece(caller, serde_json::from_value(args)?, stop),
@@ -242,18 +191,12 @@ impl Speech {
         }
     }
 
-    /// `{transcription, narration, rewrite}`: the transcription provider's
-    /// name or null, whether a voice reads aloud, and its listening rewrite.
-    /// A person gets only a rewrite preset: a command is the admin's own program.
-    fn offer(&self, caller: &Caller) -> Value {
-        let narration = self.narration.as_ref();
-        let rewrite = narration
-            .and_then(|narration| narration.rewrite.as_ref())
-            .filter(|rewrite| caller.on_behalf.is_none() || rewrite.command.is_empty());
+    /// `{transcription, narration}`: the transcription provider's name or
+    /// null, and whether a voice reads aloud.
+    fn offer(&self) -> Value {
         json!({
             "transcription": self.transcriber.as_ref().map(|(_, provider)| *provider),
-            "narration": narration.is_some(),
-            "rewrite": rewrite,
+            "narration": self.narration.is_some(),
         })
     }
 
@@ -306,7 +249,7 @@ impl Speech {
         let most = Self::most_readings(caller);
         self.room(&key, most)?;
         // The key is loaded outside the lock: it may take a while.
-        let reading = narration.voice.begin(stop)?;
+        let reading = narration.begin(stop)?;
         self.room(&key, most)?;
         let id = format!("r{}", self.next.fetch_add(1, Ordering::Relaxed));
         self.readings.lock().unwrap().insert(
@@ -430,7 +373,7 @@ mod tests {
         let me = caller("messaging", None);
         assert_eq!(
             speech.handle("offer", json!({}), &me, &stop).unwrap(),
-            json!({"transcription": null, "narration": false, "rewrite": null})
+            json!({"transcription": null, "narration": false})
         );
         for (method, args) in [
             ("transcribe", json!({"audio": STANDARD.encode(wav())})),
@@ -507,28 +450,11 @@ mod tests {
 
     #[test]
     fn readings_are_their_callers_and_bounded() {
-        let rewrite = Rewrite {
-            provider: Some("claude".into()),
-            model: Some("haiku".into()),
-            effort: None,
-            command: Vec::new(),
-            timeout_seconds: None,
-        };
-        let speech = Speech::new(
-            None,
-            Some(Narration {
-                voice: Box::new(Pieces),
-                rewrite: Some(rewrite),
-            }),
-        );
+        let speech = Speech::new(None, Some(Box::new(Pieces)));
         let stop = AtomicBool::new(false);
         let (mine, ana) = (caller("messaging", None), caller("", Some("ana")));
         let offer = speech.handle("offer", json!({}), &mine, &stop).unwrap();
         assert_eq!(offer["narration"], true);
-        assert_eq!(
-            offer["rewrite"],
-            json!({"provider": "claude", "model": "haiku"})
-        );
         let id = speech
             .handle("narrate_start", json!({}), &mine, &stop)
             .unwrap()["reading"]
@@ -585,25 +511,10 @@ mod tests {
     }
 
     #[test]
-    fn a_person_reads_within_their_bounds_and_gets_no_rewrite_command() {
-        let speech = Speech::new(
-            None,
-            Some(Narration {
-                voice: Box::new(Pieces),
-                rewrite: Some(Rewrite {
-                    provider: None,
-                    model: None,
-                    effort: None,
-                    command: vec!["/home/admin/rewrite".into()],
-                    timeout_seconds: None,
-                }),
-            }),
-        );
+    fn a_person_reads_within_their_bounds() {
+        let speech = Speech::new(None, Some(Box::new(Pieces)));
         let stop = AtomicBool::new(false);
-        let (mine, ana) = (caller("messaging", None), caller("", Some("ana")));
-        let offer = |who: &Caller| speech.handle("offer", json!({}), who, &stop).unwrap();
-        assert_eq!(offer(&mine)["rewrite"]["command"][0], "/home/admin/rewrite");
-        assert_eq!(offer(&ana)["rewrite"], Value::Null);
+        let ana = caller("", Some("ana"));
         let id = speech
             .handle("narrate_start", json!({}), &ana, &stop)
             .unwrap()["reading"]
@@ -643,13 +554,7 @@ mod tests {
         let heard = Speech::new(Some((Arc::new(Echo), "command")), None);
         assert_eq!(names(&heard), ["offer", "transcribe"]);
         assert!(heard.declaration().methods[0].people.unwrap().fill);
-        let read = Speech::new(
-            None,
-            Some(Narration {
-                voice: Box::new(Pieces),
-                rewrite: None,
-            }),
-        );
+        let read = Speech::new(None, Some(Box::new(Pieces)));
         assert_eq!(
             names(&read),
             ["offer", "narrate_start", "narrate_piece", "narrate_end"]
@@ -658,13 +563,7 @@ mod tests {
 
     #[test]
     fn the_declaration_is_one_the_worker_takes() {
-        let speech = Speech::new(
-            Some((Arc::new(Echo), "command")),
-            Some(Narration {
-                voice: Box::new(Pieces),
-                rewrite: None,
-            }),
-        );
+        let speech = Speech::new(Some((Arc::new(Echo), "command")), Some(Box::new(Pieces)));
         let declared = serde_json::to_value(speech.declaration()).unwrap();
         let back: ServiceDeclaration = serde_json::from_value(declared).unwrap();
         for method in &back.methods {
@@ -698,30 +597,6 @@ mod tests {
                     method.name
                 );
             }
-        }
-        for rewrite in [
-            json!({"provider": "claude"}),
-            json!({"command": ["/bin/rewrite"], "timeout_seconds": 20}),
-        ] {
-            serde_json::from_value::<Rewrite>(rewrite)
-                .unwrap()
-                .validate()
-                .unwrap();
-        }
-        for rewrite in [
-            json!({"provider": "gemini"}),
-            json!({}),
-            json!({"provider": "claude", "command": ["x"]}),
-            json!({"provider": "claude", "effort": "max"}),
-            json!({"provider": "claude", "timeout_seconds": 1}),
-        ] {
-            assert!(
-                serde_json::from_value::<Rewrite>(rewrite.clone())
-                    .unwrap()
-                    .validate()
-                    .is_err(),
-                "{rewrite}"
-            );
         }
     }
 }

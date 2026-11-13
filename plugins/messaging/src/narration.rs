@@ -1,7 +1,7 @@
 //! Reading agent replies aloud for the app with the speech service's voice
 //! (`muxscope-speech`, through the worker; for a person without one, the
-//! admin's), piece by piece, so playback starts after the first sentences.
-//! The listening rewrite the service hands over runs here.
+//! admin's), piece by piece, so playback starts after the first sentences,
+//! after `[plugins.messaging.narration.rewrite]` rewrote them for listening.
 use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_protocol::services::{SPEECH, SPEECH_PIECE_CHARS as CHUNK_CHARS};
 use serde::Deserialize;
@@ -418,26 +418,25 @@ fn speech(
     )
 }
 
-/// What the speech service offers to read aloud with, or `None` while it
-/// offers no voice or no speech plugin runs: `{narration, rewrite}`.
-pub(crate) fn offer(control: &std::path::Path) -> Option<serde_json::Value> {
-    let client = muxscope_protocol::Client::connect(control, "messaging").ok()?;
+/// Whether the speech service offers a voice now; false while no speech
+/// plugin runs.
+pub(crate) fn offered(control: &std::path::Path) -> bool {
+    let Ok(client) = muxscope_protocol::Client::connect(control, "messaging") else {
+        return false;
+    };
     let offer = speech(&client, "offer", serde_json::json!({}), OFFER_TIME).ok();
     client.close();
-    offer.filter(|offer| offer["narration"] == true)
+    offer.is_some_and(|offer| offer["narration"] == true)
 }
 
-/// A narrator with the speech service's voice, and the rewrite `offer` names.
-pub(crate) fn from_offer(
-    offer: &serde_json::Value,
+/// A narrator with the speech service's voice, after the rewrite when one is set.
+pub(crate) fn narrator(
     control: &std::path::Path,
     directory: &std::path::Path,
+    rewrite: Option<&RewriteSettings>,
 ) -> Narrator {
-    let rewrite = serde_json::from_value::<Option<RewriteSettings>>(offer["rewrite"].clone())
-        .ok()
-        .flatten()
-        .filter(|rewrite| validate_rewrite(rewrite).is_ok())
-        .and_then(|rewrite| Rewrite::new(&rewrite, directory.join("narration-rewrite")).ok());
+    let rewrite =
+        rewrite.and_then(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")).ok());
     Narrator::new(
         Box::new(ServiceVoice {
             control: control.to_owned(),

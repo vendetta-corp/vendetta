@@ -67,9 +67,6 @@ struct NarrationSettings {
     model: String,
     #[serde(default = "muxscope_voice::default_timeout")]
     timeout_seconds: u64,
-    /// A small model that first turns a reply into something made for
-    /// listening; the messaging plugin runs it.
-    rewrite: Option<speech::Rewrite>,
     /// Tests only: a stand-in voice service at an `http://` loopback address.
     endpoint: Option<String>,
 }
@@ -110,13 +107,8 @@ fn build(settings: Settings) -> Result<speech::Speech> {
             };
             voice.validate().context("plugins.speech.narration")?;
             let endpoint = muxscope_voice::endpoint(table.endpoint.as_deref())?;
-            if let Some(rewrite) = &table.rewrite {
-                rewrite.validate()?;
-            }
-            Ok(speech::Narration {
-                voice: Box::new(muxscope_voice::ElevenLabs::new(&voice, &endpoint)),
-                rewrite: table.rewrite,
-            })
+            Ok(Box::new(muxscope_voice::ElevenLabs::new(&voice, &endpoint))
+                as Box<dyn muxscope_voice::Voice>)
         })
         .transpose()?;
     Ok(speech::Speech::new(transcriber, narration))
@@ -214,8 +206,7 @@ mod tests {
         assert!(parse("").is_ok());
         assert!(parse("[plugins.speech]\nenabled = true\n[plugins.messaging]\nx = 1\n").is_ok());
         let both = "[plugins.speech.transcription]\nprovider = 'command'\ncommand = ['/bin/cat']\n\
-            [plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\n\
-            [plugins.speech.narration.rewrite]\nprovider = 'claude'\nmodel = 'haiku'\n";
+            [plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\n";
         let speech = parse(both).unwrap();
         let offer = speech
             .handle(
@@ -230,13 +221,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(offer["transcription"], "command");
-        assert_eq!(offer["rewrite"]["model"], "haiku");
+        assert_eq!(offer["narration"], true);
         for bad in [
             "[plugins.speech]\nunknown = 1\n",
             "[plugins.speech.transcription]\nprovider = 'openai'\n",
             "[plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'a b'\n",
             "[plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\nendpoint = 'https://example.com'\n",
-            "[plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\n[plugins.speech.narration.rewrite]\ncommand = []\n",
+            "[plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\n[plugins.speech.narration.rewrite]\nprovider = 'claude'\n",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

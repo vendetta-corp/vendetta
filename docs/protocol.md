@@ -854,7 +854,7 @@ caller that finds none gets `service_unknown`.
 
 | Method | Result |
 |---|---|
-| `offer {}` | `{transcription, narration, rewrite}`: the transcription provider's name or null, whether a voice reads aloud, and the listening rewrite (`{provider?, model?, effort?, command?, timeout_seconds?}`) or null, which the caller runs. |
+| `offer {}` | `{transcription, narration}`: the transcription provider's name or null, and whether a voice reads aloud. |
 | `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1–1800, default 1800) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Deadline 630 s; use a connection of its own, as closing it cancels the call and stops the service. |
 | `narrate_start {}` | `{reading}`, a string: a reading with the voice, its key loaded now and held only while the reading lasts. Four open per caller; one unused for two minutes ends. |
 | `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters, each piece carrying on from those before, one at a time per reading (`speech_busy`). |
@@ -863,7 +863,7 @@ caller that finds none gets `service_unknown`.
 Readings are their caller's. People use the admin's copy of every method it declares
 ([Services for people](#services-for-people)): one transcription each and four in all, up to
 16 MiB of audio; two readings each, of at most 40,000 characters (`speech_too_long`); and an
-`offer` that fills in theirs, whose `rewrite` is only ever a preset, never a command. Nothing
+`offer` that fills in theirs. Nothing
 is retried, and neither the plugin nor the worker keeps or logs audio or text.
 
 ### Plugin schedules

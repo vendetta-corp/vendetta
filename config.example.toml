@@ -289,6 +289,14 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
 # Voice notes are transcribed by [plugins.speech.transcription] (below).
+# The app reads replies aloud with [plugins.speech.narration]'s voice. A small model
+# can first rewrite each reply for listening: presets run the provider's CLI without
+# user hooks, plugins, MCP servers, rules, or sessions; command = [...] reads stdin.
+# [plugins.messaging.narration.rewrite]
+# provider = "claude" # claude | codex | omp
+# model = "haiku"
+# effort = "low"
+# timeout_seconds = 30 # 5–120
 
 # Optional local Obsidian task/project vault, served by the muxscope-personal-hub
 # plugin. Both this table and vault Hub.yaml reminders_enabled must be deliberately
@@ -337,13 +345,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
 # model = "eleven_multilingual_v2"
-# A small model first rewrites each reply for listening; the messaging plugin runs it.
-# Presets run the provider's CLI without user hooks, plugins, MCP servers, rules, or
-# sessions: provider = "claude" | "codex" | "omp", or command = [...] reading stdin.
-# [plugins.speech.narration.rewrite]
-# provider = "claude"
-# model = "haiku"
-# effort = "low"
 
 # Optional push-to-talk dictation: it offers dictation:toggle, dictation:master,
 # dictation:cancel, and dictation:retry, which [plugins.shortcuts] gives keys; the

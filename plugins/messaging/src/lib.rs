@@ -30,7 +30,7 @@ mod web_push;
 
 use muxscope_credentials::TokenSource;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -138,6 +138,7 @@ pub struct Settings {
     pub discord: Option<DiscordSettings>,
     pub app: Option<AppSettings>,
     pub(crate) progress: muxscope_protocol::ProgressContent,
+    pub(crate) narration: NarrationSettings,
     pub idle_timeout: IdleTimeoutSettings,
     pub voice: VoiceSettings,
     command: serde::de::IgnoredAny,
@@ -168,6 +169,15 @@ impl IdleTimeoutSettings {
         );
         Ok(())
     }
+}
+
+/// `[plugins.messaging.narration]`: how the app's replies are read aloud with
+/// the speech service's voice.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct NarrationSettings {
+    /// A small model that first turns each reply into something made for listening.
+    pub rewrite: Option<crate::narration::RewriteSettings>,
 }
 
 /// A voice note too large for its transport to fetch: no retry fetches it.
@@ -269,6 +279,10 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
     master.validate()?;
     settings.idle_timeout.validate()?;
     settings.voice.validate()?;
+    if let Some(rewrite) = &settings.narration.rewrite {
+        crate::narration::validate_rewrite(rewrite)
+            .context("plugins.messaging.narration.rewrite")?;
+    }
     if let Some(telegram) = &settings.telegram {
         ensure!(
             telegram.owner_id > 0,
@@ -1078,6 +1092,7 @@ impl Runtime {
                         control: control.clone(),
                         teams: true,
                         voice_max_seconds: settings.voice.max_seconds,
+                        rewrite: settings.narration.rewrite.clone(),
                     }),
                 )
             }));
@@ -1351,6 +1366,7 @@ mod tests {
                     control: PathBuf::new(),
                     teams: false,
                     voice_max_seconds: VoiceSettings::default().max_seconds,
+                    rewrite: None,
                 }),
             )
         };
@@ -1419,6 +1435,31 @@ mod tests {
             },
             muxscope_protocol::Master::default(),
         )
+    }
+
+    #[test]
+    fn the_listening_rewrite_is_messagings_own_and_checked() {
+        let master = muxscope_protocol::Master::default();
+        let parse = |text: &str| -> Result<Settings> {
+            let settings: Settings = toml::from_str(text)?;
+            validate(&settings, &master)?;
+            Ok(settings)
+        };
+        let settings =
+            parse("[narration.rewrite]\nprovider = 'claude'\nmodel = 'haiku'\neffort = 'low'\n")
+                .unwrap();
+        assert!(settings.narration.rewrite.is_some());
+        assert!(parse("[narration.rewrite]\ncommand = ['/bin/rewrite']\n").is_ok());
+        for bad in [
+            "[narration.rewrite]\nprovider = 'gemini'\n",
+            "[narration.rewrite]\nprovider = 'claude'\ncommand = ['x']\n",
+            "[narration.rewrite]\nprovider = 'claude'\neffort = 'max'\n",
+            "[narration.rewrite]\nprovider = 'claude'\ntimeout_seconds = 1\n",
+            "[narration]\nvoice = 'abc'\n",
+            "[speech]\nvoice = 'cove'\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

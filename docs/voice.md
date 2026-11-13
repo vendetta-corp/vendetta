@@ -39,9 +39,8 @@ never leave your account. That is on unless you turn it off for them (`muxscope 
 update NAME --services own`, or the switch on the apps' People screen); their own
 `[plugins.speech]` transcription or narration, if they set one, wins. Their voice notes
 are transcribed by your service, and replies are read aloud in your narration voice,
-piece by piece. A rewrite for listening that you set as a preset (`provider` and `model`)
-runs on their side, with their own CLI (their Claude uses your login through the
-[Claude proxy](machines.md#your-claude-login)); a rewrite `command` stays yours alone.
+piece by piece. A [rewrite for listening](#reading-aloud) is their messaging plugin's own
+setting.
 
 Your worker serves only people your registry gives voice: one transcription at a time
 for each person, recordings up to 16 MiB, two readings open for each, closed after two
@@ -63,14 +62,19 @@ token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/passwo
 voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 # model = "eleven_multilingual_v2"
 # timeout_seconds = 60           # 5–300, for each piece
+```
 
-# A small model first rewrites each reply for listening; the messaging plugin runs it.
-# Presets run the provider's CLI without your hooks, plugins, MCP servers, rules, or
-# sessions: provider = "claude" | "codex" | "omp", or command = [...] reading stdin.
-[plugins.speech.narration.rewrite]
-provider = "claude"
+A small model can first rewrite each reply for listening, as the reading starts. The
+messaging plugin runs it: a preset runs the provider's CLI without your hooks, plugins,
+MCP servers, rules, or sessions; a `command` reads the instructions and reply on stdin
+and prints the text to read.
+
+```toml
+[plugins.messaging.narration.rewrite]
+provider = "claude"   # claude | codex | omp; or command = [...] instead
 model = "haiku"
-effort = "low"
+effort = "low"        # minimal | low | medium | high
+# timeout_seconds = 30  # 5–120
 ```
 
 ## Dictation
