@@ -466,6 +466,38 @@ struct TableBlock: View {
 }
 
 /// A tool call line: the tool, and what it was given.
+/// A tool call's icon, by what its tool does as the shared kit tells: a
+/// terminal for commands, a page for reading, a pencil for edits, a
+/// magnifier for searches, a globe for the web. A past call's is muted; the
+/// one in flight takes the running tone.
+struct ToolIcon: View {
+    let name: String
+    var done = true
+    var live = false
+    static let side: CGFloat = 14
+
+    static func symbol(_ kind: ToolKind) -> String {
+        switch kind {
+        case .terminal: "terminal"
+        case .read: "doc.text"
+        case .edit: "square.and.pencil"
+        case .search: "magnifyingglass"
+        case .web: "globe"
+        case .agent: "person.2"
+        case .todo: "checklist"
+        case .other: "wrench.and.screwdriver"
+        }
+    }
+
+    var body: some View {
+        Image(systemName: Self.symbol(ToolCalls.kind(name)))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(live && !done ? Quiet.live : Quiet.muted)
+            .frame(width: Self.side, height: Self.side)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A run of tool calls in a reply, one compact line each under a hairline
 /// rule, as the web shows them.
 struct ToolCallRun: View {
@@ -493,10 +525,9 @@ struct ToolCallLine: View {
     let detail: String?
 
     var body: some View {
-        // The running tone's dot, the verb in ink, what it was given in mono.
-        // One line, so the dot centres on it.
+        // What the tool does as its icon, the verb in ink, what it was given in mono.
         HStack(alignment: .center, spacing: 6) {
-            Circle().fill(Quiet.live).frame(width: 6, height: 6)
+            ToolIcon(name: name)
             (Text(name).font(.callout.weight(.medium)).foregroundColor(Quiet.ink)
                 + Text(detail.map { "(\($0))" } ?? "").font(.system(.footnote, design: .monospaced))
                 .foregroundColor(Quiet.muted))
