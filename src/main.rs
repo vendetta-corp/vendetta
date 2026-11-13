@@ -13,6 +13,7 @@ mod claude_install;
 mod claude_proxy;
 mod codex;
 mod config;
+mod config_reload;
 mod connections;
 mod control_server;
 mod deletion;
@@ -249,6 +250,11 @@ enum Action {
     /// admin's proxy socket, which runs it as the admin.
     #[command(hide = true)]
     McpBridge { socket: PathBuf },
+    /// Check config.toml, or have the worker apply it now.
+    Config {
+        #[command(subcommand)]
+        command: config_reload::Command,
+    },
     /// Run the worker: alerts, the control socket, and supervised plugins.
     Notify {
         #[command(subcommand)]
@@ -409,14 +415,17 @@ fn main() -> Result<()> {
     {
         return notifications::command(cli.config, command);
     }
+    if let Some(Action::Config { command }) = cli.command {
+        return config_reload::command(cli.config, command);
+    }
     let config = config::Config::load(cli.config.clone())?;
     master_start::configure(
         &config.master,
         config.host_tmux().socket.as_deref(),
         cli.config.clone(),
     )?;
-    harnesses::configure(&config.harnesses)?;
-    terminal::configure(&config.launch)?;
+    harnesses::configure(&config.harnesses);
+    terminal::configure(&config.launch);
     if let Some(Action::Page { command }) = cli.command {
         return pages::command(command);
     }

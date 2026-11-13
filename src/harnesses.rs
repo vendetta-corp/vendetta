@@ -3,7 +3,7 @@ use anyhow::{Result, bail};
 use muxscope_protocol::Provider;
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::LazyLock;
 
 use crate::providers::LAUNCHABLE;
 
@@ -194,14 +194,13 @@ impl<'a> LaunchPolicy<'a> {
     }
 }
 
-static CONFIGURATION: OnceLock<Settings> = OnceLock::new();
+static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
-/// Configure once from the selected config before starting workers or controls.
-pub(crate) fn configure(settings: &Settings) -> Result<()> {
-    CONFIGURATION
-        .set(settings.clone())
-        .map_err(|_| anyhow::anyhow!("Harness configuration was already initialized"))
+/// Configure from the selected config before starting workers or controls,
+/// and again when the worker reloads it.
+pub(crate) fn configure(settings: &Settings) {
+    CONFIGURATION.set(settings.clone());
 }
 
 pub(crate) fn default_provider() -> Provider {
