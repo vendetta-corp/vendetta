@@ -91,39 +91,41 @@ struct Composer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 12)
-                    // The expand button's corner: text never runs under it.
-                    .padding(.trailing, multiline ? Self.expandWidth : 0)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("composer")
-                    .overlay(alignment: .topTrailing) {
-                        // As Telegram's: once the text runs to more than a line, it opens full screen.
-                        if multiline {
-                            Button {
-                                Haptics.select()
-                                expanded = true
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(Quiet.muted)
-                                    .frame(width: Self.expandWidth, height: 32)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Expand")
-                            .accessibilityHint("Writes in full screen")
-                            .accessibilityIdentifier("expand-composer")
-                            .transition(.opacity)
-                        }
-                    }
                 }
                 actionButtons
             }
+            // A multi-line text leaves room above Send for the expand button.
+            .frame(minHeight: multiline && !recorder.active ? Self.expandWidth + 44 : nil, alignment: .bottom)
             .padding(4)
             .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius)
                     .strokeBorder(focused ? Quiet.muted : Quiet.rule2, lineWidth: Quiet.Metrics.hairline)
             )
+            .overlay(alignment: .topTrailing) {
+                // As Telegram's: in the box's top-right corner once the text
+                // runs past a line, over the column Send sits at the foot of.
+                if multiline && !recorder.active {
+                    Button {
+                        Haptics.select()
+                        expanded = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Quiet.muted)
+                            .frame(width: Self.expandWidth, height: Self.expandWidth)
+                            .contentShape(Rectangle().inset(by: -6))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(4)
+                    .accessibilityLabel("Expand")
+                    .accessibilityHint("Writes in full screen")
+                    .accessibilityIdentifier("expand-composer")
+                    .transition(.opacity)
+                }
+            }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 12)
