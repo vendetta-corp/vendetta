@@ -173,11 +173,12 @@ pub(crate) fn start(
     };
     // The speech service's voice: asked now, and again by `watch_voice`, as
     // the speech plugin, or a person's link to the admin, comes and goes.
-    let narrator = crate::narration::offered(&options.control).then(|| {
+    let narrator = crate::narration::offered(&options.control).map(|piece_chars| {
         Arc::new(crate::narration::narrator(
             &options.control,
             &options.directory,
             options.rewrite.as_ref(),
+            piece_chars,
         ))
     });
     let web = crate::app_web::root(settings.web.as_deref())?;
@@ -3191,15 +3192,16 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                     let offered = crate::narration::offered(&shared.control);
                     let mut narrator = shared.narrator.lock().unwrap();
                     match (offered, narrator.is_some()) {
-                        (true, false) => {
+                        (Some(piece_chars), false) => {
                             *narrator = Some(Arc::new(crate::narration::narrator(
                                 &shared.control,
                                 &shared.directory,
                                 shared.rewrite.as_ref(),
+                                piece_chars,
                             )));
                         }
                         // A reading under way keeps the narrator it started with.
-                        (false, true) => *narrator = None,
+                        (None, true) => *narrator = None,
                         _ => {}
                     }
                 }

@@ -1,5 +1,8 @@
 use super::*;
 
+/// The speech plugin's ElevenLabs piece, as its `narrate_piece` declares it.
+const CHUNK_CHARS: usize = 4_500;
+
 #[test]
 fn speakable_keeps_prose_and_drops_code_tables_quotes_and_tools() {
     let reply = "# Done\n\nI fixed **the bug** in `app.rs`; see [the PR](https://x.dev/1) \
@@ -92,7 +95,10 @@ fn rewriter(script: &str, timeout: u64) -> (tempfile::TempDir, Narrator) {
         timeout_seconds: timeout,
     };
     let rewrite = Rewrite::new(&settings, directory.path().join("rewrite")).unwrap();
-    (directory, Narrator::new(Box::new(Echo), Some(rewrite)))
+    (
+        directory,
+        Narrator::new(Box::new(Echo), Some(rewrite), CHUNK_CHARS),
+    )
 }
 
 #[test]
@@ -125,7 +131,7 @@ fn pieces_are_read_while_the_rewrite_is_still_writing() {
 
 #[test]
 fn each_part_estimates_the_whole_reading_with_the_pace_learned_before() {
-    let narrator = Narrator::new(Box::new(Echo), None);
+    let narrator = Narrator::new(Box::new(Echo), None, CHUNK_CHARS);
     let text = |word: &str| -> String {
         (0..60)
             .map(|n| format!("Sentence {n} {}. ", word.repeat(88 / word.len())))
@@ -276,7 +282,7 @@ fn claude_events_give_only_the_answer_text() {
 fn the_first_piece_is_short_and_later_ones_grow() {
     let sentence = |n: usize| format!("Sentence {n} {}. ", "x".repeat(88));
     let text: String = (0..80).map(sentence).collect();
-    let mut pieces = Pieces::default();
+    let mut pieces = Pieces::new(CHUNK_CHARS);
     let mut all = Vec::new();
     // Written a few characters at a time, as a model streams it.
     for chunk in text.as_bytes().chunks(7) {
@@ -297,12 +303,12 @@ fn sentences_end_at_marks_followed_by_space_and_overlong_ones_split_at_words() {
     assert_eq!(sentence_end("He said \"done.\" Then"), Some(15));
     assert_eq!(sentence_end("Line\nnext"), Some(5));
     assert_eq!(sentence_end("Not yet."), None, "more may follow");
-    let mut pieces = Pieces::default();
+    let mut pieces = Pieces::new(CHUNK_CHARS);
     let long = "word ".repeat(1_000);
     let mut all = pieces.push(&long);
     all.extend(pieces.finish());
     assert!(all.len() == 2 && all.iter().all(|piece| piece.len() <= CHUNK_CHARS));
-    assert!(Pieces::default().finish().is_empty());
+    assert!(Pieces::new(CHUNK_CHARS).finish().is_empty());
 }
 
 #[test]
@@ -358,7 +364,7 @@ fn rewrite_presets_skip_user_configuration_and_need_one_choice() {
 
 #[test]
 fn a_closed_listener_ends_the_reading() {
-    let narrator = Narrator::new(Box::new(Echo), None);
+    let narrator = Narrator::new(Box::new(Echo), None, CHUNK_CHARS);
     let text: String = (0..60).map(|n| format!("Sentence {n}. ")).collect();
     let mut heard = 0;
     let error = narrator
@@ -369,4 +375,17 @@ fn a_closed_listener_ends_the_reading() {
         .unwrap_err();
     assert_eq!(error.to_string(), "The app left");
     assert_eq!(heard, 1);
+}
+
+#[test]
+fn pieces_stay_within_what_the_voice_declares() {
+    let mut pieces = Pieces::new(300);
+    let text = "A sentence of some length that keeps going. ".repeat(40);
+    let mut all = pieces.push(&text);
+    all.extend(pieces.finish());
+    assert!(all.len() > 4, "{all:?}");
+    assert!(
+        all.iter().all(|piece| piece.chars().count() <= 300),
+        "{all:?}"
+    );
 }

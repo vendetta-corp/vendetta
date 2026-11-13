@@ -198,7 +198,7 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         print('PASS ana started first, then the admin: voice reaches her connected device with no restart')
 
         offered = speak(ana, 'offer', timeout=30)
-        assert offered == {'transcription': 'command', 'narration': True}, offered
+        assert offered == {'transcription': 'command', 'narration': True, 'max_seconds': 1800, 'piece_chars': 4500}, offered
         heard = speak(ana, 'transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)
         assert heard['text'] == f'{HEARD} True' and heard['cut'] is False, heard
         outputs.append(json.dumps(heard))

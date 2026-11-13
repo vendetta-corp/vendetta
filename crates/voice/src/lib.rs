@@ -21,7 +21,7 @@ use std::{
 };
 
 /// ElevenLabs accepts up to 5,000 characters per request with its multilingual model.
-pub const CHUNK_CHARS: usize = muxscope_protocol::services::SPEECH_PIECE_CHARS;
+pub const CHUNK_CHARS: usize = 4_500;
 /// The most audio one piece may return.
 pub const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TOKEN_BYTES: usize = 4 * 1024;

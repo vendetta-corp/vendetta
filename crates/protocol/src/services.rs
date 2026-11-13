@@ -31,12 +31,8 @@ pub const MAX_PEOPLE_ARGS: usize = 23 * 1024 * 1024;
 /// The speech service (`muxscope-speech`): transcription and narration
 /// (docs/protocol.md, "Speech").
 pub const SPEECH: &str = "speech";
-/// The most of one recording the speech service transcribes, in seconds.
-pub const SPEECH_MAX_SECONDS: u32 = 1800;
-/// How long one recording's transcription may take, all its segments.
-pub const SPEECH_TOTAL_TIME: Duration = Duration::from_secs(600);
-/// The longest piece of text one narration call reads.
-pub const SPEECH_PIECE_CHARS: usize = 4_500;
+/// The most limits one method may declare.
+pub const MAX_LIMITS: usize = 8;
 
 /// Methods the worker looks for by name in every service, whichever plugin
 /// serves them (docs/protocol.md, "Methods the worker asks for").
@@ -117,6 +113,11 @@ pub struct MethodDeclaration {
     /// within these bounds; none means only this worker's callers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub people: Option<PeopleDeclaration>,
+    /// The method's own bounds on what it takes, by name, such as the
+    /// longest recording it transcribes, for callers to read; the worker
+    /// checks only their shape (at most `MAX_LIMITS`, names in snake_case).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub limits: std::collections::BTreeMap<String, u64>,
 }
 
 /// How people under the admin's account use the admin's copy of a method

@@ -18,7 +18,7 @@ const SLACK_SECONDS: usize = 10;
 const SEARCH_SECONDS: usize = 15;
 /// The longest a whole recording may take, decoding included. A caller's
 /// reply time must allow for it.
-pub const TOTAL_TIME: Duration = muxscope_protocol::services::SPEECH_TOTAL_TIME;
+pub const TOTAL_TIME: Duration = Duration::from_secs(600);
 
 /// One service, one segment at a time.
 pub(crate) trait Segmented: Send + Sync {
