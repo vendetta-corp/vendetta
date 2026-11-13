@@ -626,7 +626,7 @@ struct ChatView: View {
                 if let topic { Task { await model.delete([.chat(topic, title: title)]) } }
             }
         } message: {
-            Text(AgentDeletion.message)
+            Text(AgentDeletion.message([.chat(topic ?? "", title: title)]))
         }
         .onAppear {
             model.pruneMarkDrafts()

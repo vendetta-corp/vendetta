@@ -103,8 +103,11 @@ public struct AgentDeletion: Equatable, Sendable, Identifiable {
     }
 
     /// What goes, and what stays, under the confirmation's question.
-    public static let message =
-        "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay."
+    public static func message(_ deletions: [AgentDeletion]) -> String {
+        deletions.count > 1
+            ? "This deletes the chats and their history in Muxscope, with their Telegram topics and Discord channels. Files on disk stay."
+            : "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay."
+    }
 
     /// The confirmation's question: one by its title, several by count.
     public static func question(_ deletions: [AgentDeletion]) -> String {

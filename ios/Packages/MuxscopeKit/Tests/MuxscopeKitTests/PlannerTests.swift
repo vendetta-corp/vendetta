@@ -360,6 +360,8 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(chat.args, ["topic": "t-lead"])
         XCTAssertEqual(AgentDeletion.question([chat]), "Delete Release lead?")
         XCTAssertEqual(AgentDeletion.question([chat, coach]), "Delete 2 Chats?")
+        XCTAssertTrue(AgentDeletion.message([chat]).hasPrefix("This deletes the chat and its history"))
+        XCTAssertTrue(AgentDeletion.message([chat, coach]).hasPrefix("This deletes the chats and their history"))
         XCTAssertEqual(AgentDeletion.outcome(deleted: [chat], of: 1, error: nil), "Deleted Release lead")
         XCTAssertEqual(AgentDeletion.outcome(deleted: [chat, coach], of: 2, error: nil), "Deleted 2 chats")
         let refused = "It is kept; stop keeping it first. Nothing was deleted."

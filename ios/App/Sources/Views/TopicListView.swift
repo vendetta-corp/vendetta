@@ -172,7 +172,7 @@ struct TopicListView: View {
                 }
             }
         } message: {
-            Text(AgentDeletion.message)
+            Text(AgentDeletion.message(deletingChosen ?? []))
         }
         .sheet(isPresented: $editingPins) { PinsSheet() }
         .confirmationDialog(
@@ -1063,7 +1063,8 @@ struct SelectionBar: View {
         Button(action: run) {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.title3)
-                Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                // Four actions share the bar: a long name takes a second line.
+                Text(title).font(.caption.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
@@ -1221,7 +1222,7 @@ struct ChatActions: ViewModifier {
         .confirmationDialog(AgentDeletion.question([.chat(topic.id, title: title)]), isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await model.delete([.chat(topic.id, title: title)]) } }
         } message: {
-            Text(AgentDeletion.message)
+            Text(AgentDeletion.message([.chat(topic.id, title: title)]))
         }
         .sheet(isPresented: $recording) {
             QuickVoiceNote(topic: topic.id, title: title)
