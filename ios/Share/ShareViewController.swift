@@ -178,21 +178,30 @@ final class ShareModel {
 
     /// Copies the provider's file into the share inside the callback, while
     /// the file it hands over still exists, without reading it into memory.
+    /// An item offered only as data (a screenshot, a markup) is written out first.
     private func copy(_ provider: NSItemProvider, type: UTType) async {
-        let draft = draft
         let suggested = provider.suggestedName
-        let result: Result<SharedItem, Error> = await withCheckedContinuation { done in
+        guard let draft else { return }
+        var result: Result<SharedItem, Error> = await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
-                guard let url, let draft else {
-                    done.resume(returning: .failure(error ?? ShareError.empty))
-                    return
-                }
-                let name = Self.fileName(suggested: suggested, url: url, type: type)
-                do {
-                    let added = try draft.add(file: url, name: name, type: type.identifier)
-                    done.resume(returning: .success(Self.item(added, in: url, type: type)))
-                } catch {
-                    done.resume(returning: .failure(error))
+                guard let url else { return done.resume(returning: .failure(error ?? CocoaError(.fileReadUnknown))) }
+                done.resume(returning: Self.add(url, suggested: suggested, type: type, to: draft))
+            }
+        }
+        if case .failure(let error) = result, !(error is ShareError) {
+            result = await withCheckedContinuation { done in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
+                    guard let data else { return done.resume(returning: .failure(error ?? CocoaError(.fileReadUnknown))) }
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    let url = folder.appendingPathComponent("item." + (type.preferredFilenameExtension ?? "data"))
+                    defer { try? FileManager.default.removeItem(at: folder) }
+                    do {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try data.write(to: url)
+                        done.resume(returning: Self.add(url, suggested: suggested, type: type, to: draft))
+                    } catch {
+                        done.resume(returning: .failure(error))
+                    }
                 }
             }
         }
@@ -200,6 +209,13 @@ final class ShareModel {
         case .success(let item): items.append(item)
         case .failure(let error):
             refused.append((error as? ShareError)?.errorDescription ?? "\(suggested ?? "A file") couldn't be read.")
+        }
+    }
+
+    nonisolated private static func add(_ url: URL, suggested: String?, type: UTType, to draft: ShareDraft) -> Result<SharedItem, Error> {
+        Result {
+            let added = try draft.add(file: url, name: fileName(suggested: suggested, url: url, type: type), type: type.identifier)
+            return item(added, in: url, type: type)
         }
     }
 
