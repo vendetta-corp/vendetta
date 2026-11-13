@@ -843,6 +843,52 @@ fn only_exact_not_modified_edit_responses_are_idempotent_success() {
 }
 
 #[test]
+fn edit_refusals_say_whether_the_message_is_gone_or_nothing_was_sent() {
+    for (status, description, gone) in [
+        (400, "Bad Request: message to edit not found", true),
+        (400, "Bad Request: message can't be edited", true),
+        (400, "Bad Request: MESSAGE_TOO_LONG", true),
+        (400, "Bad Request: message thread not found", false),
+        (403, "Forbidden: bot was blocked by the user", false),
+    ] {
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(
+                status,
+                json!({"ok": false, "error_code": status, "description": description}),
+            ),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let progress = bot.render_progress("working").unwrap();
+        let error = bot.edit(&destination(), "8", &progress).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<crate::MessageGone>().is_some(),
+            gone,
+            "{description}"
+        );
+        assert_eq!(
+            error.downcast_ref::<crate::Refused>().is_some(),
+            !gone,
+            "{description}"
+        );
+        assert_eq!(server.requests().len(), 2);
+    }
+    // A send is never told its message is gone: nothing was sent.
+    let server = Server::new(vec![
+        identity(),
+        Reply::json(
+            400,
+            json!({"ok": false, "error_code": 400, "description": "Bad Request: message to edit not found"}),
+        ),
+    ]);
+    let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+    let progress = bot.render_progress("working").unwrap();
+    let error = bot.send_tracked(&destination(), &progress).unwrap_err();
+    assert!(error.downcast_ref::<crate::MessageGone>().is_none());
+    assert!(error.downcast_ref::<crate::Refused>().is_some());
+}
+
+#[test]
 fn uncertain_edits_are_redacted_and_never_replayed_or_sent_as_new() {
     let marker = "private-progress-and-untrusted-response";
     let disconnected = Reply {

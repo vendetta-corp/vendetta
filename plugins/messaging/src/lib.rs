@@ -582,6 +582,19 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// The platform refused an edit because its message is gone or can no longer
+/// hold it: nothing changed, and only a new message can show the update.
+#[derive(Debug)]
+pub(crate) struct MessageGone;
+
+impl std::fmt::Display for MessageGone {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the message to edit is gone or cannot be edited")
+    }
+}
+
+impl std::error::Error for MessageGone {}
+
 /// A bounded single-line journal form of an internal error chain.
 pub(crate) fn diagnostic(error: &anyhow::Error) -> String {
     format!("{error:#}")

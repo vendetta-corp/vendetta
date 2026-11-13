@@ -1086,6 +1086,8 @@ struct Harness {
     fail_edit: bool,
     fail_edit_only: bool,
     fail_edit_at: Option<usize>,
+    /// Edits fail as Telegram's do: "gone", "refused" (429), or "uncertain".
+    edit_failure: Option<&'static str>,
     paginate_plain: bool,
     cleared_keyboards: Vec<(Destination, String)>,
     calls: Vec<(String, Value)>,
@@ -1498,7 +1500,18 @@ impl Transport for FakeTransport {
                 && harness.fail_edit_at != Some(harness.edits.len()),
             "lost edit receipt"
         );
-        Ok(())
+        match harness.edit_failure {
+            Some("gone") => Err(anyhow::Error::new(crate::MessageGone)
+                .context("Telegram editMessageText refused (400): message to edit not found")),
+            Some("refused") => Err(anyhow::Error::new(crate::Refused {
+                retry_after: Some(Duration::from_secs(7)),
+            })
+            .context("Telegram editMessageText rate limited; not retried")),
+            Some(_) => {
+                bail!("Telegram editMessageText transport failure; outcome may be uncertain")
+            }
+            None => Ok(()),
+        }
     }
     fn clear_keyboard(&mut self, destination: &Destination, id: &str) -> Result<()> {
         let mut harness = self.0.lock();
@@ -10251,7 +10264,8 @@ fn todo_partial_page_mutations_checkpoint_and_never_replay_uncertainty() {
             }
         }
         allow_progress_edit(&mut router);
-        assert!(router.tick().is_err(), "{operation}");
+        // A failed progress page never fails the platform.
+        router.tick().unwrap();
         let (sends, edits, receipts) = {
             let h = harness.lock();
             (h.send_attempts, h.edits.len(), h.tracked.clone())
@@ -10268,7 +10282,8 @@ fn todo_partial_page_mutations_checkpoint_and_never_replay_uncertainty() {
                 _ => 3,
             }
         );
-        assert!(router.tick().is_err());
+        // It waits out its backoff before trying again.
+        router.tick().unwrap();
         {
             let h = harness.lock();
             assert_eq!((h.send_attempts, h.edits.len()), (sends, edits));
@@ -10290,15 +10305,15 @@ fn todo_partial_page_mutations_checkpoint_and_never_replay_uncertainty() {
                 .map(|(_, id)| id.clone())
                 .collect::<Vec<_>>()
         );
-        commentary(
-            &harness,
-            "turn-1",
-            "New progress must not replay uncertain pages",
-        );
-        assert!(router.tick().is_err(), "{operation}");
+        // New progress overwrites the pages it knows and settles the uncertainty.
+        commentary(&harness, "turn-1", "New progress settles uncertain pages");
+        router.tick().unwrap();
+        let running = router.state.topics[0].running.as_ref().unwrap();
+        assert!(!running.uncertain, "{operation}");
+        assert_eq!(running.message_id.as_ref(), Some(&receipts[0].1));
         let h = harness.lock();
-        assert_eq!((h.send_attempts, h.edits.len()), (sends, edits));
-        assert_eq!(h.tracked, receipts);
+        assert!(h.edits.len() > edits, "{operation}");
+        assert_eq!(h.tracked[..receipts.len()], receipts[..]);
         let saved = fs::read_to_string(directory.path().join("state.json")).unwrap();
         assert!(!saved.contains("Private page task"));
     }
@@ -10321,9 +10336,9 @@ fn uncertain_progress_retires_without_replay_once_its_turn_is_over() {
         let h = harness.lock();
         (h.tracked.len(), h.edits.len())
     };
-    // While the turn runs or waits for approval, the receipt stays uncertain
-    // and nothing is replayed.
-    assert!(router.tick().is_err());
+    // While the turn runs or waits for approval, the receipt stays uncertain,
+    // nothing is replayed without new progress, and the platform stays available.
+    router.tick().unwrap();
     harness.lock().agents[0]["state"] = json!("approval");
     let _ = router.tick();
     assert!(router.state.topics[0].running.as_ref().unwrap().uncertain);
@@ -10464,7 +10479,7 @@ fn todo_only_changes_and_commentary_always_edit_the_bottom_plan() {
 }
 
 #[test]
-fn todo_uncertain_edit_is_not_replayed_but_final_remains_independent() {
+fn todo_uncertain_edit_retries_after_backoff_and_final_remains_independent() {
     let (_directory, harness, mut router) = fixture("running");
     commentary(&harness, "turn-1", "");
     router.tick().unwrap();
@@ -10473,17 +10488,22 @@ fn todo_uncertain_edit_is_not_replayed_but_final_remains_independent() {
     harness.lock().todos = Some(todo_plan("Check", "done"));
     harness.lock().fail_edit = true;
     allow_progress_edit(&mut router);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
+    assert!(router.state.topics[0].running.as_ref().unwrap().uncertain);
     let attempts = harness.lock().edits.len();
     harness.lock().fail_edit = false;
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(harness.lock().edits.len(), attempts);
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().edits.len(), attempts + 1);
+    assert!(!router.state.topics[0].running.as_ref().unwrap().uncertain);
     harness.lock().agents[0]["state"] = json!("input");
     harness.lock().batches.insert(
         Some("baseline".into()),
         batch("finished", &[("final", "Independent final")], false),
     );
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert!(
         harness
             .lock()
@@ -10504,14 +10524,16 @@ fn todo_restart_and_uncertain_send_never_replay_native_plan() {
             let mut h = harness.lock();
             h.fail_send_at = Some(h.send_attempts + 1);
         }
-        assert_eq!(router.tick().is_err(), fail);
+        router.tick().unwrap();
         let attempts = harness.lock().send_attempts;
         drop(router);
         harness.lock().fail_send_at = None;
         let mut router = reopen(&directory, &harness);
         commentary(&harness, "turn-1", "");
-        assert_eq!(router.tick().is_err(), fail);
+        router.tick().unwrap();
         assert_eq!(harness.lock().send_attempts, attempts);
+        // A send without a receipt is let go; the next change starts a new message.
+        assert_eq!(router.state.topics[0].running.is_none(), fail);
         assert!(harness.lock().edits.is_empty());
     }
 }
@@ -10608,6 +10630,7 @@ fn commentary(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {
 fn allow_progress_edit(router: &mut Router) {
     for live in router.live_text.values_mut() {
         live.next_edit = Some(Instant::now());
+        live.retry_at = None;
     }
 }
 #[test]
@@ -10849,7 +10872,7 @@ fn uncertain_progress_edit_is_not_replayed_and_does_not_block_final_reply() {
     harness.lock().fail_edit = true;
     commentary(&harness, "turn-1", "Potentially delivered progress");
     allow_progress_edit(&mut router);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     drop(router);
     harness.lock().fail_edit = false;
     harness.lock().agents[0]["state"] = json!("input");
@@ -10858,8 +10881,7 @@ fn uncertain_progress_edit_is_not_replayed_and_does_not_block_final_reply() {
         batch("finished", &[("final", "Still deliver the final")], false),
     );
     let mut router = reopen(&directory, &harness);
-    assert!(router.tick().is_err());
-    // The turn is over: the receipt retires without replay and routing recovers.
+    // The turn is over: the receipt retires without replay.
     router.tick().unwrap();
     assert!(router.state.topics[0].running.is_none());
     let harness = harness.lock();
@@ -10871,6 +10893,148 @@ fn uncertain_progress_edit_is_not_replayed_and_does_not_block_final_reply() {
             .iter()
             .any(|value| value["text"] == "Still deliver the final")
     );
+}
+
+fn progress_retry_at(router: &Router) -> Instant {
+    router.live_text.values().next().unwrap().retry_at.unwrap()
+}
+
+#[test]
+fn a_lost_first_progress_send_keeps_messaging_available_and_continues_in_a_new_message() {
+    let (_directory, harness, mut router) = fixture("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.fail_send_at = Some(h.send_attempts + 1);
+    }
+    commentary(&harness, "turn-1", "Lost with its receipt");
+    router.tick().unwrap();
+    let running = router.state.topics[0].running.as_ref().unwrap();
+    assert!(running.uncertain && running.message_id.is_none());
+    let attempts = harness.lock().send_attempts;
+    commentary(&harness, "turn-1", "Waits out the backoff");
+    router.tick().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts);
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let running = router.state.topics[0].running.as_ref().unwrap();
+    assert!(!running.uncertain);
+    let id = running.message_id.clone().unwrap();
+    let h = harness.lock();
+    assert_eq!(h.send_attempts, attempts + 1);
+    assert_eq!(h.tracked.last().unwrap().1, id);
+    assert!(
+        h.sent.last().unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("Waits out the backoff")
+    );
+}
+
+#[test]
+fn a_refused_progress_send_is_certain_and_waits_its_retry_after() {
+    let (_directory, harness, mut router) = fixture("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.refuse_send_at = Some((h.send_attempts + 1, Some(Duration::from_secs(30))));
+    }
+    commentary(&harness, "turn-1", "Rate limited");
+    router.tick().unwrap();
+    assert!(router.state.topics[0].running.is_none());
+    assert!(progress_retry_at(&router) >= Instant::now() + Duration::from_secs(29));
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let running = router.state.topics[0].running.as_ref().unwrap();
+    assert!(!running.uncertain && running.message_id.is_some());
+}
+
+#[test]
+fn a_gone_progress_message_continues_in_a_new_one() {
+    let (_directory, harness, mut router) = fixture("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "First");
+    router.tick().unwrap();
+    let first = router.state.topics[0]
+        .running
+        .as_ref()
+        .unwrap()
+        .message_id
+        .clone()
+        .unwrap();
+    harness.lock().edit_failure = Some("gone");
+    commentary(&harness, "turn-1", "Second");
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].running.is_none());
+    harness.lock().edit_failure = None;
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let running = router.state.topics[0].running.as_ref().unwrap();
+    assert!(!running.uncertain);
+    assert_ne!(running.message_id.as_ref(), Some(&first));
+    assert_eq!(harness.lock().tracked.len(), 2);
+}
+
+#[test]
+fn a_rate_limited_progress_edit_stays_certain_and_edits_the_same_message_later() {
+    let (_directory, harness, mut router) = fixture("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "First");
+    router.tick().unwrap();
+    let id = router.state.topics[0]
+        .running
+        .as_ref()
+        .unwrap()
+        .message_id
+        .clone()
+        .unwrap();
+    harness.lock().edit_failure = Some("refused");
+    commentary(&harness, "turn-1", "Second");
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    assert!(!router.state.topics[0].running.as_ref().unwrap().uncertain);
+    assert!(progress_retry_at(&router) >= Instant::now() + Duration::from_secs(6));
+    harness.lock().edit_failure = None;
+    let edits = harness.lock().edits.len();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().edits.len(), edits);
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let h = harness.lock();
+    assert_eq!(h.edits.len(), edits + 1);
+    assert_eq!(h.edits.last().unwrap().1, id);
+    assert_eq!(h.tracked.len(), 1);
+}
+
+#[test]
+fn an_uncertain_progress_edit_backs_off_then_overwrites_its_message() {
+    let (_directory, harness, mut router) = fixture("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "First");
+    router.tick().unwrap();
+    harness.lock().edit_failure = Some("uncertain");
+    for round in 0..3 {
+        commentary(&harness, "turn-1", "More");
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].running.as_ref().unwrap().uncertain);
+        // Each failure in a row doubles the wait.
+        let wait = progress_retry_at(&router) - Instant::now();
+        assert!(wait > Duration::from_secs(1 << round), "{wait:?}");
+    }
+    harness.lock().edit_failure = None;
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let running = router.state.topics[0].running.as_ref().unwrap();
+    assert!(!running.uncertain);
+    assert_eq!(harness.lock().tracked.len(), 1);
+    assert!(router.live_text.values().next().unwrap().failures == 0);
 }
 
 #[test]
