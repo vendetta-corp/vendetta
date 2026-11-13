@@ -49,7 +49,7 @@ struct Plugins {
 }
 
 #[derive(Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct Settings {
     executable: PathBuf,
     vault: PathBuf,
@@ -494,6 +494,11 @@ mod tests {
         assert!(validate(&settings, &file.master).is_err());
         let file: File = toml::from_str("[plugins.personal-hub]\nvault = \"/vault\"\n").unwrap();
         assert!(validate(&file.plugins.hub, &file.master).is_err());
+        // A mistyped key is refused, not ignored.
+        assert!(
+            toml::from_str::<File>("[plugins.personal-hub]\nvault = \"/vault\"\npoll = 3\n")
+                .is_err()
+        );
         let declared: Vec<muxscope_protocol::ServiceDeclaration> =
             serde_json::from_value(declaration()).unwrap();
         assert_eq!(declared[0].name, PLUGIN);
