@@ -136,7 +136,9 @@ def main():
         config = temp / 'worker.toml'
 
         def configure(enabled, note=''):
-            config.write_text(owned_worker.tmux_table(socket) + '[master]\nproject = "hq"\n'
+            # Messaging with no chat platform: it only says which chats its checkpoints bind.
+            config.write_text(owned_worker.tmux_table(socket) + '[plugins.messaging]\n'
+                              + '[master]\nproject = "hq"\n'
                               + f'[auto_delete]\nenabled = {"true" if enabled else "false"}\n'
                               + 'after = "72h"\nprojects = ["^work", "^coach", "^hq"]\n'
                               + f'skip_projects = ["^coach$"]\n# {note}\n')
@@ -241,6 +243,11 @@ def main():
                 assert 'Auto-delete: deleted' not in log.read_text(errors='replace')
                 print('PASS nothing is deleted while auto-delete is off, dry run included')
 
+                # Messaging says which chats are bound before anything goes.
+                wait_for(lambda: any(service['name'] == 'messaging'
+                                     for service in rpc.call('services')['services']),
+                         lambda: 'messaging never served bound_topics:\n'
+                         + log.read_text(errors='replace')[-3000:], timeout=60)
                 configure(True)
                 wait_for(lambda: conversation['gone-topic'] not in listed()
                          and conversation['gone-plain'] not in listed(),
