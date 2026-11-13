@@ -140,6 +140,8 @@ struct WebMessage<'a> {
     marked: Option<Vec<WebMarked<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spoken: Option<&'a [wire::Spoken]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mentions: Option<&'a [crate::mentions::Link]>,
 }
 
 /// The media marks name, as the wire has them.
@@ -203,6 +205,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         marks: m.marks.as_deref(),
         marked: m.marked.as_ref().map(|list| list.iter().collect()),
         spoken: m.spoken.as_deref(),
+        mentions: m.mentions.as_deref(),
     }
 }
 

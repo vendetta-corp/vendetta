@@ -151,6 +151,91 @@
       "text" : "@A and @B"
     }
   ],
+  "shown" : [
+    {
+      "shown" : {
+        "mentions" : [
+          {
+            "at" : [
+              [
+                0,
+                10
+              ]
+            ],
+            "id" : "muxscope:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e",
+            "kind" : "agent",
+            "name" : "plugins-h"
+          }
+        ],
+        "text" : "@plugins-h is idle with no prompt"
+      },
+      "text" : "@plugins-h is idle with no prompt\n\nMuxscope references:\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key muxscope:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e"
+    },
+    {
+      "shown" : {
+        "mentions" : [
+          {
+            "at" : [
+              [
+                4,
+                12
+              ],
+              [
+                52,
+                60
+              ]
+            ],
+            "id" : "k1",
+            "kind" : "agent",
+            "name" : "plugins"
+          },
+          {
+            "at" : [
+              [
+                17,
+                27
+              ]
+            ],
+            "id" : "k2",
+            "kind" : "agent",
+            "name" : "plugins-h"
+          },
+          {
+            "at" : [
+              [
+                37,
+                45
+              ]
+            ],
+            "id" : "t-42",
+            "kind" : "task",
+            "name" : "Ship v2"
+          }
+        ],
+        "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again"
+      },
+      "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web"
+    },
+    {
+      "shown" : {
+        "mentions" : [],
+        "text" : "Ping @Coach: status?"
+      },
+      "text" : "Ping @Coach: status?\n\nMuxscope references:\n- @Coach: Muxscope agent in project personal (codex)\n- @Gone: personal hub task t-9"
+    },
+    {
+      "shown" : null,
+      "text" : "Line one\n\nline two\n\nMuxscope references:\nplain words"
+    },
+    {
+      "shown" : null,
+      "text" : "Just text"
+    },
+    {
+      "shown" : null,
+      "text" : "Muxscope references: in the middle of a sentence"
+    }
+  ],
   "typing" : [
     {
       "term" : "",
