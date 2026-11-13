@@ -175,6 +175,25 @@ final class MuxscopeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Plan the week"].waitForExistence(timeout: 10))
     }
 
+    /// The release checklist is in two teams: it shows beneath each manager,
+    /// marked with the other; Managers… adds a third.
+    func testAMemberOfTwoManagersShowsBeneathEachAndGainsAManager() {
+        let app = launch()
+        let rows = app.buttons.matching(identifier: "topic-t-checklist")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'also '")).firstMatch.exists)
+        screenshot(app, "two-managers")
+        rows.firstMatch.press(forDuration: 1)
+        app.buttons["Managers…"].tap()
+        let refactor = app.buttons["managers-t-question"]
+        XCTAssertTrue(refactor.waitForExistence(timeout: 5))
+        refactor.tap()
+        app.buttons["managers-save"].tap()
+        XCTAssertTrue(app.staticTexts["3 managers"].waitForExistence(timeout: 5))
+        XCTAssertTrue(NSPredicate(format: "count == 3").evaluate(with: rows))
+    }
+
     func testANewManagerStartsWithItsRequest() {
         let app = launch()
         XCTAssertTrue(app.buttons["new-agent"].waitForExistence(timeout: 5))

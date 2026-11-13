@@ -170,7 +170,8 @@ extension MockSocket {
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
             "muted": .bool(muted.contains(id)), "kept": false, "ephemeral": false, "reload_pending": false,
         ]
-        if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
+        let managers = Self.managers(of: id)
+        if !managers.isEmpty { topic["managers"] = .array(managers.map(JSON.string)) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }

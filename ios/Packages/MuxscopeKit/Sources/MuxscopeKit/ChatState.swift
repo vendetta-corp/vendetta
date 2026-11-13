@@ -80,8 +80,9 @@ public struct TreeRow: Equatable, Sendable, Identifiable {
     public var team: [TreeRow]
     public var id: String { topic.id }
 
-    /// Everyone beneath it at any depth, each manager followed by its own.
-    public var members: [Topic] { team.flatMap { [$0.topic] + $0.members } }
+    /// Everyone beneath it at any depth, each manager followed by its own,
+    /// each once though listed beneath several of its managers.
+    public var members: [Topic] { team.flatMap { [$0.topic] + $0.members }.once }
 
     public init(topic: Topic, team: [TreeRow] = []) {
         self.topic = topic
@@ -113,8 +114,16 @@ public struct TreeSection: Equatable, Sendable, Identifiable {
         self.init(id: id, title: title, rows: topics.map { TreeRow(topic: $0) })
     }
 
-    /// Every chat it shows, each manager followed by its members.
-    public var topics: [Topic] { rows.flatMap { [$0.topic] + $0.members } }
+    /// Every chat it shows, each manager followed by its members, each once.
+    public var topics: [Topic] { rows.flatMap { [$0.topic] + $0.members }.once }
+}
+
+extension Array where Element == Topic {
+    /// Each chat at its first place only.
+    public var once: [Topic] {
+        var seen: Set<String> = []
+        return filter { seen.insert($0.id).inserted }
+    }
 }
 
 public struct Tree: Equatable, Sendable {

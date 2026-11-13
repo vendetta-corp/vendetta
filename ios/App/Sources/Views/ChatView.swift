@@ -22,6 +22,7 @@ struct ChatView: View {
     @State private var inspecting = false
     /// A manager's team model and effort, open.
     @State private var choosingTeam = false
+    @State private var choosingManagers = false
     /// The menu's Refresh, shown like a pull.
     @State private var refreshes = 0
     @State private var puller = PullTracker()
@@ -144,7 +145,7 @@ struct ChatView: View {
                 ProviderIcon(provider: provider)
             }
             // A sub-manager names its own manager here too.
-            if info.managedBy != nil { ManagerLink(topic: info, separated: true, part: .member) }
+            if !info.managers.isEmpty { ManagerLink(topic: info, separated: true, part: .member) }
             if let machine = info.machine, machine.dimmed, !model.simple {
                 Text("·")
                 MachineMark(machine: machine, name: false)
@@ -538,6 +539,12 @@ struct ChatView: View {
                         if info?.master != true && info?.declared == nil {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }
+                        if let info, !info.master, info.declared == nil, !model.simple {
+                            Button { choosingManagers = true } label: {
+                                Label(ChatAction.managers.title, systemImage: ChatAction.managers.symbol)
+                            }
+                            .accessibilityIdentifier("chat-managers")
+                        }
                         if let info, info.manager, !info.master, !model.simple {
                             Button { choosingTeam = true } label: {
                                 Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)
@@ -584,6 +591,9 @@ struct ChatView: View {
         }
         .sheet(isPresented: $choosingTeam) {
             if let topic { TeamChoicesSheet(topic: topic).environment(model) }
+        }
+        .sheet(isPresented: $choosingManagers) {
+            if let topic { ManagersSheet(topic: topic).environment(model) }
         }
         .confirmationDialog(
             info?.declared != nil ? "Pause this agent?" : "Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible

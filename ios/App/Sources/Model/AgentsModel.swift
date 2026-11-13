@@ -330,7 +330,7 @@ extension AppModel {
         }
     }
 
-    /// Puts agents in a manager's team, moving them from any other; Muxscope
+    /// Adds a manager to agents, which keep the managers they had; Muxscope
     /// tells the manager. True once the team changed, told or not.
     @discardableResult
     func assign(_ members: [String], to manager: String) async -> Bool {
@@ -353,19 +353,48 @@ extension AppModel {
         }
     }
 
-    /// Takes members out of their teams and ends the teams of managers among
-    /// `topics`; Muxscope tells their managers. True once done, told or not.
+    /// Takes agents out of `manager`'s team, or without it out of every team,
+    /// ending the teams of managers among `topics` that are in none; Muxscope
+    /// tells their managers. True once done, told or not.
     @discardableResult
-    func release(_ topics: [String]) async -> Bool {
-        switch await request("agents", "release", ["topics": .array(topics.map(JSON.string))]) {
+    func release(_ topics: [String], from manager: String? = nil) async -> Bool {
+        var args: [String: JSON] = ["topics": .array(topics.map(JSON.string))]
+        if let manager { args["manager"] = .string(manager) }
+        switch await request("agents", "release", .object(args)) {
         case .done(let value):
             Haptics.success()
             let dismissed = value["dismissed"].array?.count ?? 0
             if value["notified"].bool == false {
                 let reason = value["notice_error"].string ?? "it did not take the message"
                 toast = Toast(text: "Done, but a manager was not told: \(reason)", isWarning: true)
+            } else if let manager {
+                toast = Toast(text: "Removed from \(state.displayName(manager))'s team")
             } else {
-                toast = Toast(text: dismissed > 0 ? "Stopped managing" : "Removed from manager")
+                toast = Toast(text: dismissed > 0 ? "Stopped managing" : "Removed from every team")
+            }
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
+    }
+
+    /// Sets a chat's managers to exactly `managers`, oldest kept first; `[]`
+    /// takes it out of every team. The server refuses a cycle, changing
+    /// nothing, and the toast says why. True once changed, told or not.
+    @discardableResult
+    func setManagers(topic: String, _ managers: [String]) async -> Bool {
+        let args: [String: JSON] = ["topic": .string(topic), "managers": .array(managers.map(JSON.string))]
+        switch await request("agents", "managers", .object(args)) {
+        case .done(let value):
+            Haptics.success()
+            if value["notified"].bool == false {
+                let reason = value["notice_error"].string ?? "it did not take the message"
+                toast = Toast(text: "Managers changed, but a manager was not told: \(reason)", isWarning: true)
+            } else {
+                let count = managers.count
+                toast = Toast(text: count == 0 ? "No managers" : count == 1 ? "Managed by \(state.displayName(managers[0]))" : "\(count) managers")
             }
             return true
         case .failed(let message), .uncertain(let message):
