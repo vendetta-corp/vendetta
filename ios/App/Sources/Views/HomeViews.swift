@@ -695,11 +695,11 @@ struct NewAgentSheet: View {
                 Picker("Provider", selection: $provider) {
                     // A container project's machine has Claude alone: that is all it offers.
                     if inMachine {
-                        Text("Claude").tag("claude")
+                        ProviderIcon.item("claude").tag("claude")
                     } else {
                         Text(options.map { "Default (\(Self.providerName($0.defaultProvider)))" } ?? "Default").tag("")
                         ForEach(options?.providers.map(\.provider) ?? Self.providers, id: \.self) {
-                            Text(Self.providerName($0)).tag($0)
+                            ProviderIcon.item($0, title: Self.providerName($0)).tag($0)
                         }
                     }
                 }
@@ -1172,6 +1172,7 @@ struct TeamChoicesSheet: View {
             .listRowInsets(EdgeInsets())
         } header: {
             HStack(spacing: 6) {
+                ProviderIcon(provider: name).accessibilityHidden(true)
                 Text(NewAgentSheet.providerName(name))
                 if editor.isSending(name) {
                     Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
