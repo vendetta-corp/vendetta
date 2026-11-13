@@ -251,16 +251,18 @@ struct ExpandedComposer: View {
                     dismiss()
                 } label: {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Quiet.ink2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Quiet.muted)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle().inset(by: -6))
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Collapse")
                 .accessibilityIdentifier("collapse-composer")
             }
+            // Collapse sits where expand was: the top-right corner.
             .padding(.leading, 16)
-            .padding(.trailing, 6)
+            .padding(.trailing, 8)
             .frame(minHeight: 52)
             Hairline()
         } middle: {
