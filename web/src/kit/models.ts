@@ -4,7 +4,7 @@ import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { speakable } from "./rust";
+import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom, parseShareTo, parseShared } from "./sharing";
 
@@ -565,20 +565,8 @@ function parseOrigin(value: unknown): Origin | undefined {
  * the sender's chat when it has one. "Team update", "From Review agent", "Schedule daily-seo".
  */
 export function originLabel(origin: Origin): { lead: string; name?: string } {
-  switch (origin.kind) {
-    case "worker":
-      return { lead: origin.name ?? "Muxscope" };
-    case "agent":
-      return origin.name ? { lead: "From", name: origin.name } : { lead: "From another agent" };
-    case "schedule":
-      return origin.name ? { lead: "Schedule", name: origin.name } : { lead: "Schedule" };
-    case "dictation":
-      return { lead: "Dictation" };
-    case "person":
-      // Their agent's name says which of theirs sent it; shown, never trusted.
-      if (!origin.name) return { lead: "From someone else" };
-      return origin.via?.kind === "agent" && origin.via.name ? { lead: "From", name: `${origin.name} (agent “${origin.via.name}”)` } : { lead: "From", name: origin.name };
-  }
+  const [lead, name] = kitOriginLabel(origin.kind, origin.name);
+  return name === undefined ? { lead } : { lead, name };
 }
 
 /** Who wrote a message, in a reply's quote. */
@@ -890,9 +878,5 @@ export function turnStart(messages: readonly Message[], seen: number): number {
 
 /** A running turn's elapsed time: "12s", "1m 20s", "1h 3m". */
 export function elapsedText(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return kitElapsedText(Math.max(0, ms) / 1000);
 }

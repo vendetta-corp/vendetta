@@ -98,7 +98,8 @@ describe("shared chats", () => {
     const [state] = chat.apply(chat.emptyState(), { type: "message", seq: 1, message: { id: "1", topic: "t1", from: "owner", ts: 1, kind: "text", text: "hi", format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } } } });
     expect(state.messages.t1[0].origin).toEqual({ kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } });
     expect(originLabel({ kind: "person", name: "Ana" })).toEqual({ lead: "From", name: "Ana" });
-    expect(originLabel({ kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } })).toEqual({ lead: "From", name: "Ana (agent “Shopper”)" });
+    // As on iOS, what of theirs sent it is not named.
+    expect(originLabel({ kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } })).toEqual({ lead: "From", name: "Ana" });
     expect(originLabel({ kind: "person", name: "Ana", via: { kind: "app" } })).toEqual({ lead: "From", name: "Ana" });
   });
 

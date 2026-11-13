@@ -12,6 +12,7 @@ mod json;
 pub mod markdown;
 pub mod marks;
 pub mod mentions;
+pub mod models;
 pub mod names;
 pub mod providers;
 pub mod speakable;

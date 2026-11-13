@@ -8,6 +8,8 @@ import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention
 import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
+import { elapsedText, originLabel } from "./models";
+import { countdown } from "./timers";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -97,6 +99,22 @@ describe("the shared kit's cases", () => {
       const time = s.at !== undefined ? { at: s.at } : s.segment ? { start: s.segment[0], end: s.segment[1] } : undefined;
       const region = s.region === "rect" ? { rect: { x: 0, y: 0, w: 0.1, h: 0.1 } } : s.region ? { stroke: { width: 0.03, points: [] } } : undefined;
       expect(markSummary({ time, region } as never)).toBe(s.summary);
+    }
+  });
+  it("reads clocks, elapsed times, and origins", () => {
+    const { clocks, messages } = fixture("models") as {
+      clocks: { seconds: number; clock: string; elapsed: string }[];
+      messages: { wire: { origin?: { kind: string; name?: string } }; message: { origin: { lead: string; label: string | null; kind: string; name: string | null } | null } | null }[];
+    };
+    for (const { seconds, clock, elapsed } of clocks) {
+      expect(countdown(seconds), String(seconds)).toBe(clock);
+      expect(elapsedText(seconds * 1000), String(seconds)).toBe(elapsed);
+    }
+    for (const { message } of messages) {
+      const origin = message?.origin;
+      if (!origin) continue;
+      const label = originLabel({ kind: origin.kind as "agent", ...(origin.name !== null ? { name: origin.name } : {}) });
+      expect(label).toEqual(origin.label !== null ? { lead: origin.lead, name: origin.label } : { lead: origin.lead });
     }
   });
 });

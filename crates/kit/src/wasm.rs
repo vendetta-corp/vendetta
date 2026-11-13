@@ -668,3 +668,20 @@ pub fn provider_entry_groups(
 pub fn provider_reload_summary(states: Vec<String>) -> String {
     providers::reload_summary(&strs(&states))
 }
+
+#[wasm_bindgen(js_name = elapsedText)]
+pub fn elapsed_text(seconds: f64) -> String {
+    crate::models::elapsed_text(seconds)
+}
+
+#[wasm_bindgen(js_name = timerClock)]
+pub fn timer_clock(seconds: f64) -> String {
+    crate::models::timer_clock(seconds as i64)
+}
+
+/// The lead, then the sender's name when there is one.
+#[wasm_bindgen(js_name = originLabel)]
+pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
+    let (lead, name) = crate::models::origin_label(&crate::models::origin(kind, name));
+    std::iter::once(lead).chain(name).collect()
+}
