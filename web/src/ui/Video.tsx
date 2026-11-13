@@ -16,11 +16,18 @@ import "./ViewerCaptions";
 export const mediaSources: StreamSources = {
   grants: store.media,
   kept: (blob) => keptMedia.url(blob),
-  played: (blob, url) => void keptMedia.keep(blob, url),
+  played: (blob, url) => void keptMedia.keep(blob, url, () => freshUrl(blob.id)),
+  starving: (blob, waiting) => keptMedia.hold(blob.id, waiting),
   spoiled: (blob) => void keptMedia.drop(blob.id),
   opened: (blob) => keptMedia.opened(blob.id),
   closed: (blob) => keptMedia.closed(blob.id),
 };
+
+/** A new URL for a download that failed a try. */
+async function freshUrl(id: string): Promise<string | undefined> {
+  const grant = await store.media.grant(id, true);
+  return grant.kind === "url" ? grant.url : undefined;
+}
 
 /** A video's player, which stops every other sound when it plays with sound. */
 export function videoStream(blob: Blob): Stream {

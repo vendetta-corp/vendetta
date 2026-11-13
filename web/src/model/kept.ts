@@ -50,30 +50,74 @@ export function indexedBackend(): KeptBackend {
   };
 }
 
+/** One try's answer to a request for the bytes from `from` on, as far as they came. */
+export interface Piece {
+  answer: RangeAnswer;
+  data: Blob;
+}
+
 export interface KeptOptions {
   backend: KeptBackend;
   cap?: number;
-  /** Reads a URL whole; tests stand in for it. */
-  download?: (url: string) => Promise<Blob | undefined>;
+  /** One try at a URL from byte `from`; tests stand in for it. */
+  download?: (url: string, from: number, signal: AbortSignal) => Promise<Piece>;
   now?: () => number;
+  /** The backoff's unit and the wait while held, in milliseconds: tests shorten them. */
+  backoffMs?: number;
+  pauseMs?: number;
 }
 
-async function fetchWhole(url: string): Promise<Blob | undefined> {
+/** What to do with an answer to a request for the bytes from `offset` on (iOS's `VideoKeeping.answer`). */
+export type RangeAnswer = "append" | "restart" | "refused";
+
+export function rangeAnswer(status: number, contentRange: string | null | undefined, offset: number): RangeAnswer {
+  if (status === 200) return "restart";
+  if (status !== 206) return "refused";
+  const start = /^bytes (\d+)-/i.exec(contentRange?.trim() ?? "")?.[1];
+  return start !== undefined && Number(start) === offset ? "append" : "refused";
+}
+
+/** Failed tries in a row, none adding a byte, after which a download stops. */
+export const KEPT_TRIES = 4;
+
+/** Units to wait before the next try after `failures` in a row. */
+export function backoff(failures: number): number {
+  return Math.min(8, 2 ** Math.max(0, failures - 1));
+}
+
+/** Reads what a URL serves from `from` on, keeping every byte that came if the link drops. */
+async function fetchPiece(url: string, from: number, signal: AbortSignal): Promise<Piece> {
+  const chunks: BlobPart[] = [];
+  let answer: RangeAnswer = "refused";
   try {
     // Past the browser's cache, which may hold only the ranges a player read; the size check judges the rest.
-    const response = await fetch(url, { cache: "no-store" });
-    return response.status === 200 || response.status === 206 ? await response.blob() : undefined;
+    const response = await fetch(url, { cache: "no-store", headers: { Range: `bytes=${from}-` }, signal });
+    answer = rangeAnswer(response.status, response.headers.get("Content-Range"), from);
+    if (answer === "refused" || !response.body) return { answer: "refused", data: new Blob() };
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value as BlobPart);
+    }
   } catch {
-    return undefined;
+    // Cut or aborted: what came is kept.
   }
+  return { answer, data: new Blob(chunks) };
 }
 
 export class KeptMedia {
   private backend: KeptBackend;
   private cap: number;
-  private download: (url: string) => Promise<Blob | undefined>;
+  private download: (url: string, from: number, signal: AbortSignal) => Promise<Piece>;
   private now: () => number;
+  private backoffMs: number;
+  private pauseMs: number;
   private downloads = new Map<string, Promise<boolean>>();
+  /** Blobs whose stream is short of data: their downloads wait. */
+  private held = new Set<string>();
+  /** The try under way for each download, aborted when it is held. */
+  private tries = new Map<string, AbortController>();
   /** One object URL per copy for the page's life, so every player of a blob shares it. */
   private urls = new Map<string, string>();
   /** Copies open in a player, by how many: never dropped. */
@@ -86,8 +130,10 @@ export class KeptMedia {
   constructor(options: KeptOptions) {
     this.backend = options.backend;
     this.cap = options.cap ?? KEPT_CAP;
-    this.download = options.download ?? fetchWhole;
+    this.download = options.download ?? fetchPiece;
     this.now = options.now ?? Date.now;
+    this.backoffMs = options.backoffMs ?? 1000;
+    this.pauseMs = options.pauseMs ?? 500;
   }
 
   /** The whole copy's URL, if this device has one; marked as just used. A copy of the wrong size goes. */
@@ -127,32 +173,76 @@ export class KeptMedia {
     return this.downloads.get(id);
   }
 
+  /** Holds a blob's download while its stream waits for data, so the player gets the link. */
+  hold(id: string, on: boolean) {
+    if (on) {
+      if (this.held.has(id)) return;
+      this.held.add(id);
+      this.tries.get(id)?.abort();
+    } else this.held.delete(id);
+  }
+
   /**
    * Downloads the whole blob once, in the background, from the URL it
-   * streams from; one download per blob. True once it is kept.
+   * streams from; one download per blob. A cut try goes on by range from
+   * what came, with a new URL from `refresh` after a failure, until tries in
+   * a row add nothing. True once it is kept.
    */
-  keep(blob: MediaBlob, url: string): Promise<boolean> {
+  keep(blob: MediaBlob, url: string, refresh?: () => Promise<string | undefined>): Promise<boolean> {
     const running = this.downloads.get(blob.id);
     if (running) return running;
     if (blob.size <= 0 || blob.size > this.cap) return Promise.resolve(false);
     const generation = this.generation;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const task = (async () => {
       if (await this.url(blob)) return true;
       this.fetches.set(blob.id, (this.fetches.get(blob.id) ?? 0) + 1);
-      const data = await this.download(url);
-      // Cleared while it downloaded (an unpair): nothing is kept.
-      if (generation !== this.generation || !data) return false;
-      // A short or long download is no copy at all.
-      if (!wholeCopy(data.size, blob.size)) return false;
+      let parts: BlobPart[] = [];
+      let had = 0;
+      let failures = 0;
+      while (!wholeCopy(had, blob.size)) {
+        // Cleared while it downloaded (an unpair): nothing is kept.
+        if (generation !== this.generation) return false;
+        if (this.held.has(blob.id)) {
+          await wait(this.pauseMs);
+          continue;
+        }
+        const control = new AbortController();
+        this.tries.set(blob.id, control);
+        const piece = await this.download(url, had, control.signal);
+        this.tries.delete(blob.id);
+        const before = had;
+        if (piece.answer === "restart") [parts, had] = [[], 0];
+        if (piece.answer !== "refused" && piece.data.size > 0) {
+          parts.push(piece.data);
+          had += piece.data.size;
+        }
+        // Longer than the blob: not its bytes.
+        if (had > blob.size) [parts, had] = [[], 0];
+        const grew = had > before;
+        if (wholeCopy(had, blob.size)) break;
+        // Held for the player: no failure, it goes on once let go.
+        if (this.held.has(blob.id)) continue;
+        failures = grew ? 1 : failures + 1;
+        if (failures >= KEPT_TRIES) return false;
+        await wait(backoff(failures) * this.backoffMs);
+        if (generation !== this.generation) return false;
+        url = (await refresh?.()) ?? url;
+      }
+      if (generation !== this.generation) return false;
+      const data = new Blob(parts, { type: blob.mime });
       try {
-        await this.backend.write(blob.id, { data: data.type ? data : new Blob([data], { type: blob.mime }), used: this.now() });
+        await this.backend.write(blob.id, { data, used: this.now() });
       } catch {
         // Out of room or storage refused: it streams next time too.
         return false;
       }
       await this.trim(blob.id);
       return true;
-    })().finally(() => this.downloads.delete(blob.id));
+    })().finally(() => {
+      this.downloads.delete(blob.id);
+      this.held.delete(blob.id);
+    });
     this.downloads.set(blob.id, task);
     return task;
   }

@@ -337,7 +337,11 @@ export function AudioFile({ blob, topic }: { blob: Blob; topic?: string }) {
           onPlaying={() => {
             retried.current = false;
             // Played from its stream: kept whole for next time.
-            if (!grant.kept && grant.url) void keptMedia.keep(blob, grant.url);
+            if (!grant.kept && grant.url)
+                void keptMedia.keep(blob, grant.url, async () => {
+                  const fresh = await store.mediaUrl(blob.id, true);
+                  return fresh && "url" in fresh ? fresh.url : undefined;
+                });
           }}
           onLoadedMetadata={loaded}
           onError={failed}
