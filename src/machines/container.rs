@@ -534,7 +534,7 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let context = Machines::load(config)?;
     step(name, "image");
     if !cli::image_current(&context)? {
-        cli::build(&context, None)?;
+        cli::obtain(&context, None)?;
     }
     step(name, "clone");
     prepare(plan)?;

@@ -517,6 +517,7 @@ ephemeral_after = "30m" # 1m to 6d
 # runtime = "docker" # or "podman" (rootless)
 # memory = "2g"      # each machine's limit
 # image = "muxscope-machine"
+# registry = "git.example.com/gngeorgiev/muxscope-machine" # CI's :latest; "" builds locally
 # prefix = "muxscope-"
 # claude_proxy = "socket" # or "token" for a Claude whose socket mode broke
 # checkouts = "~/projects" # where new and cloned container projects go

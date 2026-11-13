@@ -44,6 +44,8 @@ pub struct Settings {
     pub runtime: Kind,
     pub runtime_path: Option<PathBuf>,
     pub image: String,
+    /// Where CI publishes the image (`:latest`); empty to build locally.
+    pub registry: String,
     pub memory: String,
     /// Each machine's CPUs and processes, when limited.
     pub cpus: Option<f64>,
@@ -86,6 +88,7 @@ impl Default for Settings {
             runtime: Kind::Docker,
             runtime_path: None,
             image: "muxscope-machine".into(),
+            registry: "git.example.com/gngeorgiev/muxscope-machine".into(),
             memory: "2g".into(),
             cpus: None,
             pids: None,
@@ -162,6 +165,10 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
     ensure!(
         valid_image(&settings.image),
         "machines.image must be an image name without a tag"
+    );
+    ensure!(
+        settings.registry.is_empty() || valid_image(&settings.registry),
+        "machines.registry must be an image name without a tag, or empty"
     );
     for (name, memory) in std::iter::once(("machines", &settings.memory)).chain(
         settings.projects.iter().filter_map(|(name, project)| {

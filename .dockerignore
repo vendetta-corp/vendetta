@@ -1,0 +1,7 @@
+# The CI image build's context (integrations/machine/Dockerfile): sources only.
+.git
+target
+ios
+web
+tests
+**/node_modules

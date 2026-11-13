@@ -153,6 +153,14 @@ main() {
     local project_dir config_path
     project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     cd "$project_dir"
+    # The commit this install is, for its machine image (docs/machines.md):
+    # only a clean checkout is one.
+    local revision
+    if revision="$(git rev-parse HEAD 2>/dev/null)" && [[ -z "$(git status --porcelain 2>/dev/null)" ]]; then
+        export MUXSCOPE_REVISION="$revision"
+    else
+        unset MUXSCOPE_REVISION
+    fi
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"

@@ -300,6 +300,25 @@ impl Runtime {
             .then(|| output.stdout.trim().to_owned()))
     }
 
+    /// The commit an image was built from (its `org.opencontainers.image.revision`
+    /// label), empty for a local build.
+    pub fn image_revision(&self, reference: &str) -> Result<String> {
+        Ok(self
+            .checked(
+                &strings(&[
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{index .Config.Labels \"org.opencontainers.image.revision\"}}",
+                    reference,
+                ]),
+                "Reading the image's revision",
+            )?
+            .trim()
+            .trim_start_matches("<no value>")
+            .to_owned())
+    }
+
     pub fn build_arguments(
         &self,
         tag: &str,
