@@ -33,12 +33,11 @@ test.describe("people", () => {
     await expect(page.getByRole("region", { name: "Claude login" })).toBeVisible();
     await page.locator(".setting", { hasText: "People" }).getByRole("button", { name: "Open" }).click();
     const ana = page.getByRole("region", { name: "Ana" });
-    await expect(ana.getByText("Up", { exact: true })).toBeVisible();
-    await expect(ana.getByText("Current")).toBeVisible();
+    // As iOS words it: up or down, then current or behind.
+    await expect(ana.getByText("Up · Current")).toBeVisible();
     await expect(ana.getByRole("button", { name: "recipes machine" })).toBeVisible();
     const boris = page.getByRole("region", { name: "Boris" });
-    await expect(boris.getByText("Down")).toBeVisible();
-    await expect(boris.getByText("Behind")).toBeVisible();
+    await expect(boris.getByText(/^Worker down · Update available/)).toBeVisible();
     // A tailnet name still waiting for approval says so, with the one step it needs.
     await expect(ana.getByText("Waiting for approval.")).toBeVisible();
     await expect(ana.getByText(/First define svc:muxscope-ana at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
@@ -168,9 +167,9 @@ test.describe("people", () => {
   test("the Claude login lists its source and each target, never a token", async ({ page }) => {
     await open(page, "#/settings");
     const login = page.getByRole("region", { name: "Claude login" });
-    await expect(login.getByText(/Access expires in 3 h/)).toBeVisible();
+    await expect(login.getByText(/^Expires in 3h/)).toBeVisible();
     const targets = login.getByRole("list", { name: "Claude login targets" });
-    await expect(targets.getByText("Ana / recipes")).toBeVisible();
+    await expect(targets.getByText("Ana · recipes")).toBeVisible();
     await expect(targets.locator("li", { hasText: "Boris" }).getByText("Waiting")).toBeVisible();
   });
 });
@@ -421,7 +420,7 @@ test.describe("shares", () => {
 
   test("an unreachable sharer's chats take no input and say why", async ({ page }) => {
     await open(page, "#/topic/ts1", ["/sharing/peer?name=ana&state=unreachable"]);
-    await expect(page.getByText("Ana’s Muxscope is not reachable.")).toBeVisible();
+    await expect(page.getByText("Ana's Muxscope is not reachable. What shows is the last it sent.")).toBeVisible();
     await expect(page.getByPlaceholder("Message")).toHaveCount(0);
     await fetch(`${MOCK}/sharing/peer?name=ana&state=linked`);
     await expect(page.getByPlaceholder("Message")).toBeVisible();

@@ -1,0 +1,4090 @@
+{
+ "addresses": [
+  {
+   "note": "Approve it.",
+   "shown": "Waiting for approval. Approve it.",
+   "state": "waiting"
+  },
+  {
+   "note": "At x.ts.net",
+   "shown": "At x.ts.net",
+   "state": "ready"
+  }
+ ],
+ "confirm": [
+  {
+   "button": "Stop and Update",
+   "message": "It stops first, so its agents end. It starts again with the new version, keeping its conversations and files.",
+   "running": true,
+   "title": "Update groceries?"
+  },
+  {
+   "button": "Update",
+   "message": "It starts again with the new version, keeping its conversations and files.",
+   "running": false,
+   "title": "Update groceries?"
+  }
+ ],
+ "containers": [
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": "boom",
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": "boom",
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": "boom",
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Stopped"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Stopped"
+    }
+   },
+   "fetch": true,
+   "label": "Stopped",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "stopped"
+   },
+   "start": true,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not reachable"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Not reachable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unreachable"
+   },
+   "start": false,
+   "stop": true
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": "boom",
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": "boom",
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": "boom",
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Unavailable"
+    },
+    "starting": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Unavailable"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Unavailable"
+    }
+   },
+   "fetch": false,
+   "label": "Unavailable",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "unavailable"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "boom",
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "boom",
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "boom",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Existing folder",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "existing",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "New repository",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "new",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": "Channel Closed by peer",
+     "settled": null,
+     "state": "Not finished"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": "Channel Closed by peer",
+     "settled": true,
+     "state": "Not finished"
+    }
+   },
+   "fetch": false,
+   "label": "Not finished",
+   "origin": "Cloned",
+   "project": {
+    "agents": 0,
+    "error": "Channel Closed by peer",
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "clone",
+    "repo": "",
+    "state": "absent"
+   },
+   "start": false,
+   "stop": false
+  }
+ ],
+ "failures": [
+  {
+   "error": null,
+   "kind": "project_create",
+   "plain": "Making the project didn't work."
+  },
+  {
+   "error": "",
+   "kind": "project_create",
+   "plain": "Making the project didn't work."
+  },
+  {
+   "error": "fatal: repository not found",
+   "kind": "project_create",
+   "plain": "That repository wasn't found, or you can't reach it."
+  },
+  {
+   "error": "Could not read Username for",
+   "kind": "project_create",
+   "plain": "That repository wasn't found, or you can't reach it."
+  },
+  {
+   "error": "HTTP 403",
+   "kind": "project_create",
+   "plain": "That repository wasn't found, or you can't reach it."
+  },
+  {
+   "error": "error 401x",
+   "kind": "project_create",
+   "plain": "That repository wasn't found, or you can't reach it."
+  },
+  {
+   "error": "x4013",
+   "kind": "project_create",
+   "plain": "That repository wasn't found, or you can't reach it."
+  },
+  {
+   "error": "Already Exists",
+   "kind": "project_create",
+   "plain": "A project with that name already exists."
+  },
+  {
+   "error": "No space left on device",
+   "kind": "project_create",
+   "plain": "This computer is out of disk space."
+  },
+  {
+   "error": "weird",
+   "kind": "project_create",
+   "plain": "Making the project didn't work."
+  },
+  {
+   "error": null,
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "fatal: repository not found",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "Could not read Username for",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "HTTP 403",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "error 401x",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "x4013",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "Already Exists",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "No space left on device",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  },
+  {
+   "error": "weird",
+   "kind": "instance_add",
+   "plain": "That didn't work."
+  }
+ ],
+ "folders": [
+  {
+   "name": "garden",
+   "path": "/home/a/projects/garden"
+  },
+  {
+   "name": "x",
+   "path": "/home/a/x/"
+  },
+  {
+   "name": "garden",
+   "path": "garden"
+  },
+  {
+   "name": "/",
+   "path": "/"
+  },
+  {
+   "name": "b",
+   "path": "a//b//"
+  }
+ ],
+ "instances": [
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Up · Current",
+   "up": true
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Up · Current · incomplete: pair",
+   "up": true
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Up · Update available",
+   "up": true
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Up · Update available · incomplete: pair",
+   "up": true
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Not reachable · Current",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Not reachable · Current · incomplete: pair",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Not reachable · Update available",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": true
+   },
+   "status": "Not reachable · Update available · incomplete: pair",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Current",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Current · incomplete: pair",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Update available",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "linked",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Update available · incomplete: pair",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Current",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": true,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Current · incomplete: pair",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "ready",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Update available",
+   "up": false
+  },
+  {
+   "instance": {
+    "current": false,
+    "display_name": "Ana",
+    "endpoint_up": true,
+    "link": "unreachable",
+    "name": "ana",
+    "port": 1,
+    "projects": [],
+    "providers": [],
+    "state": "incomplete: pair",
+    "web_url": "",
+    "worker_running": false
+   },
+   "status": "Worker down · Update available · incomplete: pair",
+   "up": false
+  }
+ ],
+ "jobs": [
+  {
+   "job": {
+    "id": "j",
+    "kind": "instance_add",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "Ana"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Adding Ana"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "instance_update",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "Ana"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Updating Ana"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "instance_remove",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "Ana"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Removing Ana"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "Ana"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating Ana"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_remove",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "Ana"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Removing Ana"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "machine_recreate",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "Ana"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Recreating Ana"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "instance_update",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": ""
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Updating everyone"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "instance_update",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "all"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Updating everyone"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "running",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "waiting",
+     "title": "A"
+    },
+    {
+     "status": "waiting",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "running",
+    "step": "a",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "running",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "running",
+    "step": "a",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "running",
+     "title": "A"
+    },
+    {
+     "status": "waiting",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "running",
+    "step": "b",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "running",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "running",
+    "step": "b",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "running",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "running",
+    "step": "c",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "running",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "running",
+    "step": "c",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "running",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "running",
+    "step": "zz",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "running",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "running",
+    "step": "zz",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "running",
+     "title": "A"
+    },
+    {
+     "status": "waiting",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "done",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "done",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "done",
+    "step": "a",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "done",
+    "step": "a",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "done",
+    "step": "b",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "done",
+    "step": "b",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "done",
+    "step": "c",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "done",
+    "step": "c",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "done",
+    "step": "zz",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "done",
+    "step": "zz",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "done",
+     "title": "c"
+    }
+   ],
+   "stepText": "Starting",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "failed",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "failed",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "failed",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "failed",
+     "title": "A"
+    },
+    {
+     "status": "waiting",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "failed",
+    "step": "a",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "failed",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "failed",
+    "step": "a",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "failed",
+     "title": "A"
+    },
+    {
+     "status": "waiting",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "failed",
+    "step": "b",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "failed",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "failed",
+    "step": "b",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "failed",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "failed",
+    "step": "c",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "a"
+    },
+    {
+     "status": "done",
+     "title": "b"
+    },
+    {
+     "status": "failed",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "failed",
+    "step": "c",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "done",
+     "title": "A"
+    },
+    {
+     "status": "done",
+     "title": "B"
+    },
+    {
+     "status": "failed",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "failed",
+    "step": "zz",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "failed",
+     "title": "a"
+    },
+    {
+     "status": "waiting",
+     "title": "b"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "labels": [
+     "A",
+     "B"
+    ],
+    "started_ms": 1,
+    "state": "failed",
+    "step": "zz",
+    "step_label": "Cloning",
+    "steps": [
+     "a",
+     "b",
+     "c"
+    ],
+    "target": "x"
+   },
+   "progress": [
+    {
+     "status": "failed",
+     "title": "A"
+    },
+    {
+     "status": "waiting",
+     "title": "B"
+    },
+    {
+     "status": "waiting",
+     "title": "c"
+    }
+   ],
+   "stepText": "Cloning",
+   "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "project_create",
+    "started_ms": 1,
+    "state": "done",
+    "steps": [],
+    "target": "x"
+   },
+   "progress": [],
+   "stepText": "Starting",
+   "title": "Creating x"
+  }
+ ],
+ "login": [
+  {
+   "line": "The Claude proxy is not running.",
+   "report": {
+    "plugin": "unavailable"
+   }
+  },
+  {
+   "line": "Not logged in. Run /login in your own Claude.",
+   "report": {
+    "source": {
+     "present": false
+    }
+   }
+  },
+  {
+   "line": "Unknown",
+   "report": {
+    "source": {}
+   }
+  },
+  {
+   "line": "Logged in",
+   "report": {
+    "source": {
+     "present": true
+    }
+   }
+  },
+  {
+   "line": "Expired",
+   "report": {
+    "source": {
+     "expires_ms": 1699999999999,
+     "present": true
+    }
+   }
+  },
+  {
+   "line": "Expires in 3h 20m · refreshed 2h ago",
+   "report": {
+    "source": {
+     "expires_ms": 1700012000000,
+     "present": true,
+     "refreshed_ms": 1699992800000
+    }
+   }
+  },
+  {
+   "line": "refreshed just now",
+   "report": {
+    "source": {
+     "present": true,
+     "refreshed_ms": 1699999970000
+    }
+   }
+  },
+  {
+   "line": "refreshing",
+   "report": {
+    "source": {
+     "present": true,
+     "refresh": "running",
+     "refreshed_ms": 1699999970000
+    }
+   }
+  },
+  {
+   "line": "Expires in 1m · refresh failed: run /login in your own Claude",
+   "report": {
+    "source": {
+     "expires_ms": 1700000090000,
+     "present": true,
+     "refresh": "failed"
+    }
+   }
+  },
+  {
+   "line": "Logged in",
+   "report": {
+    "source": {
+     "present": true,
+     "refresh": "ok",
+     "refreshed_ms": 0
+    }
+   }
+  }
+ ],
+ "shared": [
+  {
+   "a11y": "Shared by Georgi",
+   "composer": null,
+   "drives": true,
+   "label": "Shared by Georgi",
+   "linked": true,
+   "manages": false,
+   "note": null,
+   "peer": "Linked"
+  },
+  {
+   "a11y": "Shared by Georgi, Georgi's Muxscope is not reachable",
+   "composer": "Georgi's Muxscope is not reachable. What shows is the last it sent.",
+   "drives": false,
+   "label": "Shared by Georgi",
+   "linked": false,
+   "manages": false,
+   "note": "Georgi's Muxscope is not reachable",
+   "peer": "Not reachable"
+  }
+ ],
+ "taken": [
+  {
+   "taken": true,
+   "typed": "ana"
+  },
+  {
+   "taken": true,
+   "typed": "Ána"
+  },
+  {
+   "taken": true,
+   "typed": "  ana "
+  },
+  {
+   "taken": false,
+   "typed": "Bob"
+  },
+  {
+   "taken": false,
+   "typed": ""
+  },
+  {
+   "taken": false,
+   "typed": " "
+  },
+  {
+   "taken": false,
+   "typed": "bób"
+  }
+ ],
+ "targets": [
+  {
+   "id": "t1",
+   "input": 0,
+   "instance": "ana",
+   "label": "Waiting",
+   "machine": "garden",
+   "output": 0,
+   "requests": 0,
+   "state": "waiting",
+   "title": "Ana B · garden",
+   "trouble": false,
+   "usage": null
+  },
+  {
+   "id": "t1",
+   "input": 999,
+   "instance": "ana",
+   "label": "Ready",
+   "machine": null,
+   "output": 1000,
+   "requests": 1,
+   "state": "ready",
+   "title": "Ana B",
+   "trouble": false,
+   "usage": "1 request · 999 in · 1k out"
+  },
+  {
+   "id": "t1",
+   "input": 120000,
+   "instance": null,
+   "label": "Active",
+   "machine": "box",
+   "output": 8000,
+   "requests": 42,
+   "state": "active",
+   "title": "box",
+   "trouble": false,
+   "usage": "42 requests · 120k in · 8k out"
+  },
+  {
+   "id": "t1",
+   "input": 12345,
+   "instance": null,
+   "label": "Refused a connection",
+   "machine": null,
+   "output": 99950,
+   "requests": 3,
+   "state": "refused",
+   "title": "t1",
+   "trouble": true,
+   "usage": "3 requests · 12.3k in · 100k out"
+  },
+  {
+   "id": "t1",
+   "input": 1234567,
+   "instance": "bob",
+   "label": "Error",
+   "machine": "m",
+   "output": 99950000,
+   "requests": 2,
+   "state": "error",
+   "title": "bob · m",
+   "trouble": true,
+   "usage": "2 requests · 1.2M in · 100M out"
+  },
+  {
+   "id": "t1",
+   "input": 100000,
+   "instance": "zed",
+   "label": "Weird_state",
+   "machine": null,
+   "output": 950000,
+   "requests": 5,
+   "state": "weird_state",
+   "title": "zed",
+   "trouble": false,
+   "usage": "5 requests · 100k in · 950k out"
+  }
+ ],
+ "times": [
+  {
+   "ago": "now",
+   "countdown": "now",
+   "deletes": "Deletes soon",
+   "delta": -5000
+  },
+  {
+   "ago": "now",
+   "countdown": "now",
+   "deletes": "Deletes soon",
+   "delta": 0
+  },
+  {
+   "ago": "now",
+   "countdown": "now",
+   "deletes": "Deletes soon",
+   "delta": 59000
+  },
+  {
+   "ago": "now",
+   "countdown": "now",
+   "deletes": "Deletes soon",
+   "delta": 59499
+  },
+  {
+   "ago": "now",
+   "countdown": "1m",
+   "deletes": "Deletes soon",
+   "delta": 59500
+  },
+  {
+   "ago": "1m",
+   "countdown": "1m",
+   "deletes": "Deletes in 1m",
+   "delta": 60000
+  },
+  {
+   "ago": "1m",
+   "countdown": "1m",
+   "deletes": "Deletes in 1m",
+   "delta": 61000
+  },
+  {
+   "ago": "59m",
+   "countdown": "59m",
+   "deletes": "Deletes in 59m",
+   "delta": 3599000
+  },
+  {
+   "ago": "1h",
+   "countdown": "1h",
+   "deletes": "Deletes in 1h",
+   "delta": 3600000
+  },
+  {
+   "ago": "1h",
+   "countdown": "1h 1m",
+   "deletes": "Deletes in 1h",
+   "delta": 3660000
+  },
+  {
+   "ago": "23h",
+   "countdown": "23h 59m",
+   "deletes": "Deletes in 23h",
+   "delta": 86399000
+  },
+  {
+   "ago": "1d",
+   "countdown": "1d",
+   "deletes": "Deletes in 1d",
+   "delta": 86400000
+  },
+  {
+   "ago": "1d",
+   "countdown": "1d 1h",
+   "deletes": "Deletes in 1d",
+   "delta": 90000000
+  },
+  {
+   "ago": "2d",
+   "countdown": "2d 7h",
+   "deletes": "Deletes in 2d",
+   "delta": 200000000
+  }
+ ],
+ "tokens": [
+  {
+   "count": 0,
+   "text": "0"
+  },
+  {
+   "count": 1,
+   "text": "1"
+  },
+  {
+   "count": 999,
+   "text": "999"
+  },
+  {
+   "count": 1000,
+   "text": "1k"
+  },
+  {
+   "count": 1049,
+   "text": "1k"
+  },
+  {
+   "count": 1050,
+   "text": "1.1k"
+  },
+  {
+   "count": 1250,
+   "text": "1.2k"
+  },
+  {
+   "count": 12345,
+   "text": "12.3k"
+  },
+  {
+   "count": 99949,
+   "text": "99.9k"
+  },
+  {
+   "count": 99950,
+   "text": "100k"
+  },
+  {
+   "count": 99999,
+   "text": "100k"
+  },
+  {
+   "count": 100000,
+   "text": "100k"
+  },
+  {
+   "count": 123456,
+   "text": "123k"
+  },
+  {
+   "count": 999499,
+   "text": "999k"
+  },
+  {
+   "count": 999999,
+   "text": "1000k"
+  },
+  {
+   "count": 1000000,
+   "text": "1M"
+  },
+  {
+   "count": 1250000,
+   "text": "1.2M"
+  },
+  {
+   "count": 12345678,
+   "text": "12.3M"
+  },
+  {
+   "count": 99950000,
+   "text": "100M"
+  },
+  {
+   "count": 123000000,
+   "text": "123M"
+  }
+ ]
+}

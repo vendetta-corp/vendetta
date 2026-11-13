@@ -352,6 +352,71 @@ RustBuffer uniffi_muxscope_kit_fn_func_kit_version(RustCallStatus *_Nonnull out_
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_SOURCE_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_SOURCE_LINE
+RustBuffer uniffi_muxscope_kit_fn_func_login_source_line(int8_t unavailable, RustBuffer present, RustBuffer expires_ms, RustBuffer refreshed_ms, RustBuffer refresh, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_STATE_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_login_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_TARGET_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_TARGET_TITLE
+RustBuffer uniffi_muxscope_kit_fn_func_login_target_title(RustBuffer id, RustBuffer person, RustBuffer machine, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_USAGE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_USAGE
+RustBuffer uniffi_muxscope_kit_fn_func_login_usage(int64_t requests, int64_t input, int64_t output, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_CHANGE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_CHANGE_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_machine_change_label(RustBuffer change, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_CHANGE_SETTLED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_CHANGE_SETTLED
+int8_t uniffi_muxscope_kit_fn_func_machine_change_settled(RustBuffer change, RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_FOLDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_FOLDER_NAME
+RustBuffer uniffi_muxscope_kit_fn_func_machine_folder_name(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_OFFERS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_OFFERS
+RustBuffer uniffi_muxscope_kit_fn_func_machine_offers(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_ORIGIN_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_ORIGIN_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_machine_origin_label(RustBuffer origin, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_SHOWN_ERROR
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_SHOWN_ERROR
+RustBuffer uniffi_muxscope_kit_fn_func_machine_shown_error(RustBuffer state, RustBuffer error, RustBuffer change, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_SHOWN_STATE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_SHOWN_STATE
+RustBuffer uniffi_muxscope_kit_fn_func_machine_shown_state(RustBuffer state, RustBuffer change, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_STATE_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_machine_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_UPDATE_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MACHINE_UPDATE_CONFIRM
+RustBuffer uniffi_muxscope_kit_fn_func_machine_update_confirm(RustBuffer project, int8_t running, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FITTED
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FITTED
 RustBuffer uniffi_muxscope_kit_fn_func_mark_fitted(RustBuffer note, RustCallStatus *_Nonnull out_status
@@ -547,6 +612,56 @@ RustBuffer uniffi_muxscope_kit_fn_func_provider_status_line(RustBuffer status, R
 RustBuffer uniffi_muxscope_kit_fn_func_provider_switch_on(RustBuffer actions, RustBuffer status, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_ACCESSIBILITY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_ACCESSIBILITY
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_accessibility(RustBuffer by, int8_t linked, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_ADDRESS_SHOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_ADDRESS_SHOWN
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_address_shown(RustBuffer state, RustBuffer note, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_COMPOSER_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_COMPOSER_NOTE
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_composer_note(RustBuffer by, int8_t linked, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_INSTANCE_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_INSTANCE_STATUS
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_instance_status(int8_t worker_running, int8_t linked, int8_t current, RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_JOB_STEPS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_JOB_STEPS
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_job_steps(RustBuffer steps, RustBuffer labels, RustBuffer step, RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_JOB_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_JOB_TITLE
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_job_title(RustBuffer kind, RustBuffer target, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_NAME_TAKEN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_NAME_TAKEN
+int8_t uniffi_muxscope_kit_fn_func_sharing_name_taken(RustBuffer typed, RustBuffer taken, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_PEER_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_PEER_STATE_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_peer_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_PLAIN_JOB_FAILURE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_PLAIN_JOB_FAILURE
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_plain_job_failure(RustBuffer kind, RustBuffer error, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_STATE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_STATE_NOTE
+RustBuffer uniffi_muxscope_kit_fn_func_sharing_state_note(RustBuffer by, int8_t linked, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SLASH_MATCHED
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SLASH_MATCHED
 RustBuffer uniffi_muxscope_kit_fn_func_slash_matched(RustBuffer name, RustBuffer query, RustCallStatus *_Nonnull out_status
@@ -615,6 +730,26 @@ double uniffi_muxscope_kit_fn_func_video_frame_paused(double seconds, double dur
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_PLAY_START
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_PLAY_START
 double uniffi_muxscope_kit_fn_func_video_frame_play_start(double time, double duration, RustBuffer duration_ms, double fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_AGO
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_AGO
+RustBuffer uniffi_muxscope_kit_fn_func_words_ago(int64_t ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_COUNTDOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_COUNTDOWN
+RustBuffer uniffi_muxscope_kit_fn_func_words_countdown(int64_t at_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_DELETES_IN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_DELETES_IN
+RustBuffer uniffi_muxscope_kit_fn_func_words_deletes_in(int64_t deletes_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_TOKENS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_TOKENS
+RustBuffer uniffi_muxscope_kit_fn_func_words_tokens(int64_t count, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_MUXSCOPE_KIT_RUSTBUFFER_ALLOC
@@ -1017,6 +1152,84 @@ uint16_t uniffi_muxscope_kit_checksum_func_kit_version(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_SOURCE_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_SOURCE_LINE
+uint16_t uniffi_muxscope_kit_checksum_func_login_source_line(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_STATE_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_login_state_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_TARGET_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_TARGET_TITLE
+uint16_t uniffi_muxscope_kit_checksum_func_login_target_title(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_USAGE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_USAGE
+uint16_t uniffi_muxscope_kit_checksum_func_login_usage(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_CHANGE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_CHANGE_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_machine_change_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_CHANGE_SETTLED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_CHANGE_SETTLED
+uint16_t uniffi_muxscope_kit_checksum_func_machine_change_settled(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_FOLDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_FOLDER_NAME
+uint16_t uniffi_muxscope_kit_checksum_func_machine_folder_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_OFFERS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_OFFERS
+uint16_t uniffi_muxscope_kit_checksum_func_machine_offers(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_ORIGIN_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_ORIGIN_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_machine_origin_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_SHOWN_ERROR
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_SHOWN_ERROR
+uint16_t uniffi_muxscope_kit_checksum_func_machine_shown_error(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_SHOWN_STATE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_SHOWN_STATE
+uint16_t uniffi_muxscope_kit_checksum_func_machine_shown_state(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_STATE_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_machine_state_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_UPDATE_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MACHINE_UPDATE_CONFIRM
+uint16_t uniffi_muxscope_kit_checksum_func_machine_update_confirm(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FITTED
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FITTED
 uint16_t uniffi_muxscope_kit_checksum_func_mark_fitted(void
@@ -1251,6 +1464,66 @@ uint16_t uniffi_muxscope_kit_checksum_func_provider_switch_on(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_ACCESSIBILITY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_ACCESSIBILITY
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_accessibility(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_ADDRESS_SHOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_ADDRESS_SHOWN
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_address_shown(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_COMPOSER_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_COMPOSER_NOTE
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_composer_note(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_INSTANCE_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_INSTANCE_STATUS
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_instance_status(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_JOB_STEPS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_JOB_STEPS
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_job_steps(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_JOB_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_JOB_TITLE
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_job_title(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_NAME_TAKEN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_NAME_TAKEN
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_name_taken(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_PEER_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_PEER_STATE_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_peer_state_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_PLAIN_JOB_FAILURE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_PLAIN_JOB_FAILURE
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_plain_job_failure(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_STATE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_STATE_NOTE
+uint16_t uniffi_muxscope_kit_checksum_func_sharing_state_note(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SLASH_MATCHED
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SLASH_MATCHED
 uint16_t uniffi_muxscope_kit_checksum_func_slash_matched(void
@@ -1332,6 +1605,30 @@ uint16_t uniffi_muxscope_kit_checksum_func_video_frame_paused(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PLAY_START
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PLAY_START
 uint16_t uniffi_muxscope_kit_checksum_func_video_frame_play_start(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_AGO
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_AGO
+uint16_t uniffi_muxscope_kit_checksum_func_words_ago(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_COUNTDOWN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_COUNTDOWN
+uint16_t uniffi_muxscope_kit_checksum_func_words_countdown(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_DELETES_IN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_DELETES_IN
+uint16_t uniffi_muxscope_kit_checksum_func_words_deletes_in(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_TOKENS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_TOKENS
+uint16_t uniffi_muxscope_kit_checksum_func_words_tokens(void
     
 );
 #endif

@@ -10,6 +10,7 @@ import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 import { elapsedText, originLabel } from "./models";
 import { countdown } from "./timers";
+import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -116,5 +117,19 @@ describe("the shared kit's cases", () => {
       const label = originLabel({ kind: origin.kind as "agent", ...(origin.name !== null ? { name: origin.name } : {}) });
       expect(label).toEqual(origin.label !== null ? { lead: origin.lead, name: origin.label } : { lead: origin.lead });
     }
+  });
+  it("words jobs, machines, shares, and the Claude login", () => {
+    const people = fixture("people");
+    for (const { job, title, progress } of people.jobs as { job: Job; title: string; progress: { title: string; status: string }[] }[]) {
+      expect(jobTitle(job), JSON.stringify(job)).toBe(title);
+      expect(jobSteps(job).map((s) => ({ title: s.label, status: s.state })), JSON.stringify(job)).toEqual(progress);
+    }
+    for (const { kind, error, plain } of people.failures) expect(plainJobFailure(kind, error ?? "")).toBe(plain);
+    for (const { linked, composer } of people.shared) expect(inputBlocked({ by: "Georgi", state: linked ? "linked" : "unreachable" }) ?? null).toBe(composer);
+    for (const t of people.targets as { id: string; instance: string | null; machine: string | null; title: string }[]) {
+      const target = { id: t.id, kind: "machine", ...(t.instance ? { instance: t.instance } : {}), ...(t.machine ? { machine: t.machine } : {}) } as LoginTarget;
+      expect(targetName(target, (n) => (n === "ana" ? "Ana B" : n))).toBe(t.title);
+    }
+    for (const { count, text } of people.tokens) expect(tokens(count)).toBe(text);
   });
 });

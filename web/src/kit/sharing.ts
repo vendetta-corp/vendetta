@@ -144,17 +144,11 @@ export type StepState = "done" | "running" | "failed" | "waiting";
 
 /**
  * Each step of a job, in the words the server sent, with how far it got: those before `step` done, `step` itself as the job is, the rest waiting.
- * A job with no step yet is starting: every step waits.
+ * A running job with no step yet is starting: every step waits; a failed one failed at its first.
  */
 export function jobSteps(job: Job): { step: string; label: string; state: StepState }[] {
-  const at = job.step ? job.steps.indexOf(job.step) : -1;
-  return job.steps.map((step, index) => {
-    const label = job.labels?.[index] ?? step;
-    if (job.state === "done") return { step, label, state: "done" };
-    if (at < 0 || index > at) return { step, label, state: "waiting" };
-    if (index < at) return { step, label, state: "done" };
-    return { step, label, state: job.state === "failed" ? "failed" : "running" };
-  });
+  const read = kit.sharingJobSteps(job.steps, job.labels ?? [], job.step ?? undefined, job.state);
+  return job.steps.map((step, i) => ({ step, label: read[2 * i], state: read[2 * i + 1] as StepState }));
 }
 
 /**
@@ -163,30 +157,12 @@ export function jobSteps(job: Job): { step: string; label: string; state: StepSt
  * that merely ended ("channel closed"), which "Not reachable" already says.
  */
 export function machineError(project: Pick<ContainerProject, "error" | "state">, settling: boolean): string | undefined {
-  const error = project.error?.trim();
-  if (!error || settling) return undefined;
-  if (project.state === "unreachable" && /channel closed/i.test(error)) return undefined;
-  return error;
+  return settling ? undefined : kit.machineShownError(project.state, project.error?.trim() || undefined, undefined);
 }
 
 /** What a job does, as its row says: "Adding ana", "Updating everyone", as iOS's `WireJob.title`. */
 export function jobTitle(job: Pick<Job, "kind" | "target">): string {
-  const everyone = !job.target || job.target === "all";
-  switch (job.kind) {
-    case "instance_add":
-      return `Adding ${job.target}`;
-    case "instance_update":
-      return everyone ? "Updating everyone" : `Updating ${job.target}`;
-    case "instance_remove":
-      return `Removing ${job.target}`;
-    case "project_create":
-      return `Creating ${job.target}`;
-    case "project_remove":
-      return `Removing ${job.target}`;
-    case "machine_recreate":
-      return `Recreating ${job.target}`;
-  }
-  return job.target;
+  return kit.sharingJobTitle(job.kind, job.target);
 }
 
 /** A provider switch's job row: "Turning Voice off for Ana". */
@@ -388,18 +364,14 @@ export function parseClaudeLogin(value: unknown): ClaudeLogin | undefined {
   return { ...(source ? { source } : {}), targets, unavailable: !source && f.plugin === "unavailable" };
 }
 
-/** A target's name for people: "Ana", "groceries", "Ana / recipes". */
+/** A target's name for people: "Ana", "groceries", "Ana · recipes". */
 export function targetName(target: LoginTarget, displayOf: (name: string) => string = (n) => n): string {
-  const person = target.instance ? displayOf(target.instance) : undefined;
-  if (target.kind === "instance") return person ?? target.id;
-  return person ? `${person} / ${target.machine ?? target.id}` : target.machine ?? target.id;
+  return kit.loginTargetTitle(target.id, target.instance ? displayOf(target.instance) : undefined, target.machine);
 }
 
-/** Token counts as people read them: 950, 31k, 1.2M. */
+/** Token counts as people read them: 950, 12.3k, 1.2M. */
 export function tokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
-  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  return kit.wordsTokens(n);
 }
 
 // MARK: What a share allows
@@ -407,25 +379,18 @@ export function tokens(n: number): string {
 /** Something done to a chat that a share may or may not allow (docs/protocol.md). */
 export type ChatAction = "send" | "answer" | "interrupt" | "commands" | "photo" | "resume" | "create" | "stop" | "delete" | "rename" | "keep" | "team" | "approve" | "mute" | "share";
 
-/** What a shared project lets the person do: prompt, answer, interrupt, resume, start agents; and mute for themselves. */
-const SHARED: ReadonlySet<ChatAction> = new Set(["send", "answer", "interrupt", "commands", "photo", "resume", "create", "mute"]);
-
 /**
  * Whether this person may do it in a chat: everything in their own; in a shared
  * project what a share gives, never the sharer's stop, delete, or machine, and
  * nothing that writes while the sharer is out of reach. Their mute is theirs.
  */
 export function allows(shared: SharedFrom | undefined, action: ChatAction): boolean {
-  if (!shared) return true;
-  if (action === "mute") return true;
-  if (shared.state !== "linked") return false;
-  return SHARED.has(action);
+  return kit.sharingAllows(shared ? shared.state === "linked" : undefined, action);
 }
 
 /** Why a shared chat takes no input, as the composer's place says it; none when it does. */
 export function inputBlocked(shared: SharedFrom | undefined): string | undefined {
-  if (!shared || shared.state === "linked") return undefined;
-  return `${shared.by}’s Muxscope is not reachable.`;
+  return shared && kit.sharingComposerNote(shared.by, shared.state === "linked");
 }
 
 /** Only a container project of this person's own can be shared. */
@@ -458,7 +423,7 @@ export function cloneName(url: string): string {
 
 /** A folder's last part, as an existing project's machine is named from it. */
 export function folderName(path: string): string {
-  return path.trim().replace(/\/+$/, "").split("/").pop() ?? "";
+  return kit.machineFolderName(path.trim());
 }
 
 /** Names `muxscope instance add` takes: a lowercase letter, then lowercase letters, digits, dashes, and underscores, at most 32. */
@@ -507,9 +472,5 @@ export function repeatsEnded(text: string, recent: { by: string }[]): boolean {
  * behind Details. Only a project's creation has more than a generic one.
  */
 export function plainJobFailure(kind: string, error = ""): string {
-  if (kind !== "project_create") return "That didn't work.";
-  if (/not found|could not read Username|Authentication failed|\b40[13]\b/i.test(error)) return "That repository wasn't found, or you can't reach it.";
-  if (/already exists/i.test(error)) return "A project with that name already exists.";
-  if (/No space left/i.test(error)) return "This computer is out of disk space.";
-  return "Making the project didn't work.";
+  return kit.sharingPlainJobFailure(kind, error);
 }

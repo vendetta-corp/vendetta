@@ -685,3 +685,144 @@ pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
     let (lead, name) = crate::models::origin_label(&crate::models::origin(kind, name));
     std::iter::once(lead).chain(name).collect()
 }
+
+#[wasm_bindgen(js_name = sharingComposerNote)]
+pub fn sharing_composer_note(by: &str, linked: bool) -> Option<String> {
+    crate::sharing::composer_note(by, linked)
+}
+
+#[wasm_bindgen(js_name = sharingAccessibility)]
+pub fn sharing_accessibility(by: &str, linked: bool) -> String {
+    crate::sharing::shared_accessibility(by, linked)
+}
+
+/// `linked` is absent for one's own chat.
+#[wasm_bindgen(js_name = sharingAllows)]
+pub fn sharing_allows(linked: Option<bool>, action: &str) -> bool {
+    crate::sharing::allows(linked, action)
+}
+
+#[wasm_bindgen(js_name = sharingJobTitle)]
+pub fn sharing_job_title(kind: &str, target: &str) -> String {
+    crate::sharing::job_title(kind, target)
+}
+
+/// Each step's words then status, flattened: `[title, status, title, status, …]`.
+#[wasm_bindgen(js_name = sharingJobSteps)]
+pub fn sharing_job_steps(
+    steps: Vec<String>,
+    labels: Vec<String>,
+    step: Option<String>,
+    state: &str,
+) -> Vec<String> {
+    let (steps, labels) = (strs(&steps), strs(&labels));
+    crate::sharing::job_steps(&steps, step.as_deref(), state)
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, status)| {
+            [
+                crate::sharing::step_label(&steps, &labels, index).to_owned(),
+                status.name().to_owned(),
+            ]
+        })
+        .collect()
+}
+
+#[wasm_bindgen(js_name = sharingInstanceStatus)]
+pub fn sharing_instance_status(
+    worker_running: bool,
+    linked: bool,
+    current: bool,
+    state: &str,
+) -> String {
+    crate::sharing::instance_status(worker_running, linked, current, state)
+}
+
+#[wasm_bindgen(js_name = sharingAddressShown)]
+pub fn sharing_address_shown(state: &str, note: &str) -> String {
+    crate::sharing::address_shown(state, note)
+}
+
+#[wasm_bindgen(js_name = machineStateLabel)]
+pub fn machine_state_label(state: &str) -> String {
+    crate::sharing::container_state_label(state).to_owned()
+}
+
+#[wasm_bindgen(js_name = machineChangeLabel)]
+pub fn machine_change_label(change: &str) -> String {
+    crate::sharing::machine_change_label(change).to_owned()
+}
+
+#[wasm_bindgen(js_name = machineShownError)]
+pub fn machine_shown_error(
+    state: &str,
+    error: Option<String>,
+    change: Option<String>,
+) -> Option<String> {
+    crate::sharing::machine_shown_error(state, error.as_deref(), change.as_deref())
+        .map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = machineFolderName)]
+pub fn machine_folder_name(path: &str) -> String {
+    crate::sharing::folder_name(path).to_owned()
+}
+
+#[wasm_bindgen(js_name = sharingPlainJobFailure)]
+pub fn sharing_plain_job_failure(kind: &str, error: &str) -> String {
+    crate::sharing::plain_job_failure(kind, error).to_owned()
+}
+
+#[wasm_bindgen(js_name = loginTargetTitle)]
+pub fn login_target_title(id: &str, person: Option<String>, machine: Option<String>) -> String {
+    crate::sharing::login_target_title(id, person.as_deref(), machine.as_deref())
+}
+
+#[wasm_bindgen(js_name = loginStateLabel)]
+pub fn login_state_label(state: &str) -> String {
+    crate::sharing::login_state_label(state)
+}
+
+#[wasm_bindgen(js_name = loginUsage)]
+pub fn login_usage(requests: f64, input: f64, output: f64) -> Option<String> {
+    crate::sharing::login_usage(requests as i64, input as i64, output as i64)
+}
+
+#[wasm_bindgen(js_name = loginSourceLine)]
+pub fn login_source_line(
+    unavailable: bool,
+    present: Option<bool>,
+    expires_ms: Option<f64>,
+    refreshed_ms: Option<f64>,
+    refresh: Option<String>,
+    now_ms: f64,
+) -> String {
+    let source = crate::sharing::LoginSource {
+        unavailable,
+        present,
+        expires_ms: expires_ms.map(|ms| ms as i64),
+        refreshed_ms: refreshed_ms.map(|ms| ms as i64),
+        refresh: refresh.as_deref(),
+    };
+    crate::sharing::login_source_line(&source, now_ms as i64)
+}
+
+#[wasm_bindgen(js_name = wordsTokens)]
+pub fn words_tokens(count: f64) -> String {
+    crate::words::tokens(count as i64)
+}
+
+#[wasm_bindgen(js_name = wordsCountdown)]
+pub fn words_countdown(at_ms: f64, now_ms: f64) -> String {
+    crate::words::countdown(at_ms as i64, now_ms as i64)
+}
+
+#[wasm_bindgen(js_name = wordsAgo)]
+pub fn words_ago(ms: f64, now_ms: f64) -> String {
+    crate::words::ago(ms as i64, now_ms as i64)
+}
+
+#[wasm_bindgen(js_name = wordsDeletesIn)]
+pub fn words_deletes_in(deletes_ms: f64, now_ms: f64) -> String {
+    crate::words::deletes_in(deletes_ms as i64, now_ms as i64)
+}

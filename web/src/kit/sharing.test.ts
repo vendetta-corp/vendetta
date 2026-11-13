@@ -74,7 +74,7 @@ describe("shared chats", () => {
   });
 
   test("the composer's place says why a shared chat takes no input: only an unreachable sharer", () => {
-    expect(inputBlocked({ ...shared, state: "unreachable" })).toBe("Georgi’s Muxscope is not reachable.");
+    expect(inputBlocked({ ...shared, state: "unreachable" })).toBe("Georgi's Muxscope is not reachable. What shows is the last it sent.");
     expect(inputBlocked(shared)).toBeUndefined();
     expect(inputBlocked(undefined)).toBeUndefined();
   });
@@ -256,10 +256,11 @@ describe("parsers", () => {
     expect(login?.targets[1].state).toBe("error");
     expect(JSON.stringify(login)).not.toContain("sk-secret");
     expect(targetName(login!.targets[0])).toBe("groceries");
-    expect(targetName(login!.targets[1], (n) => (n === "ana" ? "Ana" : n))).toBe("Ana / recipes");
+    expect(targetName(login!.targets[1], (n) => (n === "ana" ? "Ana" : n))).toBe("Ana · recipes");
     expect(parseClaudeLogin({ source: null, targets: [], plugin: "unavailable" })).toEqual({ targets: [], unavailable: true });
     expect(parseClaudeLogin({})).toBeUndefined();
     expect([tokens(950), tokens(31000), tokens(1_200_000)]).toEqual(["950", "31k", "1.2M"]);
+    expect(tokens(12_345)).toBe("12.3k");
   });
 
   test("a time ahead", () => {
