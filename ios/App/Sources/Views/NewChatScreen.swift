@@ -2,7 +2,7 @@ import MuxscopeKit
 import SwiftUI
 
 /// A new chat: mostly one big composer, its project and whether it is
-/// ephemeral at the top, the agent's choices as chips beside Send. Send
+/// ephemeral at the top, the agent's choices as chips on a row of their own. Send
 /// starts an agent there with the text as its first message; To Master sends
 /// the text to the Master's chat instead and opens it.
 struct NewChatScreen: View {
@@ -98,7 +98,7 @@ struct NewChatScreen: View {
                     .accessibilityIdentifier("new-chat-error")
             }
         } middle: {
-            if !model.simple { choices }
+            if !model.simple { choices.padding(.bottom, 4) }
         } actions: { canSend in
             HStack(spacing: 6) {
                 if let master, !managing {
@@ -305,7 +305,7 @@ struct NewChatScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 12)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .frame(height: 44)

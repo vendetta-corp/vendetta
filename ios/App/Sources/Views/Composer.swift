@@ -12,6 +12,7 @@ struct Composer: View {
     /// save per keystroke would redraw them all.
     @State private var drafting: Task<Void, Never>?
     @State private var attachments: [OutgoingAttachment] = []
+    static let expandWidth: CGFloat = 32
     /// The text takes more than one line: the expand button shows.
     @State private var multiline = false
     @State private var expanded = false
@@ -90,7 +91,8 @@ struct Composer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 12)
-                    .padding(.trailing, multiline ? 24 : 0)
+                    // The expand button's corner: text never runs under it.
+                    .padding(.trailing, multiline ? Self.expandWidth : 0)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("composer")
                     .overlay(alignment: .topTrailing) {
@@ -103,7 +105,7 @@ struct Composer: View {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(Quiet.muted)
-                                    .frame(width: 32, height: 32)
+                                    .frame(width: Self.expandWidth, height: 32)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
