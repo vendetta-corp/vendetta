@@ -862,7 +862,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             if let marks, !marks.isEmpty, text.isEmpty { return marks.count == 1 ? "1 mark" : "\(marks.count) marks" }
             if alert != nil { return "🔔 \(text)" }
             if timer != nil { return "⏱ \(text)" }
-            let shown = responses.map { spoken($0).last ?? "Thinking…" } ?? text
+            // Nor its tool calls: a turn that has only called tools previews nothing.
+            let shown = responses.map { all in
+                let said = spoken(all)
+                if said.isEmpty { return "Thinking…" }
+                return said.reversed().map(ToolCalls.without).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+            } ?? (format == .progress ? ToolCalls.without(text) : text)
             let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return Self.linkLabels(line).replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "")
@@ -879,7 +884,11 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// a turn that only thought reads "Thinking…" while the agent runs, and
     /// the agent's state once it stopped without a word, as after an interrupt.
     public func rowPreview(state: AgentState) -> String {
-        state != .running && onlyThought ? state.label : preview
+        if state != .running && onlyThought { return state.label }
+        let shown = preview
+        if !shown.isEmpty { return shown }
+        // A turn that has only called tools says the newest call, without its mark.
+        return ToolCalls.newest(in: responses.map { spoken($0).last ?? "" } ?? text) ?? ""
     }
 
     /// Markdown links as their labels, as a one-line preview shows them.

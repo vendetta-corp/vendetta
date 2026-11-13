@@ -30,6 +30,31 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    func testPreviewsNeverShowToolCallLines() throws {
+        let cases = try fixture("tool_previews").array ?? []
+        XCTAssertFalse(cases.isEmpty)
+        for item in cases {
+            let message = try XCTUnwrap(Message(json: item["wire"]))
+            XCTAssertEqual(message.preview, item["preview"].string, message.id)
+            XCTAssertEqual(message.rowPreview(state: .running), item["running"].string, message.id)
+            XCTAssertEqual(message.rowPreview(state: .idle), item["idle"].string, message.id)
+        }
+    }
+
+    func testParsesToolCallsAndNamesTheirKind() throws {
+        let cases = try fixture("tool_kinds")
+        guard case .object(let kinds) = cases["kinds"] else { return XCTFail("kinds") }
+        XCTAssertFalse(kinds.isEmpty)
+        for (name, kind) in kinds {
+            XCTAssertEqual("\(ToolCalls.kind(name))", kind.string, name)
+        }
+        for item in cases["lines"].array ?? [] {
+            let parsed = ToolCalls.parse(item["line"].string ?? "")
+            XCTAssertEqual(parsed?.name, item["name"].string)
+            XCTAssertEqual(parsed?.detail, item["detail"].string)
+        }
+    }
+
     func testSplitsMarkdown() throws {
         for item in try fixture("markdown").array ?? [] {
             let text = item["text"].string ?? ""

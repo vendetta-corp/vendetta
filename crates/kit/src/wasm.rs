@@ -21,6 +21,18 @@ pub fn speakable(markdown: &str) -> String {
     crate::speakable::speakable(markdown)
 }
 
+/// One tool-call line (`⏺ Bash(cargo test)`) as `[name, detail?]`; none for any other line.
+#[wasm_bindgen(js_name = toolCallLine)]
+pub fn tool_call_line(line: &str) -> Option<Vec<String>> {
+    markdown::tool_call(line).map(|(name, detail)| std::iter::once(name).chain(detail).collect())
+}
+
+/// What a tool does, by its name, for its icon: `terminal`, `read`, `edit`, `search`, `web`, `agent`, `todo`, or `other`.
+#[wasm_bindgen(js_name = toolKind)]
+pub fn tool_kind(name: &str) -> String {
+    markdown::tool_kind(name).name().to_owned()
+}
+
 /// The text without its tool-call lines; empty when it held only those.
 #[wasm_bindgen(js_name = withoutToolCalls)]
 pub fn without_tool_calls(text: &str) -> String {

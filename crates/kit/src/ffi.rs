@@ -18,6 +18,25 @@ pub fn speakable(markdown: String) -> String {
     crate::speakable::speakable(&markdown)
 }
 
+/// One tool-call line's tool and what it was given.
+#[derive(uniffi::Record)]
+pub struct ToolCallParts {
+    pub name: String,
+    pub detail: Option<String>,
+}
+
+/// One tool-call line (`⏺ Bash(cargo test)`) as its parts; none for any other line.
+#[uniffi::export]
+pub fn tool_call_line(line: String) -> Option<ToolCallParts> {
+    markdown::tool_call(&line).map(|(name, detail)| ToolCallParts { name, detail })
+}
+
+/// What a tool does, by its name, for its icon.
+#[uniffi::export]
+pub fn tool_kind(name: String) -> markdown::ToolKind {
+    markdown::tool_kind(&name)
+}
+
 /// The text without its tool-call lines; empty when it held only those.
 #[uniffi::export]
 pub fn without_tool_calls(text: String) -> String {

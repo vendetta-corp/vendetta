@@ -1,0 +1,26 @@
+{
+  "kinds" : {
+    "Bash" : "terminal",
+    "exec_command" : "terminal",
+    "Read" : "read",
+    "Edit" : "edit",
+    "Write" : "edit",
+    "MultiEdit" : "edit",
+    "apply_patch" : "edit",
+    "Grep" : "search",
+    "Glob" : "search",
+    "WebFetch" : "web",
+    "WebSearch" : "web",
+    "Task" : "agent",
+    "TodoWrite" : "todo",
+    "mcp__brave__click" : "other",
+    "AskUserQuestion" : "other"
+  },
+  "lines" : [
+    { "line" : "⏺ Bash(cargo test --workspace)", "name" : "Bash", "detail" : "cargo test --workspace" },
+    { "line" : "  ⏺ TodoWrite", "name" : "TodoWrite", "detail" : null },
+    { "line" : "⏺ Read(src/a (copy).rs)", "name" : "Read", "detail" : "src/a (copy).rs" },
+    { "line" : "⏺ not a tool line", "name" : null, "detail" : null },
+    { "line" : "Bash(cargo test)", "name" : null, "detail" : null }
+  ]
+}

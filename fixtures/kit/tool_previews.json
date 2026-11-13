@@ -1,0 +1,18 @@
+[
+  {
+    "wire" : { "id" : "1", "from" : "agent", "kind" : "text", "format" : "progress", "ts" : 1700000000000, "text" : "", "responses" : ["Reading it\n\n⏺ Read(src/a.rs)", "⏺ Bash(cargo test)"] },
+    "preview" : "Reading it", "running" : "Reading it", "idle" : "Reading it"
+  },
+  {
+    "wire" : { "id" : "2", "from" : "agent", "kind" : "text", "format" : "progress", "ts" : 1700000000000, "text" : "", "responses" : ["⏺ Bash(cargo test)\n⏺ Edit(src/a.rs)"] },
+    "preview" : "", "running" : "Edit(src/a.rs)", "idle" : "Edit(src/a.rs)"
+  },
+  {
+    "wire" : { "id" : "3", "from" : "agent", "kind" : "text", "format" : "progress", "ts" : 1700000000000, "text" : "", "responses" : ["Weighing it", "⏺ TodoWrite"], "thinking" : [0] },
+    "preview" : "", "running" : "TodoWrite", "idle" : "TodoWrite"
+  },
+  {
+    "wire" : { "id" : "4", "from" : "agent", "kind" : "text", "format" : "markdown", "ts" : 1700000000000, "text" : "Done: ⏺ is a record button." },
+    "preview" : "Done: ⏺ is a record button.", "running" : "Done: ⏺ is a record button.", "idle" : "Done: ⏺ is a record button."
+  }
+]

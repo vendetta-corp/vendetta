@@ -535,11 +535,28 @@ impl Message {
                 if self.timer.is_some() {
                     return format!("⏱ {}", self.text);
                 }
+                // Nor its tool calls: a turn that has only called tools previews nothing.
                 let shown = match &self.responses {
-                    Some(_) => self.said().last().copied().unwrap_or("Thinking…"),
-                    None => &self.text,
+                    Some(_) => {
+                        let said = self.said();
+                        said.iter()
+                            .rev()
+                            .map(|text| crate::markdown::without_tool_calls(text))
+                            .find(|text| !text.trim_matches(is_space).is_empty())
+                            .unwrap_or_else(|| {
+                                if said.is_empty() {
+                                    "Thinking…".to_owned()
+                                } else {
+                                    String::new()
+                                }
+                            })
+                    }
+                    None if self.format == Format::Progress => {
+                        crate::markdown::without_tool_calls(&self.text)
+                    }
+                    None => self.text.clone(),
                 };
-                plain_line(lines(shown).next().unwrap_or(""))
+                plain_line(lines(&shown).next().unwrap_or(""))
             }
         }
     }
@@ -557,10 +574,20 @@ impl Message {
     /// What a chat's row says under its title while its agent is in `state`.
     pub fn row_preview(&self, state: AgentState) -> String {
         if state != AgentState::Running && self.only_thought() {
-            state.label().to_owned()
-        } else {
-            self.preview()
+            return state.label().to_owned();
         }
+        let preview = self.preview();
+        if !preview.is_empty() {
+            return preview;
+        }
+        // A turn that has only called tools says the newest call, without its mark.
+        let newest = match &self.responses {
+            Some(_) => self.said().last().copied().unwrap_or(""),
+            None => &self.text,
+        };
+        crate::markdown::last_tool_call(newest)
+            .map(|(name, detail)| crate::markdown::tool_text(&name, detail.as_deref()))
+            .unwrap_or_default()
     }
 
     /// A text message without text, media, or buttons; a timer or an alert

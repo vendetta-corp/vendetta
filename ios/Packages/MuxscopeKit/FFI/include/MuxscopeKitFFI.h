@@ -983,6 +983,16 @@ RustBuffer uniffi_muxscope_kit_fn_func_timer_clock(int64_t seconds, RustCallStat
 RustBuffer uniffi_muxscope_kit_fn_func_timer_widest(int64_t seconds, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TOOL_CALL_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TOOL_CALL_LINE
+RustBuffer uniffi_muxscope_kit_fn_func_tool_call_line(RustBuffer line, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TOOL_KIND
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TOOL_KIND
+RustBuffer uniffi_muxscope_kit_fn_func_tool_kind(RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_ARRANGE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_ARRANGE
 RustBuffer uniffi_muxscope_kit_fn_func_tree_arrange(RustBuffer tree, RustBuffer ids, RustBuffer projects, RustBuffer chats, RustCallStatus *_Nonnull out_status
@@ -2127,6 +2137,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_timer_clock(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_WIDEST
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_WIDEST
 uint16_t uniffi_muxscope_kit_checksum_func_timer_widest(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TOOL_CALL_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TOOL_CALL_LINE
+uint16_t uniffi_muxscope_kit_checksum_func_tool_call_line(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TOOL_KIND
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TOOL_KIND
+uint16_t uniffi_muxscope_kit_checksum_func_tool_kind(void
     
 );
 #endif
