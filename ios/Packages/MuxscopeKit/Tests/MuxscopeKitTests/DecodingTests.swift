@@ -34,7 +34,6 @@ final class DecodingTests: XCTestCase {
         same(WireFeatures.self, value)
         same(WireHistoryEntry.self, value)
         same(WireOverview.self, value)
-        same(WireCanvas.self, value)
         same([WireMessage].self, value)
         same([String: JSON].self, value)
         same([JSON].self, value)
@@ -139,12 +138,6 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":true,"peek":[]}"#)?.kept, true)
         XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":false,"deletes_ms":12}"#)?.deletes_ms, 12)
         XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":false}"#)?.ephemeral, true)
-
-        let window = #"{"key":"k","title":"A","provider":"omp","project":"p","state":"exited","detail":"","updated_ms":7,"topic":"t1","conversation_key":"c1","parent":null,"x":-3,"y":4,"w":80,"h":20,"terminal":false,"exited":true,"ephemeral":false"#
-        let board = decoded(WireCanvasWindow.self, window + #","kept":false,"deletes_ms":1793000000999}"#)
-        XCTAssertEqual(board?.deletes_ms, 1_793_000_000_999)
-        XCTAssertEqual(board?.x, -3)
-        XCTAssertEqual(decoded(WireCanvasWindow.self, window + #","kept":true}"#)?.kept, true)
 
         let message = #"{"id":"9","topic":"t1","from":"owner","ts":1793000000000,"kind":"text","text":"**Done**: see [it](muxscope://conversation/abc)","format":"plain""#
         XCTAssertNil(decoded(WireMessage.self, message + "}")?.origin)

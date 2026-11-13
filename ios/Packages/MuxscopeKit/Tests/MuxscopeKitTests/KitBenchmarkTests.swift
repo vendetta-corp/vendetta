@@ -4,7 +4,7 @@ import XCTest
 @testable import MuxscopeKit
 
 /// Times what the shared Rust kit does for the app, as the app calls it: per
-/// message render, per keystroke, per list render, and per canvas frame. Set
+/// message render, per keystroke, per list render, and per stroke. Set
 /// MUXSCOPE_BENCHMARK=1 and build with `-c release -Xswiftc -enable-testing`.
 /// Keeps a result alive, so the optimizer cannot drop the work behind it.
 @inline(never)
@@ -137,61 +137,6 @@ final class KitBenchmarkTests: XCTestCase {
         Bench.time("sharedWith: 150 chat headers") { for list in shares { keep(sharedWith(list)) } }
         Self.each("displayNameProblem", count: 10_000) {
             for _ in 0..<10_000 { keep(displayNameProblem("Ana Petrova")) }
-        }
-    }
-
-    /// One frame of a camera move over 30 windows in 6 projects, as the
-    /// board's body asks the kit for it.
-    func testBenchmarkKitCanvas() {
-        var windows: [WireCanvasWindow] = []
-        for p in 0..<6 {
-            for w in 0..<5 {
-                windows.append(
-                    window("w\(p)-\(w)", "project-\(p)", Int32(p * 90), Int32(w * 30), parent: w > 0 ? "w\(p)-0" : nil))
-            }
-        }
-        let canvas = board(windows)
-        let viewport = CanvasSize(w: 390, h: 844)
-        let from = CanvasCamera(x: 0, y: 0, zoom: 0.3)
-        let to = CanvasCamera(x: -400, y: -200, zoom: 0.9)
-        let anchor = CanvasPoint(x: 195, y: 422)
-        let content = CanvasRect.bounds(canvas.windows.map(\.cells.points))
-        let glide = CanvasGlide(velocity: CanvasPoint(x: 1800, y: -900), camera: from, content: content, viewport: viewport)!
-        let edges = Board.edges(canvas.windows, notes: canvas.notes)
-        print("benchmark board: \(canvas.windows.count) windows, \(canvas.frames.count) frames, \(edges.count) edges")
-        Self.each("CanvasCamera.between", count: 10_000) {
-            for i in 0..<10_000 { keep(CanvasCamera.between(from, to, anchor: anchor, progress: Double(i) / 10_000)) }
-        }
-        Self.each("CanvasGlide.travel", count: 10_000) {
-            for i in 0..<10_000 { keep(glide.travel(at: Double(i) / 10_000)) }
-        }
-        Self.each("CanvasGlide(velocity:)", count: 10_000) {
-            for _ in 0..<10_000 {
-                keep(CanvasGlide(velocity: CanvasPoint(x: 1800, y: -900), camera: from, content: content, viewport: viewport))
-            }
-        }
-        Self.each("CanvasLayout.bar", count: 10_000) {
-            for i in 0..<10_000 { keep(CanvasLayout.bar(windowHeight: 400, zoom: Double(i % 100) / 100)) }
-        }
-        let frame = {
-            let camera = CanvasCamera.between(from, to, anchor: anchor, progress: 0.4)
-            keep(glide.travel(at: 0.2))
-            keep(CanvasCamera.dotSpacing(camera.zoom))
-            keep(CanvasLayout.detailRegion(current: nil, visible: camera.visible(viewport)))
-            for window in canvas.windows {
-                let rect = camera.toScreen(window.cells.points)
-                keep(CanvasLayout.bar(windowHeight: rect.h, zoom: camera.zoom))
-                keep(CanvasLayout.pictureZoom(camera.zoom))
-            }
-            for edge in edges {
-                guard let parent = canvas.cells(edge.parent), let child = canvas.cells(edge.child) else { continue }
-                keep(EdgeRoute(parent: camera.toScreen(parent.points), child: camera.toScreen(child.points), bend: 48 * camera.zoom))
-            }
-            keep(Board.treeLines(canvas.frames))
-        }
-        Self.each("canvas frame (30 windows, edges, tree)", count: 100) { for _ in 0..<100 { frame() } }
-        Self.each("Board.pollOrder", count: 1_000) {
-            for _ in 0..<1_000 { keep(Board.pollOrder(canvas.windows, camera: to, viewport: viewport, selected: "w2-0")) }
         }
     }
 

@@ -7,8 +7,7 @@ public enum RequestRetry {
 
     /// Requests that only read, by kind and action: safe to ask again.
     static let reads: [String: Set<String>] = [
-        "agents": ["history", "projects", "options", "project_files", "overview", "canvas", "info", "screens", "commands",
-                   "team_choices"],
+        "agents": ["history", "projects", "options", "project_files", "overview", "info", "commands", "team_choices"],
         "schedule": ["list", "history", "preview"],
         "task": ["list"],
         "people": ["list", "instances"],

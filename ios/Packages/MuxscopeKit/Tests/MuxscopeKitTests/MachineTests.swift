@@ -63,7 +63,7 @@ final class MachineTests: XCTestCase {
         XCTAssertEqual(entry.following(nil).machine?.state, .stopped)
     }
 
-    func testOverviewAgentsAndCanvasWindowsInAMachineHaveNoHostPane() throws {
+    func testOverviewAgentsInAMachineHaveNoHostPane() throws {
         let agent: JSON = [
             "id": "a", "title": "A", "provider": "claude", "project": "groceries", "state": "running", "detail": "",
             "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false, "pid": 0, "pane": "", "session": "",
@@ -76,30 +76,6 @@ final class MachineTests: XCTestCase {
         ]
         let parsed = try XCTUnwrap(Overview.parse(overview))
         XCTAssertEqual(parsed.wire.running[0].machine?.name, "groceries")
-        // A running machine's agent has a screen, as the server says, though
-        // it has no pid or host pane; a stopped one's does not.
-        let canvas = try XCTUnwrap(
-            Board.parse([
-                "as_of_ms": 5,
-                "windows": [
-                    [
-                        "key": "k1", "title": "One", "provider": "claude", "project": "groceries", "state": "running",
-                        "detail": "", "updated_ms": 1, "conversation_key": "k1", "kept": false, "ephemeral": false, "topic": "t1",
-                        "x": 0, "y": 3, "w": 80, "h": 24, "terminal": true, "pid": 0, "pane": "",
-                        "machine": ["name": "groceries", "state": "running"],
-                    ],
-                    [
-                        "key": "k2", "title": "Two", "provider": "claude", "project": "groceries", "state": "exited",
-                        "detail": "", "updated_ms": 1, "conversation_key": "k2", "kept": false, "ephemeral": false, "topic": "t2",
-                        "x": 90, "y": 3, "w": 80, "h": 24, "terminal": false, "exited": true,
-                        "machine": ["name": "groceries", "state": "stopped"],
-                    ],
-                ],
-                "frames": [["project": "groceries", "state": "running", "color": 0, "x": -2, "y": 0, "w": 180, "h": 28]],
-            ]))
-        XCTAssertEqual(canvas.windows.map(\.machine?.state), [.running, .stopped])
-        XCTAssertEqual(Board.pollOrder(
-                canvas.windows, camera: CanvasCamera(x: 0, y: 0, zoom: 0.5), viewport: CanvasSize(w: 2000, h: 2000)), ["t1"])
     }
 
     func testARefusedRequestSaysWhyAndIsNeverUncertain() {
