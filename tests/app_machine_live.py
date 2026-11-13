@@ -257,6 +257,19 @@ public_url = "wss://example.invalid:{port}/v1"
             assert '/home/agent' not in paged['text'], paged['text']
             print('PASS a reply\'s page is copied from the machine as NAME--plan and attached')
 
+            # A new agent's first message with a document: refused in a machine, as send refuses it.
+            machine_agents = len([a for a in owner.call('list_agents')['agents'] if a.get('machine')])
+            device.client.send({'type': 'agents', 'request': 'doc-create', 'action': 'create', 'args': {
+                'project': name, 'provider': 'claude', 'cwd': str(repo), 'prompt': 'Read this',
+                'attachments': [{'kind': 'document', 'mime': 'text/plain', 'file_name': 'notes.txt',
+                                 'data': base64.b64encode(b'notes').decode()}]}})
+            refused = device.client.until(lambda f: device.note(f) or (
+                f['type'] in ('agents_result', 'error') and 'doc-create' in (f.get('request'), f.get('id'))),
+                'the refused create')
+            assert refused.get('ok') is False and 'Documents cannot reach' in refused.get('message', ''), refused
+            assert len([a for a in owner.call('list_agents')['agents'] if a.get('machine')]) == machine_agents
+            print('PASS a new machine agent\'s first message with a document is refused, starting nothing')
+
             run([*cli, 'stop', name], env=env)
             stopped = device.until(lambda: (t := device.topics[topic])['state'] == 'exited' and t,
                                    'the chat to read exited', timeout=60)
