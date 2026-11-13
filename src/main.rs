@@ -32,6 +32,7 @@ mod keys;
 mod launch;
 mod launch_ui;
 mod lifecycle;
+mod listing;
 mod machines;
 mod machines_ui;
 mod master_start;
