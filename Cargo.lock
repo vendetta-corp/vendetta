@@ -2297,6 +2297,7 @@ dependencies = [
  "muxscope-app-wire",
  "muxscope-credentials",
  "muxscope-http",
+ "muxscope-kit",
  "muxscope-media",
  "muxscope-protocol",
  "muxscope-transcription",

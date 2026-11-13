@@ -1,7 +1,17 @@
 //! Client logic shared by the web and iOS apps, built once in Rust: to
 //! WebAssembly for the web client (`wasm`), and to a static library with
 //! Swift bindings for the iOS kit (`ffi`). Each module is plain Rust with its
-//! tests; `wasm.rs` and `ffi.rs` only expose it.
+//! cases in `fixtures/kit`; `wasm.rs` and `ffi.rs` only expose it. Where the
+//! apps differed, the kit does what iOS did.
+
+pub mod commands;
+pub mod fold;
+mod fold_tables;
+mod json;
+pub mod markdown;
+pub mod mentions;
+pub mod speakable;
+mod text;
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

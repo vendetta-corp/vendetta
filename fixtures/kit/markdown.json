@@ -1,0 +1,508 @@
+[
+  {
+    "blocks" : [
+      {
+        "level" : 1,
+        "text" : "Title",
+        "type" : "heading"
+      },
+      {
+        "text" : "Some **bold** text\ncontinues here.",
+        "type" : "paragraph"
+      },
+      {
+        "language" : "swift",
+        "text" : "let x = 1",
+        "type" : "code"
+      },
+      {
+        "text" : "reasoning line\nmore",
+        "type" : "quote"
+      },
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "one\nwrapped"
+          },
+          {
+            "checked" : true,
+            "depth" : 0,
+            "marker" : "",
+            "text" : "done"
+          },
+          {
+            "depth" : 0,
+            "marker" : "1.",
+            "text" : "first"
+          }
+        ],
+        "type" : "list"
+      },
+      {
+        "header" : [
+          "a",
+          "b"
+        ],
+        "rows" : [
+          [
+            "1",
+            "2"
+          ]
+        ],
+        "type" : "table"
+      },
+      {
+        "type" : "rule"
+      }
+    ],
+    "text" : "# Title\nSome **bold** text\ncontinues here.\n\n```swift\nlet x = 1\n```\n> reasoning line\n> more\n- one\n  wrapped\n- [x] done\n1. first\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n---"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "Checking",
+        "type" : "paragraph"
+      },
+      {
+        "detail" : "cargo test (all)",
+        "name" : "Bash",
+        "type" : "tool"
+      },
+      {
+        "name" : "TodoWrite",
+        "type" : "tool"
+      },
+      {
+        "text" : "⏺ not a tool line",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "Checking\n\n⏺ Bash(cargo test (all))\n\n⏺ TodoWrite\n⏺ not a tool line"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "code",
+        "type" : "code"
+      }
+    ],
+    "text" : "```\ncode"
+  },
+  {
+    "blocks" : [
+
+    ],
+    "text" : ""
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "Para\n---\nafter",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "Para\n---\nafter"
+  },
+  {
+    "blocks" : [
+      {
+        "type" : "rule"
+      },
+      {
+        "text" : "rule first",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "---\nrule first"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "####### seven",
+        "type" : "paragraph"
+      },
+      {
+        "level" : 6,
+        "text" : "six",
+        "type" : "heading"
+      }
+    ],
+    "text" : "####### seven\n###### six"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "#nospace",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "#nospace"
+  },
+  {
+    "blocks" : [
+      {
+        "level" : 2,
+        "text" : "Spaced",
+        "type" : "heading"
+      }
+    ],
+    "text" : "## Spaced   "
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "a"
+          },
+          {
+            "depth" : 1,
+            "marker" : "•",
+            "text" : "nested"
+          },
+          {
+            "depth" : 2,
+            "marker" : "•",
+            "text" : "deeper"
+          },
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "star"
+          },
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "plus"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "- a\n  - nested\n    - deeper\n* star\n+ plus"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "1.",
+            "text" : "paren"
+          }
+        ],
+        "type" : "list"
+      },
+      {
+        "text" : "12345. five digits",
+        "type" : "paragraph"
+      },
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "1234.",
+            "text" : "four"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "1) paren\n12345. five digits\n1234. four"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "checked" : false,
+            "depth" : 0,
+            "marker" : "",
+            "text" : "todo"
+          },
+          {
+            "checked" : true,
+            "depth" : 0,
+            "marker" : "",
+            "text" : "Done"
+          },
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "[x]no space"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "- [ ] todo\n- [X] Done\n- [x]no space"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "q1",
+        "type" : "quote"
+      },
+      {
+        "text" : "para after quote",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "> q1\npara after quote"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "para",
+        "type" : "paragraph"
+      },
+      {
+        "text" : "quote after para",
+        "type" : "quote"
+      }
+    ],
+    "text" : "para\n> quote after para"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "item"
+          }
+        ],
+        "type" : "list"
+      },
+      {
+        "text" : "quote after item",
+        "type" : "quote"
+      }
+    ],
+    "text" : "- item\n> quote after item"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "q",
+        "type" : "quote"
+      },
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "item after quote"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "> q\n- item after quote"
+  },
+  {
+    "blocks" : [
+      {
+        "header" : [
+          "a"
+        ],
+        "rows" : [
+          [
+            "1"
+          ],
+          [
+            "2"
+          ]
+        ],
+        "type" : "table"
+      },
+      {
+        "text" : "after",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "| a |\n| - |\n| 1 |\n| 2 |\nafter"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "| not a table\njust text",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "| not a table\njust text"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "⏺ ",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "⏺ "
+  },
+  {
+    "blocks" : [
+      {
+        "name" : "Name(",
+        "type" : "tool"
+      }
+    ],
+    "text" : "⏺ Name("
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "⏺ Two words(x)",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "⏺ Two words(x)"
+  },
+  {
+    "blocks" : [
+      {
+        "detail" : "a.rs",
+        "name" : "Read",
+        "type" : "tool"
+      }
+    ],
+    "text" : "⏺ Read(a.rs)"
+  },
+  {
+    "blocks" : [
+      {
+        "language" : "py",
+        "text" : "code",
+        "type" : "code"
+      }
+    ],
+    "text" : "~~~py\ncode\n~~~"
+  },
+  {
+    "blocks" : [
+      {
+        "language" : "rust",
+        "text" : "x",
+        "type" : "code"
+      }
+    ],
+    "text" : "```  rust  \nx\n```"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "line\nwindows",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "line\r\nwindows\r\n"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "tab item"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "\t- tab item"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 1,
+            "marker" : "3.",
+            "text" : "indented"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "   3. indented"
+  },
+  {
+    "blocks" : [
+      {
+        "text" : "text\n  continued indent",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "text\n  continued indent"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "•",
+            "text" : "item\ncontinuation"
+          }
+        ],
+        "type" : "list"
+      },
+      {
+        "text" : "not continuation",
+        "type" : "paragraph"
+      }
+    ],
+    "text" : "- item\n  continuation\nnot continuation"
+  },
+  {
+    "blocks" : [
+      {
+        "type" : "rule"
+      },
+      {
+        "type" : "rule"
+      },
+      {
+        "type" : "rule"
+      }
+    ],
+    "text" : "***\n___\n- - -"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "²3.",
+            "text" : "superscript"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "²3. superscript"
+  },
+  {
+    "blocks" : [
+      {
+        "items" : [
+          {
+            "depth" : 0,
+            "marker" : "١.",
+            "text" : "arabic digit"
+          }
+        ],
+        "type" : "list"
+      }
+    ],
+    "text" : "١. arabic digit"
+  }
+]

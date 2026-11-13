@@ -3,14 +3,6 @@ import XCTest
 @testable import MuxscopeKit
 
 final class MentionTests: XCTestCase {
-    func testTypingFindsOnlyTheWordAtTheEnd() {
-        XCTAssertEqual(Mention.typing(in: "@"), "")
-        XCTAssertEqual(Mention.typing(in: "ask @ref"), "ref")
-        XCTAssertNil(Mention.typing(in: "mail me@host"), "not after a letter")
-        XCTAssertNil(Mention.typing(in: "ask @ref now"), "the word is finished")
-        XCTAssertNil(Mention.typing(in: "no mention"))
-    }
-
     func testInsertingAndListingReferences() {
         let agent = Mention.agent(topic: "t1", name: "Refactor", project: "xdealer", provider: "claude")
         let task = Mention.task(PersonalTask(id: "task_1", hash: "h", title: "Check leads", projectIds: ["xdealer"]))
