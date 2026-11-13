@@ -78,7 +78,7 @@ pub enum Icon {
 const GLYPHS: [(&str, &str); 42] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
-    ("\u{f185}", "Claude"),   // nf-fa-sun_o
+    ("\u{ec82}", "Claude"),   // nf-cod-claude
     ("\u{f121}", "OpenCode"), // nf-fa-code
     ("\u{f005}", "Gemini"),   // nf-fa-star
     ("\u{f0ad}", "Aider"),    // nf-fa-wrench
