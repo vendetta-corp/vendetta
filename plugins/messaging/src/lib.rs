@@ -1091,6 +1091,7 @@ impl Runtime {
                         voice_max_seconds: settings.voice.max_seconds,
                         rewrite: settings.narration.rewrite.clone(),
                         master_project: master.project.clone(),
+                        kept_project: master.kept.clone(),
                     }),
                 )
             }));
@@ -1365,6 +1366,7 @@ mod tests {
                     voice_max_seconds: VoiceSettings::default().max_seconds,
                     rewrite: None,
                     master_project: String::new(),
+                    kept_project: String::new(),
                 }),
             )
         };

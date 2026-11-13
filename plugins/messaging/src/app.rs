@@ -277,6 +277,9 @@ pub(crate) struct State {
     pub reply_anchor: HashMap<Option<String>, String>,
     /// `[master] project` names one: a chat can be the Master's.
     pub has_master: bool,
+    /// `[master] kept`: the project kept for a Master that is off, whose
+    /// chats devices never get; their conversations stay in the history.
+    pub kept_master: String,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -387,6 +390,7 @@ impl Hub {
                 declared: HashMap::new(),
                 reply_anchor: HashMap::new(),
                 has_master: true,
+                kept_master: String::new(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -1051,6 +1055,9 @@ impl State {
     }
 
     fn emit_topic(&mut self, topic: &TopicMeta) {
+        if self.hidden(topic) {
+            return;
+        }
         let topic = self.wire_topic(topic);
         if topic.pins.is_empty() {
             self.shown_pins.remove(&topic.id);
@@ -1354,7 +1361,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted)
+                .filter(|topic| !topic.deleted && !self.hidden(topic))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages: self
@@ -1622,6 +1629,16 @@ impl State {
 
     pub(crate) fn group(&self, id: &str) -> Option<&str> {
         self.persisted.groups.get(id).map(String::as_str)
+    }
+
+    /// A chat in the project kept for a Master that is off: devices never get it.
+    pub(crate) fn hidden(&self, topic: &TopicMeta) -> bool {
+        !self.kept_master.is_empty()
+            && topic
+                .group
+                .as_ref()
+                .and_then(|group| self.persisted.groups.get(group))
+                .is_some_and(|project| *project == self.kept_master)
     }
 
     pub(crate) fn topic(&self, id: &str) -> Option<&TopicMeta> {

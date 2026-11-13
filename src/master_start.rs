@@ -18,6 +18,7 @@ use std::{
 struct Configuration {
     socket: Option<PathBuf>,
     project: String,
+    kept: String,
     start: Option<Settings>,
     path: Option<PathBuf>,
 }
@@ -49,6 +50,7 @@ pub(crate) fn configure(
         .set(Configuration {
             socket,
             project: settings.project.clone(),
+            kept: settings.kept.clone(),
             start: settings.start.clone(),
             path,
         })
@@ -63,6 +65,15 @@ pub(crate) fn config_path() -> Option<&'static Path> {
 
 /// The Master's project as configured, whatever the server: a person's is
 /// their `master` container project.
+/// The project kept for a Master that is off (`[master] kept`), which no
+/// agent starts in and the apps never list.
+pub(crate) fn kept_project() -> Option<String> {
+    CONFIGURATION
+        .get()
+        .map(|config| config.kept.clone())
+        .filter(|project| !project.is_empty())
+}
+
 pub(crate) fn project_name() -> Option<String> {
     CONFIGURATION
         .get()

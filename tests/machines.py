@@ -1008,8 +1008,15 @@ listen = "{relay_socket}"
         status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
         people.instance('update', '--master', 'off', '--', ana)
         assert status(f'muxscope.{ana}.master') == 'exited', status(f'muxscope.{ana}.master')
-        assert '[master]\nproject = ""' in config.read_text(), config.read_text()
+        assert '[master]\nkept = "master"\nproject = ""' in config.read_text(), config.read_text()
         assert status(f'muxscope.{bo}.master') == 'running', 'his Master stopped too'
+        # Kept for her Master, it is not hers to see or start agents in.
+        control = owned_worker.Control(envs[ana])
+        listed = [p['name'] for p in control.call('container_projects')['projects']]
+        assert 'master' not in listed, listed
+        control.close()
+        refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
+        assert refused.returncode != 0 and 'kept for your Master' in refused.stderr, refused.stderr
         # On again: a Master of hers runs, as after add.
         people.instance('update', '--master', 'on', '--', ana)
         assert '[master]\nproject = "master"' in config.read_text(), config.read_text()

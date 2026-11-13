@@ -256,7 +256,7 @@ def scenario(fixture):
         check(f'{fixture.binary} person %i' in text and 'KillMode=process' in text, text)
     everything = {'claude': 'proxy', 'git': 'proxy', 'services': 'proxy', 'master': True}
     # Without [people] master, no one has a Master, whatever their switch says.
-    check('[master]\nproject = ""' in config, config)
+    check('[master]\nkept = "master"\nproject = ""' in config, config)
     shared = lambda: json.loads((root / 'state/muxscope/shared.json').read_text())
     check(shared() == everything, shared())
     check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))

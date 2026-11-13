@@ -94,9 +94,10 @@ person, which runs the same update.
 
 Without a Master (`--master off`), they have no Master row, no To Master, and their
 Telegram or Discord General chat and Master schedules say there is none; they still start
-agents in their projects. An existing Master's machine is stopped, not deleted: it shows
-among their projects, stopped. `--master on` starts a new Master there, as `add` does; the
-old one's conversation stays in their history.
+agents in their projects. An existing Master's machine is stopped and kept for it
+(`[master] kept` in their config): it is yours to manage, it does not count against their
+machines, their apps do not list it, nothing starts in it, and the old Master's chat shows
+only in their history. `--master on` starts a new Master there, as `add` does.
 `[people] master = false` gives no one a Master, whatever each person's switch says.
 
 ## Skills and MCP servers you pick

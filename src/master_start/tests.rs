@@ -138,6 +138,7 @@ fn configured_master_is_scoped_to_exact_socket_not_other_project_servers() {
     let config = Configuration {
         socket: Some(socket.clone()),
         project: "owner-selected-master".into(),
+        kept: String::new(),
         start: None,
         path: None,
     };

@@ -73,6 +73,8 @@ pub(crate) struct Options {
     pub rewrite: Option<crate::narration::RewriteSettings>,
     /// `[master] project`, empty without a Master.
     pub master_project: String,
+    /// `[master] kept`, the project kept for a Master that is off.
+    pub kept_project: String,
 }
 
 struct Shared {
@@ -187,7 +189,11 @@ pub(crate) fn start(
         ))
     });
     let web = crate::app_web::root(settings.web.as_deref())?;
-    hub.lock().has_master = !options.master_project.is_empty();
+    {
+        let mut state = hub.lock();
+        state.has_master = !options.master_project.is_empty();
+        state.kept_master = options.kept_project.clone();
+    }
     hub.voice_max_seconds.store(
         options.voice_max_seconds,
         std::sync::atomic::Ordering::Relaxed,
@@ -2785,7 +2791,7 @@ fn link_chats_of(
         let chat = key(item)
             .as_str()
             .and_then(|key| chats.get(key))
-            .filter(|thread| hub.topic(thread).is_some())
+            .filter(|thread| hub.topic(thread).is_some_and(|topic| !hub.hidden(topic)))
             .cloned();
         if let Some(chat) = chat {
             item["topic"] = json!(chat);

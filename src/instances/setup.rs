@@ -67,10 +67,16 @@ impl Person<'_> {
             self.machines.claude_proxy.name().into(),
         );
         let text = format!(
-            "[master]\nproject = \"{}\"\n\n\
+            "[master]\nproject = \"{}\"\n{}\n\
              [plugins.messaging.app]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
             if self.master { MASTER } else { "" },
+            // Off, their Master's project is kept for it, out of their lists.
+            if self.master {
+                String::new()
+            } else {
+                format!("kept = \"{MASTER}\"\n")
+            },
             self.port,
             self.public_url,
             self.runtime.join("tmux.sock").display().to_string(),
@@ -297,6 +303,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         let config: crate::config::Config = toml::from_str(&text).unwrap();
         assert_eq!(config.master.project, "");
+        assert_eq!(config.master.kept, MASTER);
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();
         let without = person(&root, &machines, &limits, &none);

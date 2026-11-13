@@ -141,8 +141,9 @@ impl Capability {
     pub(crate) fn confirm_off(self) -> Option<&'static str> {
         match self {
             Self::Master => Some(
-                "Their Master stops and goes from their chats. Its machine is kept, stopped, \
-                 not deleted; turning it on again starts a new Master there.",
+                "Their Master stops and goes from their chats. Its machine is kept for it, \
+                 stopped, not deleted, and hidden from them; turning it on again starts a new \
+                 Master there.",
             ),
             _ => None,
         }

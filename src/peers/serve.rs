@@ -974,6 +974,10 @@ impl Session {
             if method == "container_project_create" {
                 map.insert("remote".into(), json!(true));
             }
+            // The admin manages the machine kept for a Master that is off.
+            if method == "container_projects" {
+                map.insert("with_kept".into(), json!(true));
+            }
         }
         self.control.call(method, params)
     }

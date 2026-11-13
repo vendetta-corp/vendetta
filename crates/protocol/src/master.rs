@@ -36,6 +36,9 @@ impl MasterStart {
 #[serde(default, deny_unknown_fields)]
 pub struct Master {
     pub project: String,
+    /// A project kept for a Master that is off, with `project` empty: no
+    /// agent starts there, and the apps list it and its chats nowhere.
+    pub kept: String,
     pub start: Option<MasterStart>,
     pub sessions: SessionSettings,
 }
@@ -50,6 +53,10 @@ impl Master {
                 "master.start requires master.project"
             );
         }
+        ensure!(
+            self.kept.is_empty() || self.project.is_empty(),
+            "master.kept is only for a Master that is off: master.project is empty"
+        );
         Ok(())
     }
 }
