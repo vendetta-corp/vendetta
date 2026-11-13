@@ -903,26 +903,6 @@ fn titles<'a>(agents: impl Iterator<Item = &'a crate::codex::Agent>) -> String {
         .join(" · ")
 }
 
-/// Raise the Hyprland window of the terminal that runs `pid`.
-pub(crate) fn focus_desktop(pid: u32) -> Result<()> {
-    use muxscope_ui_common::{desktop, hyprland};
-    let windows: Vec<hyprland::Window> =
-        hyprland::query("clients").context("Only a Hyprland desktop can switch to it")?;
-    let window = windows
-        .iter()
-        .filter(|window| window.pid > 1)
-        .find(|window| {
-            u32::try_from(window.pid).is_ok_and(|window| desktop::descendant(pid, window))
-        })
-        .context("No desktop window holds its terminal")?;
-    let status = std::process::Command::new("hyprctl")
-        .args(["dispatch", "focuswindow", &format!("pid:{}", window.pid)])
-        .stdout(std::process::Stdio::null())
-        .status()?;
-    anyhow::ensure!(status.success(), "Hyprland did not focus its window");
-    Ok(())
-}
-
 /// `text` in `columns`, ending in an ellipsis when cut.
 fn fit(text: &str, columns: u16) -> String {
     crate::dialog::head(text, usize::from(columns))
@@ -1380,7 +1360,7 @@ impl App {
             return None;
         }
         if let Some(pid) = hostless {
-            match focus_desktop(pid) {
+            match crate::desktop::focus_window(pid) {
                 Ok(()) => self.close = true,
                 Err(error) => {
                     self.error = format!("This agent runs outside tmux. {error:#}");

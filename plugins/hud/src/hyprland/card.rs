@@ -182,7 +182,7 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
         cell.set_tooltip_text(Some(&row.tooltip));
     }
     let click = match (&row.agent, row.command.is_empty()) {
-        (Some(pane), _) => Some(Click::Agent(pane.clone())),
+        (Some(key), _) => Some(Click::Agent(key.clone())),
         (None, false) => Some(Click::Command(row.command.clone())),
         (None, true) => None,
     };
@@ -194,7 +194,7 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
             let _ = clicks.send((
                 index,
                 match &click {
-                    Click::Agent(pane) => Click::Agent(pane.clone()),
+                    Click::Agent(key) => Click::Agent(key.clone()),
                     Click::Command(argv) => Click::Command(argv.clone()),
                 },
             ));

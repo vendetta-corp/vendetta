@@ -150,12 +150,8 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
                 text: Text::Spans(text),
                 tag,
                 detail: place.into(),
-                tooltip: if agent.pane.is_empty() {
-                    String::new()
-                } else {
-                    "Open this agent".into()
-                },
-                agent: (!agent.pane.is_empty()).then(|| agent.pane.clone()),
+                tooltip: "Open this agent".into(),
+                agent: Some(agent.process_key.clone()),
                 ..Row::default()
             }
         })
@@ -186,7 +182,7 @@ mod tests {
             title: title.into(),
             state,
             pid,
-            process_key: String::new(),
+            process_key: format!("boot:claude:{pid}:1"),
             project: "muxscope".into(),
             pane: format!("%{pid}"),
             window: format!("@{pid}"),
@@ -241,7 +237,7 @@ mod tests {
             Text::Spans(vec![Span::plain("Agents")])
         );
         assert_eq!(section.rows[0].detail, Text::from("muxscope:0"));
-        assert_eq!(section.rows[0].agent.as_deref(), Some("%2"));
+        assert_eq!(section.rows[0].agent.as_deref(), Some("boot:claude:2:1"));
         assert_eq!(
             section.rows[0].icons[1],
             Span::new("▶", Color::hex(0xa6e3a1))

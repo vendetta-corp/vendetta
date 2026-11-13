@@ -60,29 +60,53 @@ pub fn control_socket() -> Result<PathBuf> {
 pub struct Feed {
     client: Client,
     dirty: bool,
+    /// Whether a hint of the extra topics arrived since [`Feed::take_extra`].
+    extra: bool,
 }
 
 impl Feed {
     /// Connect, subscribe, and start dirty so the first read is complete.
     pub fn connect(name: &str) -> Result<Self> {
+        Self::connect_with(name, &[])
+    }
+
+    /// [`Feed::connect`], also hearing `extra` topics, which
+    /// [`Feed::take_extra`] reports.
+    pub fn connect_with(name: &str, extra: &[Topic]) -> Result<Self> {
         let client = Client::connect(&control_socket()?, name)?;
-        client.subscribe(&[Topic::Agents, Topic::Resync])?;
+        let mut topics = vec![Topic::Agents, Topic::Resync];
+        topics.extend_from_slice(extra);
+        client.subscribe(&topics)?;
         client.call("report_health", serde_json::json!({"state":"running"}))?;
         Ok(Self {
             client,
             dirty: true,
+            extra: true,
         })
     }
 
     /// Wait up to `timeout` for a change hint; this is the plugin's tick.
     pub fn wait(&mut self, timeout: Duration) -> Result<()> {
         if let Some(event) = self.client.next_event(timeout)? {
-            self.dirty |= matches!(event, Event::Agents | Event::Resync);
+            self.note(&event);
             for event in self.client.drain_events()? {
-                self.dirty |= matches!(event, Event::Agents | Event::Resync);
+                self.note(&event);
             }
         }
         Ok(())
+    }
+
+    fn note(&mut self, event: &Event) {
+        match event {
+            Event::Agents => self.dirty = true,
+            Event::Resync => (self.dirty, self.extra) = (true, true),
+            _ => self.extra = true,
+        }
+    }
+
+    /// Whether an extra topic's hint, or a resync, arrived since the last call.
+    pub fn take_extra(&mut self) -> bool {
+        std::mem::take(&mut self.extra)
     }
 
     /// Whether agents changed since the last [`Feed::agents`].

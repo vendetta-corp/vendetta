@@ -1,8 +1,8 @@
-//! Which full choosers are open, so the desktop panel can hide while one is
-//! visible. The chooser writes its record; the panel reads them.
+//! Which full choosers are open. The chooser writes its record; the worker
+//! reads them, to know the owner's chooser and to tell desktop panels where
+//! one shows (`window_viewports`).
 use crate::{process::process_start, runtime::runtime_file};
 use anyhow::Result;
-use muxscope_tmux::Tmux;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -64,45 +64,4 @@ pub fn live_records(directory: &Path) -> Vec<Record> {
             Some(record)
         })
         .collect()
-}
-
-/// Whether a full chooser is visible to any of the `(client name, window ID)`
-/// pairs.
-pub fn visible(tmux: &Tmux, directory: &Path, clients: &[(&str, &str)]) -> Result<bool> {
-    let records = live_records(directory);
-    if records.is_empty() {
-        return Ok(false);
-    }
-    let panes = tmux.call(&[
-        "list-panes",
-        "-a",
-        "-F",
-        "#{window_id}\t#{pane_tty}\t#{pane_active}\t#{window_zoomed_flag}",
-    ])?;
-    for record in records {
-        let mut in_pane = false;
-        for fields in panes
-            .lines()
-            .map(|line| line.split('\t').collect::<Vec<_>>())
-        {
-            if fields.len() == 4 && record.tty == Path::new(fields[1]) {
-                in_pane = true;
-                if clients.iter().any(|(_, window)| *window == fields[0])
-                    && (fields[3] != "1" || fields[2] == "1")
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        // Popup terminals aren't panes. Scope them to their originating client,
-        // so a chooser on a phone doesn't hide the local desktop panel.
-        if !in_pane
-            && clients
-                .iter()
-                .any(|(client, _)| record.client.as_deref() == Some(*client))
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

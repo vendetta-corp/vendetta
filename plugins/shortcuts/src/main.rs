@@ -4,15 +4,21 @@
 //! bound while its action is offered, again within a second of a change to
 //! either, and the keys end with this plugin: on Hyprland in its Lua state, and
 //! again after Hyprland reloads its config; on macOS by the Muxscope app.
+//! It also serves the `desktop` service the worker asks to bring a window
+//! forward (`focus_window`) and to say which has focus (`focused_window`).
 mod hyprland;
 mod macos;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use muxscope_host::keys::Applied;
-use muxscope_protocol::{Action, Client, Heartbeat, KEY, Topic};
+use muxscope_protocol::{
+    Action, Client, Event, Heartbeat, KEY, ServiceCall, Topic,
+    rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW},
+};
 use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -156,6 +162,65 @@ impl Desktop {
             Self::Macos(hotkeys) => hotkeys.stop(),
         }
     }
+
+    /// Bring forward the window that holds process `pid`.
+    fn focus(&mut self, pid: u32) -> Result<()> {
+        match self {
+            Self::Hyprland => hyprland::focus(pid),
+            Self::Macos(hotkeys) => hotkeys.activate(pid),
+        }
+    }
+
+    /// The process of the focused window; 0 with none.
+    fn focused(&self) -> Result<u32> {
+        match self {
+            Self::Hyprland => hyprland::focused(),
+            Self::Macos(_) => anyhow::bail!("macOS says which app is in front only with a key"),
+        }
+    }
+
+    /// Answers one call of the `desktop` service.
+    fn answer(&mut self, call: &ServiceCall) -> Result<Value> {
+        match call.method.as_str() {
+            FOCUS_WINDOW => {
+                let pid = call.args["pid"]
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .filter(|pid| *pid > 1)
+                    .context("focus_window takes a process, pid")?;
+                self.focus(pid)?;
+                Ok(json!({}))
+            }
+            FOCUSED_WINDOW => Ok(json!({ "pid": self.focused()? })),
+            other => anyhow::bail!("desktop has no method {other}"),
+        }
+    }
+}
+
+/// The `desktop` service: the worker alone calls it.
+fn declaration() -> Value {
+    json!([{"name": "desktop", "methods": [
+        {"name": FOCUS_WINDOW, "deadline_ms": 5000, "max_calls": 2},
+        {"name": FOCUSED_WINDOW, "deadline_ms": 5000, "max_calls": 2},
+    ]}])
+}
+
+/// Takes call `call` and answers it once.
+fn serve_call(client: &Client, desktop: &mut Desktop, call: u64) {
+    let Ok(taken) = client
+        .call("service_take", json!({ "call": call }))
+        .and_then(|taken| Ok(serde_json::from_value::<ServiceCall>(taken)?))
+    else {
+        return;
+    };
+    let reply = match desktop.answer(&taken) {
+        Ok(result) => json!({"call": call, "result": result}),
+        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+    };
+    // A caller gone by now is no fault of this plugin's.
+    if let Err(error) = client.call("service_reply", reply) {
+        eprintln!("muxscope-shortcuts: reply to {}: {error:#}", taken.method);
+    }
 }
 
 fn main() {
@@ -179,7 +244,8 @@ fn run() -> Result<()> {
     watch_termination()?;
     let mut desktop = Desktop::start(platform)?;
     let client = Client::from_env("shortcuts")?;
-    client.subscribe(&[Topic::Actions, Topic::Resync])?;
+    client.subscribe(&[Topic::Actions, Topic::ServiceCalls, Topic::Resync])?;
+    client.call("set_services", json!({ "services": declaration() }))?;
     let saved = muxscope_protocol::state_directory().join(match platform {
         Platform::Macos => "shortcuts/macos.json",
         _ => "shortcuts/hyprland.lua",
@@ -198,8 +264,20 @@ fn run() -> Result<()> {
     let result = (|| -> Result<()> {
         while !terminating() {
             heartbeat.beat();
-            if client.next_event(wait)?.is_some() {
-                client.drain_events()?;
+            let mut events = Vec::new();
+            if let Some(event) = client.next_event(wait)? {
+                events.push(event);
+                events.extend(client.drain_events()?);
+            }
+            let mut changed = false;
+            for event in events {
+                match event {
+                    Event::ServiceCall { call, .. } => serve_call(&client, &mut desktop, call),
+                    Event::ServiceCancelled { .. } => {}
+                    _ => changed = true,
+                }
+            }
+            if changed {
                 offered = self::offered(&client)?;
                 applied.stale();
             }

@@ -4,7 +4,8 @@ import Foundation
 /// each time they change, and again when the app connects. The app registers
 /// them as global hotkeys and answers with each key pressed and the app in
 /// front; `muxscope-shortcuts` runs its action, so the app never runs one
-/// itself. The keys go when the connection does.
+/// itself. The keys go when the connection does. It also asks the app to
+/// bring an app forward, for the worker's `focus_window`.
 public enum ShortcutsSocket {
   /// `muxscope/shortcuts/hotkeys.sock` in the runtime directory the worker
   /// uses: `XDG_RUNTIME_DIR`, else the state root, `XDG_STATE_HOME` or
@@ -62,20 +63,28 @@ public struct ShortcutsKey: Equatable, Sendable, Decodable {
 public enum ShortcutsMessage: Equatable, Sendable {
   /// Every key the app should hold now; none drops them all.
   case keys([ShortcutsKey])
+  /// Bring forward the first of these processes that is an app: the worker's
+  /// `focus_window`, a process and its ancestors.
+  case activate([Int32])
 
   private struct Line: Decodable {
     let type: String
     let keys: [ShortcutsKey]?
+    let pids: [Int32]?
   }
 
   public static func decode(line: Data) throws -> Self {
     let decoded = try JSONDecoder().decode(Line.self, from: line)
-    guard decoded.type == "keys", let keys = decoded.keys else {
+    switch (decoded.type, decoded.keys, decoded.pids) {
+    case ("keys", let keys?, _):
+      return .keys(keys)
+    case ("activate", _, let pids?):
+      return .activate(pids)
+    default:
       throw DecodingError.dataCorrupted(
         .init(codingPath: [], debugDescription: "Unknown shortcuts message \(decoded.type)")
       )
     }
-    return .keys(keys)
   }
 }
 

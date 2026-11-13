@@ -5,7 +5,7 @@ Rules for `plugins/hud` and `crates/hyprland-ui`.
 ## Files
 
 - `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, one column in order in the top-right corner, dragged as one by any header; each card minimizes to its header.
-- `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
+- `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`). An agent click on any desktop opens it through the worker's `focus_agent` (`open.rs`), which picks the terminal and brings its window forward. `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself; the shortcuts plugin's connection to the app brings windows forward.
 
 ## Behavior to preserve
 
@@ -15,8 +15,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   cards. One `[plugins.hud]` serves every desktop; keep its settings and their
   meaning the same on each, and `platform` an override, never required. On
   Hyprland, started without a live Wayland display, as by a worker that started
-  before the desktop, it connects to the live Hyprland desktop's. It is a view: an agent click opens it through the exact-pane
-  `agent-focus` path and never sends it input; the to-do section never edits
+  before the desktop, it connects to the live Hyprland desktop's. It is a view: an agent click opens it through the worker's
+  `focus_agent` and never sends it input; it asks no host or desktop itself; the to-do section never edits
   tasks and shows nothing from an incomplete hub snapshot. Command sections are
   drawn as literal text, never markup; a row's click runs its argv without a
   shell, and section programs end with the HUD. The cards are one column in

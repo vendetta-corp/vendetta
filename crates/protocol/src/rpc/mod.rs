@@ -7,6 +7,7 @@ pub mod agents;
 pub mod canvas;
 pub mod conversation;
 pub mod deletions;
+pub mod desktop;
 pub mod launch;
 pub mod schedules;
 pub mod teams;

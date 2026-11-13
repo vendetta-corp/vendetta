@@ -1,8 +1,8 @@
 //! `muxscope open LINK`: a `muxscope://conversation/…` link opens its live
-//! agent's pane, through the exact-pane path a HUD click takes, in the
+//! agent through the worker's `focus_agent`, as a HUD click does, in the
 //! terminal the owner is at. The URL handler `install.sh` registers runs it.
 use crate::host::Hosts;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use muxscope_protocol::reference;
 use serde_json::{Value, json};
 
@@ -38,67 +38,14 @@ pub(crate) fn command(hosts: &Hosts, client: Option<&str>, link: &str) -> Result
             None => bail!("No agent Muxscope knows has that conversation"),
         }
     };
-    let pane = agent["pane"].as_str().unwrap_or_default();
-    ensure!(
-        !pane.is_empty(),
-        "That agent runs in a terminal outside every host Muxscope shows"
-    );
-    let (viewport, raise) = match hosts.current_viewport(client)? {
-        Some(viewport) => (Some(viewport), false),
-        None => owner_viewport(hosts),
-    };
-    crate::navigation::focus_agent(hosts, viewport.as_deref(), pane)?;
-    if raise && let Some(viewport) = &viewport {
-        raise_window(hosts, viewport);
-    }
+    let id = agent["id"].as_str().context("The worker named no agent")?;
+    // Where the link was clicked, when that is in a terminal; else the worker
+    // finds where the owner is.
+    let viewport = hosts.current_viewport(client)?;
+    worker.request(&muxscope_protocol::rpc::desktop::FocusAgent {
+        id: Some(id.to_owned()),
+        viewport,
+        ..Default::default()
+    })?;
     Ok(())
-}
-
-/// The viewport in the focused desktop window, where a link was clicked;
-/// else the one used last, whose window then needs raising.
-fn owner_viewport(hosts: &Hosts) -> (Option<String>, bool) {
-    let focused = crate::shortcut::focused_window()
-        .ok()
-        .filter(|window| *window > 0)
-        .and_then(|window| hosts.viewport_in(window));
-    match focused {
-        Some(viewport) => (Some(viewport), false),
-        None => (
-            hosts
-                .viewports()
-                .into_iter()
-                .next()
-                .map(|viewport| viewport.id),
-            true,
-        ),
-    }
-}
-
-/// Brings forward the desktop window that holds `viewport`'s terminal, on
-/// Hyprland; elsewhere the host showed it as it could.
-fn raise_window(hosts: &Hosts, viewport: &str) {
-    use muxscope_ui_common::hyprland;
-    let Some(terminal) = hosts
-        .viewports()
-        .into_iter()
-        .find(|candidate| candidate.id == viewport)
-        .map(|viewport| viewport.pid)
-    else {
-        return;
-    };
-    let Ok(mut windows) = hyprland::query::<Vec<hyprland::Window>>("clients") else {
-        return;
-    };
-    windows.retain(|window| window.pid > 0);
-    windows.sort_by_key(|window| (window.focus_history < 0, window.focus_history));
-    let window = windows.iter().find(|window| {
-        u32::try_from(window.pid)
-            .is_ok_and(|pid| muxscope_ui_common::desktop::descendant(terminal, pid))
-    });
-    if let Some(window) = window.filter(|window| hyprland::valid_address(&window.address)) {
-        let _ = hyprland::dispatch(&format!(
-            "hl.dsp.focus({{ window = \"address:{}\" }})",
-            window.address
-        ));
-    }
 }

@@ -3,7 +3,6 @@
 //! in the configured order as one column.
 mod card;
 mod dictation;
-mod open;
 
 use crate::{
     NAMESPACE, config, dictation as running,
@@ -80,8 +79,7 @@ pub fn serve(loaded: config::Loaded) -> Result<()> {
         sources.push(source);
     }
     let mut display = dictation::Display::new(&mut panel.cards[spoken], &icons)?;
-    let socket = loaded.socket.clone();
-    let (clicks, failed) = crate::open::clicks(move |pane| open::open(&socket, pane))?;
+    let (clicks, failed) = crate::open::clicks()?;
     let heartbeat = Heartbeat::new("HUD panel", WATCHDOG);
     let mut notices: Vec<Option<(String, Instant)>> = vec![None; sections.len()];
     let mut shown: Vec<Option<(Section, Theme)>> = vec![None; sections.len()];

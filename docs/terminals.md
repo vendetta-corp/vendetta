@@ -187,6 +187,10 @@ actions is refused, keeping the keys as they were. The desktop takes these keys 
 window, so terminals no longer see them. A change applies within a second, and the keys end
 with the plugin: Hyprland drops them if it dies.
 
+The plugin also brings windows forward for the rest of Muxscope: a HUD click, a
+`muxscope://` link, or the chooser opening an agent outside tmux and Kitty. Without it,
+those still switch the terminal to the agent, but leave its window where it is.
+
 On Linux the keys need Hyprland with its Lua config (`hl.bind`), as in 0.57. On any other
 desktop, or while no Hyprland runs, `muxscope notify status` shows the plugin as
 `unavailable` and the worker's log says why; the keys are bound once Hyprland starts.

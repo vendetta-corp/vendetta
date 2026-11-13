@@ -79,12 +79,9 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertEqual(agents.section.peek, 0)
     XCTAssertEqual(agents.section.lines, 0)
 
-    XCTAssertEqual(
-      try HUDMessage.decode(line: Data(#"{"type":"activate","pids":[42,7]}"#.utf8)),
-      .activate([42, 7])
-    )
     for bad in [
       #"{"type":"unknown"}"#,
+      #"{"type":"activate","pids":[42,7]}"#,
       #"{"type":"cards","cards":[{"id":"x","section":{"summary":[{"text":"x","color":"red"}]},"minimized":false}]}"#,
     ] {
       XCTAssertThrowsError(try HUDMessage.decode(line: Data(bad.utf8)), bad)

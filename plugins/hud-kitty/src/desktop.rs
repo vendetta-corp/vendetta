@@ -2,16 +2,19 @@
 //! its lifecycle.
 use crate::config::Hud;
 use anyhow::{Context, Result};
-use muxscope_tmux::Tmux;
+use muxscope_protocol::{
+    Client,
+    rpc::desktop::{ShownViewport, WindowViewports},
+};
 use muxscope_ui_common::{
-    desktop::{Connection, descendant},
+    desktop::Connection,
     hyprland::{Monitor, Window, query_at},
     process::process_start,
 };
 use std::{
     fs,
     io::{ErrorKind, Read},
-    os::unix::{fs::MetadataExt, net::UnixStream},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -20,6 +23,8 @@ use std::{
 /// Placement is rechecked on desktop events, row and chooser changes, and at
 /// this cadence for what has no event (terminal resizes, tmux window switches).
 const REFRESH: Duration = Duration::from_secs(1);
+/// How long the worker has to say what the focused window shows.
+const WORKER: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Geometry {
@@ -93,12 +98,13 @@ fn geometry(
     })
 }
 
+/// Where the panel goes: over the focused window, when the worker finds a
+/// terminal of the configured size in it and no full chooser showing there.
 fn desired(
-    tmux: &Tmux,
+    worker: &Client,
     connection: &Connection,
     config: &Hud,
     rows: usize,
-    choosers: &Path,
     monitors: &mut Option<(Instant, Vec<Monitor>)>,
 ) -> Result<Option<Geometry>> {
     if rows == 0 {
@@ -111,31 +117,10 @@ fn desired(
     if window.hidden {
         return Ok(None);
     }
-    let clients = tmux.call(&[
-        "list-clients",
-        "-F",
-        "#{client_pid}\t#{client_width}\t#{client_height}\t#{client_name}\t#{window_id}",
-    ])?;
-    let local_clients: Vec<_> = clients
-        .lines()
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .filter(|f| {
-            f.len() == 5
-                && f[1].parse::<u16>().unwrap_or(0) >= config.min_width
-                && f[2].parse::<u16>().unwrap_or(0) >= config.min_height
-                && descendant(f[0].parse().unwrap_or(0), pid)
-        })
-        .map(|f| (f[3], f[4], f[2].parse::<u16>().unwrap_or(1)))
-        .collect();
-    let visible_clients: Vec<_> = local_clients
-        .iter()
-        .map(|(name, window, _)| (*name, *window))
-        .collect();
-    if local_clients.is_empty()
-        || muxscope_ui_common::visibility::visible(tmux, choosers, &visible_clients)?
-    {
+    let listed = worker.request_timeout(&WindowViewports { pid }, WORKER)?;
+    let Some(rows_high) = shown(&listed.viewports, config) else {
         return Ok(None);
-    }
+    };
     if monitors
         .as_ref()
         .is_none_or(|(updated, _)| updated.elapsed() >= Duration::from_secs(1))
@@ -146,7 +131,22 @@ fn desired(
     Ok(monitors
         .iter()
         .find(|m| m.id == window.monitor)
-        .and_then(|m| geometry(&window, m, config, rows, local_clients[0].2)))
+        .and_then(|m| geometry(&window, m, config, rows, rows_high)))
+}
+
+/// The rows of the first terminal in the window big enough for the panel;
+/// none when there is none, or when a full chooser shows in one.
+fn shown(viewports: &[ShownViewport], config: &Hud) -> Option<u16> {
+    let big: Vec<&ShownViewport> = viewports
+        .iter()
+        .filter(|viewport| {
+            viewport.width >= config.min_width && viewport.height >= config.min_height
+        })
+        .collect();
+    if big.iter().any(|viewport| viewport.chooser) {
+        return None;
+    }
+    big.first().map(|viewport| viewport.height)
 }
 
 pub struct Panel {
@@ -157,7 +157,7 @@ pub struct Panel {
     attempted: Instant,
     monitors: Option<(Instant, Vec<Monitor>)>,
     events: Events,
-    checked: Option<(Instant, usize, Records)>,
+    checked: Option<(Instant, usize)>,
 }
 
 /// Hyprland's event socket. Without it, every tick counts as an event.
@@ -207,27 +207,6 @@ impl Events {
     }
 }
 
-/// Chooser records by name and modification time.
-type Records = Vec<(String, i64, i64)>;
-
-fn records(directory: &Path) -> Records {
-    let mut records: Vec<_> = fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let metadata = entry.metadata().ok()?;
-            Some((
-                entry.file_name().to_string_lossy().into_owned(),
-                metadata.mtime(),
-                metadata.mtime_nsec(),
-            ))
-        })
-        .collect();
-    records.sort();
-    records
-}
-
 impl Panel {
     pub fn new(data: &Path) -> Self {
         Self {
@@ -255,31 +234,27 @@ impl Panel {
         let _ = fs::remove_file(&self.socket);
     }
 
+    /// Places the panel again on a desktop event, a change of rows, a
+    /// chooser opening or closing (`choosers`), and at least each second.
     pub fn update(
         &mut self,
-        tmux: &Tmux,
+        worker: &Client,
         connection: &Connection,
         config: &Hud,
         rows: usize,
+        choosers: bool,
     ) -> Result<bool> {
-        let choosers = records(&self.data.with_extension("choosers"));
-        let event = self.events.pending(connection);
+        let event = self.events.pending(connection) || choosers;
         if !event
-            && self.checked.as_ref().is_some_and(|(at, shown, seen)| {
-                at.elapsed() < REFRESH && *shown == rows && *seen == choosers
-            })
+            && self
+                .checked
+                .as_ref()
+                .is_some_and(|(at, shown)| at.elapsed() < REFRESH && *shown == rows)
         {
             return Ok(self.child.is_some());
         }
-        self.checked = Some((Instant::now(), rows, choosers));
-        let desired = match desired(
-            tmux,
-            connection,
-            config,
-            rows,
-            &self.data.with_extension("choosers"),
-            &mut self.monitors,
-        ) {
+        self.checked = Some((Instant::now(), rows));
+        let desired = match desired(worker, connection, config, rows, &mut self.monitors) {
             Ok(value) => value,
             Err(error) => {
                 self.close();
@@ -431,7 +406,23 @@ mod tests {
             .is_none()
         );
         assert!(geometry(&Window::default(), &monitor, &config, 0, 40).is_none());
-        assert!(descendant(std::process::id(), std::process::id()));
-        assert!(!descendant(std::process::id(), 0));
+        let viewport = |height, chooser| ShownViewport {
+            id: "/dev/pts/1".into(),
+            width: 160,
+            height,
+            chooser,
+        };
+        let config = Hud::default();
+        assert_eq!(shown(&[viewport(40, false)], &config), Some(40));
+        // A phone-sized client is no terminal for the panel, nor its chooser.
+        assert_eq!(
+            shown(&[viewport(20, true), viewport(40, false)], &config),
+            Some(40)
+        );
+        assert_eq!(
+            shown(&[viewport(40, false), viewport(39, true)], &config),
+            None
+        );
+        assert_eq!(shown(&[], &config), None);
     }
 }

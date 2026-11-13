@@ -309,8 +309,6 @@ public enum HUDMessage: Equatable, Sendable {
   case settings(HUDSettings)
   /// The cards, and where the column was dragged to; the corner when `nil`.
   case cards([HUDCard], HUDPosition?)
-  /// Bring forward the first of these processes that is an app.
-  case activate([Int32])
 }
 
 extension HUDMessage: Decodable {
@@ -318,7 +316,7 @@ extension HUDMessage: Decodable {
     case type
     case widthPx = "width_px"
     case fontSize = "font_size"
-    case opacity, layer, monitor, order, collapse, cards, position, pids
+    case opacity, layer, monitor, order, collapse, cards, position
   }
 
   public init(from decoder: Decoder) throws {
@@ -341,8 +339,6 @@ extension HUDMessage: Decodable {
         try container.decode([HUDCard].self, forKey: .cards),
         try container.decodeIfPresent(HUDPosition.self, forKey: .position)
       )
-    case "activate":
-      self = .activate(try container.decode([Int32].self, forKey: .pids))
     case let other:
       throw DecodingError.dataCorruptedError(
         forKey: .type,

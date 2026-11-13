@@ -14,7 +14,6 @@ serde_json.workspace = true
 toml.workspace = true
 muxscope-host = { path = "../host" }
 muxscope-protocol = { path = "../protocol" }
-muxscope-tmux = { path = "../tmux" }
 
 [dev-dependencies]
 tempfile.workspace = true

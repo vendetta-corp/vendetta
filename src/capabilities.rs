@@ -28,6 +28,11 @@ pub fn serve() {
     IN_WORKER.store(true, Ordering::Release);
 }
 
+/// Whether this process is the worker, which asks its plugins directly.
+pub fn in_worker() -> bool {
+    IN_WORKER.load(Ordering::Acquire)
+}
+
 /// What the Claude proxy reports (`claude_login`) and the speech service
 /// offers (`offer`) say the admin has.
 fn from(proxy: &Value, speech: &Value) -> Offered {
