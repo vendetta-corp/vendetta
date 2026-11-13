@@ -10,7 +10,7 @@ import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 import { parseRuns } from "./schedules";
-import { type Message, displayed, elapsedText, fromWire, originLabel, rowsFrom, windowStart, withoutTools } from "./models";
+import { type Message, displayed, elapsedText, fromWire, kindOf, originLabel, parseToolLine, preview, rowPreview, rowsFrom, windowStart, withoutTools } from "./models";
 import type * as Wire from "./wire";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
@@ -45,6 +45,27 @@ describe("the shared kit's cases", () => {
     const cases: { text: string; without: string }[] = fixture("tool_calls");
     expect(cases.length).toBeGreaterThan(0);
     for (const { text, without } of cases) expect(withoutTools(text), JSON.stringify(text)).toBe(without);
+  });
+
+  it("never previews a tool-call line", () => {
+    const cases: { wire: Wire.Message; preview: string; running: string; idle: string }[] = fixture("tool_previews");
+    expect(cases.length).toBeGreaterThan(0);
+    for (const { wire, preview: shown, running, idle } of cases) {
+      const message = fromWire(wire);
+      expect(preview(message), wire.id).toBe(shown);
+      expect(rowPreview(message, "running"), wire.id).toBe(running);
+      expect(rowPreview(message, "idle"), wire.id).toBe(idle);
+    }
+  });
+
+  it("parses tool calls and names their kind", () => {
+    const { kinds, lines } = fixture("tool_kinds") as { kinds: Record<string, string>; lines: { line: string; name: string | null; detail: string | null }[] };
+    for (const [name, kind] of Object.entries(kinds)) expect(kindOf(name), name).toBe(kind);
+    for (const { line, name, detail } of lines) {
+      const call = parseToolLine(line);
+      expect(call?.name ?? null, line).toBe(name);
+      expect(call?.detail ?? null, line).toBe(detail);
+    }
   });
 
   it("splits Markdown into blocks", () => {

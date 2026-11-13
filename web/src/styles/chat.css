@@ -400,6 +400,10 @@ button.thinking__label {
 .folded__line.is-thinking {
   font-style: italic;
 }
+/* A tool call in flight: its icon, verb, and argument on one line. */
+.folded__line.folded__tool {
+  display: flex;
+}
 .folded__chevron {
   flex: none;
   transition: transform var(--dur-short) var(--ease-out);

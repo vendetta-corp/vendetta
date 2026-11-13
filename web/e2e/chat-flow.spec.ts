@@ -155,7 +155,9 @@ test("collapses in-between responses in every chat, still showing work, and outl
   const folded = page.locator(".folded").last();
   await expect(folded).toContainText("1 in-between response");
   await expect(folded).toHaveClass(/is-active/);
-  await expect(folded.locator(".folded__line")).toHaveText("⏺ Read(src/ui.rs)");
+  // A tool call shows with its icon, never its line's mark.
+  await expect(folded.locator(".folded__line")).toHaveText("Read(src/ui.rs)");
+  await expect(folded.locator(".folded__line [data-kind=read]")).toHaveCount(1);
   await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toHaveCount(0);
   const answer = page.locator(".message--agent", { hasText: "Here is my answer" });
   await expect(answer.locator(".bubble--final")).toBeVisible({ timeout: 8000 });
@@ -215,7 +217,7 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await page.goto("/#/topic/t1");
   await expect(chat.locator(".folded")).toContainText("2 in-between responses");
-  await expect(chat.locator(".folded__line")).toHaveText("⏺ Edit(web/src/ui/Composer.tsx)");
+  await expect(chat.locator(".folded__line")).toHaveText("Edit(web/src/ui/Composer.tsx)");
   await chat.locator(".folded").click();
   await expect(chat.locator(".message", { hasText: "to match the chooser" })).toHaveCount(1);
   await expect(chat.locator(".message--thinking")).toHaveCount(0);
@@ -260,6 +262,10 @@ test("shows the agent's tool calls between its responses, and hides them from Se
   await expect(calls).toHaveCount(2);
   await expect(calls.nth(0).locator(".tool-line__name")).toHaveText("Bash");
   await expect(calls.nth(1).locator(".tool-line__detail")).toHaveText("(web/src/ui/Composer.tsx)");
+  // Each with its tool's icon; the line's mark never shows, here or in the list.
+  await expect(calls.nth(0).locator("[data-kind=terminal]")).toHaveCount(1);
+  await expect(calls.nth(1).locator("[data-kind=edit]")).toHaveCount(1);
+  expect(await page.locator("body").innerText()).not.toContain("\u23FA");
 
   await page.goto("/#/settings");
   const toggle = page.getByRole("switch", { name: "Show tool calls" });
@@ -388,7 +394,7 @@ test("dims the turn's last tool call while none is open, without a count", async
   await expect(tool).toHaveClass(/is-done/);
   await expect(name).toHaveCSS("color", muted);
   await expect(name).toHaveCSS("font-weight", "400");
-  await expect(tool.locator(".tool-line__dot")).toHaveCSS("color", muted);
+  await expect(tool.locator(".tool-line__icon")).toHaveCSS("color", muted);
   await expect(tool.locator(".tool-line__more")).toHaveCount(0);
   await expect(working.locator(".working__label")).toHaveText("Working");
   // The next call starts, in flight again.
