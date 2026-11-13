@@ -1,8 +1,8 @@
 //! The admin's and each instance's app endpoint on the tailnet. The worker
-//! names the targets (`tailscale_targets`: an id and a loopback port); this
+//! names the targets (`expose_targets`: an id and a loopback port); this
 //! plugin serves each on its port (`tailscale serve --https=PORT`) and, on a
 //! tagged node, at its own name (`--service=svc:NAME`, a Tailscale Service),
-//! checks whether that name answers, and reports both (`tailscale_report`).
+//! checks whether that name answers, and reports both (`expose_report`).
 //! A name waits for a tailnet admin's approval until it answers; the worker
 //! switches an address to it only then, and the port entry stays.
 //!
@@ -122,7 +122,7 @@ fn run() -> Result<()> {
     }
     let owned_path = muxscope_protocol::state_directory().join("tailscale/owned.json");
     let mut server = serve::Server::new(&settings, owned_path);
-    client.subscribe(&[Topic::Tailscale, Topic::People])?;
+    client.subscribe(&[Topic::Expose, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut passed = Instant::now() - PASS;
     let mut reported = (String::new(), Instant::now());
@@ -134,13 +134,13 @@ fn run() -> Result<()> {
             continue;
         }
         passed = Instant::now();
-        let listed = client.call("tailscale_targets", json!({}))?;
+        let listed = client.call("expose_targets", json!({}))?;
         let targets: Vec<serve::Target> =
             serde_json::from_value(listed["targets"].clone()).context("The worker's targets")?;
         let report: Value = server.pass(&targets, &|| heartbeat.beat());
         let text = report.to_string();
         if text != reported.0 || reported.1.elapsed() >= REPEAT {
-            client.call("tailscale_report", report)?;
+            client.call("expose_report", report)?;
             reported = (text, Instant::now());
         }
     }

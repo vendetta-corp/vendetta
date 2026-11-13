@@ -1,7 +1,8 @@
-//! The worker's half of the Tailscale plugin: the addresses it serves (this
-//! worker's app endpoint and each instance's, by port), the status it
-//! reports, and each address's switch to its own tailnet name once that name
-//! answers. The plugin alone runs `tailscale`; without it, nothing here acts.
+//! The worker's half of the plugin that exposes (its manifest's `exposes`;
+//! Muxscope ships `tailscale`): the addresses it serves (this worker's app
+//! endpoint and each instance's, by port), the status it reports, and each
+//! address's switch to its own name once that name answers. The plugin alone
+//! runs `tailscale` or its like; without it, nothing here acts.
 //!
 //! The app endpoint is whatever plugin serves the `endpoint` method; the
 //! address in use is kept here, in the worker's state (`app-address.json`),
@@ -15,8 +16,6 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// The plugin's name in `[plugins.*]`.
-pub const PLUGIN: &str = "tailscale";
 /// Where the owner approves a service's host.
 pub const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
 /// Where an app endpoint's address went, in a worker's state directory: the
@@ -239,7 +238,7 @@ fn valid(report: &Value) -> bool {
 
 /// The plugin's report, kept until the next. Returns whether it changed.
 pub fn report(report: Value) -> Result<bool> {
-    ensure!(valid(&report), "tailscale_report takes {{node, targets}}");
+    ensure!(valid(&report), "expose_report takes {{node, targets}}");
     let mut kept = reports().lock().unwrap();
     let changed = kept.as_ref() != Some(&report);
     *kept = Some(report.clone());

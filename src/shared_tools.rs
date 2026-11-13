@@ -6,7 +6,7 @@
 //! The `claude-proxy` plugin reads the admin's skills and servers and reports
 //! their names, descriptions, and states (`share_items_report`); the picks
 //! live in `shared-items.json`; each Claude proxy target carries what is
-//! picked for it (`claude_proxy_targets`), which the plugin delivers and
+//! picked for it (`proxy_targets`), which the plugin delivers and
 //! bridges. A definition (command, env, URL, headers) never reaches here.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

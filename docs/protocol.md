@@ -71,10 +71,10 @@ connections always scan afresh.
 | `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people`. |
 | `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
-| `claude_proxy` | The [Claude proxy](#claude-proxy)'s targets changed; it rereads `claude_proxy_targets`. |
+| `proxy` | The [proxy](#claude-proxy)'s targets changed; the plugin that proxies rereads `proxy_targets`. |
 | `claude_login` | The Claude proxy reported; reread `claude_login`. |
-| `tailscale` | The [Tailscale](#tailscale) plugin's targets changed; it rereads `tailscale_targets`. |
-| `tailnet` | The Tailscale plugin reported; reread `tailnet`. |
+| `expose` | What is [exposed](#tailscale) changed; the plugin that exposes rereads `expose_targets`. |
+| `tailnet` | The plugin that exposes reported; reread `tailnet`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
 | `choosers` | A full chooser opened or closed; reread [`window_viewports`](#desktop). |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
@@ -960,17 +960,18 @@ settled. A run whose outcome is uncertain stays blocked, never replayed.
 
 ## Claude proxy
 
-The `claude-proxy` plugin serves the admin's Claude login to each target (a machine, an
+The plugin that proxies (its manifest's `proxies`, [plugins](plugins.md#roles); Muxscope
+ships `claude-proxy`) serves the admin's Claude login to each target (a machine, an
 instance's host Claude, an instance's machine) on a Unix socket of its own, and with
 `[plugins.claude-proxy.git]` the admin's git login on another beside it
 ([plugins](plugins.md#claude-proxy)). These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/muxscope-claude` in a machine), and which logins it gets: the admin's machines, and each person's machines (as the admin's link lists them or `claude_target` asked) when they take the admin's Claude or git login, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
-| `claude_proxy_sync {}` | any | Publishes `claude_proxy`, so the plugin rereads its targets now; `muxscope machine` calls it before a machine starts. `{}`. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/muxscope-claude` in a machine), and which logins it gets: the admin's machines, and each person's machines (as the admin's link lists them or `claude_target` asked) when they take the admin's Claude or git login, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
+| `proxy_sync {}` | any | Publishes `proxy`, so the plugin rereads its targets now; `muxscope machine` calls it before a machine starts. `{}`. |
 | `claude_target {machine}` | any, on a person's worker (`muxscope machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
-| `claude_proxy_report {source, targets}` | the supervised `claude-proxy` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
+| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, git}`,
@@ -995,7 +996,7 @@ server's command, arguments, environment, URL, and headers never leave the plugi
 
 | Method | Callers | Result |
 |---|---|---|
-| `share_items_report {skills, mcp}` | the supervised `claude-proxy` plugin | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/muxscope/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `claude_proxy`. |
+| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/muxscope/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
 | `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
 | `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
 | `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`; `restart`, a session with no Mod connection, is told in its chat to restart (once). |
@@ -1022,8 +1023,9 @@ changed server definition needs no reload: the bridge connects again and tells C
 
 ## Tailscale
 
-The `tailscale` plugin serves each target (the admin's app endpoint, each instance's) on
-the tailnet by port and at its own name ([plugins](plugins.md#tailscale)). The worker
+The plugin that exposes (its manifest's `exposes`, [plugins](plugins.md#roles); Muxscope
+ships `tailscale`) serves each target (the admin's app endpoint, each instance's) by port
+and at its own name ([plugins](plugins.md#tailscale)). The worker
 moves a target's address in use to its name once the name answers, and back to its port
 when it stops answering, only between those two addresses. It keeps the address in its
 state (`app-address.json`: the admin's in its own, each person's in theirs), never in a
@@ -1031,9 +1033,9 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `tailscale_targets {}` | the supervised `tailscale` plugin | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
-| `tailscale_sync {}` | any | Publishes `tailscale`, so the plugin passes now; `instance add` and `remove` call it, then wait on `tailnet`. `{}`. |
-| `tailscale_report {node, targets}` | the supervised `tailscale` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `tailnet`. |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
+| `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `instance add` and `remove` call it, then wait on `tailnet`. `{}`. |
+| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. Publishes `tailnet`. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `muxscope page link` and `instance add` read it. |
 | `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
 

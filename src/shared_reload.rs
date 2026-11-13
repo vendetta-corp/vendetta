@@ -849,7 +849,7 @@ pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>
                     publish(&muxscope_protocol::Event::People);
                 }
                 if targets {
-                    publish(&muxscope_protocol::Event::ClaudeProxyTargets);
+                    publish(&muxscope_protocol::Event::ProxyTargets);
                 }
             }
         });

@@ -252,15 +252,28 @@ path = "~/alerts.log"     # every other key belongs to the plugin
 Names start with a lowercase letter and hold lowercase letters, digits, and hyphens, up
 to 64 characters. `command` is required for a plugin Muxscope does not ship.
 
-Two more keys are the plugin's manifest, which the core reads before it runs it. Set
-them only for a plugin Muxscope does not ship; Muxscope sets its own plugins':
+More keys are the plugin's manifest, which the core reads before it runs it. Set them
+only for a plugin Muxscope does not ship; Muxscope sets its own plugins':
 
 ```toml
 host_only = true          # works on this computer's terminals or desktop, or serves you alone:
                           # a person's Muxscope (docs/instances.md) refuses to run it
 delivers_alerts = true    # it calls deliver_notifications: `muxscope notify test` fails
                           # while it is enabled and not running
+exposes = true            # a role, below
+proxies = true            # a role, below
 ```
+
+### Roles
+
+A role lets one plugin take over a job Muxscope's own plugin does, such as exposing your
+app through Cloudflare Tunnel or Caddy in place of Tailscale. At most one enabled plugin
+holds each role, so turn Muxscope's off (`enabled = false`) when yours takes it.
+
+| Key | Muxscope's | The plugin may call |
+|---|---|---|
+| `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
+| `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
 
 The worker reads the config when it starts, so restart it after a change (through
 `systemctl --user` if a service manager runs it), then check the plugin's state:
@@ -516,7 +529,7 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 | `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
 | `unavailable` | It exited. The worker's log says why. |
 | The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
-| `muxscope` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Muxscope does not ship, `host_only` or `delivers_alerts` on one it does, or a `host_only` plugin in a person's config. |
+| `muxscope` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Muxscope does not ship, a manifest key on one it does, two enabled plugins with the same role, or a `host_only` plugin in a person's config. |
 
 ## Adding one to Muxscope
 
@@ -526,7 +539,7 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
    `command`.
 3. Install the binary from `install.sh`.
 4. Have its config reject unknown keys while accepting `command` and `enabled` (and, for
-   one Muxscope does not ship, `host_only` and `delivers_alerts`), as
+   one Muxscope does not ship, its manifest keys), as
    [the tmux host's](../plugins/host-tmux/src/main.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
 

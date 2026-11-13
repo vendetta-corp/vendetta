@@ -954,7 +954,7 @@ impl Session {
         let (dir, changed) =
             crate::claude_proxy::request_instance_machine(&self.person.name, machine)?;
         if changed {
-            (self.peers.context.publish)(&Event::ClaudeProxyTargets);
+            (self.peers.context.publish)(&Event::ProxyTargets);
         }
         Ok(json!({ "dir": dir }))
     }

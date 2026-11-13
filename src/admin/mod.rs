@@ -168,7 +168,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_owner(control, name)?;
             require_admin(name)?;
             let result = crate::shared_tools::share_call(args)?;
-            publish(Event::ClaudeProxyTargets);
+            publish(Event::ProxyTargets);
             publish(Event::People);
             if args["reload"].as_bool() == Some(true) {
                 let person = args["name"].as_str().unwrap_or_default();

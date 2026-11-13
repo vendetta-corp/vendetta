@@ -6,7 +6,7 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 
 - `src/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events (`choosers` as a registered chooser's connections open and end), and supervised-plugin authorization.
-- `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`): `SHIPPED` for Muxscope's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
+- `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`, and the roles `exposes` and `proxies`, which gate `expose_*` and `proxy_*`): `SHIPPED` for Muxscope's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
 - `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, process identity, state directory).
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.

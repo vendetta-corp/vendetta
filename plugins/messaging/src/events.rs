@@ -157,9 +157,9 @@ impl Router {
                 | Event::ProjectFiles
                 | Event::People
                 | Event::Jobs
-                | Event::ClaudeProxyTargets
+                | Event::ProxyTargets
                 | Event::ClaudeLogin
-                | Event::TailscaleTargets
+                | Event::ExposeTargets
                 | Event::Tailnet
                 | Event::Providers
                 | Event::ProviderCall { .. }
