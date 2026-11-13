@@ -145,39 +145,64 @@ final class MuxscopeUITests: XCTestCase {
         screenshot(app, "interrupt-ready")
     }
 
-    func testANewManagerChoosesItsTeamsModelAndEffort() {
+    /// The new chat's text, which the full-screen composer focuses.
+    func newChatText(_ app: XCUIApplication) -> XCUIElement {
+        let text = app.textViews["composer"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        return text
+    }
+
+    func testANewChatGoesToConversationsAndCanGoToTheMaster() {
         let app = launch()
         XCTAssertTrue(app.buttons["new-agent"].waitForExistence(timeout: 5))
         app.buttons["new-agent"].tap()
-        let type = app.segmentedControls["new-agent-type"]
-        XCTAssertTrue(type.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["new-agent-team-model"].exists, "an agent has no team")
-        type.buttons["Manager"].tap()
-        // Unset, each names the config's: Claude's team runs on sonnet at high.
-        let model = app.buttons["new-agent-team-model"], effort = app.buttons["new-agent-team-effort"]
-        XCTAssertTrue(model.waitForExistence(timeout: 5))
-        XCTAssertEqual(model.value as? String, "Default (sonnet)")
-        XCTAssertEqual(effort.value as? String, "Default (high)")
-        effort.tap()
-        app.buttons["max"].tap()
-        XCTAssertEqual(effort.value as? String, "max")
-        screenshot(app, "new-manager-team")
-        app.buttons["new-agent-project-shop"].tap()
+        let project = app.buttons["new-chat-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertEqual(project.value as? String, "conversations")
+        // Ephemeral: off until pressed, then the chat says when it goes.
+        let ephemeral = app.buttons["new-chat-ephemeral"]
+        XCTAssertEqual(ephemeral.value as? String, "Off")
+        ephemeral.tap()
+        XCTAssertTrue(app.staticTexts["Deletes after 30 min idle"].waitForExistence(timeout: 5))
+        newChatText(app).typeText("Plan the week")
+        screenshot(app, "new-chat")
+        app.buttons["send-to-master"].tap()
+        XCTAssertTrue(app.staticTexts["Plan the week"].waitForExistence(timeout: 10))
+    }
+
+    func testANewManagerStartsWithItsRequest() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["new-agent"].waitForExistence(timeout: 5))
+        app.buttons["new-agent"].tap()
+        let kind = app.buttons["new-chat-kind"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        kind.tap()
+        app.buttons["Manager"].tap()
+        // A manager takes no photos, files, or voice notes, nor goes to the Master.
+        XCTAssertFalse(app.buttons["attach"].exists)
+        XCTAssertFalse(app.buttons["send-to-master"].exists)
+        newChatText(app).typeText("Ship the release")
+        // Past ten projects, the project is chosen from a searchable list.
+        app.buttons["new-chat-project"].tap()
+        let shop = app.buttons["new-chat-project-shop"]
+        XCTAssertTrue(shop.waitForExistence(timeout: 5))
+        shop.tap()
+        XCTAssertEqual(app.buttons["new-chat-project"].value as? String, "shop")
+        screenshot(app, "new-manager")
         app.buttons["start-manager"].tap()
         XCTAssertTrue(app.staticTexts["Shop manager"].waitForExistence(timeout: 10))
     }
 
-    func testANewAgentInAProjectStartsThereWithStart() {
+    func testANewAgentInAProjectStartsThere() {
         let app = launch()
         let header = app.otherElements["project-peak-coach"]
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         header.press(forDuration: 1)
         app.buttons["New Agent Here"].tap()
-        // The project is chosen, not searched for: every project stays listed.
-        let chosen = app.buttons["new-agent-project-peak-coach"]
-        XCTAssertTrue(chosen.waitForExistence(timeout: 5))
-        XCTAssertTrue(chosen.isSelected)
-        XCTAssertTrue(app.buttons["new-agent-project-shop"].exists)
+        let project = app.buttons["new-chat-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertEqual(project.value as? String, "peak-coach")
+        newChatText(app).typeText("Log today")
         screenshot(app, "new-agent-in-project")
         app.buttons["start-agent"].tap()
         XCTAssertTrue(app.staticTexts["New agent"].waitForExistence(timeout: 10))
