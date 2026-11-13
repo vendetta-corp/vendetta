@@ -119,7 +119,7 @@ extension AppModel {
     /// `person` names another person's shared project.
     @discardableResult
     func setProjectColor(_ project: String, person: String? = nil, color: UInt32) async -> Bool {
-        canvas = canvas?.recolored(project, person: person, to: color)
+        if ProjectColor.all.contains(color) { canvas = canvas?.recolored(project, person: person, to: color) }
         var args: [String: JSON] = ["project": .string(project), "color": .number(Double(color))]
         if let person { args["person"] = .string(person) }
         let outcome = await request("agents", "canvas_color", .object(args), timeout: 20)
