@@ -29,7 +29,7 @@ BINARY = args.binary
 SESSION = f"codex-tui-muxscope-live-{os.getpid()}"
 # Provider badges in text and Nerd Font form, for whichever agents are live.
 BADGES = ("Codex", "pi", "Claude", "OpenCode", "Gemini", "Aider",
-          "\uec81", "\ue22c", "\U0010eeee", "\uf185", "\uf121", "\uf005", "\uf0ad")
+          "\uec81", "\ue22c", "\U0010eeee", "\uec82", "\uf121", "\uf005", "\uf0ad")
 ENV = {**os.environ, "TERM": "xterm-kitty" if args.kitty else "xterm-256color"}
 ENV.pop("TMUX", None)
 ENV.pop("TMUX_PANE", None)
