@@ -53,7 +53,7 @@ describe("a chat's menu", () => {
 });
 
 describe("Simple mode's menus", () => {
-  const advanced = ["pin", "keep", "status", "usage", "terminal", "voiceMode", "picture", "interrupt", "removeFromManager", "teamChoices", "stopManaging"];
+  const advanced = ["pin", "keep", "ephemeral", "status", "usage", "terminal", "voiceMode", "picture", "interrupt", "removeFromManager", "teamChoices", "stopManaging"];
   it("never offer an advanced action, for any chat", () => {
     for (const options of [
       { unread: true },
@@ -72,13 +72,11 @@ describe("Simple mode's menus", () => {
     }
   });
   it("keep what a chat needs", () => {
-    expect(chatMenu({ unread: true, simple: true, working: true })).toEqual(["voice", "mute", "ephemeral", "read", RULE, "rename", RULE, "stop", "delete"]);
-    expect(chatMenu({ live: false, simple: true })).toEqual(["voice", "mute", "ephemeral", RULE, "rename", RULE, "delete"]);
+    expect(chatMenu({ unread: true, simple: true, working: true })).toEqual(["voice", "mute", "read", RULE, "rename", RULE, "stop", "delete"]);
+    expect(chatMenu({ live: false, simple: true })).toEqual(["voice", "mute", RULE, "rename", RULE, "delete"]);
   });
   it("offer Stop only while the agent works, ready or not running alike", () => {
-    expect(chatMenu({ simple: true })).toEqual(["voice", "mute", "ephemeral", RULE, "rename", RULE, "delete"]);
-    // Ephemeral, as the new chat screen offers it in Simple too; never the Master's.
-    expect(chatMenu({ simple: true, master: true })).not.toContain("ephemeral");
+    expect(chatMenu({ simple: true })).toEqual(["voice", "mute", RULE, "rename", RULE, "delete"]);
     expect(chatMenu({ simple: true, live: false })).toEqual(chatMenu({ simple: true }));
     expect(chatMenu({ simple: true, working: true })).toContain("stop");
     // Advanced is unchanged.
