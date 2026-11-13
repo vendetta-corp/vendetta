@@ -223,13 +223,13 @@ needs = "omp, magick"
 
 [[test]]
 run = "python3 tests/tmux_idle_timeout.py"
-paths = ["plugins/messaging/src/idle_timeout.rs", "plugins/messaging/src/router.rs", "plugins/messaging/src/input.rs"]
+paths = ["plugins/messaging/src/idle_timeout.rs", "plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs"]
 before = ["release", "test-binary"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
-paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/input.rs", "src/launch.rs", "src/master_start.rs"]
+paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "src/launch.rs", "src/master_start.rs"]
 before = ["release", "test-binary"]
 needs = "omp"
 
@@ -279,7 +279,7 @@ needs = "Docker"
 
 [[test]]
 run = "python3 tests/app_resume.py"
-paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/input.rs", "plugins/messaging/src/app_server.rs", "src/launch.rs"]
+paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "plugins/messaging/src/app_server.rs", "src/launch.rs"]
 before = ["release"]
 needs = "omp"
 

@@ -1,0 +1,562 @@
+//! Which agent an input goes to: discovery, the Master and starting it, and the exact live or restored agent a conversation's topic names.
+
+use super::*;
+
+impl Router {
+    pub(super) fn discover(&mut self) -> Result<Vec<Agent>> {
+        // Persisted older topics may not have project metadata. Resolve the
+        // unique configured master from current discovery, never its topic name.
+        self.personal_master = None;
+        let result = self.call("list_agents", json!({}))?;
+        let values = result["agents"]
+            .as_array()
+            .context("Invalid agent discovery response")?;
+        let mut agents = Vec::new();
+        for value in values {
+            // Unknown providers cannot affect routing, even if their schema differs.
+            if !value["provider"]
+                .as_str()
+                .is_some_and(|provider| muxscope_protocol::Provider::parse(provider).is_some())
+            {
+                continue;
+            }
+            let mut agent: Agent = serde_json::from_value(value.clone())
+                .ok()
+                // A machine it names must be one this plugin can read: it is
+                // never matched by pane or process, as a host agent would be.
+                .filter(|agent: &Agent| {
+                    agent
+                        .machine
+                        .as_ref()
+                        .is_none_or(|machine| muxscope_protocol::valid_machine_name(&machine.name))
+                })
+                .ok_or_else(|| anyhow::anyhow!("Invalid agent discovery metadata"))?;
+            // Another person's agent: listed only with its sharer, in a
+            // group of their own; one that names no valid person is skipped.
+            if let Some(shared) = &agent.shared {
+                if !muxscope_protocol::valid_person_name(&shared.person)
+                    || muxscope_protocol::peer_identity(&agent.process_key)
+                        .is_none_or(|(person, _)| person != shared.person)
+                {
+                    continue;
+                }
+                agent.project = crate::shared_project(&shared.person, &agent.project);
+            }
+            // A provider that titles a shared conversation by its first prompt
+            // names it by the worker's sender line: no title at all.
+            if muxscope_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
+                agent.title.clear();
+            }
+            ensure!(
+                bounded(&agent.id, 512)
+                    && bounded(&agent.conversation_key, 8192)
+                    && bounded(&agent.process_key, 8192)
+                    && (agent.session_id.is_empty()
+                        == (agent.conversation_key == agent.process_key)),
+                "Invalid agent identity"
+            );
+            agents.push(agent);
+        }
+        self.personal_master = self
+            .master(&agents)
+            .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
+        self.observe_agents(&agents);
+        Ok(agents)
+    }
+
+    pub(super) fn master<'a>(&self, agents: &'a [Agent]) -> Option<&'a Agent> {
+        if self.master_project.is_empty() {
+            return None;
+        }
+        let mut matches = agents
+            .iter()
+            .filter(|agent| agent.project == self.master_project);
+        let first = matches.next()?;
+        (matches.next().is_none() && unique(agents, first)).then_some(first)
+    }
+
+    /// Called only for a freshly claimed, validated root prompt. The update claim
+    /// is already durable; neither the prompt nor startup is replayed on restart.
+    pub(super) fn start_root_master(&mut self) -> Result<Agent> {
+        let settings = self
+            .master_start
+            .as_ref()
+            .context("Master startup is not configured")?;
+        settings.validate()?;
+        let receipt = self.call(
+            "start_master",
+            json!({
+                "project": self.master_project,
+                "cwd": settings.cwd,
+                "command": settings.command,
+            }),
+        )?;
+        let field = |name: &str| -> Result<String> {
+            receipt[name]
+                .as_str()
+                .filter(|value| bounded(value, 512))
+                .map(str::to_owned)
+                .context("Invalid Master launch identity")
+        };
+        let session = field("tmux_session_id")?;
+        let window = field("window")?;
+        let pane = field("pane")?;
+        let server = receipt["server_key"]
+            .as_str()
+            .filter(|value| bounded(value, 4096))
+            .context("Missing Master physical server identity")?;
+        ensure!(
+            receipt["project"] == self.master_project
+                && receipt["target"] == format!("{session}:{window}.{pane}")
+                && receipt["created"].is_boolean(),
+            "Invalid Master launch receipt"
+        );
+        let deadline = Instant::now() + self.master_start_timeout.min(Duration::from_secs(30));
+        let mut identity: Option<(String, String, String)> = None;
+        loop {
+            self.active()?;
+            let agents = self.discover()?;
+            if agents
+                .iter()
+                .any(|agent| agent.project == self.master_project)
+            {
+                let agent = self
+                    .master(&agents)
+                    .context("Master startup identity is ambiguous")?;
+                ensure!(
+                    agent.tmux_session_id == session
+                        && agent.window == window
+                        && agent.pane == pane
+                        && agent.server_key.as_deref() == Some(server),
+                    "Master appeared on a different pane; nothing was submitted"
+                );
+                ensure!(
+                    !agent.question_pending && agent.state != AgentState::Approval,
+                    "Master needs local approval or a question answer; this prompt will not be replayed"
+                );
+                // A process-only identity may settle to a conversation once, but
+                // a known conversation or process must never change under this prompt.
+                if let Some((process, conversation, id)) = &identity {
+                    ensure!(
+                        agent.process_key == *process
+                            && (conversation.is_empty()
+                                || (agent.conversation_key == *conversation && agent.id == *id)),
+                        "Master identity changed during startup"
+                    );
+                }
+                identity = Some((
+                    agent.process_key.clone(),
+                    if agent.session_id.is_empty() {
+                        String::new()
+                    } else {
+                        agent.conversation_key.clone()
+                    },
+                    agent.id.clone(),
+                ));
+                // A starting wrapper can still exec the provider, which renews its
+                // handle under the same process key. This check only reads.
+                let checked = match self.call(
+                    "read_agent",
+                    json!({"id":agent.id,"lines":1,"check_input":true}),
+                ) {
+                    Ok(checked) => checked,
+                    Err(_) if Instant::now() < deadline => {
+                        std::thread::sleep(
+                            Duration::from_millis(200)
+                                .min(deadline.saturating_duration_since(Instant::now())),
+                        );
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                ensure!(
+                    checked["id"] == agent.id && checked["untrusted"] == true,
+                    "Invalid Master readiness inspection"
+                );
+                ensure!(
+                    !matches!(
+                        checked["input_blocked_reason"].as_str(),
+                        Some("approval" | "question_pending")
+                    ),
+                    "Master needs local intervention; this prompt will not be replayed"
+                );
+                if (!agent.provider.has_transcripts() || !agent.session_id.is_empty())
+                    && matches!(
+                        agent.state,
+                        AgentState::Idle | AgentState::Input | AgentState::Running
+                    )
+                    && checked["input_ready"] == true
+                    && checked["input_blocked_reason"].is_null()
+                {
+                    let fresh = self.discover()?;
+                    let fresh = self
+                        .master(&fresh)
+                        .context("Master changed during readiness inspection")?;
+                    ensure!(
+                        fresh.id == agent.id
+                            && fresh.process_key == agent.process_key
+                            && fresh.conversation_key == agent.conversation_key
+                            && fresh.tmux_session_id == session
+                            && fresh.window == window
+                            && fresh.pane == pane
+                            && fresh.server_key.as_deref() == Some(server)
+                            && !fresh.question_pending
+                            && matches!(
+                                fresh.state,
+                                AgentState::Idle | AgentState::Input | AgentState::Running
+                            ),
+                        "Master changed during readiness inspection"
+                    );
+                    let fresh = fresh.clone();
+                    self.confirm_root_master(&fresh)?;
+                    self.adopt(&fresh, true)?;
+                    return Ok(fresh);
+                }
+            } else {
+                ensure!(identity.is_none(), "Master disappeared during startup");
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Master readiness deadline expired; this prompt will not be replayed. Send a new prompt once ready"
+            );
+            std::thread::sleep(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+
+    pub(super) fn confirm_root_master(&mut self, agent: &Agent) -> Result<()> {
+        let target = format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane);
+        let server = agent
+            .server_key
+            .as_deref()
+            .context("Missing Master physical server identity")?;
+        let receipt = self.call(
+            "confirm_master_start",
+            json!({
+                "project": self.master_project, "target": target, "server_key": server, "id": agent.id,
+            }),
+        )?;
+        ensure!(
+            receipt["confirmed"] == true,
+            "Master startup confirmation was not acknowledged"
+        );
+        Ok(())
+    }
+
+    pub(super) fn target(&mut self, key: &str, root: bool) -> Result<Agent> {
+        let agents = self.discover()?;
+        self.target_in(&agents, key, root)
+    }
+
+    /// [`Self::target`] in a listing already read.
+    pub(super) fn target_in(&mut self, agents: &[Agent], key: &str, root: bool) -> Result<Agent> {
+        let agent = agents
+            .iter()
+            .find(|agent| agent.conversation_key == key)
+            .context("Selected agent is no longer live")?;
+        ensure!(
+            unique(agents, agent),
+            "Selected agent identity is ambiguous; nothing was sent"
+        );
+        ensure!(
+            self.state
+                .topics
+                .iter()
+                .find(|topic| topic.conversation_key == key)
+                .is_some_and(|topic| topic.provider == agent.provider),
+            "Conversation provider changed; nothing was sent"
+        );
+        if root {
+            ensure!(
+                self.master(agents)
+                    .is_some_and(|master| master.id == agent.id),
+                "Master is absent or ambiguous; nothing was sent"
+            );
+        }
+        self.handles.insert(key.into(), agent.clone());
+        Ok(agent.clone())
+    }
+
+    pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {
+        let topic = &mut self.state.topics[index];
+        topic.process_key.clone_from(&agent.process_key);
+        topic.question_id = None;
+        topic.question_pending = false;
+        if !agent.provider.has_transcripts() {
+            topic.state = None;
+            topic.observed_ms = None;
+        }
+        self.questions.remove(&agent.conversation_key);
+        self.live_text.remove(&agent.conversation_key);
+    }
+
+    /// Only a newly claimed owner prompt may call this; polling never launches.
+    pub(super) fn prompt_target(
+        &mut self,
+        index: usize,
+        sequence: i64,
+        timeout: Duration,
+        bound_process: Option<&str>,
+    ) -> Result<Agent> {
+        let topic = &self.state.topics[index];
+        ensure!(
+            topic.session_known
+                && !topic.deleted
+                && !topic.superseded
+                && (!topic.closing || topic.closed),
+            "This topic cannot be resumed; inspect its saved conversation locally"
+        );
+        ensure!(
+            bound_process.is_none_or(|process| process == topic.process_key),
+            "The captured input binding changed before restoration"
+        );
+        let key = topic.conversation_key.clone();
+        let provider = topic.provider.clone();
+        let agents = self.discover()?;
+        if agents.iter().any(|agent| agent.conversation_key == key) {
+            let agent = self.target(&key, false)?;
+            ensure!(
+                bound_process.is_none_or(|process| process == agent.process_key),
+                "The captured input process was replaced outside this restoration"
+            );
+            ensure!(
+                !self.idle_stop_requested(&key, &agent.process_key),
+                "An inactivity stop was already requested for this exact process. Nothing was submitted. Wait for proven exit or inspect the terminal; the stop will not be repeated"
+            );
+            self.adopt(&agent, false)?;
+            if let Some(Pending::Resume {
+                sequence: previous,
+                previous_process,
+            }) = &self.state.topics[index].pending
+            {
+                ensure!(
+                    sequence > *previous && agent.process_key != *previous_process,
+                    "Resume outcome is unresolved; inspect the provider terminal"
+                );
+                self.state.topics[index].pending = None;
+                self.save()?;
+            }
+            ensure!(
+                self.state.topics[index].pending.is_none(),
+                "An earlier operation is unresolved"
+            );
+            if self.state.topics[index].process_key != agent.process_key {
+                // A racing discovery must not checkpoint new input against the
+                // dead process and later retire it as though that input had exited.
+                self.bind_process(index, &agent);
+                self.state.topics[index].closed = false;
+                self.state.topics[index].closing = false;
+                self.save()?;
+            }
+            return Ok(agent);
+        }
+        ensure!(
+            matches!(
+                self.state.topics[index].pending,
+                None | Some(Pending::Input { .. })
+            ),
+            "Resume outcome is unresolved; inspect the terminal, then send a new prompt only once the exact conversation is live"
+        );
+        let history = self.call("list_history", json!({"conversation_key": key}))?;
+        let entries = history["entries"]
+            .as_array()
+            .context("History is unavailable")?;
+        let mut matching = entries
+            .iter()
+            .filter(|entry| entry["conversation_key"] == key);
+        let Some(entry) = matching.next() else {
+            // Said plainly: what the person can do from here.
+            let process_key = self.state.topics[index].process_key.clone();
+            let sentence = match self.control.process_gone(&process_key) {
+                (true, true) => {
+                    "This conversation's project was removed; delete it or start a new chat"
+                }
+                _ => {
+                    "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
+                }
+            };
+            return Err(machines::MachineRefused::new(sentence).into());
+        };
+        ensure!(
+            matching.next().is_none(),
+            "Saved conversation is ambiguous; select its exact transcript locally"
+        );
+        ensure!(
+            entry["provider"] == provider
+                && entry["exited"] == true
+                && entry["resumed"] == false
+                && entry["session_id"]
+                    .as_str()
+                    .is_some_and(|id| bounded(id, 8192))
+                // A machine's entry names no folder here; its machine resumes it.
+                && (muxscope_protocol::machine_identity(&key).is_some()
+                    || entry["cwd"]
+                        .as_str()
+                        .is_some_and(|cwd| Path::new(cwd).is_absolute()))
+                && entry["process_key"]
+                    .as_str()
+                    .is_some_and(|key| bounded(key, 8192)),
+            "Saved conversation metadata is incomplete or already running; inspect it locally"
+        );
+        ensure!(
+            bound_process.is_none_or(|process| entry["process_key"] == process),
+            "The saved process differs from the captured input binding"
+        );
+        let id = entry["id"]
+            .as_str()
+            .filter(|id| bounded(id, 512))
+            .context("Invalid history handle")?;
+        let before = (
+            self.state.topics[index].pending.clone(),
+            self.state.topics[index].retired_input.clone(),
+        );
+        if let Some(Pending::Input { sequence: previous }) = self.state.topics[index].pending {
+            ensure!(
+                previous < sequence && entry["process_key"] == self.state.topics[index].process_key,
+                "Earlier input has no proven exited process; inspect it locally"
+            );
+            // list_history's exited flag uses the existing proven-exit semantics.
+            // The old input remains consumed; only this independent prompt is eligible.
+            self.state.topics[index].retired_input = Some(RetiredInput {
+                process_key: self.state.topics[index].process_key.clone(),
+                sequence: previous,
+            });
+        }
+        self.state.topics[index].pending = Some(Pending::Resume {
+            sequence,
+            previous_process: self.state.topics[index].process_key.clone(),
+        });
+        self.save()?;
+        // Control repeats history/liveness checks immediately before Tmux::restore.
+        // Even an error leaves the claim durable; never retry an uncertain launch.
+        // A machine refusal reached nothing, so the topic is as it was.
+        let receipt = match self.call("resume_agent", json!({"id":id})) {
+            Err(error) if machines::refused(&error).is_some() => {
+                (
+                    self.state.topics[index].pending,
+                    self.state.topics[index].retired_input,
+                ) = before;
+                self.save()?;
+                return Err(error);
+            }
+            receipt => receipt?,
+        };
+        // A machine's terminal is its own: its agent is known by its machine
+        // and the process the receipt names, never by a host pane.
+        let machine = muxscope_protocol::machine_identity(&key).map(|(name, _)| name.to_owned());
+        let resumed = match &machine {
+            Some(name) => {
+                ensure!(
+                    receipt["machine"]["name"] == name.as_str(),
+                    "Resumed machine differs from the conversation's"
+                );
+                Resumed::Machine {
+                    name: name.clone(),
+                    process: receipt["process_key"]
+                        .as_str()
+                        .filter(|value| bounded(value, 8192))
+                        .map(str::to_owned),
+                }
+            }
+            None => Resumed::Host {
+                target: receipt["target"]
+                    .as_str()
+                    .filter(|value| bounded(value, 512))
+                    .context("Missing resumed terminal target")?
+                    .to_owned(),
+                server: receipt["server_key"]
+                    .as_str()
+                    .filter(|value| bounded(value, 4096))
+                    .context("Missing resumed physical server identity")?
+                    .to_owned(),
+            },
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            self.active()?;
+            let agents = self.discover()?;
+            // A machine's listing can lag its receipt: wait for the very
+            // process it names.
+            if let Some(agent) = agents.iter().find(|agent| {
+                agent.conversation_key == key
+                    && (matches!(resumed, Resumed::Host { .. }) || resumed.matches(agent))
+            }) {
+                ensure!(
+                    unique(&agents, agent) && agent.provider == provider,
+                    "Resumed identity is ambiguous; inspect the terminal"
+                );
+                ensure!(
+                    resumed.matches(agent),
+                    "Resumed terminal differs from its exact launch receipt"
+                );
+                ensure!(
+                    agent.process_key != self.state.topics[index].process_key,
+                    "Resume has not produced a new exact process"
+                );
+                if agent.question_pending || agent.state == AgentState::Approval {
+                    return Err(idle_timeout::ResumeNotReady(agent.process_key.clone()).into());
+                }
+                let checked = self.call(
+                    "read_agent",
+                    json!({"id":agent.id,"lines":1,"check_input":true}),
+                )?;
+                ensure!(
+                    checked["id"] == agent.id && checked["untrusted"] == true,
+                    "Invalid resumed readiness inspection"
+                );
+                if matches!(
+                    agent.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                ) && checked["input_ready"] == true
+                    && checked["input_blocked_reason"].is_null()
+                {
+                    let fresh = self.target(&key, false)?;
+                    ensure!(
+                        fresh.id == agent.id
+                            && fresh.process_key == agent.process_key
+                            && resumed.matches(&fresh)
+                            && !fresh.question_pending
+                            && matches!(
+                                fresh.state,
+                                AgentState::Idle | AgentState::Input | AgentState::Running
+                            ),
+                        "Resumed process changed during readiness inspection"
+                    );
+                    self.bind_process(index, &fresh);
+                    self.state.topics[index].closing = false;
+                    self.state.topics[index].pending = None;
+                    self.state.topics[index].closed = false;
+                    self.save()?;
+                    return Ok(fresh);
+                }
+                if matches!(
+                    checked["input_blocked_reason"].as_str(),
+                    Some("approval" | "question_pending")
+                ) || Instant::now() >= deadline
+                {
+                    return Err(idle_timeout::ResumeNotReady(agent.process_key.clone()).into());
+                }
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Resume readiness deadline expired; inspect the terminal and send a new prompt once ready. This prompt will not be replayed"
+            );
+            std::thread::sleep(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+
+    pub(super) fn read_snapshot(&mut self, agent: &Agent) -> Result<String> {
+        let result = self.call("read_agent", json!({"id": agent.id}))?;
+        ensure!(
+            result["id"] == agent.id && result["untrusted"] == true,
+            "Stale agent snapshot"
+        );
+        Ok(result["text"]
+            .as_str()
+            .context("Invalid agent snapshot")?
+            .into())
+    }
+}

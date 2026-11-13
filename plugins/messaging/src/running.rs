@@ -1,0 +1,748 @@
+//! A running turn's progress and its replies: the running message, its pages, and draining the transcript into the chat.
+
+use super::*;
+
+impl Router {
+    pub(super) fn sync_running(&mut self, index: usize, agent: &Agent, due: bool) -> Result<()> {
+        if !agent.provider.has_transcripts() || agent.session_id.is_empty() {
+            return Ok(());
+        }
+        let key = &agent.conversation_key;
+        let mut live = self.live_text.remove(key).unwrap_or_default();
+        if live.process_key != agent.process_key {
+            live = LiveText {
+                process_key: agent.process_key.clone(),
+                ..LiveText::default()
+            };
+        }
+        let result = self.update_running(index, agent, &mut live, due);
+        self.live_text.insert(key.clone(), live);
+        result
+    }
+
+    /// A turn that outgrows its progress message continues in a new one below,
+    /// starting with what the full one never showed; the full one keeps every
+    /// response it showed, and its plan moves on with the turn. An uncertain
+    /// receipt stays as it is.
+    pub(super) fn turn_page(
+        &mut self,
+        index: usize,
+        live: &mut LiveText,
+        personal: bool,
+    ) -> Result<()> {
+        let Some(units) = self.transport.progress_pages() else {
+            return Ok(());
+        };
+        if live.shown == 0
+            || live.text.encode_utf16().count() <= units
+            || self.state.topics[index]
+                .running
+                .as_ref()
+                .is_none_or(|running| running.uncertain)
+        {
+            return Ok(());
+        }
+        let full = self.state.topics[index].running.take();
+        if let Err(error) = self.save() {
+            self.state.topics[index].running = full;
+            return Err(error);
+        }
+        if live.todos.is_some()
+            && let Some(id) = full.and_then(|full| full.message_id)
+            && let Some(destination) = self.state.topics[index].destination.clone()
+        {
+            let shown = &live.text[..live.shown];
+            let shown = if personal {
+                strip_reminder_marker(shown, live.reminder_key.as_deref())
+            } else {
+                shown
+            };
+            // Best effort and never retried: a plan left behind is only shown twice.
+            if let Ok(page) = self.transport.render_progress(shown) {
+                let _ = self.transport.edit(&destination, &id, &page);
+            }
+        }
+        live.text = live.text[live.shown..].trim_start_matches('\n').to_owned();
+        live.shown = 0;
+        live.sent = None;
+        live.next_edit = None;
+        Ok(())
+    }
+
+    /// `due` reads new progress and todos; otherwise only pending edits publish.
+    pub(super) fn update_running(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        live: &mut LiveText,
+        due: bool,
+    ) -> Result<()> {
+        if !self.progress_content.commentary && !self.progress_content.reasoning {
+            return Ok(());
+        }
+        if live.cursor.is_none()
+            && agent.state == AgentState::Running
+            && matches!(
+                self.state.topics[index].state,
+                Some(AgentState::Idle | AgentState::Input)
+            )
+        {
+            live.fresh_start = true;
+        }
+        let personal = self.state.topics[index]
+            .destination
+            .as_ref()
+            .is_some_and(|destination| self.personal_destination(destination));
+        if due && !personal {
+            match self.read_todos(agent) {
+                Ok(snapshot) => {
+                    let todos = if snapshot.supported {
+                        snapshot.todos
+                    } else {
+                        None
+                    };
+                    if live.todos_baselined {
+                        live.todo_dirty |= live.todos != todos;
+                    } else {
+                        live.todo_dirty = live.fresh_start && todos.is_some();
+                        live.todos_baselined = true;
+                    }
+                    live.todos = todos;
+                }
+                Err(_) => self.read_failed(&agent.process_key),
+            }
+        }
+        let mut args = json!({"id": agent.id, "content": self.progress_content});
+        if let Some(cursor) = &live.cursor {
+            args["cursor"] = json!(cursor);
+        } else if live.fresh_start {
+            args["from_turn_start"] = json!(true);
+        }
+        let awaiting_turn = live.turn_id.is_none();
+        // Progress is optional. An unreadable live source must not block final
+        // replies; it is retried on the next tick instead of waiting for an event.
+        let batch = if due {
+            let batch = self
+                .call("read_agent_progress", args)
+                .ok()
+                .and_then(|value| serde_json::from_value::<Commentary>(value).ok())
+                .filter(|batch| {
+                    batch.id == agent.id
+                        && batch.cursor.len() <= 16 * 1024
+                        && batch.text.len() <= 64 * 1024
+                        && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
+                        && batch.tools.len() <= 4
+                        && batch.tools.iter().all(|tool| {
+                            bounded(&tool.name, 256)
+                                && tool
+                                    .detail
+                                    .as_deref()
+                                    .is_none_or(|detail| bounded(detail, 1024))
+                        })
+                });
+            if batch.is_none() {
+                self.read_failed(&agent.process_key);
+            }
+            batch.filter(|batch| batch.supported)
+        } else {
+            None
+        };
+        if let Some(batch) = batch {
+            // Outside a turn only subagents' calls are in flight.
+            if let Some(destination) = &self.state.topics[index].destination {
+                self.transport.show_tools(destination, &batch.tools);
+            }
+            if batch.reset || live.turn_id != batch.turn_id {
+                live.text.clear();
+                live.shown = 0;
+                live.sent = None;
+                live.next_edit = None;
+                live.reminder_key = None;
+            }
+            if batch.turn_id.is_some()
+                && live.turn_id != batch.turn_id
+                && let Some(destination) = self.state.topics[index].destination.clone()
+            {
+                self.show_prompts(&destination, agent);
+            }
+            live.cursor = Some(batch.cursor);
+            live.fresh_start = false;
+            live.reminder_key = if personal { batch.reminder_key } else { None };
+            live.turn_id = batch.turn_id;
+            if !batch.text.is_empty() && live.turn_id.is_some() {
+                live.text.push_str(if live.text.is_empty() {
+                    batch.text.trim_start_matches('\n')
+                } else {
+                    &batch.text
+                });
+                self.turn_page(index, live, personal)?;
+                // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
+                let before = live.text.len();
+                muxscope_protocol::trim_progress(&mut live.text);
+                if live.text.len() != before {
+                    live.shown = 0;
+                }
+            }
+        }
+        if let Some(running) = &self.state.topics[index].running
+            && running.uncertain
+        {
+            // An uncertain edit is never replayed. Once its turn is over, nothing more
+            // will be written to that message, so its receipt retires and the next
+            // turn starts a new one; until then, final delivery stays independent.
+            // Questions and approvals pause a turn; only an idle agent has finished it.
+            let finished = match agent.state {
+                AgentState::Idle => true,
+                AgentState::Input => !agent.question_pending,
+                _ => false,
+            };
+            let over = finished
+                || running.process_key != agent.process_key
+                || live
+                    .turn_id
+                    .as_ref()
+                    .is_some_and(|turn| running.turn_id.as_ref() != Some(turn));
+            if !over {
+                return Ok(());
+            }
+            self.state.topics[index].running = None;
+            self.save()?;
+        }
+        let topic = &self.state.topics[index];
+        let observed_start =
+            agent.state == AgentState::Running && topic.state != Some(AgentState::Running);
+        let same_turn = topic.running.as_ref().is_some_and(|running| {
+            running.process_key == agent.process_key
+                && ((running.turn_id.is_some() && running.turn_id == live.turn_id)
+                    || (running.turn_id.is_none() && awaiting_turn && !observed_start))
+        });
+        // Initial native plans are baselined; only new commentary or an authoritative
+        // plan change may publish. Task text never enters the durable receipt.
+        let changed = !live.text.is_empty() || live.todo_dirty;
+        if personal
+            && (!changed
+                || (same_turn
+                    && agent.state == AgentState::Running
+                    && live.next_edit.is_some_and(|at| Instant::now() < at)))
+        {
+            return Ok(());
+        }
+        let footer = if personal && self.transport.platform() != "app" {
+            Some(self.personal_footer())
+        } else {
+            live.todos.as_ref().map(TodoPlan::footer)
+        };
+        let tail = crate::utf16_tail(&live.text, self.transport.progress_pages().unwrap_or(4000));
+        let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
+        {
+            "No current plan."
+        } else if footer.is_none() {
+            tail.as_ref()
+        } else {
+            live.text.as_str()
+        };
+        let start = !same_turn && changed && (!commentary.is_empty() || footer.is_some());
+        if !start {
+            let Some(running) = &topic.running else {
+                return Ok(());
+            };
+            if running.process_key != agent.process_key
+                || !changed
+                || (commentary.is_empty() && footer.is_none())
+                || running
+                    .turn_id
+                    .as_ref()
+                    .is_some_and(|id| Some(id) != live.turn_id.as_ref())
+                || (agent.state == AgentState::Running
+                    && live.next_edit.is_some_and(|at| Instant::now() < at))
+            {
+                return Ok(());
+            }
+            ensure!(
+                running.message_id.is_some(),
+                "Missing running-message receipt"
+            );
+        }
+        let destination = topic
+            .destination
+            .clone()
+            .context("Unbound progress topic")?;
+        ensure!(
+            !self.notice_pending(&destination),
+            "Progress destination has an uncertain notice"
+        );
+        if let Some(key) = &live.reminder_key
+            && !self.reminder_eligible(key, agent)?
+        {
+            return Ok(());
+        }
+        let commentary = if personal {
+            strip_reminder_marker(commentary, live.reminder_key.as_deref())
+        } else {
+            commentary
+        };
+        let commentary = self.outbound_references(commentary);
+        let commentary = commentary.as_ref();
+        let rendered = match &footer {
+            Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
+            None => vec![self.transport.render_progress(commentary)?],
+        };
+        ensure!(!rendered.is_empty(), "Invalid running-message page count");
+        let checksum = fingerprint(&rendered, &[])?;
+        if !start && live.sent.as_deref() == Some(&checksum) {
+            live.todo_dirty = false;
+            return Ok(());
+        }
+        let existing_pages = if start {
+            0
+        } else {
+            1 + topic.running.as_ref().unwrap().additional_message_ids.len()
+        };
+        // Telegram cannot delete progress pages. Resolve surplus slots in place,
+        // retaining their receipts so subsequent growth edits instead of resending.
+        let resolved = if rendered.len() < existing_pages {
+            Some(
+                self.transport
+                    .render_progress("No additional Todo items.")?,
+            )
+        } else {
+            None
+        };
+        // The worker read the exact process the handle names and checked it
+        // again after; the current listing confirms the binding without
+        // another scan.
+        let agents = self.discover_observed()?;
+        let fresh = self.target_in(&agents, &agent.conversation_key, false)?;
+        ensure!(
+            fresh.id == agent.id
+                && fresh.process_key == agent.process_key
+                && fresh.session_id == agent.session_id,
+            "Progress target changed"
+        );
+        if start {
+            self.state.topics[index].running = Some(RunningMessage {
+                process_key: agent.process_key.clone(),
+                turn_id: live.turn_id.clone(),
+                message_id: None,
+                additional_message_ids: Vec::new(),
+                uncertain: true,
+            });
+        }
+        for page in 0..rendered.len().max(existing_pages) {
+            if let Some(key) = &live.reminder_key
+                && !self.reminder_eligible(key, agent)?
+            {
+                return Ok(());
+            }
+            let rendered = rendered.get(page).or(resolved.as_ref()).unwrap();
+            let running = self.state.topics[index].running.as_mut().unwrap();
+            running.turn_id = live.turn_id.clone();
+            running.uncertain = true;
+            self.save()?;
+            self.active()?;
+            let running = self.state.topics[index].running.as_ref().unwrap();
+            let message_id = if page == 0 {
+                running.message_id.as_ref()
+            } else {
+                running.additional_message_ids.get(page - 1)
+            };
+            if let Some(id) = message_id {
+                self.transport
+                    .edit(&destination, id, rendered)
+                    .map_err(|_| anyhow::anyhow!("Running-message edit outcome is uncertain"))?;
+            } else {
+                // A quiet turn's progress notifies no one.
+                self.transport.set_quiet(agent.quiet);
+                let sent = self.transport.send_tracked(&destination, rendered);
+                self.transport.set_quiet(false);
+                let id =
+                    sent.map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
+                let running = self.state.topics[index].running.as_mut().unwrap();
+                ensure!(
+                    bounded(&id, 256)
+                        && running.message_id.as_ref() != Some(&id)
+                        && !running.additional_message_ids.contains(&id),
+                    "Invalid running-message receipt"
+                );
+                if page == 0 {
+                    running.message_id = Some(id);
+                } else {
+                    running.additional_message_ids.push(id);
+                }
+            }
+            self.state.topics[index].running.as_mut().unwrap().uncertain = false;
+            if let Err(error) = self.save() {
+                self.state.topics[index].running.as_mut().unwrap().uncertain = true;
+                return Err(error);
+            }
+        }
+        live.sent = Some(checksum);
+        live.shown = live.text.len();
+        live.todo_dirty = false;
+        live.next_edit = Some(Instant::now() + Duration::from_secs(2));
+        Ok(())
+    }
+
+    /// After an accepted prompt, later progress starts a new message below it. The
+    /// old message keeps what it showed; an uncertain receipt stays as it is.
+    pub(super) fn start_progress_below(&mut self, update: &Incoming) {
+        let prompt = update
+            .text
+            .as_deref()
+            .is_none_or(|text| !text.trim_start().starts_with('/'));
+        if !prompt || !self.transport.progress_follows_input() {
+            return;
+        }
+        let Some(topic) = self
+            .state
+            .topics
+            .iter_mut()
+            .find(|topic| topic.destination.as_ref() == Some(&update.destination))
+        else {
+            return;
+        };
+        if topic
+            .running
+            .as_ref()
+            .is_some_and(|running| !running.uncertain)
+        {
+            topic.running = None;
+            if let Some(live) = self.live_text.get_mut(&topic.conversation_key) {
+                live.text.clear();
+                live.shown = 0;
+                live.sent = None;
+                live.next_edit = None;
+            }
+        }
+    }
+
+    /// Returns true only when every available final reply page has been drained.
+    pub(super) fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+        if !agent.provider.has_transcripts() {
+            if self.state.topics[index].supported != Some(false) {
+                self.state.topics[index].supported = Some(false);
+                self.save()?;
+            }
+            return Ok(true);
+        }
+        if agent.session_id.is_empty() {
+            return Ok(true);
+        }
+        let key = &self.state.topics[index].conversation_key;
+        if let Some(until) = self.reply_retry.get(key) {
+            if Instant::now() < *until {
+                return Ok(false);
+            }
+            self.reply_retry.remove(key);
+        }
+        let mut sent = 0;
+        for _ in 0..PAGES_PER_TICK {
+            self.active()?;
+            ensure!(
+                self.state.topics[index].pending.is_none(),
+                "Agent topic has an uncertain operation"
+            );
+            let baseline = self.state.topics[index].cursor.is_none();
+            let mut args = json!({"id": agent.id});
+            if let Some(cursor) = &self.state.topics[index].cursor {
+                args["cursor"] = json!(cursor);
+            }
+            let value = self.call("read_agent_messages", args)?;
+            let batch: Batch = serde_json::from_value(value)
+                .map_err(|_| anyhow::anyhow!("Invalid agent final reply batch"))?;
+            let mut ids = HashSet::new();
+            ensure!(
+                batch.id == agent.id
+                    && batch.untrusted
+                    && batch.cursor.len() <= 8192
+                    && batch.messages.len() <= 64
+                    && batch
+                        .messages
+                        .iter()
+                        .all(|message| bounded(&message.id, 256)
+                            && ids.insert(&message.id)
+                            && message.text.len() <= 256 * 1024),
+                "Invalid agent final reply batch"
+            );
+            let support_changed = self.state.topics[index].supported != Some(batch.supported);
+            self.state.topics[index].supported = Some(batch.supported);
+            let cursor_changed =
+                self.state.topics[index].cursor.as_deref() != Some(batch.cursor.as_str());
+            if baseline || !batch.supported {
+                ensure!(
+                    self.state.topics[index].progress.is_empty(),
+                    "Reply support changed during partial delivery"
+                );
+                if cursor_changed || support_changed {
+                    self.state.topics[index].cursor = Some(batch.cursor);
+                    self.save()?;
+                }
+                return Ok(true); // Never replay messages returned while establishing a baseline.
+            }
+            // Completed/expired replies no longer depend on their source record.
+            // Keep them through this page to suppress replay if they reappear;
+            // incomplete deliveries still require the unchanged original batch.
+            ensure!(
+                self.state.topics[index].progress.iter().all(|progress| {
+                    progress.chunks == progress.total_chunks
+                        || (!batch.reset
+                            && batch
+                                .messages
+                                .iter()
+                                .any(|message| message.id == progress.message_id))
+                }),
+                "Transcript changed during partial delivery; saved progress was preserved"
+            );
+            let destination = self.state.topics[index]
+                .destination
+                .clone()
+                .context("Agent topic is unbound")?;
+            // A turn too short to be seen running still shows what started it.
+            if !batch.messages.is_empty() {
+                self.show_prompts(&destination, agent);
+            }
+            for message in &batch.messages {
+                let personal = self.personal_destination(&destination);
+                // Consumed replies include timed-out uncertain deliveries. Never
+                // rebuild or resend them, even if rendering has since changed.
+                if self.state.topics[index].progress.iter().any(|progress| {
+                    progress.message_id == message.id && progress.chunks == progress.total_chunks
+                }) {
+                    continue;
+                }
+                let reminder = if personal {
+                    message.reminder_key.as_deref()
+                } else {
+                    None
+                };
+                if let Some(key) = reminder
+                    && !self.reminder_eligible(key, agent)?
+                {
+                    self.reminder_receipt(key, "suppressed", agent)?;
+                    if let Some(progress) = self.state.topics[index]
+                        .progress
+                        .iter_mut()
+                        .find(|progress| progress.message_id == message.id)
+                    {
+                        progress.chunks = progress.total_chunks;
+                    } else {
+                        self.state.topics[index].progress.push(Progress {
+                            message_id: message.id.clone(),
+                            chunks: 0,
+                            total_chunks: 0,
+                            fingerprint: "suppressed-personal-reminder".into(),
+                        });
+                    }
+                    self.save()?;
+                    continue;
+                }
+                // References name the reply by the exact text the core read.
+                let anchor = muxscope_protocol::reference::reply_anchor(&message.text);
+                let key = (agent.conversation_key.clone(), message.id.clone());
+                if !self.outbound_finals.contains_key(&key) {
+                    let text = self
+                        .outbound_references(strip_reminder_marker(&message.text, reminder))
+                        .into_owned();
+                    let text = self.machine_pages(agent, &text);
+                    self.outbound_finals.insert(key.clone(), text);
+                }
+                let mut parts = self
+                    .transport
+                    .render_final(&self.outbound_finals[&key], &anchor)?;
+                if self.lists_tasks(&destination) {
+                    let key = (agent.conversation_key.clone(), message.id.clone());
+                    if !self.personal_finals.contains_key(&key) {
+                        let footer = self.personal_footer();
+                        self.personal_finals.insert(key.clone(), footer);
+                    }
+                    parts.extend(self.transport.render_styled(&self.personal_finals[&key])?);
+                }
+                let images = match reply_images(message, agent, batch.local_root.as_deref()) {
+                    Ok(images) => images,
+                    Err(_) => {
+                        parts.extend(self.transport.render("Image attachments could not be safely loaded. This reply's text is preserved; no images from it were sent. Use /photo with an exact local image path to request a file explicitly.", Format::Plain)?);
+                        Vec::new()
+                    }
+                };
+                let videos =
+                    self.reply_media(&destination, agent, &message.text, &anchor, &mut parts)?;
+                let total_chunks = parts.len() + images.len() + videos.len();
+                ensure!(
+                    total_chunks <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
+                    "Invalid rendered reply"
+                );
+                let fingerprint = fingerprint(&parts, &images)?;
+                let fingerprint = if videos.is_empty() {
+                    fingerprint
+                } else {
+                    let ids: Vec<&str> =
+                        videos.iter().map(|video| video.blob.id.as_str()).collect();
+                    format!("{fingerprint}+{}", ids.join(","))
+                };
+                let progress_index = if let Some(progress_index) = self.state.topics[index]
+                    .progress
+                    .iter()
+                    .position(|progress| progress.message_id == message.id)
+                {
+                    let progress = &self.state.topics[index].progress[progress_index];
+                    ensure!(
+                        progress.fingerprint == fingerprint
+                            && progress.total_chunks == total_chunks,
+                        "Reply rendering changed during partial delivery"
+                    );
+                    progress_index
+                } else {
+                    self.state.topics[index].progress.push(Progress {
+                        message_id: message.id.clone(),
+                        chunks: 0,
+                        total_chunks,
+                        fingerprint,
+                    });
+                    self.state.topics[index].progress.len() - 1
+                };
+                let first = self.state.topics[index].progress[progress_index].chunks;
+                for chunk in first..total_chunks {
+                    self.active()?;
+                    if sent == CHUNKS_PER_DRAIN {
+                        self.save()?;
+                        return Ok(false);
+                    }
+                    if let Some(key) = reminder
+                        && !self.reminder_eligible(key, agent)?
+                    {
+                        self.reminder_receipt(key, "suppressed", agent)?;
+                        self.state.topics[index].progress[progress_index].chunks = total_chunks;
+                        self.save()?;
+                        break;
+                    }
+                    self.state.topics[index].pending = Some(Pending::Reply {
+                        message_id: message.id.clone(),
+                        chunk,
+                        started_ms: Some(chrono::Utc::now().timestamp_millis()),
+                    });
+                    self.save()?;
+                    self.active()?;
+                    // A quiet turn's reply shows as any does, without a sound.
+                    self.transport.set_quiet(agent.quiet);
+                    let delivery = if let Some(part) = parts.get(chunk) {
+                        if self.transport.status_root().is_some() {
+                            self.transport
+                                .send_tracked(&destination, part)
+                                .and_then(|id| {
+                                    ensure!(bounded(&id, 256), "Invalid final message receipt");
+                                    if chunk == 0 {
+                                        self.remember_reply(index, &anchor, &id);
+                                    }
+                                    self.state.topics[index].latest_reply = Some(id);
+                                    Ok(())
+                                })
+                        } else {
+                            self.transport.send(&destination, part)
+                        }
+                    } else if let Some(image) = images.get(chunk - parts.len()) {
+                        self.transport.send_image(&destination, image, None)
+                    } else {
+                        self.transport.send_media(
+                            &destination,
+                            &anchor,
+                            &videos[chunk - parts.len() - images.len()],
+                        )
+                    };
+                    self.transport.set_quiet(false);
+                    if let Err(error) = delivery {
+                        eprintln!(
+                            "{} reply delivery failed ({})",
+                            self.transport.platform(),
+                            crate::diagnostic(&error)
+                        );
+                        let refused = error
+                            .downcast_ref::<crate::Refused>()
+                            .map(|refused| refused.retry_after);
+                        if let Some(Some(delay)) = refused {
+                            // Nothing was delivered, so sending it later is not a replay.
+                            self.state.topics[index].pending = None;
+                            self.save()?;
+                            self.reply_retry.insert(
+                                self.state.topics[index].conversation_key.clone(),
+                                Instant::now() + delay,
+                            );
+                            return Ok(false);
+                        }
+                        if let Some(key) = reminder {
+                            // The durable Pending::Reply remains authoritative even
+                            // if recording the independent hub receipt also fails.
+                            let _ = self.reminder_receipt(key, "uncertain", agent);
+                        }
+                        // Refused outright, a chunk would fail again: skip it alone.
+                        // An unconfirmed tool image must not hold the final answer
+                        // back: consume its whole message now, never replaying it.
+                        let skipped = if refused.is_some() {
+                            chunk + 1
+                        } else if message.final_reference.is_none()
+                            && message.text.trim().is_empty()
+                        {
+                            total_chunks
+                        } else {
+                            bail!(
+                                "Agent reply delivery outcome is uncertain; it will not be replayed"
+                            );
+                        };
+                        self.state.topics[index].progress[progress_index].chunks = skipped;
+                        self.state.topics[index].pending = None;
+                        self.save()?;
+                        if skipped == total_chunks {
+                            break;
+                        }
+                        continue;
+                    }
+                    if parts.is_empty()
+                        && message.final_reference.is_some()
+                        && self.transport.status_root().is_some()
+                    {
+                        // Images have no tracked receipt; a newer image-only final
+                        // must not advertise an older text final as the latest reply.
+                        self.state.topics[index].latest_reply = None;
+                    }
+                    self.state.topics[index].progress[progress_index].chunks = chunk + 1;
+                    self.state.topics[index].pending = None;
+                    if chunk + 1 == total_chunks
+                        && let Some(reference) = &message.final_reference
+                    {
+                        reference.validate()?;
+                        ensure!(
+                            machines::final_belongs(reference, agent),
+                            "Final reference identity mismatch"
+                        );
+                        self.state.topics[index].final_reference = Some(reference.clone());
+                    }
+                    self.save()?;
+                    sent += 1;
+                    if chunk + 1 == total_chunks
+                        && message.final_reference.is_some()
+                        && let Some(key) = reminder
+                    {
+                        self.reminder_receipt(key, "delivered", agent)?;
+                    }
+                }
+            }
+            let previous = self.state.topics[index].cursor.as_deref();
+            ensure!(
+                !batch.has_more || previous != Some(batch.cursor.as_str()),
+                "Agent final reply cursor did not advance"
+            );
+            if cursor_changed || support_changed || !self.state.topics[index].progress.is_empty() {
+                self.state.topics[index].cursor = Some(batch.cursor);
+                self.state.topics[index].progress.clear();
+                self.personal_finals
+                    .retain(|(conversation, _), _| conversation != &agent.conversation_key);
+                self.outbound_finals
+                    .retain(|(conversation, _), _| conversation != &agent.conversation_key);
+                self.save()?;
+            }
+            if !batch.has_more {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}

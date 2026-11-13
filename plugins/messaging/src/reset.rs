@@ -1,0 +1,655 @@
+//! Resetting a conversation, and deleting and stopping agents and their topics: /new, /delete, /stop, and the owner's confirmed deletions.
+
+use super::*;
+
+impl Router {
+    pub(super) fn reset_conversation(
+        &mut self,
+        index: usize,
+        update: &Incoming,
+        agent: &Agent,
+        text: &str,
+    ) -> Result<()> {
+        let preflight = (|| -> Result<File> {
+            let topic = &self.state.topics[index];
+            ensure!(
+                update.authorized
+                    && text.trim() == "/new"
+                    && update.callback.is_none()
+                    && update.reply_to.is_none()
+                    && update.photo.is_none()
+                    && update.voice.is_none()
+                    && update.reply_photo.is_none()
+                    && update.reply_voice.is_none()
+                    && update.document.is_none()
+                    && update.reply_document.is_none()
+                    && update.reply_text.is_none()
+                    && topic.pending.is_none()
+                    && topic.session_known
+                    && !topic.closed
+                    && !topic.closing
+                    && !topic.deleted
+                    && !topic.superseded
+                    && topic.destination.is_some()
+                    && Provider::parse(&topic.provider).is_some_and(Provider::resets_from_chat)
+                    && agent.provider.resets_from_chat()
+                    && topic.process_key == agent.process_key
+                    && topic.conversation_key == agent.conversation_key
+                    && !agent.session_id.is_empty()
+                    && matches!(agent.state, AgentState::Idle | AgentState::Input)
+                    && !agent.question_pending
+                    && bounded(&agent.project, 8192)
+                    && bounded(&agent.tmux_session_id, 256)
+                    && bounded(&agent.window, 256)
+                    && bounded(&agent.pane, 256)
+                    && muxscope_protocol::key_provider(&agent.process_key)
+                        .is_some_and(Provider::resets_from_chat)
+                    // A reset reopens the agent's own host pane; a machine
+                    // agent has none.
+                    && agent.machine.is_none()
+                    && !agent.pane.is_empty()
+                    && self
+                        .state
+                        .offset
+                        .is_some_and(|offset| offset > update.sequence),
+                "Reset requires an idle known OMP conversation in its exact bound process"
+            );
+            ensure!(
+                self.question_state(agent)?.question.is_none(),
+                "Resolve the native question locally before /new"
+            );
+            let fresh = self.target(
+                &agent.conversation_key,
+                agent.project == self.master_project,
+            )?;
+            ensure!(
+                fresh.id == agent.id
+                    && fresh.process_key == agent.process_key
+                    && fresh.tmux_session_id == agent.tmux_session_id
+                    && fresh.window == agent.window
+                    && fresh.pane == agent.pane
+                    && fresh.session_id == agent.session_id
+                    && !fresh.question_pending
+                    && matches!(fresh.state, AgentState::Idle | AgentState::Input),
+                "Agent changed before reset; nothing was sent"
+            );
+            let directory = self
+                .store
+                .path
+                .parent()
+                .context("Missing messaging directory")?;
+            let lock = File::open(directory)?;
+            lock.lock()?;
+            ensure!(
+                !self.deletions()?.iter().any(|request| {
+                    request.conversation_key == agent.conversation_key
+                        || request.process_key == agent.process_key
+                }),
+                "Agent has a local deletion request; reset was not sent"
+            );
+            Ok(lock)
+        })();
+        let _lock = self.input_preflight(update, preflight)?;
+        self.state.topics[index].pending = Some(Pending::ConversationReset {
+            sequence: update.sequence,
+            project: agent.project.clone(),
+            session: agent.tmux_session_id.clone(),
+            window: agent.window.clone(),
+            pane: agent.pane.clone(),
+            candidate: None,
+        });
+        self.save()?;
+        // The provider's supported /new terminal command resets in-process.
+        // The guarded idle submission may reject read-only preflight; every
+        // other outcome stays durable and is never submitted a second time.
+        let receipt = self.call(
+            "send_message",
+            json!({
+                "id": agent.id, "text": "/new", "require_idle": true,
+            }),
+        )?;
+        if receipt["id"] == agent.id && receipt["submitted"] == false && receipt["rejected"] == true
+        {
+            self.state.topics[index].pending = None;
+            self.input_outcome(update, InputOutcome::Rejected)?;
+            return self.notice(
+                &update.destination,
+                "Reset was rejected before submission. Resolve the current provider state locally.",
+            );
+        }
+        ensure!(
+            receipt["id"] == agent.id && receipt["submitted"] == true,
+            "Reset outcome is uncertain; it will not be repeated"
+        );
+        self.input_outcome(update, InputOutcome::Accepted)
+    }
+
+    pub(super) fn reset_candidate<'a>(
+        &self,
+        index: usize,
+        agents: &'a [Agent],
+    ) -> Option<&'a Agent> {
+        let topic = &self.state.topics[index];
+        let Some(Pending::ConversationReset {
+            project,
+            session,
+            window,
+            pane,
+            candidate,
+            ..
+        }) = &topic.pending
+        else {
+            return None;
+        };
+        let agent = if project == &self.master_project {
+            self.master(agents)?
+        } else {
+            agents
+                .iter()
+                .find(|agent| agent.process_key == topic.process_key)?
+        };
+        (agent.project == *project
+            && unique(agents, agent)
+            && agent.provider == topic.provider
+            && agent.process_key == topic.process_key
+            && agent.tmux_session_id == *session
+            && agent.window == *window
+            && agent.pane == *pane
+            && !agent.session_id.is_empty()
+            && agent.conversation_key != topic.conversation_key
+            && agent.conversation_key != agent.process_key
+            && candidate
+                .as_ref()
+                .is_none_or(|key| key == &agent.conversation_key)
+            && !topic.deleted
+            && !topic.closing
+            && !topic.closed
+            && !topic.superseded
+            && !self.local_deletions.contains(&topic.conversation_key)
+            && !self.local_deletions.contains(&agent.conversation_key)
+            && !self
+                .state
+                .topics
+                .iter()
+                .any(|bound| bound.conversation_key == agent.conversation_key)
+            && !agents
+                .iter()
+                .any(|live| live.conversation_key == topic.conversation_key)
+            && !agent.question_pending
+            && matches!(agent.state, AgentState::Idle | AgentState::Input))
+        .then_some(agent)
+    }
+
+    pub(super) fn complete_conversation_reset(
+        &mut self,
+        index: usize,
+        agents: &[Agent],
+    ) -> Result<()> {
+        let Some(agent) = self.reset_candidate(index, agents).cloned() else {
+            return Ok(());
+        };
+        if let Some(Pending::ConversationReset { candidate, .. }) =
+            &mut self.state.topics[index].pending
+            && candidate.is_none()
+        {
+            // Pin the first verified new identity before transcript inspection.
+            // A second reset or racing switch cannot substitute another session.
+            *candidate = Some(agent.conversation_key.clone());
+            self.save()?;
+        }
+        let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
+        ensure!(
+            baseline["id"] == agent.id,
+            "Agent changed while baselining reset"
+        );
+        let cursor = baseline["cursor"]
+            .as_str()
+            .filter(|cursor| bounded(cursor, 8192))
+            .context("Invalid conversation reset baseline")?
+            .to_owned();
+        let fresh = self.discover()?;
+        ensure!(
+            self.reset_candidate(index, &fresh).is_some_and(|current| {
+                current.id == agent.id
+                    && current.session_id == agent.session_id
+                    && current.conversation_key == agent.conversation_key
+            }),
+            "Agent changed during reset confirmation; the topic remains blocked"
+        );
+        let old_key = self.state.topics[index].conversation_key.clone();
+        self.handles.remove(&old_key);
+        self.synced_titles.remove(&old_key);
+        self.archived_names.remove(&old_key);
+        self.questions.remove(&old_key);
+        self.live_text.remove(&old_key);
+        self.delete_confirmations.remove(&old_key);
+        let topic = &mut self.state.topics[index];
+        topic.conversation_key = agent.conversation_key.clone();
+        topic.cursor = Some(cursor);
+        topic.supported = Some(true);
+        topic.progress.clear();
+        topic.retired_input = None;
+        topic.question_id = None;
+        topic.question_pending = false;
+        // Keep menu receipts so stale keyboards can still be cleared normally.
+        topic.running = None;
+        topic.control = None;
+        topic.latest_reply = None;
+        topic.final_reference = None;
+        topic.speech_intent = None;
+        topic.state = Some(agent.state);
+        topic.observed_ms = None;
+        topic.pending = None;
+        // StateFile marks a failed commit broken; active() then blocks every
+        // subsequent control operation until restart loads the durable binding.
+        self.save()
+    }
+
+    /// The core's own deletion journal, never a caller-chosen directory.
+    pub(super) fn deletions(&self) -> Result<Vec<Deletion>> {
+        let reply = self.control.call("deletions_list", json!({}))?;
+        Ok(serde_json::from_value(reply["requests"].clone())?)
+    }
+
+    pub(super) fn transition_deletion(
+        &self,
+        id: &str,
+        expected: DeletionState,
+        next: DeletionState,
+    ) -> Result<()> {
+        self.control.call(
+            "deletions_transition",
+            json!({"id":id,"expected":expected,"next":next}),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn consume_local_deletions(&mut self) -> Result<()> {
+        if !self.deletions_due() {
+            return Ok(());
+        }
+        let requests = self.deletions()?;
+        // Requests that only wait for an exit or exit proof resume on events.
+        let mut settled = true;
+        self.local_deletions = requests
+            .iter()
+            .map(|request| request.conversation_key.clone())
+            .collect();
+        for mut request in requests {
+            if !matches!(
+                request.state,
+                DeletionState::Prepared | DeletionState::Ready
+            ) {
+                continue;
+            }
+            // Each request names one topic, deleted by its own router; Telegram
+            // settles requests for conversations that had none.
+            if request.topics.iter().any(|topic| {
+                topic.account != self.transport.account() || topic.owner != self.transport.owner()
+            }) || (request.topics.is_empty() && self.transport.platform() != "telegram")
+            {
+                continue;
+            }
+            let agents = self.discover()?;
+            if request.state == DeletionState::Prepared {
+                if agents.iter().any(|agent| {
+                    agent.conversation_key == request.conversation_key
+                        || agent.process_key == request.process_key
+                }) {
+                    continue;
+                }
+                let recovered = self
+                    .control
+                    .call("deletions_recover_prepared", json!({"id":request.id}))?;
+                if recovered["recovered"].as_bool() != Some(true) {
+                    continue;
+                }
+                request.state = DeletionState::Ready;
+                // Recovery only succeeds for a process the core proved exited.
+                request.process_exited = true;
+            }
+            settled = false;
+            let indices: Option<Vec<_>> = request
+                .topics
+                .iter()
+                .map(|reference| {
+                    self.state.topics.iter().position(|topic| {
+                        topic.conversation_key == request.conversation_key
+                            && topic.process_key == request.process_key
+                            && topic.provider == request.provider
+                            && topic.destination.as_ref() == Some(&reference.destination)
+                            && topic.pending.is_none()
+                    })
+                })
+                .collect();
+            // Re-ask the core when the listing saw a live process: the check
+            // belongs after discovery, as it did when the journal was local.
+            let exited = request.process_exited
+                || self
+                    .deletions()?
+                    .iter()
+                    .any(|current| current.id == request.id && current.process_exited);
+            let safe = exited
+                && !agents.iter().any(|agent| {
+                    agent.conversation_key == request.conversation_key
+                        || agent.process_key == request.process_key
+                });
+            let Some(indices) = indices.filter(|_| safe) else {
+                self.transition_deletion(
+                    &request.id,
+                    DeletionState::Ready,
+                    DeletionState::Blocked,
+                )?;
+                continue;
+            };
+            // Claim before HTTP. A crash after dispatch stays uncertain even when
+            // the platform succeeded; neither termination nor deletion is replayed.
+            self.transition_deletion(&request.id, DeletionState::Ready, DeletionState::Uncertain)?;
+            for index in indices {
+                if !self.state.topics[index].deleted {
+                    self.delete_bound_topic(index, 0)?;
+                    ensure!(
+                        self.state.topics[index].deleted,
+                        "Local topic deletion was not confirmed"
+                    );
+                }
+            }
+            self.transition_deletion(
+                &request.id,
+                DeletionState::Uncertain,
+                DeletionState::Deleted,
+            )?;
+        }
+        self.deletions_settled(settled);
+        Ok(())
+    }
+
+    pub(super) fn confirm_delete(&mut self, index: usize, sequence: i64) -> Result<()> {
+        let topic = &self.state.topics[index];
+        let destination = topic
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        let key = topic.conversation_key.clone();
+        let process_key = topic.process_key.clone();
+        let provider = topic.provider.clone();
+        let token = format!("x:{sequence}");
+        let place = match self.transport.platform() {
+            "app" => "chat",
+            "telegram" => "Telegram topic",
+            _ => "topic",
+        };
+        let mut parts = self.transport.render(
+            &format!("Delete this agent and its {place}, including all messages?"),
+            Format::Plain,
+        )?;
+        ensure!(parts.len() == 1, "Invalid deletion confirmation rendering");
+        parts[0].payload["reply_markup"] = json!({"inline_keyboard": [[
+            {"text": "Yes, delete", "callback_data": format!("{token}:yes")},
+            {"text": "No, keep", "callback_data": format!("{token}:no")}
+        ]]});
+        // Only an acknowledged send is actionable. Memory-only confirmations
+        // expire on restart; an uncertain menu can never authorize a mutation.
+        self.delete_confirmations.remove(&key);
+        if self.personal_destination(&destination) {
+            self.notice_parts(&destination, &[])?;
+        }
+        let message_id = self.transport.send_tracked(&destination, &parts[0])?;
+        self.delete_confirmations.insert(
+            key.clone(),
+            DeleteConfirmation {
+                conversation_key: key,
+                process_key,
+                provider,
+                destination,
+                message_id,
+                token,
+            },
+        );
+        Ok(())
+    }
+
+    pub(super) fn delete_callback(&mut self, update: &Incoming) -> Result<()> {
+        let callback = update
+            .callback
+            .as_ref()
+            .context("Missing deletion callback")?;
+        let selected = self
+            .delete_confirmations
+            .iter()
+            .find_map(|(key, confirmation)| {
+                (update.authorized
+                    && confirmation.destination == update.destination
+                    && confirmation.message_id == callback.message_id
+                    && (callback.data == format!("{}:yes", confirmation.token)
+                        || callback.data == format!("{}:no", confirmation.token)))
+                .then(|| key.clone())
+            });
+        let Some(key) = selected else {
+            self.callback_notice(
+                update,
+                "This deletion confirmation is expired or invalid. Nothing was deleted.",
+            );
+            return Ok(());
+        };
+        // Consume before any remote operation: failed acknowledgments/edits never
+        // become authority to retry a destructive operation.
+        let confirmation = self.delete_confirmations.remove(&key).unwrap();
+        let yes = callback.data.ends_with(":yes");
+        self.transport.answer_callback(
+            &callback.id,
+            if yes {
+                "Deletion accepted; verifying the exact target."
+            } else {
+                "Deletion cancelled."
+            },
+        )?;
+        self.transport
+            .clear_keyboard(&confirmation.destination, &confirmation.message_id)?;
+        let message = self.transport.render_progress(if yes {
+            "Deletion accepted and in progress. The exact target is being verified; deletion has not yet succeeded."
+        } else {
+            "Deletion cancelled. The agent and topic were kept."
+        })?;
+        self.transport.edit(
+            &confirmation.destination,
+            &confirmation.message_id,
+            &message,
+        )?;
+        if self.personal_destination(&confirmation.destination) {
+            self.notice_parts(&confirmation.destination, &[])?;
+        }
+        if !yes {
+            return Ok(());
+        }
+        let index = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| {
+                topic.conversation_key == confirmation.conversation_key
+                    && topic.process_key == confirmation.process_key
+                    && topic.provider == confirmation.provider
+                    && topic.destination.as_ref() == Some(&confirmation.destination)
+                    && !topic.deleted
+                    && topic.pending.is_none()
+            })
+            .context("Deletion confirmation is stale; nothing was deleted")?;
+        self.delete_topic(index, update.sequence)
+    }
+
+    pub(super) fn terminate_topic(&mut self, index: usize, sequence: i64) -> Result<bool> {
+        let topic = &self.state.topics[index];
+        ensure!(
+            topic.pending.is_none() && !topic.deleted,
+            "Topic is blocked"
+        );
+        let key = topic.conversation_key.clone();
+        let process_key = topic.process_key.clone();
+        let provider = topic.provider.clone();
+        let destination = topic
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        let agents = self.discover()?;
+        let matches: Vec<_> = agents
+            .iter()
+            .filter(|agent| agent.conversation_key == key)
+            .collect();
+        ensure!(
+            matches.len() <= 1,
+            "Agent identity is ambiguous; nothing was terminated"
+        );
+        if let Some(agent) = matches.first() {
+            ensure!(
+                unique(&agents, agent)
+                    && agent.process_key == process_key
+                    && agent.provider == provider,
+                "Agent identity changed; nothing was terminated"
+            );
+            let guard_state = self.transport.platform() != "discord";
+            if guard_state {
+                ensure!(
+                    !matches!(agent.state, AgentState::Approval | AgentState::Unknown)
+                        && !agent.question_pending
+                        && self.question_state(agent)?.question.is_none(),
+                    "Resolve provider questions or approvals locally before shutdown"
+                );
+            }
+            // Capture the live conversation's restorable metadata before exit.
+            self.call("list_history", json!({}))?;
+            self.state.topics[index].pending = Some(Pending::Terminate { sequence });
+            self.save()?;
+            let receipt = self.call(
+                "close_agent",
+                json!({"id": agent.id, "guard_state": guard_state}),
+            )?;
+            if receipt["id"] == agent.id
+                && receipt["terminated"] == false
+                && receipt["rejected"] == true
+            {
+                self.state.topics[index].pending = None;
+                self.save()?;
+                self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The conversation and topic were preserved.")?;
+                return Ok(false);
+            }
+            ensure!(
+                receipt["id"] == agent.id && receipt["terminated"] == true,
+                "Agent termination outcome is uncertain; the conversation and topic were preserved"
+            );
+            self.state.topics[index].pending = None;
+            self.save()?;
+        } else {
+            ensure!(
+                !agents
+                    .iter()
+                    .any(|agent| agent.process_key == process_key && agent.session_id.is_empty()),
+                "Agent conversation identity changed or is unavailable; nothing was terminated"
+            );
+            if !agents
+                .iter()
+                .any(|agent| agent.process_key == process_key && !agent.session_id.is_empty())
+            {
+                let history = self.call("list_history", json!({"conversation_key": key}))?;
+                let recorded = history["entries"].as_array().is_some_and(|entries| {
+                    entries.iter().any(|entry| {
+                        entry["conversation_key"] == key
+                            && entry["process_key"] == process_key
+                            && entry["provider"] == provider
+                            && entry["exited"] == true
+                    })
+                });
+                // A conversation its history no longer has, as one whose project
+                // was removed: the core still has to prove its exact process gone.
+                ensure!(
+                    recorded || self.control.process_gone(&process_key).0,
+                    "Exact process exit could not be established; the topic was preserved"
+                );
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
+        if !self.terminate_topic(index, sequence)? {
+            return Ok(());
+        }
+        // The owner's /delete deletes the conversation as the chooser's x
+        // does: its history entry, and through each router's deletion
+        // request every topic and chat bound to it, this one included.
+        if self.delete_conversation(index)? {
+            return Ok(());
+        }
+        self.delete_bound_topic(index, sequence)
+    }
+
+    /// Deletes the topic's exited conversation through the worker's own
+    /// confirmed history deletion; false, having changed nothing, when its
+    /// exit is not in the history in time or the worker refuses the plan,
+    /// for the topic alone to go. A failed deletion is never retried.
+    pub(super) fn delete_conversation(&mut self, index: usize) -> Result<bool> {
+        let topic = &self.state.topics[index];
+        let (key, process_key) = (topic.conversation_key.clone(), topic.process_key.clone());
+        // Its exit reaches the history with the worker's next scan.
+        let deadline = Instant::now() + DELETE_HISTORY_WAIT;
+        let id = loop {
+            let history = self.call("list_history", json!({"conversation_key": key}))?;
+            let entries = history["entries"].as_array().cloned().unwrap_or_default();
+            let ours = |entry: &&Value| entry["conversation_key"] == key.as_str();
+            let live = entries
+                .iter()
+                .filter(ours)
+                .any(|entry| entry["exited"] != true);
+            let exited = entries.iter().filter(ours).find(|entry| {
+                entry["exited"] == true && entry["process_key"] == process_key.as_str()
+            });
+            if let (false, Some(entry)) = (live, exited) {
+                break entry["id"].as_str().map(str::to_owned);
+            }
+            if Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        let Some(id) = id else {
+            return Ok(false);
+        };
+        let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
+            return Ok(false);
+        };
+        self.call("delete_history", json!({"plan": planned["plan"]}))
+            .context("Conversation deletion outcome is uncertain; it will not be replayed")?;
+        Ok(true)
+    }
+
+    pub(super) fn delete_bound_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        let key = self.state.topics[index].conversation_key.clone();
+        self.state.topics[index].pending = Some(Pending::DeleteTopic { sequence });
+        self.save()?;
+        self.active()?;
+        self.transport.delete_topic(&destination).map_err(|_| {
+            anyhow::anyhow!("Topic deletion outcome is uncertain; it will not be replayed")
+        })?;
+        let topic = &mut self.state.topics[index];
+        topic.deleted = true;
+        topic.closed = true;
+        topic.closing = false;
+        topic.pending = None;
+        topic.progress.clear();
+        topic.running = None;
+        topic.question_id = None;
+        topic.question_pending = false;
+        topic.question_menus.clear();
+        self.questions.remove(&key);
+        self.handles.remove(&key);
+        self.synced_titles.remove(&key);
+        self.archived_names.remove(&key);
+        self.live_text.remove(&key);
+        self.state.update = None;
+        self.save()
+    }
+}
