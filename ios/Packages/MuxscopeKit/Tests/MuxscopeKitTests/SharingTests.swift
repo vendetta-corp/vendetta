@@ -133,7 +133,7 @@ final class SharingTests: XCTestCase {
         let effects = state.apply([
             "type": "shares", "seq": 5,
             "given": [["id": "s1", "project": "groceries", "person": "ana", "name": "Ana", "created_ms": 1]],
-            "received": [["id": "s2", "project": "garden", "group": "g9", "by": "Ana", "state": "linked"]],
+            "received": [["id": "s2", "project": "garden", "group": "g9", "by": "Ana", "person": "ana", "state": "linked"]],
         ])
         guard case .shares(let shares) = try XCTUnwrap(effects.first) else { return XCTFail("no shares") }
         XCTAssertEqual(shares.given.map(\.id), ["s1"])
