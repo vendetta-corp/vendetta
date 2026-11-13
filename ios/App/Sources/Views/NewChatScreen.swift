@@ -53,7 +53,9 @@ struct NewChatScreen: View {
         return projects.first { $0.name == conversations || $0.cwd.hasSuffix("/" + conversations) } ?? projects.first
     }
 
-    private var master: Topic? { model.state.topics.values.first { $0.master } }
+    /// The Master the chat list heads with: the most recently active, as an
+    /// earlier, exited Master's chat may still be listed.
+    private var master: Topic? { model.listing.tree(exited: true, starting: model.resumingTopics).master }
 
     private func inMachine(_ session: ProjectSession) -> Bool {
         session.group != nil || model.isContainerProject(session.name)
@@ -74,7 +76,8 @@ struct NewChatScreen: View {
             text: $text, attachments: $attachments,
             placeholder: managing ? "What should it get done?" : "What should it do?",
             attaches: !managing,
-            voice: managing ? nil : { note in start(with: [note]) }
+            voice: managing ? nil : { note in start(with: [note]) },
+            beside: { canSend in AnyView(toMasterButton(canSend)) }
         ) {
             topBar
             if ephemeral {
@@ -101,26 +104,6 @@ struct NewChatScreen: View {
             if !model.simple { choices.padding(.bottom, 4) }
         } actions: { canSend in
             HStack(spacing: 6) {
-                if let master, !managing {
-                    Button {
-                        toMaster(master)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "crown").font(.system(size: 13, weight: .semibold))
-                            Text("To Master").font(.subheadline.weight(.medium))
-                        }
-                        .foregroundStyle(canSend ? Quiet.ink : Quiet.muted)
-                        .padding(.horizontal, 10)
-                        .frame(height: 44)
-                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
-                        .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius).strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend || starting)
-                    .accessibilityLabel("Send to Master")
-                    .accessibilityIdentifier("send-to-master")
-                }
                 if let startedChat {
                     SendArrow(enabled: canSend, label: "Send to its chat", id: "send-to-started") {
                         model.send(text: text, topic: startedChat, attachments: attachments)
@@ -359,6 +342,33 @@ struct NewChatScreen: View {
             starting = false
             started()
             dismiss()
+        }
+    }
+
+    /// To Master always shows for an agent while there is a Master: beside the
+    /// mic, dimmed, until there is something to send, then beside Send.
+    @ViewBuilder
+    private func toMasterButton(_ canSend: Bool) -> some View {
+        if let master, !managing {
+            Button {
+                toMaster(master)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "crown").font(.system(size: 13, weight: .semibold))
+                    Text("To Master").font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(canSend ? Quiet.ink : Quiet.muted)
+                .padding(.horizontal, 10)
+                .frame(height: 44)
+                .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+                .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius).strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+                .opacity(canSend ? 1 : 0.6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend || starting)
+            .accessibilityLabel("Send to Master")
+            .accessibilityIdentifier("send-to-master")
         }
     }
 

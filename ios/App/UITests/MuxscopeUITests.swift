@@ -164,7 +164,12 @@ final class MuxscopeUITests: XCTestCase {
         XCTAssertEqual(ephemeral.value as? String, "Off")
         ephemeral.tap()
         XCTAssertTrue(app.staticTexts["Deletes after 30 min idle"].waitForExistence(timeout: 5))
+        // To Master shows before anything is written, beside the mic, waiting for text.
+        let toMaster = app.buttons["send-to-master"]
+        XCTAssertTrue(toMaster.exists)
+        XCTAssertFalse(toMaster.isEnabled)
         newChatText(app).typeText("Plan the week")
+        XCTAssertTrue(toMaster.isEnabled)
         screenshot(app, "new-chat")
         app.buttons["send-to-master"].tap()
         XCTAssertTrue(app.staticTexts["Plan the week"].waitForExistence(timeout: 10))
