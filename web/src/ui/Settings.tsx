@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, ListTree, Palette, Monitor, Moon, Paintbrush, RotateCw, Server, SlidersHorizontal, Sun, Unlink, Volume2, Wrench } from "lucide-react";
+import { Bell, BellOff, BellRing, Brain, Check, Layers, Link2, ListTree, Palette, Monitor, Moon, Paintbrush, RotateCw, Server, SlidersHorizontal, Sun, UnfoldVertical, Unlink, Volume2, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
@@ -277,12 +277,12 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
                 </select>
               </div>
               <div className="setting">
-                <FoldVertical size={18} aria-hidden />
+                <UnfoldVertical size={18} aria-hidden />
                 <div className="setting__text">
-                  <strong>Collapse in-between responses</strong>
-                  <span className="small muted">What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.</span>
+                  <strong>Show in-between responses</strong>
+                  <span className="small muted">What agents write between your prompt and their final reply. Off, it folds into one row that still shows what they are working on. Final replies are outlined.</span>
                 </div>
-                <Switch checked={foldResponses} label="Collapse in-between responses" onChange={(on) => store.setFoldResponses(on)} />
+                <Switch checked={!foldResponses} label="Show in-between responses" onChange={(on) => store.setFoldResponses(!on)} />
               </div>
               <div className="setting">
                 <Brain size={18} aria-hidden />
