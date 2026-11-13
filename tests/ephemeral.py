@@ -5,8 +5,9 @@ Master, an unknown key), keeping and ephemeral clearing each other, the
 listings' `ephemeral` and `deletes_ms`, `launch_options`' `ephemeral_after_ms`,
 `create_agent {ephemeral}`, and the worker's minute check deleting a stopped
 ephemeral conversation (its app chat too) and stopping then deleting a live
-idle one, while a busy one, a recent one, and the rest stay. Never touches the
-owner's agents, chats, or state."""
+idle one, while a busy one, a recent one, and the rest stay. Messaging runs with no
+chat platform, serving its fixture checkpoint as `bound_topics`. Never touches
+the owner's agents, chats, or state."""
 import json
 import os
 from pathlib import Path
@@ -94,7 +95,8 @@ def main():
                 destination=dict(channel='app', thread='chat-88'), name='Eph stale',
                 deleted=False)]))
         config = temp / 'worker.toml'
-        config.write_text(owned_worker.tmux_table(socket) + '[master]\nproject = "hq"\n'
+        # Messaging with no chat platform: it only says which chats its checkpoints bind.
+        config.write_text(owned_worker.tmux_table(socket) + '[plugins.messaging]\n[master]\nproject = "hq"\n'
                           + '[auto_delete]\nenabled = false\nephemeral_after = "1m"\n')
         log = temp / 'worker.log'
 
@@ -117,6 +119,11 @@ def main():
                     return {agent['conversation_key']: agent
                             for agent in rpc.call('list_agents')['agents']}
 
+                # Messaging says which chats are bound before anything goes.
+                wait_for(lambda: any(service['name'] == 'messaging'
+                                     for service in rpc.call('services')['services']),
+                         lambda: 'messaging never served bound_topics:\n'
+                         + log.read_text(errors='replace')[-3000:], timeout=60)
                 shown = wait_for(lambda: (lambda found: all(value in found for value in conversation.values())
                                           and found)(listed()), 'The fixture conversations were not listed')
                 for name, value in conversation.items():
