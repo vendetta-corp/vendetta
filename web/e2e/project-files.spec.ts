@@ -15,10 +15,11 @@ test("places a declared agent no chat shows among the project's agents, in its d
   await expect(card.locator(".project-file__state")).toHaveText("Trusted");
   const main = page.getByRole("main", { name: "billing" });
   const agents = main.getByRole("region", { name: "Agents" });
-  // As iOS places them: the lead's chat, then the one with no chat yet in its team beneath it; the others' chats are Exited.
+  // As iOS places them: the lead's team stays live whole, as its file keeps it running, the one with no chat yet last in it.
   const rows = await agents.locator(".row").evaluateAll((rs) => rs.map((r) => `${(r as HTMLElement).dataset.depth ?? 0}${(r as HTMLElement).dataset.declared ?? (r.querySelector(".row__title")?.textContent ?? "")}`));
-  expect(rows).toEqual(["0Billing lead", "1docs"]);
-  await expect(main.getByRole("region", { name: "Exited" }).locator(".row", { hasText: "Invoice API" }).locator(".declared-mark")).toContainText("paused");
+  expect(rows).toEqual(["0Billing lead", "1Ledger tests", "1Invoice API", "1docs"]);
+  await expect(main.getByRole("region", { name: "Exited" })).toHaveCount(0);
+  await expect(agents.locator(".row", { hasText: "Invoice API" }).locator(".declared-mark")).toContainText("paused");
   // The card lists no agent of its own: only what waits for approval.
   await expect(card.locator(".declared-row")).toHaveCount(0);
   await expect(card.locator(".project-file__pending")).toHaveCount(2);
@@ -110,7 +111,7 @@ test("a declared agent's menu offers no rename or leaving its team, pauses inste
   await expect(page.getByRole("menuitem", { name: "Pause agent" })).toBeVisible();
   for (const name of ["Rename", "Stop agent", "Stop Managing", "Start agent"]) await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  const failed = main.getByRole("region", { name: "Exited" }).locator(".row:not(.declared-row)", { hasText: "Ledger tests" });
+  const failed = main.getByRole("region", { name: "Agents" }).locator(".row:not(.declared-row)", { hasText: "Ledger tests" });
   await expect(failed.locator(".declared-mark")).toContainText("failed");
   await failed.getByRole("button", { name: "Actions for Ledger tests" }).click();
   await expect(page.getByRole("menuitem", { name: "Start agent" })).toBeVisible();
