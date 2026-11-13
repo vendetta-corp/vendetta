@@ -589,6 +589,47 @@ fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
 }
 
 #[test]
+fn ephemeral_conversations_show_the_hourglass_live_and_exited() {
+    let mut app = team_fixture();
+    let glyph = app.icons.get(Icon::Ephemeral);
+    let mark = |screen: &str, title: &str| {
+        screen
+            .lines()
+            .map(|line| line.split("││").next().unwrap_or_default())
+            .find(|line| line.contains(title))
+            .unwrap_or_else(|| panic!("{title} not drawn:\n{screen}"))
+            .contains(glyph)
+    };
+    let tree = rendered(&mut app, 160, 40);
+    assert!(!mark(&tree, "Fix A"), "{tree}");
+    app.teams.ephemeral.insert("k-201".into());
+    let tree = rendered(&mut app, 160, 40);
+    assert!(mark(&tree, "Fix A") && !mark(&tree, "Lead"), "{tree}");
+    // An exited one shows it with when it goes.
+    let mut entry = activity(&app.panes[2], State::Idle, 1);
+    entry.title = "Gone soon".into();
+    entry.session_id = "s-gone".into();
+    entry.exited = true;
+    app.update_history(vec![entry.clone()]);
+    let key = crate::lifecycle::conversation(&entry);
+    app.teams.ephemeral.insert(key.clone());
+    app.teams
+        .deletes
+        .insert(key, chrono::Utc::now().timestamp_millis() + 20 * 60_000);
+    app.focus = Focus::History;
+    let history = rendered(&mut app, 200, 50);
+    let row = history
+        .split("Activity history")
+        .nth(1)
+        .and_then(|panel| panel.lines().find(|row| row.contains("Gone soon")))
+        .unwrap_or_else(|| panic!("no history row:\n{history}"));
+    assert!(
+        row.contains(glyph) && row.contains("deletes in"),
+        "{history}"
+    );
+}
+
+#[test]
 fn deletion_times_count_down_rounded_down_as_the_apps_do() {
     // As the apps count down: rounded down.
     let hour = 3_600_000;

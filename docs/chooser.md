@@ -45,7 +45,8 @@ badge:
 A [muted](notifications.md) agent shows `nf-fa-bell_slash` (fallback ⊘) beside its
 status, in the tree, history, and the overview; **d** mutes or unmutes it. A
 [kept](#auto-delete) conversation shows `nf-md-bookmark` (fallback ※); **P** keeps it or
-stops keeping it.
+stops keeping it. An [ephemeral](#auto-delete) one shows `nf-fa-hourglass_end`
+(fallback ⧖).
 
 Titles come from the terminal title, so Codex conversation names and omp titles
 stay live and searchable. `?` shows the legend.

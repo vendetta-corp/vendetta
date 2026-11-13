@@ -121,6 +121,8 @@ struct Teams {
     muted: HashSet<String>,
     /// Conversations the owner keeps from auto-delete.
     kept: HashSet<String>,
+    /// Conversations deleted once idle.
+    ephemeral: HashSet<String>,
     /// When auto-delete deletes each exited conversation it will, by conversation.
     deletes: HashMap<String, i64>,
     /// Project machines' agents and conversations, by their handles.
@@ -152,6 +154,9 @@ impl Teams {
             }
             if value["kept"] == true {
                 teams.kept.insert(key.to_owned());
+            }
+            if value["ephemeral"] == true {
+                teams.ephemeral.insert(key.to_owned());
             }
             if let Some(at) = value["deletes_ms"].as_i64() {
                 teams.deletes.insert(key.to_owned(), at);
@@ -2616,6 +2621,23 @@ impl App {
 
     fn entry_kept(&self, entry: &crate::history::Entry) -> bool {
         self.teams.kept.contains(&self.conversation(entry))
+    }
+
+    /// Whether a row's conversation, or any of a tab's, goes once idle.
+    fn row_ephemeral(&self, row: &Row) -> bool {
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return self.entry_ephemeral(entry);
+        }
+        row.kind != Kind::Session
+            && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
+                self.teams
+                    .key(agent)
+                    .is_some_and(|key| self.teams.ephemeral.contains(key))
+            })
+    }
+
+    fn entry_ephemeral(&self, entry: &crate::history::Entry) -> bool {
+        self.teams.ephemeral.contains(&self.conversation(entry))
     }
 
     /// When auto-delete deletes an exited conversation, as "deletes in 2d".
