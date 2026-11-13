@@ -41,6 +41,11 @@ def host_socket(env, kind='tmux'):
 TREE_LAYOUT = '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
 
 
+# Muxscope's keys in tmux; a host binds only the keys its table names.
+TMUX_KEYS = ('[plugins.host-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
+             'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
+
+
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
     return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'
@@ -100,7 +105,7 @@ def wait_for_host(env, process, log, kind='tmux'):
 def tmux_host(binary, socket, env, directory):
     """A worker that serves only the tmux host, for tests about tmux alone."""
     config = Path(directory) / 'worker.toml'
-    config.write_text(tmux_table(socket))
+    config.write_text(tmux_table(socket) + TMUX_KEYS)
     with worker(binary, socket, config, env, Path(directory) / 'worker.log') as process:
         yield process
 
