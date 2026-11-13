@@ -84,9 +84,9 @@ final class SimpleModeTests: XCTestCase {
         // Advanced keeps them.
         let full = ChatAction.menu(for: chats[1], interrupt: true, pinned: false).joined()
         XCTAssertTrue(full.contains(.interrupt) && full.contains(.teamChoices) && full.contains(.status))
-        // Simple keeps what a person needs: voice note, rename, stop while working, delete.
+        // Simple keeps what a person needs: voice note, rename, ephemeral, stop while working, delete.
         let simple = ChatAction.menu(for: chats[0], interrupt: true, pinned: false, simple: true).joined()
-        XCTAssertEqual(Set(simple), [.voiceNote, .mute, .rename, .stop, .delete])
+        XCTAssertEqual(Set(simple), [.voiceNote, .mute, .rename, .ephemeral, .stop, .delete])
         for state in [AgentState.idle, .exited, .question, .approval] {
             let quiet = Topic(id: "q", title: "Q", state: state)
             let menu = ChatAction.menu(for: quiet, interrupt: true, pinned: false, simple: true).joined()
