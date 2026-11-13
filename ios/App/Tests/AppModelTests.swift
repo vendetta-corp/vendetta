@@ -572,7 +572,7 @@ final class AppModelTests: XCTestCase {
             return XCTFail("no history")
         }
         let runs = ScheduleRun.list(history)
-        XCTAssertEqual(runs.last?.webhook, "ci-failed")
+        XCTAssertEqual(runs.last?.trigger, "webhook ci-failed")
         XCTAssertEqual(runs.last?.replaced?.reason, "deleted")
         // A new one saves as the scheduler takes it: on demand, the same agent.
         var draft = Schedule(id: "standup", onDemand: true, provider: "omp", target: .reuse, cwd: "/w", tmuxSession: "w", prompt: "Go")
