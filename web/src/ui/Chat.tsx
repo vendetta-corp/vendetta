@@ -26,8 +26,10 @@ import { usePullUpToRefresh } from "./touch";
 
 const PAGE = 60;
 
+let dayFormat: Intl.DateTimeFormat | undefined;
 function dayLabel(ts: number): string {
-  return new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(new Date(ts));
+  dayFormat ??= new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+  return dayFormat.format(new Date(ts));
 }
 
 function single(row?: ChatRow): Message | undefined {
