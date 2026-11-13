@@ -1,0 +1,78 @@
+import MuxscopeKit
+import UIKit
+import XCTest
+
+@testable import Muxscope
+
+@MainActor
+final class StyledTextTests: XCTestCase {
+    func field(_ markdown: String = "") -> PastingTextView {
+        let view = PastingTextView()
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        view.setMarkdown(markdown)
+        return view
+    }
+
+    /// The field shows Markdown styled, without its markers, and reads back the same Markdown.
+    func testMarkdownShowsStyledAndReadsBack() {
+        let text = "Make **this** _work_, ~~not~~ `that` [here](https://e.x)\n> quoted\n- one\n- two\n```sh\nls -la\n```"
+        let view = field(text)
+        XCTAssertEqual(view.markdown, text)
+        XCTAssertFalse(view.text.contains("**"))
+        XCTAssertTrue(view.text.contains("• one"))
+        let bold = (view.text as NSString).range(of: "this")
+        let font = view.textStorage.attribute(.font, at: bold.location, effectiveRange: nil) as? UIFont
+        XCTAssertTrue(font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
+        let code = (view.text as NSString).range(of: "ls -la")
+        let mono = view.textStorage.attribute(.font, at: code.location, effectiveRange: nil) as? UIFont
+        XCTAssertTrue(mono?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true)
+    }
+
+    func testFormatsToggleOnTheSelection() {
+        let view = field("make it bold")
+        view.selectedRange = (view.text as NSString).range(of: "bold")
+        view.apply(.bold)
+        XCTAssertEqual(view.markdown, "make it **bold**")
+        XCTAssertTrue(view.activeFormats().contains(.bold))
+        view.apply(.bold)
+        XCTAssertEqual(view.markdown, "make it bold")
+        view.selectedRange = (view.text as NSString).range(of: "it")
+        view.apply(.code)
+        XCTAssertEqual(view.markdown, "make `it` bold")
+        view.link((view.text as NSString).range(of: "make"), to: "https://m.x")
+        XCTAssertEqual(view.markdown, "[make](https://m.x) `it` bold")
+    }
+
+    func testABlockTogglesOnItsLines() {
+        let view = field("one\ntwo")
+        view.selectedRange = NSRange(location: 0, length: view.textStorage.length)
+        view.apply(.bullet)
+        XCTAssertEqual(view.markdown, "- one\n- two")
+        view.apply(.bullet)
+        XCTAssertEqual(view.markdown, "one\ntwo")
+        view.selectedRange = NSRange(location: 1, length: 0)
+        view.apply(.quote)
+        XCTAssertEqual(view.markdown, "> one\ntwo")
+        view.apply(.codeBlock)
+        XCTAssertEqual(view.markdown, "```\none\n```\ntwo")
+    }
+
+    /// Return in a list starts the next item; on an empty item it ends the list.
+    func testAListContinuesAndEnds() {
+        let view = field("- one")
+        let end = NSRange(location: view.textStorage.length, length: 0)
+        XCTAssertFalse(view.handleBlockEdit(end, replacement: "\n"))
+        XCTAssertEqual(view.markdown, "- one\n- ")
+        XCTAssertFalse(view.handleBlockEdit(NSRange(location: view.textStorage.length, length: 0), replacement: "\n"))
+        XCTAssertEqual(view.markdown, "- one\n")
+    }
+
+    /// Pasted Markdown goes in styled where the caret is.
+    func testPastedMarkdownIsStyled() {
+        let view = field("say ")
+        view.selectedRange = NSRange(location: 4, length: 0)
+        view.insertMarkdown("**hi** there")
+        XCTAssertEqual(view.markdown, "say **hi** there")
+        XCTAssertFalse(view.text.contains("*"))
+    }
+}

@@ -13,6 +13,8 @@ enum Quiet {
     static let paper2 = dynamic(0xf0f0f2, 0x242426)
     /// The selected dock item and pressed rows.
     static let paper3 = dynamic(0xe2e2e5, 0x363638)
+    /// `paper3` for UIKit: code in the composer.
+    static let paper3UI = dynamicUI(0xe2e2e5, 0x363638)
     /// An unread row's title, headings, values.
     static let ink = dynamic(0x151619, 0xeeeeef)
     /// `ink` for UIKit text, such as the composer's.
