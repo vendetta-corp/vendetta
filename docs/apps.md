@@ -66,6 +66,14 @@ and on the board. Its chat still updates and counts unread, but it notifies noth
 and leaves the app badge and the browser tab's count; its alerts still sound. Agents
 a manager starts begin muted, and the manager relays what you need.
 
+On iPhone, Muxscope is in the share sheet of Photos and other apps. Share photos, videos,
+PDFs or other files (up to ten, 256 MB each), a link, or text, pick the Master, one of the
+chats active most recently, or **New chat** in a project, add a message, and tap Send.
+Muxscope opens and sends it to the chat once it is connected; a new chat opens its
+composer with the files, message, and project filled in. If Muxscope can't be opened, it
+sends the next time you open it. The chats listed are those Muxscope had when you last
+left it.
+
 **New Agent** opens a full-screen composer. What you write is the new agent's first
 message, with photos, files, or a voice note. Videos from the photo library, a paste, or
 another app (on iPhone, share one from Files or **Open in** Muxscope) go as videos, which
@@ -246,9 +254,9 @@ Repository secrets:
 
 | Secret | Holds |
 | --- | --- |
-| `IOS_SIGNING_<NAME>` | One identity: JSON with `p12` and `profile` (base64), `password`, `prefix` (its R2 folder), and optional `display_name` |
+| `IOS_SIGNING_<NAME>` | One identity: JSON with `p12` and `profile` (base64), `password`, `prefix` (its R2 folder), and optional `share_profile` (base64) and `display_name` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 key pair of a Cloudflare token with R2 object read and write on `gngeorgiev-ipa` only |
-| `IOS_APPSTORE_SIGNING` | The App Store identity: JSON with `p12` and `profile` (base64) and `password` |
+| `IOS_APPSTORE_SIGNING` | The App Store identity: JSON with `p12`, `profile`, and `share_profile` (base64) and `password` |
 | `ASC_API_KEY` | App Store Connect API key: JSON with `key_id`, `issuer_id`, and `p8` |
 
 With both App Store secrets set, every run also signs the build with the App Store profile
@@ -256,8 +264,17 @@ and uploads it to TestFlight (`ios/scripts/testflight-upload.py`, App Store Conn
 upload API); `summary.txt` says `testflight: uploaded` or `FAILED`. Runs with `test_prefix`
 skip it. Store them with `set-signing-secret.py appstore DIR` and `asc-key DIR`.
 
+The share extension (`MuxscopeShare.appex`) is signed with `share_profile`, a profile for
+the app's bundle ID plus `.share`; an identity without one installs without the extension.
+Both profiles need the App Group `group.` plus the app's bundle ID
+(`group.dev.gngeorgiev.muxscope`, `group.dev.gngeorgiev.muxscope.dev`), through which the
+extension hands shares to the app. App Groups are created and assigned to App IDs in the
+developer portal; App Store Connect's API cannot. Changing an App ID's capabilities
+invalidates its profiles: make new ones and store the identities again.
+
 To add an identity, put its `adhoc.p12`, `adhoc.password`, `adhoc.mobileprovision`, and
-optionally `display_name` in a folder and store it under its own prefix, with a Forgejo token on stdin:
+optionally `share.mobileprovision` and `display_name` in a folder and store it under its own
+prefix, with a Forgejo token on stdin:
 
 ```sh
 ios/scripts/set-signing-secret.py adhoc /path/to/folder adhoc/dev.gngeorgiev.muxscope.dev < forgejo-token
