@@ -156,7 +156,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/ephemeral.py"
-paths = ["src/auto_delete.rs", "src/kept.rs", "src/deletion.rs", "src/prompts.rs"]
+paths = ["src/auto_delete.rs", "src/kept.rs", "src/deletion.rs", "src/prompts.rs", "src/lifecycle.rs", "plugins/messaging/src/service.rs", "tests/ephemeral.py"]
 before = ["release"]
 
 [[test]]
