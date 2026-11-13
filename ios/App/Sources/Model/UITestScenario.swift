@@ -72,7 +72,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = [
         "t-running": [
             ["id": "1", "text": "Then run the full suite on CI"],
-            ["id": "2", "text": "Update the changelog with the retry fix"],
+            // Queued with a mention: the queue shows the text, the agent gets the block.
+            ["id": "2", "text": .string("Update the changelog with the retry fix, then tell @Deploy"
+                + "\n\nMuxscope references:\n- @Deploy: Muxscope agent in project muxscope (codex), conversation_key conv-deploy")],
         ]
     ]
     nonisolated(unsafe) static var queueId = 2
