@@ -26,6 +26,15 @@ impl SessionProvider {
         }
     }
 
+    /// The provider's session profiles, when it has them.
+    pub fn of(provider: crate::Provider) -> Option<Self> {
+        match provider {
+            crate::Provider::Omp => Some(Self::Omp),
+            crate::Provider::Claude => Some(Self::Claude),
+            _ => None,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Omp => "omp",

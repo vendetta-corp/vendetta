@@ -1139,6 +1139,7 @@ impl Runtime {
                             let options = client.call("launch_options", serde_json::json!({}))?;
                             router.configure_default_provider(default_provider(&options));
                             router.configure_master_start(options["master_start"] == true);
+                            router.configure_launch_providers(launch_providers(&options));
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
@@ -1268,6 +1269,17 @@ fn default_provider(options: &serde_json::Value) -> muxscope_protocol::Provider 
         .as_str()
         .and_then(muxscope_protocol::Provider::parse)
         .unwrap_or(muxscope_protocol::Provider::Claude)
+}
+
+/// The providers the worker launches, as its `launch_options` lists them.
+fn launch_providers(options: &serde_json::Value) -> Vec<muxscope_protocol::Provider> {
+    options["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["provider"].as_str())
+        .filter_map(muxscope_protocol::Provider::parse)
+        .collect()
 }
 
 fn spawn_pump(

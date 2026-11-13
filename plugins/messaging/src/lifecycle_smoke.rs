@@ -75,6 +75,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
         .unwrap();
     router.configure_default_provider(crate::default_provider(&options));
     router.configure_master_start(options["master_start"] == true);
+    router.configure_launch_providers(crate::launch_providers(&options));
     (owned, router)
 }
 

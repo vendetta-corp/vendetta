@@ -1340,6 +1340,8 @@ pub(crate) struct Router {
     local_deletions: HashSet<String>,
     sessions: muxscope_protocol::SessionSettings,
     default_provider: Provider,
+    /// What the session wizard offers; the worker's `launch_options` says.
+    launch_providers: Vec<Provider>,
     session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
@@ -1470,6 +1472,7 @@ impl Router {
             local_deletions: HashSet::new(),
             sessions: muxscope_protocol::SessionSettings::default(),
             default_provider: Provider::Claude,
+            launch_providers: vec![Provider::Omp, Provider::Claude],
             session_wizard: None,
             initial_sessions: Vec::new(),
             albums: Vec::new(),

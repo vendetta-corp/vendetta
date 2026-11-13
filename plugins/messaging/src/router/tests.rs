@@ -1027,6 +1027,7 @@ struct Harness {
     silent_renames: bool,
     started_agents: Option<Vec<Value>>,
     fail_master_start: bool,
+    fail_list_sessions: bool,
     master_start_state: Option<PathBuf>,
     readiness_block: Option<String>,
     audio_uploads: Vec<(Destination, Vec<u8>)>,
@@ -12307,6 +12308,7 @@ fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let cwd = directory.path().to_owned();
     let state_path = cwd.join("state.json");
     router.control = Backend::script(move |name, args| match name {
+        "list_tmux_sessions" if shared.lock().fail_list_sessions => bail!("No host runs"),
         "list_tmux_sessions" => Ok(json!({"sessions":[{
             "id":"exact-local-handle","tmux_session_name":"existing","cwd":cwd,
             "tmux_session_id":"$7","attached_clients":0
@@ -12320,11 +12322,12 @@ fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
                 .unwrap();
             assert!(launch["placement"].is_null());
             assert_eq!(launch["profile"]["name"], args["session_profile"]["name"]);
+            let provider = args["provider"].clone();
             let mut h = shared.lock();
             h.calls.push((name.into(), args));
             ensure!(!h.fail_master_start, "lost launch receipt");
             Ok(
-                json!({"target":"$7:@9.%12","tmux_session_id":"$7","window":"@9","pane":"%12","provider":"omp","launch_token":"launch-exact","server_key":"server-exact"}),
+                json!({"target":"$7:@9.%12","tmux_session_id":"$7","window":"@9","pane":"%12","provider":provider,"launch_token":"launch-exact","server_key":"server-exact"}),
             )
         }
         "bind_session_profile" => {
@@ -12366,6 +12369,102 @@ fn wizard_begin(router: &mut Router, destination: Destination) {
     let mut update = rich_update(1, destination);
     update.text = Some("/session".into());
     router.handle(&update).unwrap();
+}
+
+#[test]
+fn session_wizard_offers_the_workers_providers_and_binds_one_without_profiles() {
+    let (directory, harness, mut router) = session_fixture();
+    harness.lock().history = vec![json!({"project":"history-project","cwd":directory.path()})];
+    router.configure_launch_providers(vec![Provider::Omp, Provider::Codex, Provider::Claude]);
+    router.configure_default_provider(Provider::Codex);
+    // No terminal host runs: the history's projects are offered alone.
+    harness.lock().fail_list_sessions = true;
+    let destination = destination(Some("fresh-topic"));
+    let mut first = rich_update(1, destination.clone());
+    first.text = Some("first prompt".into());
+    router.handle(&first).unwrap();
+    router
+        .handle(&wizard_click(
+            &harness,
+            destination.clone(),
+            "history-project",
+        ))
+        .unwrap();
+    {
+        let h = harness.lock();
+        let labels: Vec<_> = h.sent.last().unwrap()["reply_markup"]["inline_keyboard"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|row| row.as_array().unwrap())
+            .map(|button| button["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(labels[..3], ["Codex", "OMP", "Claude"]);
+    }
+    // Codex has no session profiles: straight to confirmation.
+    for label in ["Codex", "Start"] {
+        router
+            .handle(&wizard_click(&harness, destination.clone(), label))
+            .unwrap();
+    }
+    let created = harness
+        .lock()
+        .calls
+        .iter()
+        .find(|(name, _)| name == "create_agent")
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(created["provider"], "codex");
+    assert!(created.get("session_profile").is_none());
+    assert!(created.get("placement").is_none());
+    let mut observed = agent("idle");
+    for (key, value) in [
+        ("id", "codex-agent"),
+        ("provider", "codex"),
+        ("process_key", "codex-process"),
+        ("conversation_key", "codex-conversation"),
+        ("tmux_session_id", "$7"),
+        ("window", "@9"),
+        ("pane", "%12"),
+        ("server_key", "server-exact"),
+    ] {
+        observed[key] = json!(value);
+    }
+    // Another provider in that pane is never bound.
+    let mut other = observed.clone();
+    other["provider"] = json!("omp");
+    other["id"] = json!("omp-agent");
+    other["process_key"] = json!("omp-process");
+    other["conversation_key"] = json!("omp-conversation");
+    harness.lock().agents = vec![other];
+    router.tick().unwrap();
+    assert!(router.state.session_launches[0].completed.is_none());
+    harness.lock().agents = vec![observed];
+    if let Err(error) = router.tick() {
+        panic!("{error:#}");
+    }
+    assert_eq!(
+        router.state.session_launches[0].completed.as_deref(),
+        Some("codex-conversation")
+    );
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .all(|(name, _)| name != "bind_session_profile")
+    );
+    router
+        .handle(&wizard_click(&harness, destination, "Yes"))
+        .unwrap();
+    assert_eq!(
+        mutations(&harness),
+        vec![(
+            "send_message".into(),
+            json!({"id":"codex-agent","text":"first prompt"})
+        )]
+    );
 }
 
 #[test]

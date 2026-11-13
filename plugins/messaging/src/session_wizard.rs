@@ -16,6 +16,9 @@ pub(super) struct Receipt {
 pub(super) struct Launch {
     destination: Destination,
     profile: Option<Value>,
+    /// The provider of a launch without a profile; a profile names its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     before: Vec<String>,
     placement: Option<[String; 3]>,
     #[serde(default)]
@@ -54,7 +57,9 @@ pub(super) struct Wizard {
     profiles: Vec<muxscope_protocol::Profile>,
     project: Option<Project>,
     profile: Option<usize>,
-    provider: muxscope_protocol::SessionProvider,
+    /// What the worker launches, the configured default first.
+    providers: Vec<Provider>,
+    provider: Provider,
     step: Step,
     auto_bind: bool,
 }
@@ -79,6 +84,23 @@ fn directory(path: &Path) -> Result<PathBuf> {
         "Use an existing directory"
     );
     Ok(path)
+}
+
+/// How a provider reads on its button.
+fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Codex => "Codex",
+        Provider::Omp => "OMP",
+        Provider::Claude => "Claude",
+        Provider::OpenCode => "OpenCode",
+        Provider::Gemini => "Gemini",
+        Provider::Aider => "Aider",
+    }
+}
+
+/// Whether a session profile is for `provider`.
+fn profile_for(profile: &muxscope_protocol::Profile, provider: Provider) -> bool {
+    profile.provider.as_str() == provider.as_str()
 }
 
 fn label(path: &Path) -> String {
@@ -111,6 +133,11 @@ impl Router {
         self.sessions = settings;
     }
 
+    /// The providers the worker launches, from its `launch_options`.
+    pub(crate) fn configure_launch_providers(&mut self, providers: Vec<Provider>) {
+        self.launch_providers = providers;
+    }
+
     fn open_session_wizard(&mut self, destination: &Destination) -> Result<()> {
         if self
             .state
@@ -118,13 +145,25 @@ impl Router {
             .iter()
             .any(|launch| launch.destination == *destination && launch.completed.is_none())
         {
-            return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect the OMP terminal; discovery will finish only from its exact launch receipt.");
+            return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect its terminal; discovery will finish only from its exact launch receipt.");
         }
-        let sessions = self.call("list_tmux_sessions", json!({}))?;
+        let mut providers = self.launch_providers.clone();
+        if let Some(index) = providers.iter().position(|p| *p == self.default_provider) {
+            providers[..=index].rotate_right(1);
+        }
+        ensure!(
+            !providers.is_empty(),
+            "The worker offers no provider to launch"
+        );
+        // The running terminal hosts' project sessions, beside the history's
+        // projects; with no host running, the history's alone.
+        let sessions = self
+            .call("list_tmux_sessions", json!({}))
+            .unwrap_or_else(|_| json!({"sessions": []}));
         let entries = sessions["sessions"]
             .as_array()
-            .context("Invalid tmux session list")?;
-        ensure!(entries.len() <= LIMIT, "Too many tmux sessions");
+            .context("Invalid project session list")?;
+        ensure!(entries.len() <= LIMIT, "Too many project sessions");
         let mut projects = Vec::new();
         let history = self.call("list_history", json!({}))?;
         for entry in history["entries"]
@@ -183,7 +222,8 @@ impl Router {
             profiles: self.sessions.profiles.clone(),
             project: None,
             profile: None,
-            provider: muxscope_protocol::SessionProvider::preferred(self.default_provider),
+            provider: providers[0],
+            providers,
             step: Step::Projects(0),
             auto_bind: false,
         });
@@ -211,14 +251,8 @@ impl Router {
             }
             Step::Text => "New agent session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
             Step::Providers => {
-                let mut providers = [("OMP", "provider-omp"), ("Claude", "provider-claude")];
-                if muxscope_protocol::SessionProvider::preferred(self.default_provider)
-                    == muxscope_protocol::SessionProvider::Claude
-                {
-                    providers.reverse();
-                }
-                for (label, action) in providers {
-                    rows.push(button(label.into(), action.into()));
+                for provider in &wizard.providers {
+                    rows.push(button(provider_name(*provider).into(), format!("provider-{}", provider.as_str())));
                 }
                 "Choose the native provider. Authentication and permissions are unchanged.".to_owned()
             }
@@ -226,7 +260,7 @@ impl Router {
                 let mut text = "Choose launch-time capabilities. These stay fixed for this session.\n".to_owned();
                 rows.push(button("Existing environment".into(), "default".into()));
                 let profiles: Vec<_> = wizard.profiles.iter().enumerate()
-                    .filter(|(_, p)| p.provider == wizard.provider).collect();
+                    .filter(|(_, p)| profile_for(p, wizard.provider)).collect();
                 for (index, profile) in profiles.iter().skip(page * PAGE).take(PAGE) {
                     rows.push(button(profile.name.chars().take(64).collect(), format!("profile-{index}")));
                     text.push_str(&format!("\n{} — {}", profile.name, profile.description.chars().take(240).collect::<String>()));
@@ -239,7 +273,12 @@ impl Router {
                 let project = wizard.project.as_ref().context("Missing project")?;
                 let profile = wizard.profile.and_then(|i| wizard.profiles.get(i));
                 rows.push(button("Start".into(), "start".into()));
-                format!("Start a separate {} session?\nProject: {}\nDirectory: {}\nProfile: {}\n{}\nNo prompt will be sent. Setup or trust questions require manual approval in the terminal.", wizard.provider.as_str(), project.name, project.cwd.display(), profile.map_or("Existing environment", |p| p.name.as_str()), profile.map_or("Inherit existing environment", |p| p.description.as_str()))
+                let capabilities = if muxscope_protocol::SessionProvider::of(wizard.provider).is_some() {
+                    format!("Profile: {}\n{}\n", profile.map_or("Existing environment", |p| p.name.as_str()), profile.map_or("Inherit existing environment", |p| p.description.as_str()))
+                } else {
+                    String::new()
+                };
+                format!("Start a separate {} session?\nProject: {}\nDirectory: {}\n{capabilities}No prompt will be sent. Setup or trust questions require manual approval in the terminal.", provider_name(wizard.provider), project.name, project.cwd.display())
             }
         };
         if !matches!(wizard.step, Step::Projects(_)) {
@@ -514,7 +553,13 @@ impl Router {
                     "cancel" => cancel = true,
                     "back" => {
                         wizard.step = match wizard.step {
-                            Step::Confirm => Step::Profiles(0),
+                            Step::Confirm
+                                if muxscope_protocol::SessionProvider::of(wizard.provider)
+                                    .is_some() =>
+                            {
+                                Step::Profiles(0)
+                            }
+                            Step::Confirm => Step::Providers,
                             Step::Profiles(_) => Step::Providers,
                             _ => Step::Projects(0),
                         };
@@ -525,16 +570,21 @@ impl Router {
                         changed = true;
                     }
                     "start" if matches!(wizard.step, Step::Confirm) => launch = true,
-                    "provider-omp" | "provider-claude"
-                        if matches!(wizard.step, Step::Providers) =>
+                    _ if matches!(wizard.step, Step::Providers)
+                        && let Some(provider) = action
+                            .strip_prefix("provider-")
+                            .and_then(Provider::parse)
+                            .filter(|provider| wizard.providers.contains(provider)) =>
                     {
-                        wizard.provider = if action == "provider-claude" {
-                            muxscope_protocol::SessionProvider::Claude
-                        } else {
-                            muxscope_protocol::SessionProvider::Omp
-                        };
+                        wizard.provider = provider;
                         wizard.profile = None;
-                        wizard.step = Step::Profiles(0);
+                        // Only OMP and Claude take launch-time profiles.
+                        wizard.step = if muxscope_protocol::SessionProvider::of(provider).is_some()
+                        {
+                            Step::Profiles(0)
+                        } else {
+                            Step::Confirm
+                        };
                         changed = true;
                     }
                     "default" if matches!(wizard.step, Step::Profiles(_)) => {
@@ -575,7 +625,7 @@ impl Router {
                                         <= wizard
                                             .profiles
                                             .iter()
-                                            .filter(|p| p.provider == wizard.provider)
+                                            .filter(|p| profile_for(p, wizard.provider))
                                             .count()
                                             .saturating_sub(1)
                                             / PAGE =>
@@ -588,7 +638,7 @@ impl Router {
                                         .profiles
                                         .iter()
                                         .enumerate()
-                                        .filter(|(_, p)| p.provider == wizard.provider)
+                                        .filter(|(_, p)| profile_for(p, wizard.provider))
                                         .skip(page * PAGE)
                                         .take(PAGE)
                                         .any(|(i, _)| i == index) =>
@@ -709,23 +759,36 @@ impl Router {
             .into_iter()
             .map(|a| a.process_key)
             .collect();
-        // Even inheritance gets a launch token, so a replacement process cannot
-        // be bound by placement or provider alone.
-        let profile = Some(serde_json::to_value(
-            wizard
-                .profile
-                .and_then(|i| wizard.profiles.get(i))
-                .cloned()
-                .unwrap_or_else(|| muxscope_protocol::Profile {
-                    name: "default".into(),
-                    description: "Existing environment".into(),
-                    provider: wizard.provider,
-                    ..Default::default()
-                }),
-        )?);
-        let args = json!({"provider":wizard.provider.as_str(), "project":project.name, "cwd":cwd, "session_profile":profile});
+        // Where profiles exist, even inheritance gets a launch token, so a
+        // replacement process cannot be bound by placement or provider alone.
+        // Other providers are bound by their fresh pane on the host's server.
+        let profile = muxscope_protocol::SessionProvider::of(wizard.provider)
+            .map(|provider| {
+                serde_json::to_value(
+                    wizard
+                        .profile
+                        .and_then(|i| wizard.profiles.get(i))
+                        .cloned()
+                        .unwrap_or_else(|| muxscope_protocol::Profile {
+                            name: "default".into(),
+                            description: "Existing environment".into(),
+                            provider,
+                            ..Default::default()
+                        }),
+                )
+            })
+            .transpose()?;
+        // The worker places it on its launch host.
+        let mut args =
+            json!({"provider":wizard.provider.as_str(), "project":project.name, "cwd":cwd});
+        if let Some(profile) = &profile {
+            args["session_profile"] = profile.clone();
+        }
         self.state.session_launches.push(Launch {
             destination: wizard.destination.clone(),
+            provider: profile
+                .is_none()
+                .then(|| wizard.provider.as_str().to_owned()),
             profile,
             before,
             placement: None,
@@ -758,7 +821,10 @@ impl Router {
             Ok(s.to_owned())
         };
         let placement = [field("tmux_session_id")?, field("window")?, field("pane")?];
-        let launch_token = field("launch_token")?;
+        let launch_token = match &self.state.session_launches.last().unwrap().profile {
+            Some(_) => Some(field("launch_token")?),
+            None => None,
+        };
         let server_key = result["server_key"]
             .as_str()
             .filter(|s| bounded(s, 4096))
@@ -771,7 +837,7 @@ impl Router {
             "Launch placement mismatch"
         );
         self.state.session_launches.last_mut().unwrap().placement = Some(placement);
-        self.state.session_launches.last_mut().unwrap().launch_token = Some(launch_token);
+        self.state.session_launches.last_mut().unwrap().launch_token = launch_token;
         self.state.session_launches.last_mut().unwrap().server_key = Some(server_key);
         self.save()?;
         self.notice(&wizard.destination, if self.state.session_launches.last().unwrap().auto_bind {
@@ -794,10 +860,11 @@ impl Router {
             if launch.completed.is_some() {
                 continue;
             }
-            let (Some(token), Some(server)) = (&launch.launch_token, &launch.server_key) else {
-                // Legacy and uncertain receipts cannot identify a process safely.
+            let Some(server) = &launch.server_key else {
+                // Uncertain receipts cannot identify a process safely.
                 continue;
             };
+            let token = launch.launch_token.clone();
             let matches: Vec<_> = agents
                 .iter()
                 .filter(|a| launch.matches_agent(a) && !a.session_id.is_empty())
@@ -814,7 +881,6 @@ impl Router {
             {
                 continue;
             }
-            let token = token.clone();
             let server = server.clone();
             let profile = launch.profile.clone();
             let checked = self.call(
@@ -1018,24 +1084,26 @@ impl Router {
 
 impl Launch {
     fn matches_agent(&self, agent: &Agent) -> bool {
-        let (Some(placement), Some(token), Some(server)) =
-            (&self.placement, &self.launch_token, &self.server_key)
-        else {
+        let (Some(placement), Some(server)) = (&self.placement, &self.server_key) else {
             return false;
         };
-        agent.provider
-            == self
-                .profile
-                .as_ref()
-                .and_then(|p| p.get("provider"))
-                .and_then(Value::as_str)
-                .unwrap_or(Provider::Omp.as_str())
+        // A profiled launch is bound by its token too.
+        let provider = match &self.profile {
+            Some(profile) => {
+                if self.launch_token.is_none() {
+                    return false;
+                }
+                profile.get("provider").and_then(Value::as_str)
+            }
+            None => self.provider.as_deref(),
+        };
+        provider.is_some_and(|provider| agent.provider == provider)
             // A launch's placement is a host pane, which no machine agent has.
             && agent.machine.is_none()
             && agent.tmux_session_id == placement[0]
             && agent.window == placement[1]
             && agent.pane == placement[2]
-            && agent.launch_token.as_ref() == Some(token)
+            && (self.profile.is_none() || agent.launch_token == self.launch_token)
             && agent.server_key.as_ref() == Some(server)
             && !self.before.contains(&agent.process_key)
     }
@@ -1082,7 +1150,8 @@ impl State {
                         .is_none_or(|p| p.iter().all(|s| bounded(s, 128)))
                     && launch.launch_token.as_ref().is_none_or(|s| bounded(s, 128))
                     && launch.server_key.as_ref().is_none_or(|s| bounded(s, 4096))
-                    && launch.launch_token.is_some() == launch.server_key.is_some()
+                    && (launch.launch_token.is_none() || launch.server_key.is_some())
+                    && launch.profile.is_some() != launch.provider.is_some()
                     && launch
                         .completed
                         .as_ref()
