@@ -1,7 +1,6 @@
-// The board's camera moves iOS's Kit makes: reading a window, double tap, the animation, and a bounded glide.
+// The board's camera moves iOS's Kit makes: reading a window, double tap, and the animation.
 import { describe, expect, test } from "vitest";
 import { MAX_ZOOM, READING_MARGIN, atMostZoom, between, reading, toBoard, zoomedBy } from "./canvas";
-import { boundedVelocity, glide, glideOffset, glideRoom } from "./inertia";
 
 describe("reading a window", () => {
   test("a wide window fills the area less its margins, centred, its top at the top when it is tall", () => {
@@ -50,19 +49,3 @@ describe("animated moves", () => {
   });
 });
 
-describe("a bounded glide", () => {
-  test("stops before the content leaves the view, each way on its own", () => {
-    // Content filling the left half: little room to fling it left, plenty right.
-    const viewport = { w: 1000, h: 800 };
-    const room = glideRoom({ x: 0, y: 0, w: 500, h: 800 }, viewport);
-    expect(room.left).toBe(0);
-    expect(room.right).toBe(500);
-    const v = boundedVelocity({ x: -5, y: 0 }, room);
-    const g = glide(v);
-    const gone = g ? glideOffset(g, g.duration).x : 0;
-    expect(Math.abs(gone)).toBeLessThanOrEqual(11);
-    const right = glide(boundedVelocity({ x: 5, y: 0 }, room))!;
-    expect(glideOffset(right, right.duration).x).toBeLessThanOrEqual(511);
-    expect(glideOffset(right, right.duration).x).toBeGreaterThan(400);
-  });
-});

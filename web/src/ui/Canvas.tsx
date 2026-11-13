@@ -61,7 +61,7 @@ import {
   zoomedBy,
 } from "../kit/canvas";
 import { SharedMark } from "./Sharing";
-import { type Glide, MIN_SPEED, type Sample, boundedVelocity, glide, glideOffset, glideRoom, glideSpeed, keep, velocity } from "../kit/inertia";
+import { type Glide, MIN_SPEED, type Sample, glide, glideOffset, glideSpeed, keep, velocity } from "../kit/inertia";
 import { type AgentMachine, type Message, type Topic, inFlight, machineDown, stateLabel } from "../kit/models";
 import { belowButton, menuKey } from "../kit/press";
 import { PALETTES, type Screen, type TermPalette, fontFor, runStyle } from "../kit/screen";
@@ -398,7 +398,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       // It stops before the board's content leaves the view, as on iOS.
       const { canvas, view, size } = latest.current;
       const content = contentBounds(canvas);
-      const g = glide(content && view ? boundedVelocity(at, glideRoom(toScreen(view, content), size)) : at);
+      const g = view && glide(at, view, content, size);
       if (!g || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const start = performance.now();
       let gone: Point = { x: 0, y: 0 };
@@ -407,7 +407,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         const by = { x: d.x - gone.x, y: d.y - gone.y };
         gone = d;
         if (by.x || by.y) moveView((v) => ({ ...v, x: v.x + by.x, y: v.y + by.y }));
-        gliding.current = now - start < g.duration ? { frame: requestAnimationFrame(step), glide: g, start } : undefined;
+        gliding.current = now - start < g.duration * 1000 ? { frame: requestAnimationFrame(step), glide: g, start } : undefined;
       };
       gliding.current = { frame: requestAnimationFrame(step), glide: g, start };
     },

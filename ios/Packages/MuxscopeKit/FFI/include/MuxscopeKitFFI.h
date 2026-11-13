@@ -251,6 +251,86 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureStr
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_BETWEEN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_BETWEEN
+RustBuffer uniffi_muxscope_kit_fn_func_camera_between(RustBuffer from, RustBuffer to, RustBuffer anchor, double progress, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_FIT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_FIT
+RustBuffer uniffi_muxscope_kit_fn_func_camera_fit(RustBuffer content, RustBuffer viewport, double padding, double most, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_READING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_READING
+RustBuffer uniffi_muxscope_kit_fn_func_camera_reading(RustBuffer rect, RustBuffer area, double widest, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_ZOOMED_BY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CAMERA_ZOOMED_BY
+RustBuffer uniffi_muxscope_kit_fn_func_camera_zoomed_by(RustBuffer camera, double factor, RustBuffer kept, RustBuffer at, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_BAR
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_BAR
+double uniffi_muxscope_kit_fn_func_canvas_bar(double window_height, double zoom, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_DETAIL_REGION
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_DETAIL_REGION
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_detail_region(RustBuffer current, RustBuffer visible, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_DOT_SPACING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_DOT_SPACING
+double uniffi_muxscope_kit_fn_func_canvas_dot_spacing(double zoom, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_EDGE_ROUTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_EDGE_ROUTE
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_edge_route(RustBuffer parent, RustBuffer child, double bend, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_GLIDE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_GLIDE
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_glide(RustBuffer velocity, RustBuffer camera, RustBuffer content, RustBuffer viewport, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_GLIDE_TRAVEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_GLIDE_TRAVEL
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_glide_travel(RustBuffer velocity, double t, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_MAP_SCALE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_MAP_SCALE
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_map_scale(RustBuffer area, RustBuffer size_, double margin, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_MOVEMENT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_MOVEMENT
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_movement(RustBuffer old, RustBuffer new, RustBuffer camera, RustBuffer viewport, RustBuffer selected, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_PICTURE_ZOOM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_PICTURE_ZOOM
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_picture_zoom(double zoom, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_POLL_ORDER
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_POLL_ORDER
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_poll_order(RustBuffer windows_, RustBuffer camera, RustBuffer viewport, RustBuffer selected, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_ROWS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_ROWS
+int64_t uniffi_muxscope_kit_fn_func_canvas_rows(double content, int64_t columns, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_TREE_ROUTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CANVAS_TREE_ROUTE
+RustBuffer uniffi_muxscope_kit_fn_func_canvas_tree_route(RustBuffer parent, RustBuffer child, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
 int8_t uniffi_muxscope_kit_fn_func_fold_matches(RustBuffer query, RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -260,6 +340,76 @@ int8_t uniffi_muxscope_kit_fn_func_fold_matches(RustBuffer query, RustBuffer tex
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_KIT_VERSION
 RustBuffer uniffi_muxscope_kit_fn_func_kit_version(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FITTED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FITTED
+RustBuffer uniffi_muxscope_kit_fn_func_mark_fitted(RustBuffer note, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FORMAT_DURATION
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FORMAT_DURATION
+RustBuffer uniffi_muxscope_kit_fn_func_mark_format_duration(int64_t ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FORMAT_TIME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_FORMAT_TIME
+RustBuffer uniffi_muxscope_kit_fn_func_mark_format_time(int64_t ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_HAS_CONTROL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_HAS_CONTROL
+int8_t uniffi_muxscope_kit_fn_func_mark_has_control(RustBuffer note, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_NOTE_LENGTH
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_NOTE_LENGTH
+uint32_t uniffi_muxscope_kit_fn_func_mark_note_length(RustBuffer note, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_RECT_CLAMPED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_RECT_CLAMPED
+RustBuffer uniffi_muxscope_kit_fn_func_mark_rect_clamped(RustBuffer rect, double minimum, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_RECT_VALID
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_RECT_VALID
+int8_t uniffi_muxscope_kit_fn_func_mark_rect_valid(RustBuffer rect, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_SIMPLIFY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_SIMPLIFY
+RustBuffer uniffi_muxscope_kit_fn_func_mark_simplify(RustBuffer points, uint32_t max, double aspect, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_BOUNDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_BOUNDS
+RustBuffer uniffi_muxscope_kit_fn_func_mark_stroke_bounds(double width, RustBuffer points, double aspect, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_POINTS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_POINTS
+RustBuffer uniffi_muxscope_kit_fn_func_mark_stroke_points(RustBuffer points, double aspect, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_VALID
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_VALID
+int8_t uniffi_muxscope_kit_fn_func_mark_stroke_valid(double width, RustBuffer points, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_WIDTH
+double uniffi_muxscope_kit_fn_func_mark_stroke_width(double width, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_SUMMARY
+RustBuffer uniffi_muxscope_kit_fn_func_mark_summary(RustBuffer at, RustBuffer start, RustBuffer end, RustBuffer region, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_VOICE_PROBLEM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_VOICE_PROBLEM
+RustBuffer uniffi_muxscope_kit_fn_func_mark_voice_problem(RustBuffer seconds, RustBuffer bytes, int64_t max_seconds, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARKDOWN_BLOCKS
@@ -310,6 +460,41 @@ RustBuffer uniffi_muxscope_kit_fn_func_slash_typing(RustBuffer text, RustCallSta
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SPEAKABLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SPEAKABLE
 RustBuffer uniffi_muxscope_kit_fn_func_speakable(RustBuffer markdown, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
+RustBuffer uniffi_muxscope_kit_fn_func_video_frame_attempts(double time, double fps, uint32_t tries, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_CLAMP
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_CLAMP
+double uniffi_muxscope_kit_fn_func_video_frame_clamp(double time, double duration, RustBuffer duration_ms, double fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_INDEX
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_INDEX
+int64_t uniffi_muxscope_kit_fn_func_video_frame_index(double seconds, double fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_LAST
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_LAST
+double uniffi_muxscope_kit_fn_func_video_frame_last(double duration, RustBuffer duration_ms, double fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_MIDDLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_MIDDLE
+double uniffi_muxscope_kit_fn_func_video_frame_middle(int64_t index, double fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_PAUSED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_PAUSED
+double uniffi_muxscope_kit_fn_func_video_frame_paused(double seconds, double duration, RustBuffer duration_ms, double fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_PLAY_START
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_PLAY_START
+double uniffi_muxscope_kit_fn_func_video_frame_play_start(double time, double duration, RustBuffer duration_ms, double fps, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_MUXSCOPE_KIT_RUSTBUFFER_ALLOC
@@ -592,6 +777,102 @@ void ffi_muxscope_kit_rust_future_free_void(uint64_t handle
 void ffi_muxscope_kit_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_BETWEEN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_BETWEEN
+uint16_t uniffi_muxscope_kit_checksum_func_camera_between(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_FIT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_FIT
+uint16_t uniffi_muxscope_kit_checksum_func_camera_fit(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_READING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_READING
+uint16_t uniffi_muxscope_kit_checksum_func_camera_reading(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_ZOOMED_BY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CAMERA_ZOOMED_BY
+uint16_t uniffi_muxscope_kit_checksum_func_camera_zoomed_by(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_BAR
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_BAR
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_bar(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_DETAIL_REGION
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_DETAIL_REGION
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_detail_region(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_DOT_SPACING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_DOT_SPACING
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_dot_spacing(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_EDGE_ROUTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_EDGE_ROUTE
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_edge_route(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_GLIDE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_GLIDE
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_glide(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_GLIDE_TRAVEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_GLIDE_TRAVEL
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_glide_travel(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_MAP_SCALE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_MAP_SCALE
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_map_scale(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_MOVEMENT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_MOVEMENT
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_movement(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_PICTURE_ZOOM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_PICTURE_ZOOM
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_picture_zoom(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_POLL_ORDER
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_POLL_ORDER
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_poll_order(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_ROWS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_ROWS
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_rows(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_TREE_ROUTE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CANVAS_TREE_ROUTE
+uint16_t uniffi_muxscope_kit_checksum_func_canvas_tree_route(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 uint16_t uniffi_muxscope_kit_checksum_func_fold_matches(void
@@ -601,6 +882,90 @@ uint16_t uniffi_muxscope_kit_checksum_func_fold_matches(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_KIT_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_KIT_VERSION
 uint16_t uniffi_muxscope_kit_checksum_func_kit_version(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FITTED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FITTED
+uint16_t uniffi_muxscope_kit_checksum_func_mark_fitted(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FORMAT_DURATION
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FORMAT_DURATION
+uint16_t uniffi_muxscope_kit_checksum_func_mark_format_duration(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FORMAT_TIME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_FORMAT_TIME
+uint16_t uniffi_muxscope_kit_checksum_func_mark_format_time(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_HAS_CONTROL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_HAS_CONTROL
+uint16_t uniffi_muxscope_kit_checksum_func_mark_has_control(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_NOTE_LENGTH
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_NOTE_LENGTH
+uint16_t uniffi_muxscope_kit_checksum_func_mark_note_length(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_RECT_CLAMPED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_RECT_CLAMPED
+uint16_t uniffi_muxscope_kit_checksum_func_mark_rect_clamped(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_RECT_VALID
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_RECT_VALID
+uint16_t uniffi_muxscope_kit_checksum_func_mark_rect_valid(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_SIMPLIFY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_SIMPLIFY
+uint16_t uniffi_muxscope_kit_checksum_func_mark_simplify(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_BOUNDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_BOUNDS
+uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_bounds(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_POINTS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_POINTS
+uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_points(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_VALID
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_VALID
+uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_valid(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_WIDTH
+uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_width(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_SUMMARY
+uint16_t uniffi_muxscope_kit_checksum_func_mark_summary(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_VOICE_PROBLEM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_VOICE_PROBLEM
+uint16_t uniffi_muxscope_kit_checksum_func_mark_voice_problem(void
     
 );
 #endif
@@ -661,6 +1026,48 @@ uint16_t uniffi_muxscope_kit_checksum_func_slash_typing(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
 uint16_t uniffi_muxscope_kit_checksum_func_speakable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_ATTEMPTS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_ATTEMPTS
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_attempts(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_CLAMP
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_CLAMP
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_clamp(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_INDEX
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_INDEX
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_index(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_LAST
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_LAST
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_last(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_MIDDLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_MIDDLE
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_middle(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PAUSED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PAUSED
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_paused(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PLAY_START
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PLAY_START
+uint16_t uniffi_muxscope_kit_checksum_func_video_frame_play_start(void
     
 );
 #endif

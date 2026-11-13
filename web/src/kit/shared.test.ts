@@ -5,11 +5,18 @@ import * as chat from "./chatState";
 import { type SlashCommand, matchCommands, slashQuery, sourceBadge } from "./commands";
 import { blocks } from "./markdown";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "./mentions";
+import { glide, glideOffset } from "./inertia";
+import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fixture = (name: string): any => files[`../../../fixtures/kit/${name}.json`];
+
+function close(actual: number[], expected: number[]) {
+  expect(actual.length).toBe(expected.length);
+  actual.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 9));
+}
 
 describe("the shared kit's cases", () => {
   it("reads replies aloud", () => {
@@ -56,5 +63,40 @@ describe("the shared kit's cases", () => {
       expect(span ? name.slice(span[0], span[1]) : null, `${name} ${query}`).toBe(query ? part : null);
     }
     for (const { source, label } of cases.labels) expect(sourceBadge(source), source).toBe(label ?? undefined);
+  });
+
+  it("glides as iOS does", () => {
+    for (const c of fixture("canvas").glide) {
+      const [x, y, zoom] = c.camera;
+      const content = c.content && { x: c.content[0], y: c.content[1], w: c.content[2], h: c.content[3] };
+      const g = glide({ x: c.velocity[0] / 1000, y: c.velocity[1] / 1000 }, { x, y, zoom }, content, { w: c.viewport[0], h: c.viewport[1] });
+      if (!c.glide) {
+        expect(g).toBeUndefined();
+        continue;
+      }
+      expect(g!.duration).toBeCloseTo(c.glide.duration, 9);
+      [0, 0.05, 0.2, 1, 10].forEach((t, i) => {
+        const at = glideOffset(g!, t * 1000);
+        expect(at.x).toBeCloseTo(c.glide.travel[i][0], 6);
+        expect(at.y).toBeCloseTo(c.glide.travel[i][1], 6);
+      });
+    }
+  });
+
+  it("draws, times, and sums up marks", () => {
+    const marks = fixture("marks");
+    for (const s of marks.strokes) {
+      const [x, y, w, h] = s.bounds;
+      const bounds = strokeBounds({ width: s.width, points: s.points }, s.aspect);
+      close([bounds.x, bounds.y, bounds.w, bounds.h], [x, y, w, h]);
+      const simple = simplified({ width: s.width, points: s.points }, s.aspect);
+      close([simple.width, ...simple.points.flat()], [s.simplified.width, ...s.simplified.points.flat()]);
+    }
+    for (const { ms, time } of marks.times) expect(markTime(ms)).toBe(time);
+    for (const s of marks.summaries) {
+      const time = s.at !== undefined ? { at: s.at } : s.segment ? { start: s.segment[0], end: s.segment[1] } : undefined;
+      const region = s.region === "rect" ? { rect: { x: 0, y: 0, w: 0.1, h: 0.1 } } : s.region ? { stroke: { width: 0.03, points: [] } } : undefined;
+      expect(markSummary({ time, region } as never)).toBe(s.summary);
+    }
   });
 });
