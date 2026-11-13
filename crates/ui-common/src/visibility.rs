@@ -1,7 +1,8 @@
 //! Which full choosers are open, so the desktop panel can hide while one is
 //! visible. The chooser writes its record; the panel reads them.
-use crate::{process::process_start, runtime::runtime_file, tmux::Tmux};
+use crate::{process::process_start, runtime::runtime_file};
 use anyhow::Result;
+use muxscope_tmux::Tmux;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,

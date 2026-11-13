@@ -44,10 +44,10 @@ pub(crate) fn focused_window() -> Result<u32> {
     {
         return Ok(pid);
     }
-    let window: muxscope_ui_common::desktop::Window =
-        muxscope_ui_common::desktop::query(None, &["-j", "activewindow"])
+    let window: muxscope_ui_common::hyprland::Window =
+        muxscope_ui_common::hyprland::query("activewindow")
             .context("Desktop-wide shortcuts need Hyprland, or the Muxscope app on macOS")?;
-    Ok(window.pid)
+    Ok(u32::try_from(window.pid).unwrap_or(0))
 }
 
 /// The `muxscope` a host runs for the key, with the config this one read.

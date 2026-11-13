@@ -900,13 +900,15 @@ fn titles<'a>(agents: impl Iterator<Item = &'a crate::codex::Agent>) -> String {
 
 /// Raise the Hyprland window of the terminal that runs `pid`.
 pub(crate) fn focus_desktop(pid: u32) -> Result<()> {
-    use muxscope_ui_common::desktop;
-    let windows: Vec<desktop::Window> = desktop::query(None, &["-j", "clients"])
-        .context("Only a Hyprland desktop can switch to it")?;
+    use muxscope_ui_common::{desktop, hyprland};
+    let windows: Vec<hyprland::Window> =
+        hyprland::query("clients").context("Only a Hyprland desktop can switch to it")?;
     let window = windows
         .iter()
         .filter(|window| window.pid > 1)
-        .find(|window| desktop::descendant(pid, window.pid))
+        .find(|window| {
+            u32::try_from(window.pid).is_ok_and(|window| desktop::descendant(pid, window))
+        })
         .context("No desktop window holds its terminal")?;
     let status = std::process::Command::new("hyprctl")
         .args(["dispatch", "focuswindow", &format!("pid:{}", window.pid)])

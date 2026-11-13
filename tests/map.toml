@@ -440,19 +440,19 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_hud_kitty.py"
-paths = ["plugins/hud-kitty/**"]
+paths = ["plugins/hud-kitty/**", "crates/ui-common/**", "crates/tmux/src/lib.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/hyprland_panels.py"
-paths = ["plugins/hud/**", "crates/hyprland-ui/**"]
+paths = ["plugins/hud/**", "crates/hyprland-ui/**", "crates/ui-common/**", "crates/tmux/src/lib.rs"]
 before = ["release", "hud"]
 needs = "a Hyprland session"
 note = "`--snapshots DIR` keeps a picture of each card."
 
 [[test]]
 run = "python3 tests/dictation.py"
-paths = ["plugins/dictation/**", "plugins/dictation-hyprland/**", "crates/dictation/**", "crates/transcription/**", "plugins/speech/**"]
+paths = ["plugins/dictation/**", "plugins/dictation-hyprland/**", "crates/dictation/**", "crates/transcription/**", "plugins/speech/**", "src/mcp_control/agents.rs"]
 before = ["release"]
 needs = "PipeWire"
 

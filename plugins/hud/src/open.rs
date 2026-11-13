@@ -1,7 +1,7 @@
 //! What a click does, off the drawing thread. A command row's argv runs on
 //! its own; an agent row opens the way the desktop does it.
 use anyhow::{Context, Result, ensure};
-use muxscope_ui_common::tmux::Tmux;
+use muxscope_tmux::Tmux;
 use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
@@ -74,8 +74,15 @@ pub fn muxscope() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("muxscope"))
 }
 
+/// Whether `pane` is a tmux pane, which a tmux client can show; any other is
+/// its own host's to show.
+pub fn tmux_pane(pane: &str) -> bool {
+    pane.strip_prefix('%').is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 /// Open an agent through its own host, with no tmux client to choose.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn agent_anywhere(socket: &Path, pane: &str) -> Result<()> {
     let output = Command::new(muxscope())
         .arg("--socket")
@@ -97,13 +104,21 @@ pub fn agent_anywhere(socket: &Path, pane: &str) -> Result<()> {
 /// Open an agent in the tmux client used most recently: that client switches
 /// to the agent's pane, through `muxscope agent-focus`. The client's process
 /// and its ancestors come back, so the desktop can bring its terminal forward.
+/// An agent no tmux client shows opens through its own host, and nothing comes
+/// back to bring forward.
 pub fn agent_in_latest_client(socket: &Path, pane: &str) -> Result<Vec<u32>> {
-    let listed = Tmux::new(socket).call(&[
-        "list-clients",
-        "-F",
-        "#{client_activity}\t#{client_pid}\t#{client_name}",
-    ])?;
-    let (_, pid, client) = listed
+    let listed = if tmux_pane(pane) {
+        Tmux::exact(socket)
+            .call(&[
+                "list-clients",
+                "-F",
+                "#{client_activity}\t#{client_pid}\t#{client_name}",
+            ])
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let latest = listed
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
@@ -111,8 +126,11 @@ pub fn agent_in_latest_client(socket: &Path, pane: &str) -> Result<Vec<u32>> {
             let pid: u32 = fields.next()?.parse().ok()?;
             Some((activity, pid, fields.next()?))
         })
-        .max_by_key(|(activity, _, _)| *activity)
-        .context("No terminal shows Muxscope's tmux")?;
+        .max_by_key(|(activity, _, _)| *activity);
+    let Some((_, pid, client)) = latest else {
+        agent_anywhere(socket, pane)?;
+        return Ok(Vec::new());
+    };
     let output = Command::new(muxscope())
         .arg("--socket")
         .arg(socket)
@@ -134,4 +152,18 @@ pub fn agent_in_latest_client(socket: &Path, pane: &str) -> Result<Vec<u32>> {
         pids.push(parent);
     }
     Ok(pids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_numbered_panes_are_tmux_panes() {
+        assert!(tmux_pane("%12"));
+        assert!(!tmux_pane("%k123_4"));
+        assert!(!tmux_pane("%"));
+        assert!(!tmux_pane(""));
+        assert!(!tmux_pane("12"));
+    }
 }
