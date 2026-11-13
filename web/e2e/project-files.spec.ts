@@ -25,7 +25,7 @@ test("places a declared agent no chat shows among the project's agents, in its d
   // Approving says exactly what it starts, and sends the hash shown.
   await declaredRow(agents, "docs").getByRole("button", { name: "Approve" }).click();
   const confirm = page.getByRole("dialog", { name: "Approve docs?" });
-  await expect(confirm.locator("li")).toHaveText(["Agent API docs (docs): omp, low effort, in Billing lead’s team"]);
+  await expect(confirm.locator("li")).toHaveText(["Agent API docs: omp · low · in Billing lead's team"]);
   await confirm.getByRole("button", { name: "Approve" }).click();
   await expect(page.locator(".toast")).toContainText("Approved docs");
   expect(approved).toEqual([{ folder: "/home/demo/billing", kind: "agent", id: "docs", hash: "billing-1" }]);
@@ -33,7 +33,7 @@ test("places a declared agent no chat shows among the project's agents, in its d
   // A schedule the file added waits in the card.
   await card.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
   const schedule = page.getByRole("dialog", { name: "Approve weekly-deps?" });
-  await expect(schedule.locator("li")).toHaveText(["Schedule weekly-deps: cron 0 9 * * 1 (Europe/Athens), the same Codex agent each run in /home/demo/billing/backend"]);
+  await expect(schedule.locator("li")).toHaveText(["Schedule weekly-deps: cron 0 9 * * 1 (Europe/Athens) · same agent each run · codex · in /home/demo/billing/backend"]);
   await schedule.getByRole("button", { name: "Approve" }).click();
   await expect(card.locator(".project-file__pending")).toHaveCount(0);
   expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", kind: "schedule", id: "weekly-deps", hash: "billing-1" });
@@ -48,16 +48,16 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   // Its agents show among the project's, nested by their declared manager, before it is trusted.
   const agents = page.getByRole("main", { name: "peak-coach" }).getByRole("region", { name: "Agents" });
   await expect(declaredRow(agents, "meals")).toHaveAttribute("data-depth", "1");
-  await expect(declaredRow(agents, "coach")).toContainText("Untrusted");
+  await expect(declaredRow(agents, "coach")).toContainText("Not trusted");
   // The file changes after the page showed it.
   await fetch(`${MOCK}/project-file?folder=/home/demo/peak-coach&hash=coach-2`);
   await card.getByRole("button", { name: "Trust", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Trust ~/peak-coach?" });
   // Exactly what trusting starts: each agent and schedule, as the file the page showed declares them.
   await expect(dialog.locator("li")).toHaveText([
-    "Agent Coach (coach): Claude Code, opus, medium effort, manages a team",
-    "Agent Meal planner (meals): Codex, in Coach’s team",
-    "Schedule morning-plan: cron 30 7 * * * (Europe/Athens), prompts coach",
+    "Agent Coach: claude · opus · medium · manages a team",
+    "Agent Meal planner: codex · in Coach's team",
+    "Schedule morning-plan: cron 30 7 * * * (Europe/Athens) · prompts coach",
   ]);
   await dialog.getByRole("button", { name: "Trust folder" }).click();
   await expect(page.locator(".toast")).toContainText("The file changed since it was shown. Look at it again.");
@@ -227,7 +227,7 @@ test("folds a project's muxscope.toml to one line, remembered for its folder, op
   // A trusted file with nothing to approve folds by default, but not while the owner approves on the page.
   await open(page, "#/project/api");
   const api = fileCard(page, "~/api");
-  await api.locator(".project-file__pending", { hasText: "(docs)" }).getByRole("button", { name: "Approve" }).click();
+  await api.locator(".project-file__pending", { hasText: "Agent Docs" }).getByRole("button", { name: "Approve" }).click();
   await page.getByRole("dialog", { name: "Approve docs?" }).getByRole("button", { name: "Approve" }).click();
   await api.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
   await page.getByRole("dialog", { name: "Approve weekly-deps?" }).getByRole("button", { name: "Approve" }).click();
@@ -251,9 +251,9 @@ test("opens a project file's details from its header: state, agents, schedules i
   await expect(info.locator(".file-info__facts")).toContainText("Trusted · 2 awaiting approval");
   const agents = info.getByRole("region", { name: "Agents" });
   await expect(agents.locator("li")).toHaveCount(4);
-  await expect(agents.locator('li[data-declared="lead"]')).toContainText("Claude Code · opus · high effort · manages a team");
-  await expect(agents.locator('li[data-declared="tests"]')).toContainText("Failed: kept exiting soon after starting");
-  await expect(agents.locator('li[data-declared="tests"]')).toContainText("in Billing lead’s team");
+  await expect(agents.locator('li[data-declared="lead"]')).toContainText("claude · opus · high · manages a team");
+  await expect(agents.locator('li[data-declared="tests"]')).toContainText("Failed: kept exiting");
+  await expect(agents.locator('li[data-declared="tests"]')).toContainText("in Billing lead's team");
   const schedules = info.getByRole("region", { name: "Schedules" });
   await expect(schedules.locator('li[data-schedule="nightly-review"]')).toContainText("Daily at 03:00, Europe/Athens (0 3 * * *)");
   await expect(schedules.locator('li[data-schedule="nightly-review"]')).toContainText("Prompts declared agent lead, while it runs");
@@ -264,7 +264,7 @@ test("opens a project file's details from its header: state, agents, schedules i
   await expect(info.getByRole("button", { name: "Untrust", exact: true })).toBeVisible();
   // Approving from it asks as the section does.
   await info.getByRole("region", { name: "Awaiting approval" }).locator("li", { hasText: "API docs" }).getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByRole("dialog", { name: "Approve docs?" }).locator("li")).toHaveText(["Agent API docs (docs): omp, low effort, in Billing lead’s team"]);
+  await expect(page.getByRole("dialog", { name: "Approve docs?" }).locator("li")).toHaveText(["Agent API docs: omp · low · in Billing lead's team"]);
   await page.keyboard.press("Escape");
   // A cron without a timezone runs in UTC, and says so; a file that does not check shows its error in full.
   await open(page, "#/project/api");

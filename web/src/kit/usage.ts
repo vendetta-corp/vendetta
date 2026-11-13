@@ -2,6 +2,7 @@
 // window the conversation fills, the session's tokens, and the plan's limits.
 // The server reads them; the client only formats.
 import { arr, bool, num, obj, str } from "./models";
+import * as kit from "./rust";
 
 export interface AgentModel {
   id: string;
@@ -207,34 +208,12 @@ export function readTime(atMs: number, zone?: string): string {
 
 /** A plan as a product name: "max 20x" reads "Max 20x", "pro" reads "Pro". */
 export function planName(plan: string): string {
-  return plan
-    .trim()
-    .split(/[\s_]+/)
-    .filter(Boolean)
-    .map((word) => word[0].toUpperCase() + word.slice(1))
-    .join(" ");
+  return kit.wordsPlanName(plan);
 }
-
-const PROVIDERS: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  omp: "OMP",
-  opencode: "OpenCode",
-  gemini: "Gemini",
-  aider: "Aider",
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  openrouter: "OpenRouter",
-  google: "Google",
-  xai: "xAI",
-  deepseek: "DeepSeek",
-  mistral: "Mistral",
-};
 
 /** A provider's own spelling: Claude, Codex, OMP, OpenCode; others capitalized. */
 export function providerName(provider: string): string {
-  const key = provider.trim().toLowerCase();
-  return PROVIDERS[key] ?? (key ? key[0].toUpperCase() + key.slice(1) : "");
+  return kit.wordsProviderName(provider.trim());
 }
 
 /** Who the model is from: the serving provider when recorded, else the agent's. */

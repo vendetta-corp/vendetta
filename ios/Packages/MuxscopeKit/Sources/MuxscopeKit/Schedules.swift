@@ -22,15 +22,18 @@ public enum RunStatus: Equatable, Sendable {
         }
     }
 
-    public var label: String {
+    public var name: String {
         switch self {
-        case .succeeded, .submitted: return "Prompt sent"
-        case .suppressed: return "Skipped"
-        case .failed: return "Failed"
-        case .uncertain: return "Outcome unknown"
-        case .other(let text): return text.capitalized
+        case .succeeded: "succeeded"
+        case .submitted: "submitted"
+        case .suppressed: "suppressed"
+        case .failed: "failed"
+        case .uncertain: "uncertain"
+        case .other(let text): text
         }
     }
+
+    public var label: String { scheduleRunLabel(status: name) }
 
     public var troubled: Bool { self == .failed || self == .uncertain }
 }
@@ -51,22 +54,9 @@ public enum ScheduleTarget: String, CaseIterable, Sendable {
     /// One exact conversation.
     case session
 
-    public var label: String {
-        switch self {
-        case .new: return "New each time"
-        case .reuse: return "Same agent each time"
-        case .session: return "Resume one"
-        }
-    }
+    public var label: String { scheduleTargetLabel(target: rawValue) }
 
-    /// The providers that can run it.
-    public var providers: [String] {
-        switch self {
-        case .new: return ["claude", "codex", "omp", "opencode"]
-        case .reuse: return ["claude", "codex", "omp"]
-        case .session: return ["claude", "codex", "omp", "opencode", "gemini", "aider"]
-        }
-    }
+    public var providers: [String] { scheduleTargetProviders(target: rawValue) }
 }
 
 /// The agent a reusing schedule's runs prompt, once a run started one.
@@ -79,14 +69,14 @@ public struct ScheduleConversation: Equatable, Sendable {
     public var since: Date
 
     init?(json: JSON) {
-        guard let provider = json["provider"].string, let sessionId = json["session_id"].string,
-            let key = json["conversation_key"].string
+        guard let provider = json["provider"].string, let sessionId = json["sessionId"].string,
+            let key = json["conversationKey"].string
         else { return nil }
         self.provider = provider
         self.sessionId = sessionId
         conversationKey = key
-        sessionFile = json["session_file"].string
-        since = Date(timeIntervalSince1970: (json["since_ms"].number ?? 0) / 1000)
+        sessionFile = json["sessionFile"].string
+        since = Date(timeIntervalSince1970: (json["sinceMs"].number ?? 0) / 1000)
     }
 }
 
@@ -108,7 +98,7 @@ public struct ScheduleSource: Equatable, Sendable {
     }
 
     init?(json: JSON) {
-        guard json["kind"].string == "file", let folder = json["folder"].string, let id = json["id"].string else { return nil }
+        guard let folder = json["folder"].string, let id = json["id"].string else { return nil }
         self.init(folder: folder, id: id, agent: json["agent"].string)
     }
 }
@@ -175,36 +165,37 @@ public struct Schedule: Equatable, Sendable, Identifiable {
         self.consumed = consumed
     }
 
+    /// One record of `schedules` `list`.
     init?(record: JSON) {
-        let schedule = record["schedule"]
-        guard let id = schedule["id"].string, schedule["hub"].isNull else { return nil }
-        let outcome = record["last_outcome"]
-        let target: ScheduleTarget =
-            schedule["reuse"].bool == true
-            ? .reuse : schedule["new"].bool ?? (schedule["session_id"].string == nil) ? .new : .session
+        guard let read = try? JSON.parse(schedulesRead(json: JSON.object(["schedules": [record]]).serialized())),
+            let first = read["schedules"].array?.first
+        else { return nil }
+        self.init(kit: first)
+    }
+
+    /// One schedule as the kit read it (`schedules::Schedule`).
+    init?(kit json: JSON) {
+        guard let id = json["id"].string else { return nil }
+        let ms = { (key: String) in json[key].number.map { Date(timeIntervalSince1970: $0 / 1000) } }
         self.init(
-            id: id, cron: schedule["cron"].string, at: schedule["at"].string,
-            onDemand: schedule["cron"].string == nil && schedule["at"].string == nil,
-            timezone: schedule["timezone"].string,
-            provider: schedule["provider"].string, sessionId: schedule["session_id"].string, target: target,
-            sessionFile: schedule["session_file"].string, cwd: schedule["cwd"].string ?? "",
-            tmuxSession: schedule["tmux_session"].string ?? "", prompt: schedule["prompt"].string ?? "",
-            enabled: schedule["enabled"].bool ?? false, recoveryNeeded: record["recovery_needed"].bool ?? false,
-            lastOutcome: outcome["status"].string.map {
-                ScheduleOutcome(
-                    status: RunStatus($0), at: Date(timeIntervalSince1970: (outcome["at_ms"].number ?? 0) / 1000),
-                    occurrence: outcome["occurrence"].string ?? "")
+            id: id, cron: json["cron"].string, at: json["at"].string, onDemand: json["onDemand"].bool ?? false,
+            timezone: json["timezone"].string, provider: json["provider"].string, sessionId: json["sessionId"].string,
+            target: json["target"].string.flatMap(ScheduleTarget.init(rawValue:)) ?? .new,
+            sessionFile: json["sessionFile"].string, cwd: json["cwd"].string ?? "",
+            tmuxSession: json["tmuxSession"].string ?? "", prompt: json["prompt"].string ?? "",
+            enabled: json["enabled"].bool ?? false, recoveryNeeded: json["recoveryNeeded"].bool ?? false,
+            lastOutcome: json["lastStatus"].string.map {
+                ScheduleOutcome(status: RunStatus($0), at: ms("lastAtMs") ?? Date(timeIntervalSince1970: 0), occurrence: json["lastOccurrence"].string ?? "")
             },
-            consumed: schedule["at"].string != nil && record["last_claimed_at"].string == schedule["at"].string)
-        nextRun = record["next_run"].string.flatMap(HubTime.parse)
-        description = record["description"].string
-        conversation = ScheduleConversation(json: record["conversation"])
-        file = ScheduleSource(json: schedule["source"]) ?? ScheduleSource(json: record["source"])
+            consumed: json["consumed"].bool ?? false)
+        nextRun = ms("nextRunMs")
+        description = json["description"].string
+        conversation = ScheduleConversation(json: json["conversation"])
+        file = ScheduleSource(json: json["file"])
     }
 
     public var once: Date? { at.flatMap(HubTime.parse) }
 
-    /// The arguments for `create` and `update`, which replace every field.
     public var config: JSON {
         var value: [String: JSON] = [
             "id": .string(id), "cwd": .string(cwd), "tmux_session": .string(tmuxSession), "prompt": .string(prompt),
@@ -243,9 +234,9 @@ public struct SchedulerStatus: Equatable, Sendable {
     }
 
     public init(json: JSON) {
-        running = json["running"].bool ?? false
-        schedules = (json["schedules"].array ?? []).compactMap(Schedule.init(record:))
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        let read = (try? JSON.parse(schedulesRead(json: json.serialized()))) ?? .null
+        running = read["running"].bool ?? false
+        schedules = (read["schedules"].array ?? []).compactMap(Schedule.init(kit:))
     }
 }
 
@@ -276,34 +267,31 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
 
     public var id: String { "\(schedule)|\(occurrence)|\(started.timeIntervalSince1970)" }
 
-    public init?(json: JSON) {
-        guard let schedule = json["id"].string, let status = json["status"].string,
-            let started = json["started_ms"].number
+    /// One run as the kit read it (`schedules::Run`).
+    init?(kit json: JSON) {
+        guard let schedule = json["schedule"].string, let status = json["status"].string,
+            let started = json["startedMs"].number
         else { return nil }
         self.schedule = schedule
         occurrence = json["occurrence"].string ?? ""
         self.status = RunStatus(status)
         self.started = Date(timeIntervalSince1970: started / 1000)
-        finished = json["finished_ms"].number.map { Date(timeIntervalSince1970: $0 / 1000) }
+        finished = json["finishedMs"].number.map { Date(timeIntervalSince1970: $0 / 1000) }
         error = json["error"].string
-        tmuxSession = json["receipt"]["tmux_session"].string
+        tmuxSession = json["tmuxSession"].string
         topic = json["topic"].string
-        // `webhook:HOOK:RUN`
-        let parts = occurrence.split(separator: ":", maxSplits: 2).map(String.init)
-        webhook = parts.count == 3 && parts[0] == "webhook" ? parts[1] : nil
-        manual = webhook == nil && !occurrence.hasPrefix("minute:") && !occurrence.hasPrefix("at:")
-        let replaced = json["receipt"]["replaced"]
-        self.replaced = replaced["session_id"].string.map { ($0, replaced["reason"].string ?? "missing") }
+        webhook = json["webhook"].string
+        manual = json["manual"].bool ?? false
+        replacedReason = json["replacedReason"].string
+        replaced = json["replaced"].string.map { ($0, json["replacedCause"].string ?? "missing") }
     }
 
     /// Why the agent it replaced was gone, in words.
-    public var replacedReason: String? {
-        replaced.map { $0.reason == "deleted" ? "it was deleted from the history" : "its provider no longer has it" }
-    }
+    public var replacedReason: String?
 
     /// Newest first.
     public static func list(_ json: JSON) -> [ScheduleRun] {
-        (json["history"].array ?? json.array ?? []).compactMap(ScheduleRun.init(json:)).reversed()
+        ((try? JSON.parse(scheduleRunsRead(json: json.serialized())))?.array ?? []).compactMap(ScheduleRun.init(kit:))
     }
 }
 

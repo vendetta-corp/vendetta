@@ -1152,6 +1152,260 @@ public func FfiConverterTypeKitEntryGroup_lower(_ value: KitEntryGroup) -> RustB
 
 
 /**
+ * A schedule a project file declares, as the wire has it.
+ */
+public struct KitFileSchedule {
+    public var id: String
+    public var cron: String?
+    public var at: String?
+    public var timezone: String?
+    public var agent: String?
+    public var provider: String
+    public var reuse: Bool
+    public var cwd: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, cron: String?, at: String?, timezone: String?, agent: String?, provider: String, reuse: Bool, cwd: String?) {
+        self.id = id
+        self.cron = cron
+        self.at = at
+        self.timezone = timezone
+        self.agent = agent
+        self.provider = provider
+        self.reuse = reuse
+        self.cwd = cwd
+    }
+}
+
+#if compiler(>=6)
+extension KitFileSchedule: Sendable {}
+#endif
+
+
+extension KitFileSchedule: Equatable, Hashable {
+    public static func ==(lhs: KitFileSchedule, rhs: KitFileSchedule) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.cron != rhs.cron {
+            return false
+        }
+        if lhs.at != rhs.at {
+            return false
+        }
+        if lhs.timezone != rhs.timezone {
+            return false
+        }
+        if lhs.agent != rhs.agent {
+            return false
+        }
+        if lhs.provider != rhs.provider {
+            return false
+        }
+        if lhs.reuse != rhs.reuse {
+            return false
+        }
+        if lhs.cwd != rhs.cwd {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(cron)
+        hasher.combine(at)
+        hasher.combine(timezone)
+        hasher.combine(agent)
+        hasher.combine(provider)
+        hasher.combine(reuse)
+        hasher.combine(cwd)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitFileSchedule: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitFileSchedule {
+        return
+            try KitFileSchedule(
+                id: FfiConverterString.read(from: &buf), 
+                cron: FfiConverterOptionString.read(from: &buf), 
+                at: FfiConverterOptionString.read(from: &buf), 
+                timezone: FfiConverterOptionString.read(from: &buf), 
+                agent: FfiConverterOptionString.read(from: &buf), 
+                provider: FfiConverterString.read(from: &buf), 
+                reuse: FfiConverterBool.read(from: &buf), 
+                cwd: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitFileSchedule, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.cron, into: &buf)
+        FfiConverterOptionString.write(value.at, into: &buf)
+        FfiConverterOptionString.write(value.timezone, into: &buf)
+        FfiConverterOptionString.write(value.agent, into: &buf)
+        FfiConverterString.write(value.provider, into: &buf)
+        FfiConverterBool.write(value.reuse, into: &buf)
+        FfiConverterOptionString.write(value.cwd, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitFileSchedule_lift(_ buf: RustBuffer) throws -> KitFileSchedule {
+    return try FfiConverterTypeKitFileSchedule.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitFileSchedule_lower(_ value: KitFileSchedule) -> RustBuffer {
+    return FfiConverterTypeKitFileSchedule.lower(value)
+}
+
+
+/**
+ * What both apps show of a project file, worked out once.
+ */
+public struct KitFileView {
+    public var stateLine: String
+    public var note: String
+    /**
+     * `trust`, `invalid`, or `approval`.
+     */
+    public var need: String?
+    public var needTag: String?
+    public var needSpoken: String?
+    public var trustSummary: [String]
+    /**
+     * Each agent's run and the team it joins, in the file's order.
+     */
+    public var agentRuns: [String]
+    public var pending: [KitPendingWords]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(stateLine: String, note: String, 
+        /**
+         * `trust`, `invalid`, or `approval`.
+         */need: String?, needTag: String?, needSpoken: String?, trustSummary: [String], 
+        /**
+         * Each agent's run and the team it joins, in the file's order.
+         */agentRuns: [String], pending: [KitPendingWords]) {
+        self.stateLine = stateLine
+        self.note = note
+        self.need = need
+        self.needTag = needTag
+        self.needSpoken = needSpoken
+        self.trustSummary = trustSummary
+        self.agentRuns = agentRuns
+        self.pending = pending
+    }
+}
+
+#if compiler(>=6)
+extension KitFileView: Sendable {}
+#endif
+
+
+extension KitFileView: Equatable, Hashable {
+    public static func ==(lhs: KitFileView, rhs: KitFileView) -> Bool {
+        if lhs.stateLine != rhs.stateLine {
+            return false
+        }
+        if lhs.note != rhs.note {
+            return false
+        }
+        if lhs.need != rhs.need {
+            return false
+        }
+        if lhs.needTag != rhs.needTag {
+            return false
+        }
+        if lhs.needSpoken != rhs.needSpoken {
+            return false
+        }
+        if lhs.trustSummary != rhs.trustSummary {
+            return false
+        }
+        if lhs.agentRuns != rhs.agentRuns {
+            return false
+        }
+        if lhs.pending != rhs.pending {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(stateLine)
+        hasher.combine(note)
+        hasher.combine(need)
+        hasher.combine(needTag)
+        hasher.combine(needSpoken)
+        hasher.combine(trustSummary)
+        hasher.combine(agentRuns)
+        hasher.combine(pending)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitFileView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitFileView {
+        return
+            try KitFileView(
+                stateLine: FfiConverterString.read(from: &buf), 
+                note: FfiConverterString.read(from: &buf), 
+                need: FfiConverterOptionString.read(from: &buf), 
+                needTag: FfiConverterOptionString.read(from: &buf), 
+                needSpoken: FfiConverterOptionString.read(from: &buf), 
+                trustSummary: FfiConverterSequenceString.read(from: &buf), 
+                agentRuns: FfiConverterSequenceString.read(from: &buf), 
+                pending: FfiConverterSequenceTypeKitPendingWords.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitFileView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.stateLine, into: &buf)
+        FfiConverterString.write(value.note, into: &buf)
+        FfiConverterOptionString.write(value.need, into: &buf)
+        FfiConverterOptionString.write(value.needTag, into: &buf)
+        FfiConverterOptionString.write(value.needSpoken, into: &buf)
+        FfiConverterSequenceString.write(value.trustSummary, into: &buf)
+        FfiConverterSequenceString.write(value.agentRuns, into: &buf)
+        FfiConverterSequenceTypeKitPendingWords.write(value.pending, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitFileView_lift(_ buf: RustBuffer) throws -> KitFileView {
+    return try FfiConverterTypeKitFileView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitFileView_lower(_ value: KitFileView) -> RustBuffer {
+    return FfiConverterTypeKitFileView.lower(value)
+}
+
+
+/**
  * A connect flow: `kind` is `device_code`, `open_url`, `secret`, or `unknown`.
  */
 public struct KitFlow {
@@ -1739,6 +1993,84 @@ public func FfiConverterTypeKitOriginLabel_lower(_ value: KitOriginLabel) -> Rus
 }
 
 
+public struct KitPendingWords {
+    public var label: String
+    public var run: String
+    public var summary: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(label: String, run: String, summary: String) {
+        self.label = label
+        self.run = run
+        self.summary = summary
+    }
+}
+
+#if compiler(>=6)
+extension KitPendingWords: Sendable {}
+#endif
+
+
+extension KitPendingWords: Equatable, Hashable {
+    public static func ==(lhs: KitPendingWords, rhs: KitPendingWords) -> Bool {
+        if lhs.label != rhs.label {
+            return false
+        }
+        if lhs.run != rhs.run {
+            return false
+        }
+        if lhs.summary != rhs.summary {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(label)
+        hasher.combine(run)
+        hasher.combine(summary)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitPendingWords: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitPendingWords {
+        return
+            try KitPendingWords(
+                label: FfiConverterString.read(from: &buf), 
+                run: FfiConverterString.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitPendingWords, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.run, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPendingWords_lift(_ buf: RustBuffer) throws -> KitPendingWords {
+    return try FfiConverterTypeKitPendingWords.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPendingWords_lower(_ value: KitPendingWords) -> RustBuffer {
+    return FfiConverterTypeKitPendingWords.lower(value)
+}
+
+
 public struct KitPoint {
     public var x: Double
     public var y: Double
@@ -1965,6 +2297,176 @@ public func FfiConverterTypeKitRect_lift(_ buf: RustBuffer) throws -> KitRect {
 #endif
 public func FfiConverterTypeKitRect_lower(_ value: KitRect) -> RustBuffer {
     return FfiConverterTypeKitRect.lower(value)
+}
+
+
+/**
+ * A file schedule's run, when, and target, in words.
+ */
+public struct KitScheduleWords {
+    public var run: String
+    public var when: String
+    public var target: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(run: String, when: String, target: String) {
+        self.run = run
+        self.when = when
+        self.target = target
+    }
+}
+
+#if compiler(>=6)
+extension KitScheduleWords: Sendable {}
+#endif
+
+
+extension KitScheduleWords: Equatable, Hashable {
+    public static func ==(lhs: KitScheduleWords, rhs: KitScheduleWords) -> Bool {
+        if lhs.run != rhs.run {
+            return false
+        }
+        if lhs.when != rhs.when {
+            return false
+        }
+        if lhs.target != rhs.target {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(run)
+        hasher.combine(when)
+        hasher.combine(target)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitScheduleWords: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitScheduleWords {
+        return
+            try KitScheduleWords(
+                run: FfiConverterString.read(from: &buf), 
+                when: FfiConverterString.read(from: &buf), 
+                target: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitScheduleWords, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.run, into: &buf)
+        FfiConverterString.write(value.when, into: &buf)
+        FfiConverterString.write(value.target, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitScheduleWords_lift(_ buf: RustBuffer) throws -> KitScheduleWords {
+    return try FfiConverterTypeKitScheduleWords.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitScheduleWords_lower(_ value: KitScheduleWords) -> RustBuffer {
+    return FfiConverterTypeKitScheduleWords.lower(value)
+}
+
+
+/**
+ * What ordering reads of a task.
+ */
+public struct KitTaskKey {
+    public var overdue: Bool
+    public var dueMs: Int64?
+    public var priority: String
+    public var title: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(overdue: Bool, dueMs: Int64?, priority: String, title: String) {
+        self.overdue = overdue
+        self.dueMs = dueMs
+        self.priority = priority
+        self.title = title
+    }
+}
+
+#if compiler(>=6)
+extension KitTaskKey: Sendable {}
+#endif
+
+
+extension KitTaskKey: Equatable, Hashable {
+    public static func ==(lhs: KitTaskKey, rhs: KitTaskKey) -> Bool {
+        if lhs.overdue != rhs.overdue {
+            return false
+        }
+        if lhs.dueMs != rhs.dueMs {
+            return false
+        }
+        if lhs.priority != rhs.priority {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(overdue)
+        hasher.combine(dueMs)
+        hasher.combine(priority)
+        hasher.combine(title)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitTaskKey: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitTaskKey {
+        return
+            try KitTaskKey(
+                overdue: FfiConverterBool.read(from: &buf), 
+                dueMs: FfiConverterOptionInt64.read(from: &buf), 
+                priority: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitTaskKey, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.overdue, into: &buf)
+        FfiConverterOptionInt64.write(value.dueMs, into: &buf)
+        FfiConverterString.write(value.priority, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitTaskKey_lift(_ buf: RustBuffer) throws -> KitTaskKey {
+    return try FfiConverterTypeKitTaskKey.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitTaskKey_lower(_ value: KitTaskKey) -> RustBuffer {
+    return FfiConverterTypeKitTaskKey.lower(value)
 }
 
 
@@ -2316,6 +2818,30 @@ fileprivate struct FfiConverterOptionTypeKitCueChange: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitCueChange.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitFileView: FfiConverterRustBuffer {
+    typealias SwiftType = KitFileView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitFileView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitFileView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2718,6 +3244,31 @@ fileprivate struct FfiConverterSequenceTypeKitMention: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitPendingWords: FfiConverterRustBuffer {
+    typealias SwiftType = [KitPendingWords]
+
+    public static func write(_ value: [KitPendingWords], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitPendingWords.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitPendingWords] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitPendingWords]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitPendingWords.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitPoint: FfiConverterRustBuffer {
     typealias SwiftType = [KitPoint]
 
@@ -2735,6 +3286,31 @@ fileprivate struct FfiConverterSequenceTypeKitPoint: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitPoint.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitTaskKey: FfiConverterRustBuffer {
+    typealias SwiftType = [KitTaskKey]
+
+    public static func write(_ value: [KitTaskKey], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitTaskKey.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitTaskKey] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitTaskKey]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitTaskKey.read(from: &buf))
         }
         return seq
     }
@@ -2991,6 +3567,59 @@ public func canvasTreeRoute(parent: KitRect, child: KitRect) -> [KitPoint]  {
     )
 })
 }
+public func cronWords(cron: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_cron_words(
+        FfiConverterString.lower(cron),$0
+    )
+})
+}
+/**
+ * A declared agent's state with why the worker says.
+ */
+public func declaredDetail(state: String, reason: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_declared_detail(
+        FfiConverterString.lower(state),
+        FfiConverterOptionString.lower(reason),$0
+    )
+})
+}
+public func declaredLine(paused: Bool, failed: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_declared_line(
+        FfiConverterBool.lower(paused),
+        FfiConverterOptionString.lower(failed),$0
+    )
+})
+}
+public func declaredReasonLabel(reason: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_declared_reason_label(
+        FfiConverterString.lower(reason),$0
+    )
+})
+}
+/**
+ * What a declared agent runs with: its provider, model, effort, and whether it leads a team.
+ */
+public func declaredSetup(provider: String, model: String?, effort: String?, manages: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_declared_setup(
+        FfiConverterString.lower(provider),
+        FfiConverterOptionString.lower(model),
+        FfiConverterOptionString.lower(effort),
+        FfiConverterBool.lower(manages),$0
+    )
+})
+}
+public func declaredStateLabel(state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_declared_state_label(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
 /**
  * "12s", "1m 20s", "1h 3m".
  */
@@ -2998,6 +3627,40 @@ public func elapsedText(seconds: Double) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_elapsed_text(
         FfiConverterDouble.lower(seconds),$0
+    )
+})
+}
+/**
+ * A file need's tag and what a screen reader says of it: `trust`, `invalid`, or `approval`.
+ */
+public func fileNeedWords(need: String) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_file_need_words(
+        FfiConverterString.lower(need),$0
+    )
+})
+}
+public func fileScheduleWords(schedule: KitFileSchedule) -> KitScheduleWords  {
+    return try!  FfiConverterTypeKitScheduleWords_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_file_schedule_words(
+        FfiConverterTypeKitFileSchedule_lower(schedule),$0
+    )
+})
+}
+public func fileStateLabel(state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_file_state_label(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+/**
+ * `file` is a `ProjectFile` as the wire has it, in JSON.
+ */
+public func fileView(file: String) -> KitFileView?  {
+    return try!  FfiConverterOptionTypeKitFileView.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_file_view(
+        FfiConverterString.lower(file),$0
     )
 })
 }
@@ -3019,6 +3682,20 @@ public func foldText(text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_fold_text(
         FfiConverterString.lower(text),$0
+    )
+})
+}
+public func instantParse(text: String) -> Int64?  {
+    return try!  FfiConverterOptionInt64.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_instant_parse(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+public func instantStamp(ms: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_instant_stamp(
+        FfiConverterInt64.lower(ms),$0
     )
 })
 }
@@ -3454,6 +4131,48 @@ public func providerSwitchOn(actions: [String], status: String) -> Bool?  {
     )
 })
 }
+public func scheduleRunLabel(status: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_schedule_run_label(
+        FfiConverterString.lower(status),$0
+    )
+})
+}
+/**
+ * A schedule's runs (`schedules::Run`s), newest first, as JSON.
+ */
+public func scheduleRunsRead(json: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_schedule_runs_read(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+public func scheduleTargetLabel(target: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_schedule_target_label(
+        FfiConverterString.lower(target),$0
+    )
+})
+}
+public func scheduleTargetProviders(target: String) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_schedule_target_providers(
+        FfiConverterString.lower(target),$0
+    )
+})
+}
+/**
+ * `schedules` `list` read: whether the scheduler runs, and its schedules
+ * (`schedules::Schedule`s) as JSON, by title.
+ */
+public func schedulesRead(json: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_schedules_read(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
 public func sharingAccessibility(by: String, linked: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_sharing_accessibility(
@@ -3690,6 +4409,27 @@ public func subtitleTrackTitle(label: String, language: String?) -> String  {
     )
 })
 }
+public func taskOrder(tasks: [KitTaskKey]) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_task_order(
+        FfiConverterSequenceTypeKitTaskKey.lower(tasks),$0
+    )
+})
+}
+public func taskPriorityLabel(priority: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_task_priority_label(
+        FfiConverterString.lower(priority),$0
+    )
+})
+}
+public func taskStatusLabel(status: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_task_status_label(
+        FfiConverterString.lower(status),$0
+    )
+})
+}
 public func timerClock(seconds: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_timer_clock(
@@ -3792,6 +4532,20 @@ public func wordsDeletesIn(deletesMs: Int64, nowMs: Int64) -> String  {
     )
 })
 }
+public func wordsPlanName(plan: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_words_plan_name(
+        FfiConverterString.lower(plan),$0
+    )
+})
+}
+public func wordsProviderName(provider: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_words_provider_name(
+        FfiConverterString.lower(provider),$0
+    )
+})
+}
 public func wordsTokens(count: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_words_tokens(
@@ -3863,13 +4617,49 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_canvas_tree_route() != 1761) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_cron_words() != 51029) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_declared_detail() != 8681) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_declared_line() != 866) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_declared_reason_label() != 31774) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_declared_setup() != 35809) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_declared_state_label() != 21524) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_elapsed_text() != 64520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_file_need_words() != 55937) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_file_schedule_words() != 52196) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_file_state_label() != 22689) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_file_view() != 10722) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_fold_matches() != 32952) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_fold_text() != 28295) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_instant_parse() != 53992) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_instant_stamp() != 8772) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_kit_version() != 16941) {
@@ -4031,6 +4821,21 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_provider_switch_on() != 39519) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_schedule_run_label() != 32748) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_schedule_runs_read() != 32189) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_schedule_target_label() != 10136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_schedule_target_providers() != 1567) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_schedules_read() != 4824) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_sharing_accessibility() != 24) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4112,6 +4917,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_subtitle_track_title() != 45718) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_task_order() != 62039) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_task_priority_label() != 9752) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_task_status_label() != 48288) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_timer_clock() != 3548) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4146,6 +4960,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_words_deletes_in() != 14046) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_words_plan_name() != 20229) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_words_provider_name() != 47405) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_words_tokens() != 5473) {

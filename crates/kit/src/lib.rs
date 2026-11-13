@@ -5,7 +5,9 @@
 //! apps differed, the kit does what iOS did.
 
 pub mod canvas;
+pub mod clock;
 pub mod commands;
+pub mod files;
 pub mod fold;
 mod fold_tables;
 mod json;
@@ -15,9 +17,11 @@ pub mod mentions;
 pub mod models;
 pub mod names;
 pub mod providers;
+pub mod schedules;
 pub mod sharing;
 pub mod speakable;
 pub mod subtitles;
+pub mod tasks;
 mod text;
 pub mod words;
 

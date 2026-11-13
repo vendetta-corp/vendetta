@@ -71,20 +71,12 @@ public enum HubTime: Equatable, Sendable {
 
     /// RFC 3339 with any number of fractional digits, which the hub writes.
     public static func parse(_ text: String) -> Date? {
-        var text = text
-        if let dot = text.firstIndex(of: "."),
-            let end = text[dot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" })
-        {
-            text.removeSubrange(dot..<end)
-        }
-        return ISO8601DateFormatter().date(from: text)
+        instantParse(text: text).map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
     }
 
     /// Whole-second UTC, as the hub and scheduler expect.
     public static func stamp(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.string(from: Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down)))
+        instantStamp(ms: Int64((date.timeIntervalSince1970 * 1000).rounded(.down)))
     }
 }
 
@@ -101,21 +93,13 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
     public enum Status: String, CaseIterable, Sendable {
         case open, inProgress = "in_progress", blocked, done, canceled
 
-        public var label: String {
-            switch self {
-            case .open: return "Open"
-            case .inProgress: return "In Progress"
-            case .blocked: return "Blocked"
-            case .done: return "Done"
-            case .canceled: return "Canceled"
-            }
-        }
+        public var label: String { taskStatusLabel(status: rawValue) }
     }
 
     public enum Priority: String, CaseIterable, Sendable, Comparable {
         case low, normal, high, urgent
 
-        public var label: String { rawValue.capitalized }
+        public var label: String { taskPriorityLabel(priority: rawValue) }
         var rank: Int { Priority.allCases.firstIndex(of: self) ?? 1 }
         public static func < (a: Priority, b: Priority) -> Bool { a.rank < b.rank }
     }
@@ -234,18 +218,12 @@ public struct TaskList: Equatable, Sendable {
 
     /// Overdue first, then by deadline or start, then priority; undated last.
     public func ordered(at now: Date) -> [PersonalTask] {
-        tasks.sorted { a, b in
-            let (lateA, lateB) = (a.overdue(at: now), b.overdue(at: now))
-            if lateA != lateB { return lateA }
-            switch (a.due, b.due) {
-            case (let x?, let y?) where x != y: return x < y
-            case (.some, nil): return true
-            case (nil, .some): return false
-            default: break
-            }
-            if a.priority != b.priority { return a.priority > b.priority }
-            return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+        let keys = tasks.map {
+            KitTaskKey(
+                overdue: $0.overdue(at: now), dueMs: $0.due.map { Int64(($0.timeIntervalSince1970 * 1000).rounded(.down)) },
+                priority: $0.priority.rawValue, title: $0.title)
         }
+        return taskOrder(tasks: keys).map { tasks[Int($0)] }
     }
 }
 

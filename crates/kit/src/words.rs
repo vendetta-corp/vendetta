@@ -90,3 +90,28 @@ pub fn deletes_in(deletes_ms: i64, now_ms: i64) -> String {
         format!("Deletes in {}d", whole / 1440)
     }
 }
+
+/// An agent's provider as people write it: Claude, Codex, OpenAI, OMP, OpenCode,
+/// Gemini, Aider; others capitalized, and "Agent" for none.
+pub fn provider_name(provider: &str) -> String {
+    match provider.to_lowercase().as_str() {
+        "claude" | "anthropic" => "Claude".to_owned(),
+        "codex" => "Codex".to_owned(),
+        "openai" => "OpenAI".to_owned(),
+        "omp" => "OMP".to_owned(),
+        "opencode" => "OpenCode".to_owned(),
+        "gemini" | "google" => "Gemini".to_owned(),
+        "aider" => "Aider".to_owned(),
+        "" => "Agent".to_owned(),
+        other => capitalized(other),
+    }
+}
+
+/// A plan as people write it: "max 20x" is "Max 20x".
+pub fn plan_name(plan: &str) -> String {
+    plan.split(' ')
+        .filter(|word| !word.is_empty())
+        .map(capitalized)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

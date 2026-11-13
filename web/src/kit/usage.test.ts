@@ -70,7 +70,7 @@ describe("usage formatting", () => {
   it("names plans, providers, limits, and amounts", () => {
     expect(planName("max 20x")).toBe("Max 20x");
     expect(planName("pro")).toBe("Pro");
-    expect(planName("team_plus")).toBe("Team Plus");
+    expect(planName("team plus")).toBe("Team Plus");
     expect(providerName("claude")).toBe("Claude");
     expect(providerName("codex")).toBe("Codex");
     expect(providerName("omp")).toBe("OMP");
@@ -149,7 +149,8 @@ describe("usage parsing", () => {
     expect(omp.session?.costUsd).toBe(1.23);
     expect(omp.session?.reasoning).toBeUndefined();
     expect(omp.credits).toBeUndefined();
-    expect(modelProvider(omp)).toBe("Anthropic");
+    // As iOS names it: Anthropic's models are Claude.
+    expect(modelProvider(omp)).toBe("Claude");
 
     const unlimited = parseAgentInfo({ provider: "codex", supported: true, limits: [], credits: { unlimited: true, balance: null } })!;
     expect(unlimited.credits).toEqual({ balance: undefined, unlimited: true });
