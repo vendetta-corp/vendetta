@@ -238,9 +238,11 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
           };
           request.onerror = () => resolve(undefined);
         });
-      const state = (await read("muxscope-state", "kv", "chat")) as { messages?: Record<string, { marks?: unknown[]; delivery?: string }[]> } | undefined;
+      // The chat engine's saved form: each chat's messages as JSON.
+      const state = (await read("muxscope-state", "kv", "chat")) as { chats?: Record<string, string> } | undefined;
       const sends = await read("muxscope-marks", "kv", "sends");
-      return !!sends && Object.values(state?.messages ?? {}).some((list) => list.some((m) => m.marks?.length && m.delivery === "failed"));
+      const chats = Object.values(state?.chats ?? {}).map((chat) => JSON.parse(chat) as { marks?: unknown[]; delivery?: string }[]);
+      return !!sends && chats.some((list) => list.some((m) => m.marks?.length && m.delivery === "failed"));
     });
   await expect.poll(saved).toBe(true);
   await page.reload();

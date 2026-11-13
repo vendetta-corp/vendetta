@@ -39,6 +39,8 @@ mod ffi_c;
 mod ffi_chat;
 #[cfg(feature = "wasm")]
 mod wasm;
+#[cfg(feature = "wasm")]
+mod wasm_chat;
 
 /// The kit's version, which both apps can show beside their own.
 pub fn version() -> &'static str {

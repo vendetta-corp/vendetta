@@ -497,46 +497,28 @@ pub struct KitReport {
 }
 
 fn chat_change(state: &chat::State, k: String, change: ChatChange) -> KitChatChange {
-    let Some(list) = state.messages.get(&k) else {
-        return KitChatChange {
-            key: k,
-            gone: true,
-            order: None,
-            changed: Vec::new(),
-            updated: vec![],
-            appended: 0,
-        };
-    };
-    if change.reordered {
-        let changed = pack(list.iter().filter(|m| change.updated.contains(&m.id)));
-        return KitChatChange {
-            order: Some(list.iter().map(|m| m.id.clone()).collect()),
-            key: k,
-            gone: false,
-            changed,
-            updated: vec![],
-            appended: 0,
-        };
-    }
-    let appended = change.appended.len().min(list.len());
-    let start = list.len() - appended;
-    let mut updated: Vec<(u32, &Message)> = list[..start]
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, m)| change.updated.contains(&m.id))
-        .map(|(i, m)| (i as u32, m))
-        .collect();
-    updated.reverse();
-    let changed = pack(updated.iter().map(|(_, m)| *m).chain(&list[start..]));
-    KitChatChange {
-        key: k,
+    let mut kit = KitChatChange {
+        key: String::new(),
         gone: false,
         order: None,
-        changed,
-        updated: updated.iter().map(|(i, _)| *i).collect(),
-        appended: appended as u32,
+        changed: Vec::new(),
+        updated: vec![],
+        appended: 0,
+    };
+    match change.report(state, &k) {
+        chat::ChatReport::Gone => kit.gone = true,
+        chat::ChatReport::Reordered { order, changed } => {
+            kit.order = Some(order.iter().map(|m| m.id.clone()).collect());
+            kit.changed = pack(changed);
+        }
+        chat::ChatReport::InPlace { updated, appended } => {
+            kit.updated = updated.iter().map(|(i, _)| *i as u32).collect();
+            kit.appended = appended.len() as u32;
+            kit.changed = pack(updated.iter().map(|(_, m)| *m).chain(appended));
+        }
     }
+    kit.key = k;
+    kit
 }
 
 fn queues(map: &std::collections::BTreeMap<String, wire::Queue>) -> Vec<KitQueue> {

@@ -70,24 +70,23 @@ describe("project machines", () => {
 });
 
 describe("machine refusals", () => {
-  const empty = chat.emptyState();
+  const sending = () => chat.addOutgoing(chat.emptyState(), { clientId: "c1", topic: "t1", text: "go", kind: "text", blobs: [] });
 
   test("a refused send keeps the worker's sentence and its reason", () => {
-    const state = chat.addOutgoing(empty, { clientId: "c1", topic: "t1", text: "go", kind: "text", blobs: [] });
-    const [next, effects] = chat.apply(state, { type: "send_failed", client_id: "c1", reason: "machine_stopped", message: "The machine groceries is stopped." });
+    const [next, effects] = chat.apply(sending(), { type: "send_failed", client_id: "c1", reason: "machine_stopped", message: "The machine groceries is stopped." });
     expect(effects).toEqual([{ type: "sendFailed", clientId: "c1", message: "The machine groceries is stopped.", reason: "machine_stopped" }]);
     expect(chat.findLocal(next, "c1")).toMatchObject({ delivery: "failed", error: "The machine groceries is stopped.", refusal: "machine_stopped" });
     // A failure without a known reason is an ordinary one.
-    const [plain] = chat.apply(state, { type: "send_failed", client_id: "c1", reason: "other", message: "Unknown topic" });
+    const [plain] = chat.apply(sending(), { type: "send_failed", client_id: "c1", reason: "other", message: "Unknown topic" });
     expect(chat.findLocal(plain, "c1")?.refusal).toBeUndefined();
   });
 
   test("a refused request is never uncertain", () => {
     for (const type of ["agents_result", "page_result", "schedule_result", "task_result"]) {
-      const [, effects] = chat.apply(empty, { type, request: "r1", ok: false, uncertain: true, reason: "machine_unreachable", message: "The machine groceries is out of reach." });
+      const [, effects] = chat.apply(chat.emptyState(), { type, request: "r1", ok: false, uncertain: true, reason: "machine_unreachable", message: "The machine groceries is out of reach." });
       expect(effects).toEqual([{ type: "result", result: { request: "r1", ok: false, value: null, message: "The machine groceries is out of reach.", uncertain: false, reason: "machine_unreachable" } }]);
     }
-    const [, uncertain] = chat.apply(empty, { type: "agents_result", request: "r2", ok: false, uncertain: true, message: "Timed out" });
+    const [, uncertain] = chat.apply(chat.emptyState(), { type: "agents_result", request: "r2", ok: false, uncertain: true, message: "Timed out" });
     expect(uncertain).toEqual([{ type: "result", result: { request: "r2", ok: false, value: null, message: "Timed out", uncertain: true } }]);
   });
 });

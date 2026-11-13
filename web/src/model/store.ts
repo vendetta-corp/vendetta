@@ -701,7 +701,7 @@ export class AppStore {
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
       known: () => chat.knownKeys(this.state),
-      onFrame: (frame) => this.handle(frame),
+      onFrame: (frame, text) => this.handle(frame, text),
       onState: (state) => this.linkChanged(state),
     });
     this.session = session;
@@ -856,14 +856,14 @@ export class AppStore {
     this.changed();
   }
 
-  private handle(frame: Record<string, unknown>) {
+  private handle(frame: Record<string, unknown>, text?: string) {
     // A batch's events are applied in one pass, so views redraw once.
     const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
     for (const event of events) this.observeInspection(event);
     if (frame.type === "welcome") this.replayTo = Number(frame.seq) || 0;
     const sharesBefore = this.state.shares;
     const jobsBefore = this.state.jobs;
-    const [next, effects] = chat.apply(this.state, frame);
+    const [next, effects] = chat.apply(this.state, frame, text);
     this.state = next;
     // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
     for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);
@@ -886,7 +886,7 @@ export class AppStore {
       const note = message?.from === "owner" && client ? this.kept.find((k) => k.clientId === client) : undefined;
       if (message?.from === "owner" && client && uploads) {
         // Our own uploads are cached under their server IDs without a download; a kept note's stays kept.
-        const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
+        const ids = ((message.blobs as { id: string }[] | undefined) ?? []).map((b) => b.id);
         ids.forEach((id, index) => {
           if (!uploads[index]) return;
           this.blobs.store(id, uploads[index].data, !!note);
@@ -895,7 +895,7 @@ export class AppStore {
         this.localUploads.delete(client);
       }
       if (note) {
-        const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
+        const ids = ((message.blobs as { id: string }[] | undefined) ?? []).map((b) => b.id);
         // Without our upload in memory, the audio is still under its local name.
         if (!uploads) ids.forEach((id, index) => void this.blobs.blob(`local-${client}-${index}`).then((data) => data && (this.blobs.store(id, data, true), this.blobs.remove(`local-${client}-${index}`))));
         note.message = String(message.id);
@@ -1815,9 +1815,7 @@ export class AppStore {
   /** Queues messages a server restart dropped again, or forgets them. */
   async restoreDropped(topic: string, again: boolean) {
     const items = this.state.droppedQueues[topic] ?? [];
-    const droppedQueues = { ...this.state.droppedQueues };
-    delete droppedQueues[topic];
-    this.state = { ...this.state, droppedQueues };
+    this.state = chat.forgetDropped(this.state, topic);
     this.scheduleSave();
     this.changed();
     if (!again) return;

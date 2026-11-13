@@ -97,11 +97,12 @@ describe("messages from pages and alerts", () => {
 
   it("sounds an alert only for a live message event, never a snapshot or history", () => {
     const fresh = wire({ id: "9", topic: "t1", from: "agent", ts: Date.now(), text: "Next set", alert: "bell" });
-    const [state, snapshotEffects] = chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 }, groups: [], topics: [topic()], messages: [fresh], root_read: "0", queues: [] });
+    const snapshot = { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 }, groups: [], topics: [topic()], messages: [fresh], root_read: "0", queues: [] };
+    const [state, snapshotEffects] = chat.apply(chat.emptyState(), snapshot);
     expect(snapshotEffects).toEqual([{ type: "resynced" }]);
     const [, historyEffects] = chat.apply(state, { type: "messages", seq: 2, messages: [{ ...fresh, id: "10", history: true }] });
     expect(historyEffects).toEqual([]);
-    const [, live] = chat.apply(state, { type: "message", seq: 3, message: { ...fresh, id: "11" } });
+    const [, live] = chat.apply(chat.apply(chat.emptyState(), snapshot)[0], { type: "message", seq: 3, message: { ...fresh, id: "11" } });
     expect(live).toMatchObject([
       { type: "incoming", message: { id: "11", alert: "bell" } },
       { type: "alerted", message: { id: "11", alert: "bell" } },
