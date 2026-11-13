@@ -178,15 +178,19 @@ public enum ShareError: Error, Equatable, LocalizedError {
     }
 }
 
-/// A share being written by the extension.
-public final class ShareDraft {
+/// A share being written by the extension. Files may be added from several
+/// threads at once, as each shared item loads.
+public final class ShareDraft: @unchecked Sendable {
     static let recordName = "share.json"
 
     public let id: String
     let queue: ShareQueue
     let folder: URL
     let created: Date
-    public private(set) var files: [ShareFile] = []
+    private var added: [QueuedFile] = []
+    private let lock = NSLock()
+
+    public var files: [QueuedFile] { lock.withLock { added } }
 
     init(queue: ShareQueue, id: String, folder: URL, created: Date) {
         self.queue = queue
@@ -198,21 +202,24 @@ public final class ShareDraft {
     /// Copies a file into the share under a name of its own, refusing one past
     /// the limits before anything is copied.
     @discardableResult
-    public func add(file url: URL, name: String? = nil, type: String? = nil) throws -> ShareFile {
-        guard files.count < ShareQueue.maxFiles else { throw ShareError.tooMany }
-        let original = name ?? url.lastPathComponent
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        guard size <= ShareQueue.maxFileBytes else { throw ShareError.tooLarge(name: original) }
-        let stored = "\(files.count)-" + Self.safeName(original)
-        try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(stored))
-        let file = ShareFile(stored: stored, name: original, type: type)
-        files.append(file)
-        return file
+    public func add(file url: URL, name: String? = nil, type: String? = nil) throws -> QueuedFile {
+        try lock.withLock {
+            guard added.count < ShareQueue.maxFiles else { throw ShareError.tooMany }
+            let original = name ?? url.lastPathComponent
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            guard size <= ShareQueue.maxFileBytes else { throw ShareError.tooLarge(name: original) }
+            let stored = "\(added.count)-" + Self.safeName(original)
+            try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(stored))
+            let file = QueuedFile(stored: stored, name: original, type: type)
+            added.append(file)
+            return file
+        }
     }
 
     /// Writes the record and makes the share visible to the app at once.
     public func commit(target: ShareTarget, caption: String) throws {
         let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = self.files
         guard !files.isEmpty || !caption.isEmpty else { throw ShareError.empty }
         let record = ShareRecord(id: id, created: created, target: target, caption: caption, files: files)
         try ShareQueue.encoder.encode(record).write(to: folder.appendingPathComponent(Self.recordName), options: .atomic)
@@ -242,7 +249,7 @@ public enum ShareTarget: Codable, Equatable, Hashable, Sendable {
     case newChat(project: String?)
 }
 
-public struct ShareFile: Codable, Equatable, Sendable {
+public struct QueuedFile: Codable, Equatable, Sendable {
     /// Its name in the share's folder.
     public var stored: String
     /// The name it had, as the message names it.
@@ -262,7 +269,7 @@ public struct ShareRecord: Codable, Equatable, Sendable {
     public var created: Date
     public var target: ShareTarget
     public var caption: String
-    public var files: [ShareFile]
+    public var files: [QueuedFile]
 }
 
 /// A share the app took, its files still in its folder.
@@ -270,7 +277,7 @@ public struct TakenShare: Sendable {
     public var record: ShareRecord
     public var folder: URL
 
-    public var files: [(file: ShareFile, url: URL)] {
+    public var files: [(file: QueuedFile, url: URL)] {
         record.files.map { ($0, folder.appendingPathComponent($0.stored)) }
     }
 }

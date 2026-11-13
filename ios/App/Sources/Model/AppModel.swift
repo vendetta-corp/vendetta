@@ -275,6 +275,9 @@ final class AppModel {
     var toast: Toast?
     /// Files shared to Muxscope from another app, waiting for a new chat to take them.
     var shared: [OutgoingAttachment]?
+    /// The caption and project a share for a new chat came with, for the new chat screen.
+    var sharedCaption: String?
+    var sharedProject: String?
 
     /// A file another app shared or opened in Muxscope: a new chat opens with
     /// it attached, or the reason it can't be attached shows.
@@ -740,6 +743,7 @@ final class AppModel {
         case .online:
             commandLists = [:]
             sendPresence()
+            takeShares()
             if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
         case .refused(let code, let message):
             if code == "pairing" || !hasCredentials {
@@ -1435,6 +1439,7 @@ final class AppModel {
             // knowing it: replace it at once instead of waiting for it to fail.
             let away = backgrounded.map { Date().timeIntervalSince($0) } ?? 0
             backgrounded = nil
+            takeShares()
             if away > 5, let session {
                 Task { await session.reconnect() }
             } else {
@@ -1443,6 +1448,7 @@ final class AppModel {
         } else {
             backgrounded = Date()
             flush()
+            saveShareTargets()
         }
     }
 

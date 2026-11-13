@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the unmodified iOS app on Linux against Apple's iOS SDK.
-#   scripts/linux-check.sh          MuxscopeKit, the app, and MuxscopeTests for arm64-apple-ios,
-#                                   linked with the Rust kit into the app and its test bundle
+#   scripts/linux-check.sh          MuxscopeKit, the app, its share extension, and MuxscopeTests
+#                                   for arm64-apple-ios, linked with the Rust kit into the app and
+#                                   its test bundle
 #   scripts/linux-check.sh --isim   also runs MuxscopeTests in isim
 # Needs XCODE_PIECES (the SDK and Swift runtime from Xcode, see docs/dev/apps.md), the
 # Swift toolchain matching that Xcode at IOS_SWIFT, LLVM 23's ld64.lld (IOS_LD), and
@@ -71,6 +72,16 @@ swiftc -module-name MuxscopeKit -parse-as-library -wmo -enable-testing \
   -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/MuxscopeKit.swiftmodule" \
   -c -o "$out/MuxscopeKit.o" "${kit[@]}" || fail "MuxscopeKit"
 
+step "ShareQueue"
+swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing \
+  -emit-module -emit-module-path "$out/ShareQueue.swiftmodule" \
+  -c -o "$out/ShareQueue.o" "$pkg/Sources/ShareQueue/"*.swift || fail "ShareQueue"
+
+step "MuxscopeShare (the share extension)"
+mapfile -t share < <(sources "$ios/Share")
+swiftc -module-name MuxscopeShare -parse-as-library -wmo -D DEBUG -I "$out" \
+  -c -o "$out/MuxscopeShare.o" "${share[@]}" || fail "the share extension"
+
 step "Muxscope (the app)"
 mapfile -t app < <(sources "$ios/App/Sources")
 swiftc -module-name Muxscope -parse-as-library -wmo -enable-testing -D DEBUG \
@@ -84,7 +95,8 @@ swiftc -module-name MuxscopeTests -parse-as-library -wmo -D DEBUG \
   -c -o "$out/MuxscopeTests.o" "${tests[@]}" || fail "MuxscopeTests"
 
 step "link"
-if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/MuxscopeTests.o" ] && [ -n "$kit_lib" ]; then
+if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/MuxscopeTests.o" ] \
+  && [ -e "$out/ShareQueue.o" ] && [ -e "$out/MuxscopeShare.o" ] && [ -n "$kit_lib" ]; then
   clang_rt=$(ls -d "$runtime"/clang/*/lib/darwin | head -1)/libclang_rt.ios.a
   link() {
     # Private frameworks the SDK's modules name are absent from its stubs: harmless.
@@ -93,8 +105,11 @@ if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/Muxscop
       | grep -v 'auto-linked framework not found'
     return "${PIPESTATUS[0]}"
   }
-  link -execute -dead_strip -o "$out/Muxscope" "$out/Muxscope.o" "$out/MuxscopeKit.o" \
+  link -execute -dead_strip -o "$out/Muxscope" "$out/Muxscope.o" "$out/MuxscopeKit.o" "$out/ShareQueue.o" \
     "$kit_lib/libmuxscope_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
+  # An app extension starts in NSExtensionMain, as Xcode links it.
+  link -execute -dead_strip -e _NSExtensionMain -o "$out/MuxscopeShare" "$out/MuxscopeShare.o" "$out/ShareQueue.o" \
+    -framework Foundation -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the share extension"
   link -bundle -bundle_loader "$out/Muxscope" -o "$out/MuxscopeTests" "$out/MuxscopeTests.o" \
     -F "$platform/Library/Frameworks" -framework XCTest -L "$platform/usr/lib" -lXCTestSwiftSupport \
     || fail "linking MuxscopeTests"
