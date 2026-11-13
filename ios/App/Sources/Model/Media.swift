@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreTransferable
 import Foundation
 import MuxscopeKit
 import Observation
@@ -87,16 +88,39 @@ enum DocumentPreparation {
     static func attachment(at url: URL) throws -> OutgoingAttachment {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
+        // A long video is refused by its size, before it is read.
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
+            throw MediaError.tooLarge("20 MB")
+        }
+        return try attachment(
+            data: Data(contentsOf: url), type: UTType(filenameExtension: url.pathExtension), fileName: url.lastPathComponent)
+    }
+
+    static func attachment(data: Data, type: UTType?, fileName: String) throws -> OutgoingAttachment {
         guard data.count <= maxBytes else { throw MediaError.tooLarge("20 MB") }
         guard !data.isEmpty else { throw MediaError.unreadable }
-        let type = UTType(filenameExtension: url.pathExtension)
         if let type, type.conforms(to: .image), let photo = try? PhotoPreparation.jpeg(from: data) {
             return photo
         }
         return OutgoingAttachment(
             kind: .document, mime: type?.preferredMIMEType ?? "application/octet-stream", data: data,
-            fileName: url.lastPathComponent, duration: nil)
+            fileName: fileName, duration: nil)
+    }
+}
+
+/// A video picked from Photos, copied into a folder of its own under its own
+/// name; whoever takes it removes the folder.
+struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copy = folder.appendingPathComponent(received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedMovie(url: copy)
+        }
     }
 }
 

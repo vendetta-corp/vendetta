@@ -33,6 +33,26 @@ final class AppModelTests: XCTestCase {
             paths: paths)
     }
 
+    /// A video shared from another app waits for a new chat as a file; one
+    /// over the limit says so and waits for nothing.
+    func testASharedVideoWaitsForANewChatAndATooLargeOneSaysWhy() throws {
+        let model = model()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let clip = directory.appendingPathComponent("clip.mp4")
+        try Data(repeating: 1, count: 64).write(to: clip)
+        model.receiveShared(clip)
+        XCTAssertEqual(model.shared?.count, 1)
+        XCTAssertEqual(model.shared?.first?.kind, .document)
+        XCTAssertEqual(model.shared?.first?.mime, "video/mp4")
+        XCTAssertEqual(model.shared?.first?.fileName, "clip.mp4")
+        model.shared = nil
+        let long = directory.appendingPathComponent("long.mov")
+        try Data(count: DocumentPreparation.maxBytes + 1).write(to: long)
+        model.receiveShared(long)
+        XCTAssertNil(model.shared)
+        XCTAssertEqual(model.toast?.text, "long.mov: Attachments must be at most 20 MB.")
+    }
+
     /// A network the test changes by hand.
     @MainActor
     final class FakePaths: PathSource {

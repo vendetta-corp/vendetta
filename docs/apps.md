@@ -60,7 +60,9 @@ and leaves the app badge and the browser tab's count; its alerts still sound. Ag
 a manager starts begin muted, and the manager relays what you need.
 
 **New Agent** opens a full-screen composer. What you write is the new agent's first
-message, with photos, files, or a voice note. The project menu at the top starts in
+message, with photos, files, or a voice note. Videos from the photo library, a paste, or
+another app (on iPhone, share one from Files or **Open in** Muxscope) go as files, up to
+20 MB each; whatever can't be attached says why. The project menu at the top starts in
 `conversations` (in a project, that project; past ten projects, a searchable list).
 The flame beside it makes the chat ephemeral: it is deleted after it has been idle for
 `[auto_delete] ephemeral_after` (30 minutes by default). The chips beside Send pick
