@@ -25,7 +25,6 @@ mod references;
 mod replies;
 pub mod router;
 pub mod service;
-mod speech;
 mod telegram;
 mod web_push;
 
@@ -138,7 +137,6 @@ pub struct Settings {
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub app: Option<AppSettings>,
-    pub(crate) speech: Option<crate::speech::Settings>,
     pub(crate) progress: muxscope_protocol::ProgressContent,
     pub idle_timeout: IdleTimeoutSettings,
     pub voice: VoiceSettings,
@@ -271,9 +269,6 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
     master.validate()?;
     settings.idle_timeout.validate()?;
     settings.voice.validate()?;
-    if let Some(speech) = &settings.speech {
-        crate::speech::validate(speech)?;
-    }
     if let Some(telegram) = &settings.telegram {
         ensure!(
             telegram.owner_id > 0,
@@ -593,11 +588,6 @@ pub(crate) enum StatusCreateOutcome {
     Uncertain,
 }
 
-/// Independent, bounded media delivery; never owns router checkpoints.
-pub(crate) trait AudioSender: Send {
-    fn send(&mut self, destination: &Destination, audio: &crate::speech::Audio) -> Result<()>;
-}
-
 /// A prompt or final reply read back from an agent's transcript.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct HistoryEntry {
@@ -694,9 +684,6 @@ pub(crate) trait Transport: Send {
     fn owner(&self) -> &str;
     fn bot_username(&self) -> Option<&str> {
         None
-    }
-    fn audio_sender(&self) -> Result<Box<dyn AudioSender>> {
-        anyhow::bail!("Speech delivery is not supported by this transport")
     }
     fn poll(
         &mut self,
@@ -1100,7 +1087,6 @@ impl Runtime {
             let status = health.clone();
             let directory = directory.clone();
             let control = control.clone();
-            let speech = settings.speech.clone();
             let progress = platform.progress(settings.progress);
             let master = master.clone();
             let idle_timeout = settings.idle_timeout;
@@ -1142,8 +1128,6 @@ impl Runtime {
                             router.configure_heartbeat(heartbeat.clone());
                             router.configure_master_start(options["master_start"] == true);
                             router.configure_launch_providers(launch_providers(&options));
-                            router.configure_speech(speech.as_ref()
-                                .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);

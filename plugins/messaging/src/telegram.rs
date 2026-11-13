@@ -532,10 +532,6 @@ impl Transport for Telegram {
         self.username.as_deref()
     }
 
-    fn audio_sender(&self) -> Result<Box<dyn super::AudioSender>> {
-        Ok(Box::new(self.clone_client()?))
-    }
-
     fn set_quiet(&mut self, quiet: bool) {
         self.quiet = quiet;
     }
@@ -1002,56 +998,6 @@ impl Transport for Telegram {
             "Telegram answerCallbackQuery invalid success response; outcome may be uncertain"
         );
         Ok(())
-    }
-}
-
-impl super::AudioSender for Telegram {
-    fn send(&mut self, destination: &Destination, audio: &crate::speech::Audio) -> Result<()> {
-        let payload = self.destination(destination, false)?;
-        check_stop(&self.stop)?;
-        ensure!(
-            audio.bytes.len() > 44
-                && audio.bytes.len() <= 32 * 1024 * 1024
-                && audio.bytes.starts_with(b"RIFF")
-                && audio.bytes.get(8..12) == Some(b"WAVE"),
-            "Invalid speech WAV attachment"
-        );
-        let boundary = format!("muxscope-audio-{:016x}", RandomState::new().hash_one(0_u8));
-        ensure!(
-            !audio
-                .bytes
-                .windows(boundary.len())
-                .any(|part| part == boundary.as_bytes()),
-            "Telegram audio multipart delimiter collision"
-        );
-        let mut prefix = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{}\r\n",
-            self.owner_id
-        );
-        if let Some(thread) = payload["message_thread_id"].as_i64() {
-            prefix.push_str(&format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n{thread}\r\n"
-            ));
-        }
-        prefix.push_str(&format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"reply.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
-        ));
-        let suffix = format!("\r\n--{boundary}--\r\n");
-        let content_type = format!("multipart/form-data; boundary={boundary}");
-        // WAV is a document: Telegram's sendAudio/sendVoice require other formats.
-        // Do not replay even an explicitly rejected upload automatically.
-        let result = self.request_body_with_retry(
-            "sendDocument",
-            RequestBody::Multipart {
-                prefix: &prefix,
-                image: &audio.bytes,
-                suffix: &suffix,
-                content_type: &content_type,
-            },
-            self.deadline(),
-            false,
-        )?;
-        self.check_sent(&result, &payload)
     }
 }
 

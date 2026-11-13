@@ -162,7 +162,6 @@ impl Router {
             "delete" => "/delete",
             "photo" => "/photo",
             "queue" => "/queue",
-            "transcribe" => "/transcribe",
             "mute" => "/mute",
             "unmute" => "/unmute",
             "keep" => "/keep",
@@ -314,12 +313,6 @@ impl Router {
                     .topics
                     .iter()
                     .any(|topic| topic.destination.as_ref() == Some(&update.destination)));
-        if root && command == Some("/transcribe") {
-            return done(self.notice(
-                &update.destination,
-                "Use /transcribe inside an exact bound Telegram agent topic.",
-            ));
-        }
         if update.destination.thread.is_none() && command == Some("/delete") {
             return done(self.notice(&update.destination, "Use /delete inside the exact agent topic you want to remove. The root chat cannot be deleted."));
         }
@@ -455,9 +448,6 @@ impl Router {
         }
         if recovery::quarantined_create(&self.state.topics[index]) {
             return done(self.rejected_input(update, "This conversation's uncertain topic creation was retired without replay. It is quarantined and cannot be routed or deleted here."));
-        }
-        if command == Some("/transcribe") {
-            return done(self.queue_speech(index, &update.destination));
         }
         let ordinary_prompt = initial.is_none()
             && (update.media_group_id.is_none() || update.album_target.is_some())

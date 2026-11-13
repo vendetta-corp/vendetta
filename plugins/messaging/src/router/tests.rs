@@ -1030,9 +1030,6 @@ struct Harness {
     fail_list_sessions: bool,
     master_start_state: Option<PathBuf>,
     readiness_block: Option<String>,
-    audio_uploads: Vec<(Destination, Vec<u8>)>,
-    fail_audio: bool,
-    audio_state_path: Option<PathBuf>,
     telegram: bool,
     /// The transport says it is Discord.
     discord: bool,
@@ -1139,7 +1136,6 @@ struct Harness {
     lifecycle: Vec<&'static str>,
     deletions: Vec<Deletion>,
     replaced: Vec<(String, String)>,
-    finals: HashMap<String, String>,
     hub_snapshot_path: Option<PathBuf>,
     /// What `services` lists.
     services: Vec<Value>,
@@ -1218,9 +1214,6 @@ impl Transport for FakeTransport {
     }
     fn bot_username(&self) -> Option<&str> {
         Some("owned_bot")
-    }
-    fn audio_sender(&self) -> Result<Box<dyn super::super::AudioSender>> {
-        Ok(Box::new(TestAudioSender(self.0.clone())))
     }
 
     fn status_root(&self) -> Option<Destination> {
@@ -4095,9 +4088,6 @@ fn open_with(
                 harness.history_reads += 1;
                 Ok(json!({"supported":true,"messages":harness.transcript_history}))
             }
-            "read_final" => Ok(json!({"text":harness.finals
-                    .get(args["reference"]["record_id"].as_str().unwrap())
-                    .context("Exact final record is unavailable")?})),
             "services" => Ok(json!({"services": harness.services})),
             "service_call" if args["method"] == "run_status" => {
                 let schedule = args["args"]["schedule"].as_str().unwrap();
@@ -4694,7 +4684,6 @@ fn informational_and_control_commands_do_not_display_input_outcomes() {
         "/status invalid",
         "/read",
         "/photo missing",
-        "/transcribe",
         "/stop",
         "/delete",
         "/q@another_bot",
@@ -6141,12 +6130,8 @@ fn image_only_final_clears_the_previous_text_link() {
     let mut value = batch("image-finished", &[("image-final", "")], false);
     value["messages"][0]["images"] =
         json!([{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]);
-    value["messages"][0]["final_reference"] = json!(speech_reference(
-        &harness,
-        directory.path(),
-        "image-final",
-        "Image final"
-    ));
+    value["messages"][0]["final_reference"] =
+        json!(final_reference(directory.path(), "image-final"));
     harness
         .lock()
         .batches
@@ -14041,6 +14026,6 @@ fn uncertain_notice_intents_expire_without_resending() {
     assert_eq!(harness.lock().sent.len(), sent);
 }
 
-include!("../router_speech_tests.rs");
+include!("../router_slash_tests.rs");
 include!("../app_router_tests.rs");
 include!("../chats_tests.rs");

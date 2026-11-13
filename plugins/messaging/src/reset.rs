@@ -236,7 +236,6 @@ impl Router {
         topic.control = None;
         topic.latest_reply = None;
         topic.final_reference = None;
-        topic.speech_intent = None;
         topic.state = Some(agent.state);
         topic.observed_ms = None;
         topic.pending = None;

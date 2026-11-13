@@ -4,7 +4,7 @@
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use muxscope_media::Image;
-use muxscope_protocol::{Client, FinalReference};
+use muxscope_protocol::Client;
 use serde_json::{Value, json};
 use std::sync::Arc;
 #[cfg(test)]
@@ -54,14 +54,6 @@ impl Backend {
             #[cfg(test)]
             Self::Script(_) => false,
         }
-    }
-
-    pub(crate) fn read_final(&self, reference: &FinalReference) -> Result<String> {
-        let reply = self.call("read_final", json!({"reference":reference}))?;
-        reply["text"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow::anyhow!("Invalid final text response"))
     }
 
     /// Whether the core proves this exact process exited, and whether because

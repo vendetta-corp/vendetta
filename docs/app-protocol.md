@@ -899,7 +899,7 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "muxscope"`: `/help`, `/agents`, `/status`, `/todo`,
-`/read`, `/photo <path>`, `/transcribe`, `/stop`, `/delete`, `/mute`,
+`/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
 `/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
 fetch it again after reconnecting.
 
