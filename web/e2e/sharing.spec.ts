@@ -147,7 +147,7 @@ test.describe("people", () => {
     const takes = page.getByRole("group", { name: "What Ana takes from you" });
     await expect(takes.getByRole("switch")).toHaveCount(3);
     await expect(takes.getByText("Not set up on your side")).toBeVisible();
-    await expect(takes.getByText("Your transcription and narration")).toHaveCount(0);
+    await expect(takes.getByText("Your shared services, such as transcription and narration")).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-simple.png`, fullPage: true });
   });
 

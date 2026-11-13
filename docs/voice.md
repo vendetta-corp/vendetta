@@ -36,7 +36,7 @@ keeps audio or transcripts; dictation keeps a recording only until its text is d
 A person's Muxscope ([instance](instances.md)) whose own speech plugin lacks
 transcription or narration, or who runs none, uses yours, through your worker over its link to yours: your keys and tokens
 never leave your account. That is on unless you turn it off for them (`muxscope instance
-update NAME --voice own`, or the switch on the apps' People screen); their own
+update NAME --services own`, or the switch on the apps' People screen); their own
 `[plugins.speech]` transcription or narration, if they set one, wins. Their voice notes
 are transcribed by your service, and replies are read aloud in your narration voice,
 piece by piece. A rewrite for listening that you set as a preset (`provider` and `model`)

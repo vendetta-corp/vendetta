@@ -254,7 +254,7 @@ def scenario(fixture):
     for name in ('muxscope-person-schedule@.service', 'muxscope-person-notify@.service'):
         text = (units / name).read_text()
         check(f'{fixture.binary} person %i' in text and 'KillMode=process' in text, text)
-    everything = {'claude': 'proxy', 'git': 'proxy', 'voice': 'proxy'}
+    everything = {'claude': 'proxy', 'git': 'proxy', 'services': 'proxy'}
     shared = lambda: json.loads((root / 'state/muxscope/shared.json').read_text())
     check(shared() == everything, shared())
     check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))
@@ -263,7 +263,7 @@ def scenario(fixture):
     wait(served.exists, f'{served} never came')
     check(mode(fixture.links() / 'ana') == 0o700 and mode(served) == 0o600, 'link modes')
     providers = {p['id']: p for p in fixture.listed()['ana']['providers']}
-    check(set(providers) == {'claude-login', 'git-proxy', 'voice'}
+    check(set(providers) == {'claude-login', 'git-proxy', 'services'}
           and all(p['origin'] == 'admin' and p['state']['status'] == 'shared'
                   for p in providers.values()), providers)
     listed = fixture.listed()['ana']
@@ -286,14 +286,14 @@ def scenario(fixture):
     check(fixture.actions() == [], f'a finished add ran something: {fixture.actions()}')
 
     # Update: what she takes changes; her worker restarts and her machines move.
-    result = fixture.run('update', 'ana', '--git', 'own', '--voice', 'own')
+    result = fixture.run('update', 'ana', '--git', 'own', '--services', 'own')
     ran = fixture.actions()
     check('systemctl --user restart muxscope-person-schedule@ana.service '
           'muxscope-person-notify@ana.service' in ran, ran)
     check('$ muxscope person ana machine image refresh' in result.stdout, result.stdout)
     check('No machines' in result.stdout, result.stdout)
-    check(shared() == {**everything, 'git': 'own', 'voice': 'own'}, shared())
-    check('their own: git-proxy, voice' in fixture.run('list').stdout, fixture.run('list').stdout)
+    check(shared() == {**everything, 'git': 'own', 'services': 'own'}, shared())
+    check('their own: git-proxy, services' in fixture.run('list').stdout, fixture.run('list').stdout)
     # A table the admin added by hand stays; what Muxscope owns comes back.
     config_path.write_text(config_path.read_text().replace('pids = 1024', 'pids = 9')
                            + '\n[plugins.ntfy]\nenabled = false\nurl = "https://ntfy.sh/t"\n')
@@ -444,11 +444,11 @@ def worker_scenario(fixture):
         job = admin.call('instance_update', {'name': 'ana'})['job']
         ended, steps = wait_job(admin, job)
         check(ended['state'] == 'done' and ended['target'] == 'ana', ended)
-        job = admin.call('instance_share', {'name': 'ana', 'capability': 'voice', 'on': False})['job']
+        job = admin.call('instance_share', {'name': 'ana', 'capability': 'services', 'on': False})['job']
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
         modes = json.loads((fixture.root_of('ana') / 'state/muxscope/shared.json').read_text())
-        check(modes['voice'] == 'own', modes)
+        check(modes['services'] == 'own', modes)
         fixture.actions()
 
         # The admin's machine commands in her Muxscope, through his worker.

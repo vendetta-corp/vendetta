@@ -54,7 +54,7 @@ const capabilities = (over: Record<string, J> = {}): J[] =>
 const GIVEN: Record<string, J> = {
   assist: { name: "Assistant", description: "Your assistant login, through the proxy", icon: { symbol: "sparkles" } },
   githosts: { name: "Git hosts", description: "Your git login for your git hosts", icon: { symbol: "git" } },
-  speech: { name: "Speech", description: "Your transcription and narration", icon: { symbol: "mic" } },
+  speech: { name: "Speech", description: "Your shared services, such as transcription and narration", icon: { symbol: "server" } },
 };
 /**
  * The admin's own tools a person takes one by one (the wire's `items`), all

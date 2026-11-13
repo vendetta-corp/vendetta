@@ -606,7 +606,7 @@ fn worker_ids() -> Vec<String> {
     [
         "claude-login",
         "git-proxy",
-        "voice",
+        "services",
         crate::shared_tools::PROVIDER,
     ]
     .into_iter()
@@ -656,7 +656,7 @@ fn worker_providers() -> Vec<Value> {
             (true, _) => json!({"status": "shared", "detail": format!("From {admin}")}),
         }
     };
-    let voice_available = given(modes.voice)
+    let services_available = given(modes.services)
         .then(crate::shared_services::admin_shares_any)
         .flatten();
     let git_hosts = git_proxy_hosts(&state);
@@ -671,9 +671,9 @@ fn worker_providers() -> Vec<Value> {
             "icon": {"symbol": "sparkles"}, "origin": "admin",
             "state": state_of(given(modes.claude), None), "actions": [], "offers": []}),
         git,
-        json!({"id": "voice", "name": "Voice", "description": "Transcription and reading aloud with the admin's services",
-            "icon": {"symbol": "mic"}, "origin": "admin",
-            "state": state_of(given(modes.voice), voice_available), "actions": [], "offers": []}),
+        json!({"id": "services", "name": "Services", "description": "The admin's shared services, such as transcription and reading aloud",
+            "icon": {"symbol": "server"}, "origin": "admin",
+            "state": state_of(given(modes.services), services_available), "actions": [], "offers": []}),
     ]
 }
 

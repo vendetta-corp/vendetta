@@ -1,9 +1,9 @@
 //! What the admin has to share with people: each capability a person can take
-//! through the admin (`muxscope instance --claude-login`, `--git`, `--voice`)
-//! is available only while the admin's plugins offer it now: the Claude
-//! proxy's report (its login, and whether it serves git), and the speech
-//! service's `offer`. Elsewhere than the worker, the worker is asked
-//! (`capabilities`).
+//! through the admin (`muxscope instance --claude-login`, `--git`,
+//! `--services`) is available only while the admin's plugins offer it now: the
+//! Claude proxy's report (its login, and whether it serves git), and any
+//! service a plugin shares with people. Elsewhere than the worker, the worker
+//! is asked (`capabilities`).
 
 use crate::instances::registry::Capability;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 struct Offered {
     claude: bool,
     git: bool,
-    voice: bool,
+    services: bool,
 }
 
 /// Set in the worker, which reads its plugins' state itself.
@@ -33,14 +33,16 @@ pub fn in_worker() -> bool {
     IN_WORKER.load(Ordering::Acquire)
 }
 
-/// What the Claude proxy reports (`claude_login`) and the speech service
-/// offers (`offer`) say the admin has.
-fn from(proxy: &Value, speech: &Value) -> Offered {
+/// What the Claude proxy reports (`claude_login`) and what services people
+/// may call (`services::shared`) say the admin has.
+fn from(proxy: &Value, shared: &Value) -> Offered {
     let running = proxy["plugin"] == "running";
     Offered {
         claude: running,
         git: running && proxy["source"]["git"] == true,
-        voice: speech["transcription"].is_string() || speech["narration"] == true,
+        services: shared["services"]
+            .as_array()
+            .is_some_and(|services| !services.is_empty()),
     }
 }
 
@@ -52,24 +54,15 @@ fn live() -> Offered {
     {
         return offered;
     }
-    let speech = crate::services::call_as_worker(
-        muxscope_protocol::services::SPEECH,
-        "offer",
-        json!({}),
-        None,
-        Some(Duration::from_secs(2)),
-        &AtomicBool::new(false),
-    )
-    .unwrap_or_default();
-    let offered = from(&crate::claude_proxy::status(), &speech);
+    let offered = from(&crate::claude_proxy::status(), &crate::services::shared());
     *KEPT.lock().unwrap() = Some((Instant::now(), offered));
     offered
 }
 
-/// `capabilities {}`: `{claude, git, voice}`, what the admin has to give now.
+/// `capabilities {}`: `{claude, git, services}`, what the admin has to give now.
 pub fn status() -> Value {
     let offered = live();
-    json!({"claude": offered.claude, "git": offered.git, "voice": offered.voice})
+    json!({"claude": offered.claude, "git": offered.git, "services": offered.services})
 }
 
 /// Outside the worker: as the worker says, once per process; none without one.
@@ -86,7 +79,7 @@ fn asked() -> Offered {
         Offered {
             claude: answer["claude"] == true,
             git: answer["git"] == true,
-            voice: answer["voice"] == true,
+            services: answer["services"] == true,
         }
     })
 }
@@ -101,7 +94,7 @@ pub fn available(capability: Capability) -> bool {
     match capability {
         Capability::Claude => offered.claude,
         Capability::Git => offered.git,
-        Capability::Voice => offered.voice,
+        Capability::Services => offered.services,
     }
 }
 
@@ -114,23 +107,23 @@ mod tests {
         let none = from(&json!({"plugin": "unavailable"}), &Value::Null);
         assert_eq!(none, Offered::default());
         let proxy = json!({"plugin": "running", "source": {"present": true, "git": true}});
-        let speech = json!({"transcription": "command", "narration": false});
+        let speech = json!({"services": [{"name": "speech", "methods": [{"name": "transcribe"}]}]});
         assert_eq!(
             from(&proxy, &speech),
             Offered {
                 claude: true,
                 git: true,
-                voice: true
+                services: true
             }
         );
         let no_git = json!({"plugin": "running", "source": {"present": true}});
-        let narration = json!({"transcription": null, "narration": true});
+        let nothing = json!({"services": []});
         assert_eq!(
-            from(&no_git, &narration),
+            from(&no_git, &nothing),
             Offered {
                 claude: true,
                 git: false,
-                voice: true
+                services: false
             }
         );
     }

@@ -575,7 +575,7 @@ never repeats it.
 
 ### Services for people
 
-A person who takes the admin's services (`instance --voice proxy`, the default; their
+A person who takes the admin's services (`instance --services proxy`, the default; their
 worker reads `shared.json` in its state folder) uses the admin's copy of any service method
 whose declaration has [`people`](#services), through the admin's worker, whose credentials
 never leave it. The admin answers only people its registry gives them, named by the socket
@@ -709,11 +709,11 @@ therefore add and remove people and their containers.
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
-| `instance_share {name, capability: "claude"\|"git"\|"voice", on}` | A job (`instance_update`): `instance update NAME --claude-login\|--git\|--voice proxy\|own`. `unknown_capability` for another name. |
+| `instance_share {name, capability: "claude"\|"git"\|"services", on}` | A job (`instance_update`): `instance update NAME --claude-login\|--git\|--services proxy\|own`. `unknown_capability` for another name. |
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `instance_remove {plan}` | A job, only while the plan is unchanged. |
 | `instance_rename {name, display_name}` | |
-| `capabilities {}` | `{claude, git, voice}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report and the [speech](#speech) service's `offer`. Any caller. |
+| `capabilities {}` | `{claude, git, services}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report and whether any service method declares [`people`](#services). Any caller. |
 
 ### Container projects
 

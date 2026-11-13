@@ -186,7 +186,7 @@ test.describe("people", () => {
     await expect(takes.getByRole("switch")).toHaveCount(3);
     await expect(takes.getByRole("switch", { name: "Assistant" })).toBeChecked();
     await expect(takes.locator(".setting", { hasText: "Git hosts" }).getByText("Not set up on your side")).toBeVisible();
-    await expect(takes.getByText("Your transcription and narration")).toBeVisible();
+    await expect(takes.getByText("Your shared services, such as transcription and narration")).toBeVisible();
     const own = takes.getByRole("list", { name: "Ana’s own connections" });
     await expect(own.getByRole("listitem")).toHaveText(["Acme Code: connected as ana-cooks", "Lab: unavailable"]);
     const boris = page.getByRole("group", { name: "What Boris takes from you" });
