@@ -546,7 +546,7 @@ def main():
             sub_brief = wait_for(lambda: 'Fix the API' in typed(sub_receipt['pane'])
                                  and typed(sub_receipt['pane']), 'The sub-manager got no brief')
             for text in ('OWNED MANAGER INSTRUCTIONS', lead, 'never the owner',
-                         "Your managers' request:"):
+                         "Your manager's request:"):
                 assert text in sub_brief, (text, sub_brief)
             assert "The owner's request" not in sub_brief, sub_brief
             teams = {team['manager']: team for team in rpc.call('teams')['teams']}
