@@ -3,8 +3,8 @@
 //! or an HTTP server reached with the admin's headers. Lines are JSON-RPC
 //! messages; the definition never crosses the socket.
 use super::inventory::{Server, Transport, environment};
-use crate::forward::{Upstream, read_response_head};
 use anyhow::{Context, Result, bail, ensure};
+use muxscope_git_proxy::http::{Upstream, read_response_head};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},

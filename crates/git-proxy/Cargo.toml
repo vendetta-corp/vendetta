@@ -1,0 +1,21 @@
+[package]
+name = "muxscope-git-proxy"
+version = "0.1.0"
+edition = "2024"
+description = "A git login served to other users' git over a SOCKS socket each, and the HTTP relay under it"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+httparse = "1"
+libc.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde.workspace = true
+webpki-roots = "1"
+muxscope-credentials = { path = "../credentials" }
+muxscope-protocol = { path = "../protocol" }
+
+[dev-dependencies]
+toml.workspace = true
+tempfile.workspace = true

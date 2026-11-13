@@ -1,4 +1,4 @@
-//! One socket per target, served to the target's uid alone (`SO_PEERCRED`),
+//! One socket per target, served to the target's uid alone (the socket's peer credentials),
 //! within limits per target, per uid, and in all: the Claude proxy's sockets,
 //! and any plugin's that serves git the same way.
 use anyhow::{Context, Result};
@@ -106,6 +106,8 @@ impl Drop for Slot {
     }
 }
 
+/// The uid and pid of a connection's peer, as the kernel recorded them.
+#[cfg(target_os = "linux")]
 pub fn peer_uid(stream: &UnixStream) -> Option<(u32, i32)> {
     let mut credentials = libc::ucred {
         pid: 0,
@@ -124,6 +126,13 @@ pub fn peer_uid(stream: &UnixStream) -> Option<(u32, i32)> {
         )
     };
     (result == 0).then_some((credentials.uid, credentials.pid))
+}
+
+/// The uid and pid of a connection's peer, as the kernel recorded them.
+#[cfg(not(target_os = "linux"))]
+pub fn peer_uid(stream: &UnixStream) -> Option<(u32, i32)> {
+    let (pid, uid) = muxscope_protocol::process::peer(stream).ok()?;
+    Some((uid, pid as i32))
 }
 
 /// Whether a connection's peer is the target's uid.
@@ -291,7 +300,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
         };
         let _ = stream.set_nonblocking(false);
         if let Err(peer) = admitted(&stream, uid) {
-            let now = crate::token::now_ms();
+            let now = crate::now_ms();
             if refused.swap(now, Ordering::Relaxed) + REFUSED_FOR <= now {
                 let (uid, pid) = peer.map_or((None, None), |(uid, pid)| (Some(uid), Some(pid)));
                 eprintln!(

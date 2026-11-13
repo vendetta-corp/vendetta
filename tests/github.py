@@ -217,7 +217,7 @@ git = "http://127.0.0.1:{port}"
                             lambda: github(), timeout=40)
             assert provider['state']['account'] == LOGIN and provider['actions'] == ['disconnect'], provider
             assert state['slowed'], 'slow_down was never sent'
-            stored = stateroot / 'muxscope/github.json'
+            stored = stateroot / 'muxscope/github/account.json'
             assert stat.S_IMODE(stored.stat().st_mode) == 0o600, oct(stored.stat().st_mode)
             assert json.loads(stored.read_text())['login'] == LOGIN
             listed = cli('list').stdout

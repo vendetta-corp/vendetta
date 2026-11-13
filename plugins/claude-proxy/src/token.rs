@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
     sync::{Arc, Condvar, Mutex},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// Claude refreshes only within this much of the expiry.
@@ -20,12 +20,7 @@ pub const WAIT: Duration = Duration::from_secs(30);
 /// A refresh that takes longer is killed.
 pub const DEADLINE: Duration = Duration::from_secs(60);
 
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+pub use muxscope_git_proxy::now_ms;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Token {
