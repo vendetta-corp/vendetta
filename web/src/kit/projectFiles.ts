@@ -89,6 +89,62 @@ export function declaredTree(agents: readonly DeclaredAgent[]): DeclaredRow[] {
   return rows;
 }
 
+/** A row of a project's Agents: one of its chats, or a declared agent no chat shows yet. */
+export type PlacedRow<R> = { kind: "chat"; row: R } | { kind: "declared"; file: ProjectFile; agent: DeclaredAgent; depth: number };
+
+/**
+ * The project's Agents with each declared agent no chat shows added as its
+ * own row, in its declared manager's team, at any depth, as iOS's
+ * `ProjectFiles.placing` does: beneath its manager's chat (after that chat's
+ * team), or beneath another such row, or at the end. A chat shows an agent
+ * when it carries the agent's declaration, or is the conversation history
+ * names by its key (`chatOfKey`). Superseded agents are left out: their
+ * conversation runs on as an ordinary chat.
+ */
+export function placeDeclared<R extends { topic: { id: string; declared?: { folder: string; id: string } }; depth: number }>(
+  rows: readonly R[],
+  files: readonly ProjectFile[],
+  chatOfKey: ReadonlyMap<string, string> = new Map(),
+  elsewhere: readonly { id: string; declared?: { folder: string; id: string } }[] = [],
+): PlacedRow<R>[] {
+  const out: PlacedRow<R>[] = rows.map((row) => ({ kind: "chat", row }));
+  // The project's other chats, as its Exited, show their agents too: none of those gets a row of its own.
+  const all = [...rows.map((r) => r.topic), ...elsewhere];
+  const shown = new Set(all.map((t) => t.id));
+  for (const file of files) {
+    const chatOf = new Map<string, string>();
+    for (const t of all) if (t.declared?.folder === file.folder) chatOf.set(t.declared.id, t.id);
+    for (const agent of file.agents) {
+      const topic = agent.conversation_key ? chatOfKey.get(agent.conversation_key) : undefined;
+      if (!chatOf.has(agent.id) && topic && shown.has(topic)) chatOf.set(agent.id, topic);
+    }
+    const missing = file.agents.filter((a) => !chatOf.has(a.id) && a.state !== "superseded");
+    if (!missing.length) continue;
+    // Blocks: each missing agent whose manager is no missing agent, with its missing team beneath.
+    const tree = declaredTree(missing);
+    const blocks: DeclaredRow[][] = [];
+    for (const entry of tree) {
+      if (entry.depth === 0) blocks.push([entry]);
+      else blocks[blocks.length - 1]?.push(entry);
+    }
+    for (const block of blocks) {
+      const manager = block[0].agent.manager ? chatOf.get(block[0].agent.manager) : undefined;
+      const at = manager ? out.findIndex((p) => p.kind === "chat" && p.row.topic.id === manager) : -1;
+      if (at < 0) {
+        for (const { agent, depth } of block) out.push({ kind: "declared", file, agent, depth });
+        continue;
+      }
+      const base = (out[at] as { row: R }).row.depth;
+      let end = at + 1;
+      while (end < out.length && placedDepth(out[end]) > base) end++;
+      out.splice(end, 0, ...block.map(({ agent, depth }) => ({ kind: "declared" as const, file, agent, depth: Math.min(base + 1 + depth, MAX_TEAM_DEPTH) })));
+    }
+  }
+  return out;
+}
+
+const placedDepth = <R extends { depth: number }>(p: PlacedRow<R>): number => (p.kind === "chat" ? p.row.depth : p.depth);
+
 const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", omp: "omp", opencode: "OpenCode" };
 const providerName = (provider: string) => PROVIDERS[provider] ?? provider;
 

@@ -6,51 +6,37 @@ import { MOCK, open, agentsSent, projectRow } from "./helpers";
 const fileCard = (page: Page, folder: string) => page.getByRole("region", { name: `muxscope.toml in ${folder}` });
 
 /** A declared agent's row in its file's card, by its id in the file. */
-const declaredRow = (card: ReturnType<typeof fileCard>, id: string) => card.locator(`.declared-row[data-declared="${id}"]`);
+const declaredRow = (scope: ReturnType<typeof fileCard>, id: string) => scope.locator(`.declared-row[data-declared="${id}"]`);
 
-test("shows a project's declared team with each agent's state, nested by its declared manager, and approves and starts them", async ({ page }) => {
+test("places a declared agent no chat shows among the project's agents, in its declared team, and approves it; the file card keeps what waits", async ({ page }) => {
   const approved = agentsSent(page, "approve_project_item");
-  const started = agentsSent(page, "start_declared");
   await open(page, "#/project/billing");
   const card = fileCard(page, "~/billing");
   await expect(card.locator(".project-file__state")).toHaveText("Trusted");
-  // The lead, then its team beneath it in the file's order, the one awaiting approval with no chat yet included.
-  const rows = await card.locator(".declared-row").evaluateAll((rs) => rs.map((r) => `${(r as HTMLElement).dataset.depth ?? 0}${(r as HTMLElement).dataset.declared}`));
-  expect(rows).toEqual(["0lead", "1backend", "1tests", "1docs"]);
-  await expect(declaredRow(card, "lead")).toContainText("Running");
-  await expect(declaredRow(card, "backend")).toContainText("Paused");
-  await expect(declaredRow(card, "tests")).toContainText("Failed: kept exiting soon after starting");
-  // Failure alone takes colour.
-  await expect(declaredRow(card, "tests").locator(".row__subtitle")).toHaveClass(/is-alarm/);
-  await expect(declaredRow(card, "backend").locator(".row__subtitle")).not.toHaveClass(/is-alarm/);
-  // A running one opens its chat; Start where paused or failed; Approve where it waits.
-  await expect(declaredRow(card, "lead").locator('a[href="#/topic/t16"]')).toBeVisible();
-  await expect(declaredRow(card, "lead").getByRole("button")).toHaveCount(0);
-  await expect(declaredRow(card, "tests").getByRole("button", { name: "Start" })).toBeVisible();
+  const main = page.getByRole("main", { name: "billing" });
+  const agents = main.getByRole("region", { name: "Agents" });
+  // As iOS places them: the lead's chat, then the one with no chat yet in its team beneath it; the others' chats are Exited.
+  const rows = await agents.locator(".row").evaluateAll((rs) => rs.map((r) => `${(r as HTMLElement).dataset.depth ?? 0}${(r as HTMLElement).dataset.declared ?? (r.querySelector(".row__title")?.textContent ?? "")}`));
+  expect(rows).toEqual(["0Billing lead", "1docs"]);
+  await expect(main.getByRole("region", { name: "Exited" }).locator(".row", { hasText: "Invoice API" }).locator(".declared-mark")).toContainText("paused");
+  // The card lists no agent of its own: only what waits for approval.
+  await expect(card.locator(".declared-row")).toHaveCount(0);
+  await expect(card.locator(".project-file__pending")).toHaveCount(2);
   // Approving says exactly what it starts, and sends the hash shown.
-  await declaredRow(card, "docs").getByRole("button", { name: "Approve" }).click();
+  await declaredRow(agents, "docs").getByRole("button", { name: "Approve" }).click();
   const confirm = page.getByRole("dialog", { name: "Approve docs?" });
   await expect(confirm.locator("li")).toHaveText(["Agent API docs (docs): omp, low effort, in Billing lead’s team"]);
   await confirm.getByRole("button", { name: "Approve" }).click();
   await expect(page.locator(".toast")).toContainText("Approved docs");
   expect(approved).toEqual([{ folder: "/home/demo/billing", kind: "agent", id: "docs", hash: "billing-1" }]);
-  await expect(declaredRow(card, "docs")).toContainText("Running");
-  await expect(declaredRow(card, "docs").getByRole("button")).toHaveCount(0);
-  // A schedule the file added waits too.
+  await expect(agents.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  // A schedule the file added waits in the card.
   await card.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
   const schedule = page.getByRole("dialog", { name: "Approve weekly-deps?" });
   await expect(schedule.locator("li")).toHaveText(["Schedule weekly-deps: cron 0 9 * * 1 (Europe/Athens), the same Codex agent each run in /home/demo/billing/backend"]);
   await schedule.getByRole("button", { name: "Approve" }).click();
   await expect(card.locator(".project-file__pending")).toHaveCount(0);
   expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", kind: "schedule", id: "weekly-deps", hash: "billing-1" });
-  // The paused member's chat is listed with the exited ones until Start runs it again.
-  const main = page.getByRole("main", { name: "billing" });
-  await expect(main.getByRole("region", { name: "Exited" }).locator(".row", { hasText: "Invoice API" }).locator(".declared-mark")).toContainText("paused");
-  await declaredRow(card, "backend").getByRole("button", { name: "Start" }).click();
-  await expect(page.locator(".toast")).toContainText("Starting Invoice API");
-  expect(started).toEqual([{ folder: "/home/demo/billing", id: "backend" }]);
-  await expect(main.getByRole("region", { name: "Agents" }).locator(".row", { hasText: "Invoice API" })).toBeVisible();
-  await expect(declaredRow(card, "backend")).toContainText("Running");
 });
 
 test("trusts a project's file with the hash it showed, and rereads it when the file changed since", async ({ page }) => {
@@ -59,9 +45,10 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   const card = fileCard(page, "~/peak-coach");
   await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
   await expect(card).toContainText("Nothing in it runs until you trust this folder.");
-  // Its agents show nested by their declared manager before it is trusted.
-  await expect(declaredRow(card, "meals")).toHaveAttribute("data-depth", "1");
-  await expect(declaredRow(card, "coach")).toContainText("Untrusted");
+  // Its agents show among the project's, nested by their declared manager, before it is trusted.
+  const agents = page.getByRole("main", { name: "peak-coach" }).getByRole("region", { name: "Agents" });
+  await expect(declaredRow(agents, "meals")).toHaveAttribute("data-depth", "1");
+  await expect(declaredRow(agents, "coach")).toContainText("Untrusted");
   // The file changes after the page showed it.
   await fetch(`${MOCK}/project-file?folder=/home/demo/peak-coach&hash=coach-2`);
   await card.getByRole("button", { name: "Trust", exact: true }).click();
@@ -82,7 +69,7 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   await expect(card.locator(".project-file__state")).toHaveText("Trusted");
   expect(trusts.map((t) => t.hash)).toEqual(["coach-1", "coach-2"]);
   expect(trusts[1]).toEqual({ folder: "/home/demo/peak-coach", trusted: true, hash: "coach-2" });
-  await expect(declaredRow(card, "coach")).toContainText("Running");
+  await expect(agents.locator(".row", { hasText: "Coach" }).first()).toBeVisible();
   // Untrusting asks first, and says what stays.
   await card.getByRole("button", { name: "Untrust", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Stop trusting ~/peak-coach?" })).toContainText("its agents keep running as ordinary agents");
@@ -215,7 +202,7 @@ test("folds a project's muxscope.toml to one line, remembered for its folder, op
   const fold = card.locator(".project-file__fold");
   // Waiting for trust: open.
   await expect(fold).toHaveAttribute("aria-expanded", "true");
-  await expect(declaredRow(card, "lead")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Trust", exact: true })).toBeVisible();
   await fold.click();
   // One line: the file, its state, and nothing else.
   await expect(fold).toHaveAttribute("aria-expanded", "false");
@@ -236,11 +223,11 @@ test("folds a project's muxscope.toml to one line, remembered for its folder, op
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
-  await expect(declaredRow(card, "lead")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Trust", exact: true })).toBeVisible();
   // A trusted file with nothing to approve folds by default, but not while the owner approves on the page.
   await open(page, "#/project/api");
   const api = fileCard(page, "~/api");
-  await declaredRow(api, "docs").getByRole("button", { name: "Approve" }).click();
+  await api.locator(".project-file__pending", { hasText: "(docs)" }).getByRole("button", { name: "Approve" }).click();
   await page.getByRole("dialog", { name: "Approve docs?" }).getByRole("button", { name: "Approve" }).click();
   await api.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
   await page.getByRole("dialog", { name: "Approve weekly-deps?" }).getByRole("button", { name: "Approve" }).click();
