@@ -651,6 +651,8 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "providers" => Ok(crate::connections::list()),
+                "provider_inherits" => Ok(crate::connections::inherits()),
+                "capabilities" => Ok(crate::capabilities::status()),
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervision
                         .plugin(peer_pid)
@@ -912,6 +914,8 @@ fn serve(
                 }
                 // Addresses and states only.
                 "tailnet" => Ok(crate::tailnet::status()),
+                // The app endpoint's address in use, for its plugin, pages, and instances.
+                "app_address" => Ok(crate::tailnet::app_address()),
                 // An instance added or removed: the plugin reads its targets now.
                 "tailscale_sync" => {
                     hub.lock().unwrap().publish(&Event::TailscaleTargets);

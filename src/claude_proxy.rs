@@ -345,7 +345,7 @@ fn valid(report: &Value) -> bool {
         source.keys().all(|key| {
             matches!(
                 key.as_str(),
-                "present" | "expires_ms" | "refreshed_ms" | "refresh"
+                "present" | "expires_ms" | "refreshed_ms" | "refresh" | "git"
             )
         })
     });

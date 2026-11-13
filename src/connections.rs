@@ -194,6 +194,8 @@ struct Call {
 struct Registry {
     /// Each plugin connection's providers, with its plugin name.
     plugins: BTreeMap<u64, (String, Vec<Value>)>,
+    /// Each plugin connection's settings people's copies of it take, by name.
+    inherits: BTreeMap<u64, (String, Map<String, Value>)>,
     calls: HashMap<u64, Call>,
     next: u64,
 }
@@ -203,11 +205,62 @@ fn registry() -> &'static Mutex<Registry> {
     REGISTRY.get_or_init(Mutex::default)
 }
 
+/// The settings a provider says each person's copy of its plugin takes from
+/// this one's (`inherit`): at most 8, each a lowercase word naming a string of
+/// up to 256 characters, a number, or a boolean. Public values only: they are
+/// written into people's configs.
+fn inherit(provider: &Value) -> Result<Map<String, Value>> {
+    let Some(inherit) = provider.get("inherit").filter(|value| !value.is_null()) else {
+        return Ok(Map::new());
+    };
+    let table = inherit
+        .as_object()
+        .context("provider inherit: a table of settings")?;
+    ensure!(table.len() <= 8, "provider inherit: at most 8 settings");
+    for (key, value) in table {
+        word(&json!({"key": key}), "key").context("provider inherit: a setting's name")?;
+        ensure!(
+            !["enabled", "command"].contains(&key.as_str()),
+            "provider inherit: {key} is the admin's to set"
+        );
+        ensure!(
+            match value {
+                Value::String(text) =>
+                    text.chars().count() <= 256 && !text.chars().any(char::is_control),
+                Value::Number(_) | Value::Bool(_) => true,
+                _ => false,
+            },
+            "provider inherit {key}: text of up to 256 characters, a number, or a boolean"
+        );
+    }
+    Ok(table.clone())
+}
+
+/// `provider_inherits {}`: each plugin's settings its copy for a person
+/// takes, `{plugins: {PLUGIN: {KEY: VALUE}}}`, which `instance add` and
+/// `update` write into their config.
+pub fn inherits() -> Value {
+    let registry = registry().lock().unwrap();
+    let mut plugins = Map::new();
+    for (plugin, table) in registry.inherits.values() {
+        let merged = plugins
+            .entry(plugin.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(merged) = merged.as_object_mut() {
+            merged.extend(table.clone());
+        }
+    }
+    json!({"plugins": plugins})
+}
+
 /// A plugin's providers, replacing what it declared before.
 pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
-    let providers = providers
-        .as_array()
-        .context("providers is a list")?
+    let listed = providers.as_array().context("providers is a list")?;
+    let mut inherited = Map::new();
+    for provider in listed {
+        inherited.extend(inherit(provider)?);
+    }
+    let providers = listed
         .iter()
         .map(|provider| validate(provider, "own"))
         .collect::<Result<Vec<_>>>()?;
@@ -243,6 +296,13 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
             "provider_taken: {id} is the worker's own"
         );
     }
+    if inherited.is_empty() {
+        registry.inherits.remove(&connection);
+    } else {
+        registry
+            .inherits
+            .insert(connection, (plugin.to_owned(), inherited));
+    }
     if providers.is_empty() {
         registry.plugins.remove(&connection);
     } else {
@@ -266,6 +326,7 @@ pub fn forget(connection: u64) -> bool {
             true
         }
     });
+    registry.inherits.remove(&connection);
     registry.plugins.remove(&connection).is_some()
 }
 

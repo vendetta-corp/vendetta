@@ -3,19 +3,10 @@
 //! anything else in the file is kept), what they take from the admin, and
 //! their address. Nothing here runs as anyone else.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-
-/// A GitHub OAuth App client ID: public, letters, digits, and dots.
-pub(crate) fn valid_client_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
-}
 
 /// The Master's container project in every person's Muxscope.
 pub(crate) const MASTER: &str = "master";
@@ -33,7 +24,9 @@ pub(crate) struct Person<'a> {
     /// The admin's `[machines]`, for the image, runtime, and Claude proxy mode.
     pub(crate) machines: &'a crate::machines::Settings,
     pub(crate) limits: &'a crate::person::Limits,
-    pub(crate) github_client_id: Option<&'a str>,
+    /// Settings their copies of the admin's plugins take, by plugin, as
+    /// those plugins declare them (`inherit`, docs/protocol.md "Providers").
+    pub(crate) inherited: &'a toml::Table,
 }
 
 impl Person<'_> {
@@ -82,14 +75,23 @@ impl Person<'_> {
         let mut tables: toml::Table = toml::from_str(&text)?;
         tables.insert("person".into(), toml::Value::try_from(settings)?);
         tables.insert("machines".into(), machines.into());
-        if let Some(id) = self.github_client_id.filter(|id| valid_client_id(id)) {
-            let mut github = toml::Table::new();
-            github.insert("client_id".into(), id.into());
-            tables
-                .get_mut("plugins")
-                .and_then(toml::Value::as_table_mut)
-                .context("plugins")?
-                .insert("github".into(), github.into());
+        let plugins = tables
+            .get_mut("plugins")
+            .and_then(toml::Value::as_table_mut)
+            .context("plugins")?;
+        for (plugin, inherited) in self.inherited {
+            let Some(inherited) = inherited.as_table() else {
+                continue;
+            };
+            // What Muxscope sets in a table wins over what a plugin declares.
+            let table = plugins
+                .entry(plugin.clone())
+                .or_insert_with(|| toml::Table::new().into())
+                .as_table_mut()
+                .context("a plugin table")?;
+            for (key, value) in inherited {
+                table.entry(key.clone()).or_insert_with(|| value.clone());
+            }
         }
         Ok(tables)
     }
@@ -189,56 +191,6 @@ pub(crate) fn share(root: &Path, modes: super::registry::Modes) -> Result<()> {
     write_replacing(&state.join(SHARED), &serde_json::to_string(&modes)?, 0o600)
 }
 
-/// `text` with `[plugins.messaging.app]`'s `public_url` line set to `url`,
-/// every other byte kept; `None` when that table has no such line.
-pub(crate) fn with_public_url(text: &str, url: &str) -> Option<String> {
-    let mut out = String::with_capacity(text.len() + url.len());
-    let mut inside = false;
-    let mut done = false;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            inside = trimmed == "[plugins.messaging.app]";
-        } else if inside
-            && !done
-            && trimmed
-                .strip_prefix("public_url")
-                .is_some_and(|rest| rest.trim_start().starts_with('='))
-        {
-            let ending = if line.ends_with('\n') { "\n" } else { "" };
-            out.push_str(&format!("public_url = \"{url}\"{ending}"));
-            done = true;
-            continue;
-        }
-        out.push_str(line);
-    }
-    let parsed: toml::Table = toml::from_str(&out).ok()?;
-    let set = parsed
-        .get("plugins")
-        .and_then(|v| v.get("messaging"))
-        .and_then(|v| v.get("app"))
-        .and_then(|v| v.get("public_url"))
-        .and_then(toml::Value::as_str)
-        == Some(url);
-    (done && set).then_some(out)
-}
-
-/// Their app endpoint's address, which their `app pair` and page links read.
-pub(crate) fn set_url(root: &Path, url: &str) -> Result<()> {
-    ensure!(
-        url.starts_with("wss://") && !url.contains(['"', '\\', '\n']),
-        "A public_url is a wss:// address"
-    );
-    let path = crate::person::config_file(root);
-    let text = fs::read_to_string(&path).context("Read their config.toml")?;
-    let changed = with_public_url(&text, url)
-        .context("Their config has no [plugins.messaging.app] public_url line")?;
-    if changed != text {
-        write_replacing(&path, &changed, 0o600)?;
-    }
-    Ok(())
-}
-
 /// Write a file through a temporary beside it, so readers see old or new.
 pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> {
     let directory = path.parent().context("No parent")?;
@@ -257,25 +209,11 @@ pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_public_url_line_changes_and_nothing_else() {
-        let text = "# mine\n[plugins.messaging.app]\nlisten = \"127.0.0.1:8744\"\npublic_url = \"wss://a:8744/v1\"  # x\n\n[other]\npublic_url = \"keep\"\n";
-        let changed = with_public_url(text, "wss://n.t.ts.net/v1").unwrap();
-        assert_eq!(
-            changed,
-            "# mine\n[plugins.messaging.app]\nlisten = \"127.0.0.1:8744\"\npublic_url = \"wss://n.t.ts.net/v1\"\n\n[other]\npublic_url = \"keep\"\n"
-        );
-        assert_eq!(
-            with_public_url("[plugins.messaging.app]\nlisten = \"x\"\n", "wss://n/v1"),
-            None
-        );
-    }
-
     fn person<'a>(
         root: &'a Path,
         machines: &'a crate::machines::Settings,
         limits: &'a crate::person::Limits,
-        github: Option<&'a str>,
+        inherited: &'a toml::Table,
     ) -> Person<'a> {
         Person {
             name: "ana",
@@ -287,7 +225,7 @@ mod tests {
             public_url: "wss://h.ts.net:8744/v1",
             machines,
             limits,
-            github_client_id: github,
+            inherited,
         }
     }
 
@@ -300,7 +238,11 @@ mod tests {
             ..Default::default()
         };
         let limits = crate::person::Limits::default();
-        let ana = person(&root, &machines, &limits, Some("Iv1.abc"));
+        let inherited: toml::Table = toml::from_str(
+            "[github]\nclient_id = \"Iv1.abc\"\n[host-tmux]\nsocket = \"/elsewhere\"\n",
+        )
+        .unwrap();
+        let ana = person(&root, &machines, &limits, &inherited);
         assert!(write_person(&ana).unwrap());
         assert!(!write_person(&ana).unwrap(), "nothing changes twice");
         assert!(person_current(&ana));
@@ -316,7 +258,18 @@ mod tests {
         assert_eq!(config.machines.checkouts, root.join("home/projects"));
         assert_eq!(config.master.project, MASTER);
         assert!(!config.plugins["host-tmux"].enabled);
-        assert!(config.plugins.contains_key("github"));
+        assert_eq!(
+            config.plugins["github"].settings::<toml::Table>().unwrap()["client_id"].as_str(),
+            Some("Iv1.abc")
+        );
+        // A table Muxscope sets keeps its own values.
+        assert_ne!(
+            config.plugins["host-tmux"]
+                .settings::<toml::Table>()
+                .unwrap()["socket"]
+                .as_str(),
+            Some("/elsewhere")
+        );
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         // What the admin added by hand stays; what Muxscope owns comes back.
@@ -330,8 +283,9 @@ mod tests {
             text.contains("ntfy.sh/t") && text.contains("muxscope.ana."),
             "{text}"
         );
-        // Another admin's GitHub app is never written without one.
-        let without = person(&root, &machines, &limits, None);
+        // Nothing is inherited that no plugin declares.
+        let none = toml::Table::new();
+        let without = person(&root, &machines, &limits, &none);
         let tables = without.tables().unwrap();
         assert!(tables["plugins"].get("github").is_none());
     }

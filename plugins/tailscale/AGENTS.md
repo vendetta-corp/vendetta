@@ -4,18 +4,18 @@ Rules for `plugins/tailscale` and `src/tailnet.rs`.
 
 ## Files
 
-- `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` writes a person's config).
+- `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
 
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
-- Tailscale serve entries are the `tailscale` plugin's while it runs; the core and
-  `muxscope instance` never run `tailscale` then, and without it work by port as before.
+- Tailscale serve entries are the `tailscale` plugin's; the core and `muxscope instance`
+  never run `tailscale`, and without the plugin nothing serves a person's port.
   It changes only entries it made or took over for a target (`tailscale/owned.json`),
   never another, and never changes the tailnet's policy or approves anything. A name
   becomes the address in use only once it answers from this machine, and goes back to
-  the port after three misses; only a `public_url` that is a target's own port or name
+  the port after three misses; only an address that is a target's own port or name
   address changes. The port entry stays while the target lives, so no paired device
   loses its address. A name waiting for approval says so, with the one-time step, in
   `instance list` and the apps' People.

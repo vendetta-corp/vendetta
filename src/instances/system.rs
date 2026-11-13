@@ -1,14 +1,12 @@
 //! The machine people live on: what can be observed without changing it,
 //! and the one runner every command goes through. Nothing here needs root:
-//! a person's workers are the admin's own user units, and what Tailscale
-//! serves changes as its operator.
+//! a person's workers are the admin's own user units.
 //!
-//! Tests replace `systemctl` and `tailscale` with stand-ins in the directory
+//! Tests replace `systemctl` with a stand-in in the directory
 //! `MUXSCOPE_INSTANCE_BIN` names.
 
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
@@ -56,7 +54,6 @@ impl System {
                 command.arg("--user");
                 command
             }
-            Program::Tailscale => Command::new(self.program("tailscale")),
             Program::Muxscope => {
                 Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("muxscope")))
             }
@@ -172,20 +169,6 @@ impl System {
         }
         ports
     }
-
-    pub(crate) fn serve_status(&self) -> Result<Serve> {
-        let output = self
-            .command(Program::Tailscale)
-            .args(["serve", "status", "--json"])
-            .stderr(Stdio::null())
-            .output()
-            .context("Run tailscale serve status")?;
-        ensure!(
-            output.status.success(),
-            "tailscale serve status failed; is tailscale running?"
-        );
-        Serve::parse(&String::from_utf8_lossy(&output.stdout))
-    }
 }
 
 fn poll(seconds: u64, ready: impl Fn() -> bool) -> bool {
@@ -232,49 +215,11 @@ pub(crate) fn endpoint_up(port: u16) -> bool {
     stream.read_exact(&mut start).is_ok() && &start == b"HTTP/"
 }
 
-/// What `tailscale serve` publishes.
-#[derive(Debug, Default)]
-pub(crate) struct Serve {
-    pub(crate) ports: HashSet<u16>,
-    /// The `/` proxy target of each HTTPS port.
-    pub(crate) proxies: HashMap<u16, String>,
-}
-
-impl Serve {
-    pub(crate) fn parse(json: &str) -> Result<Serve> {
-        let value: Value = if json.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(json).context("Parse tailscale serve status")?
-        };
-        let mut serve = Serve::default();
-        if let Some(tcp) = value["TCP"].as_object() {
-            serve
-                .ports
-                .extend(tcp.keys().filter_map(|port| port.parse::<u16>().ok()));
-        }
-        if let Some(web) = value["Web"].as_object() {
-            for (host, site) in web {
-                let Some(port) = host.rsplit(':').next().and_then(|p| p.parse().ok()) else {
-                    continue;
-                };
-                serve.ports.insert(port);
-                if let Some(proxy) = site["Handlers"]["/"]["Proxy"].as_str() {
-                    serve.proxies.insert(port, proxy.to_owned());
-                }
-            }
-        }
-        Ok(serve)
-    }
-}
-
 /// What a step runs.
 #[derive(Debug, Clone)]
 pub(crate) enum Program {
     /// `systemctl --user`: the admin's own user manager.
     Systemctl,
-    /// `tailscale`, as its operator.
-    Tailscale,
     /// This `muxscope`.
     Muxscope,
     /// The admin's Podman.
@@ -285,7 +230,6 @@ impl Program {
     fn name(&self) -> &'static str {
         match self {
             Program::Systemctl => "systemctl",
-            Program::Tailscale => "tailscale",
             Program::Muxscope => "muxscope",
             Program::Podman(_) => "podman",
         }
@@ -313,14 +257,6 @@ impl Cmd {
     pub(crate) fn systemctl<I: IntoIterator<Item = S>, S: Into<String>>(args: I) -> Cmd {
         Cmd::Run {
             program: Program::Systemctl,
-            args: strings(args),
-            tolerate: false,
-        }
-    }
-
-    pub(crate) fn tailscale<I: IntoIterator<Item = S>, S: Into<String>>(args: I) -> Cmd {
-        Cmd::Run {
-            program: Program::Tailscale,
             args: strings(args),
             tolerate: false,
         }
@@ -428,8 +364,9 @@ impl fmt::Display for Wait {
     }
 }
 
-/// The tailnet address an instance on `port` gets, from the owner's own
-/// `public_url` (same scheme and host) or an explicit host.
+/// The tailnet address an instance on `port` gets: on an explicit host (the
+/// tailnet node's, while the Tailscale plugin reports it), or on the host of
+/// the owner's own app address, with the same scheme.
 pub(crate) fn public_url(owner: Option<&str>, host: Option<&str>, port: u16) -> Result<String> {
     if let Some(host) = host {
         ensure!(
@@ -440,7 +377,8 @@ pub(crate) fn public_url(owner: Option<&str>, host: Option<&str>, port: u16) -> 
     }
     let Some(owner) = owner else {
         bail!(
-            "Your config has no [plugins.messaging.app] public_url; pass --tailnet-host HOST.ts.net"
+            "Your worker knows no app endpoint address to take the host from; pass \
+             --tailnet-host HOST.ts.net"
         );
     };
     let (scheme, rest) = owner
@@ -479,19 +417,6 @@ mod tests {
         );
         assert!(public_url(None, None, 8744).is_err());
         assert!(public_url(None, Some("h:1"), 8744).is_err());
-    }
-
-    #[test]
-    fn serve_status_names_ports_and_proxies() {
-        let serve = Serve::parse(
-            r#"{"TCP":{"8743":{"HTTPS":true},"9000":{"TCPForward":"127.0.0.1:9"}},
-               "Web":{"arch.b.ts.net:8743":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8743"}}}}}"#,
-        )
-        .unwrap();
-        assert!(serve.ports.contains(&8743) && serve.ports.contains(&9000));
-        assert_eq!(serve.proxies[&8743], "http://127.0.0.1:8743");
-        assert!(Serve::parse("{}").unwrap().ports.is_empty());
-        assert!(Serve::parse("").unwrap().ports.is_empty());
     }
 
     #[test]

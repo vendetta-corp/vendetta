@@ -1,54 +1,132 @@
 //! What the admin has to share with people: each capability a person can take
 //! through the admin (`muxscope instance --claude-login`, `--git`, `--voice`)
-//! is available only while the admin itself has it configured.
+//! is available only while the admin's plugins offer it now: the Claude
+//! proxy's report (its login, and whether it serves git), and the speech
+//! service's `offer`. Elsewhere than the worker, the worker is asked
+//! (`capabilities`).
 
 use crate::instances::registry::Capability;
-use std::sync::OnceLock;
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Offered {
     claude: bool,
     git: bool,
     voice: bool,
 }
 
-static OFFERED: OnceLock<Offered> = OnceLock::new();
+/// Set in the worker, which reads its plugins' state itself.
+static IN_WORKER: AtomicBool = AtomicBool::new(false);
+/// A listing asks for each person's capabilities at once: read once a second.
+const FRESH: Duration = Duration::from_secs(1);
 
-/// Read once at the worker's start, from its config.
-pub fn configure(config: &crate::config::Config) {
-    let proxy = config
-        .plugins
-        .get(crate::claude_proxy::PLUGIN)
-        .filter(|plugin| plugin.enabled);
-    let git = proxy.is_some_and(|plugin| {
-        plugin
-            .settings::<toml::Table>()
-            .ok()
-            .and_then(|table| table.get("git")?.get("hosts")?.as_table().cloned())
-            .is_some_and(|hosts| !hosts.is_empty())
-    });
-    // Voice is the speech plugin's: transcription, narration, or both.
-    let voice = config
-        .plugins
-        .get(crate::plugins::SPEECH)
-        .filter(|plugin| plugin.enabled)
-        .and_then(|plugin| plugin.settings::<toml::Table>().ok())
-        .is_some_and(|table| {
-            table.contains_key("transcription") || table.contains_key("narration")
-        });
-    let _ = OFFERED.set(Offered {
-        claude: proxy.is_some(),
-        git,
-        voice,
-    });
+/// The worker serves the live state from here on.
+pub fn serve() {
+    IN_WORKER.store(true, Ordering::Release);
+}
+
+/// What the Claude proxy reports (`claude_login`) and the speech service
+/// offers (`offer`) say the admin has.
+fn from(proxy: &Value, speech: &Value) -> Offered {
+    let running = proxy["plugin"] == "running";
+    Offered {
+        claude: running,
+        git: running && proxy["source"]["git"] == true,
+        voice: speech["transcription"].is_string() || speech["narration"] == true,
+    }
+}
+
+/// In the worker: its plugins' state now.
+fn live() -> Offered {
+    static KEPT: Mutex<Option<(Instant, Offered)>> = Mutex::new(None);
+    if let Some((at, offered)) = *KEPT.lock().unwrap()
+        && at.elapsed() < FRESH
+    {
+        return offered;
+    }
+    let speech = crate::services::call_as_worker(
+        muxscope_protocol::services::SPEECH,
+        "offer",
+        json!({}),
+        None,
+        Some(Duration::from_secs(2)),
+        &AtomicBool::new(false),
+    )
+    .unwrap_or_default();
+    let offered = from(&crate::claude_proxy::status(), &speech);
+    *KEPT.lock().unwrap() = Some((Instant::now(), offered));
+    offered
+}
+
+/// `capabilities {}`: `{claude, git, voice}`, what the admin has to give now.
+pub fn status() -> Value {
+    let offered = live();
+    json!({"claude": offered.claude, "git": offered.git, "voice": offered.voice})
+}
+
+/// Outside the worker: as the worker says, once per process; none without one.
+fn asked() -> Offered {
+    static ASKED: Mutex<Option<Offered>> = Mutex::new(None);
+    let mut asked = ASKED.lock().unwrap();
+    *asked.get_or_insert_with(|| {
+        let answer = muxscope_protocol::socket_path()
+            .and_then(|socket| muxscope_protocol::Client::connect(&socket, "capabilities"))
+            .and_then(|client| {
+                client.call_timeout("capabilities", json!({}), Duration::from_secs(5))
+            })
+            .unwrap_or_default();
+        Offered {
+            claude: answer["claude"] == true,
+            git: answer["git"] == true,
+            voice: answer["voice"] == true,
+        }
+    })
 }
 
 /// Whether the admin has `capability` to give.
 pub fn available(capability: Capability) -> bool {
-    let offered = OFFERED.get().copied().unwrap_or_default();
+    let offered = if IN_WORKER.load(Ordering::Acquire) {
+        live()
+    } else {
+        asked()
+    };
     match capability {
         Capability::Claude => offered.claude,
         Capability::Git => offered.git,
         Capability::Voice => offered.voice,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_offered_is_what_the_plugins_say_now() {
+        let none = from(&json!({"plugin": "unavailable"}), &Value::Null);
+        assert_eq!(none, Offered::default());
+        let proxy = json!({"plugin": "running", "source": {"present": true, "git": true}});
+        let speech = json!({"transcription": "command", "narration": false});
+        assert_eq!(
+            from(&proxy, &speech),
+            Offered {
+                claude: true,
+                git: true,
+                voice: true
+            }
+        );
+        let no_git = json!({"plugin": "running", "source": {"present": true}});
+        let narration = json!({"transcription": null, "narration": true});
+        assert_eq!(
+            from(&no_git, &narration),
+            Offered {
+                claude: true,
+                git: false,
+                voice: true
+            }
+        );
     }
 }

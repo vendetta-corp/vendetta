@@ -133,7 +133,9 @@ until you pick it.
 # curl = "curl"                 # checks a name answers
 ```
 
-The plugin serves your app endpoint (`[plugins.messaging.app] listen`) and each
+The plugin serves your app endpoint (the port of whichever plugin serves
+[`endpoint`](protocol.md#methods-the-worker-asks-for): messaging's
+`[plugins.messaging.app] listen`) and each
 [instance](instances.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
@@ -170,19 +172,20 @@ hosted only by tagged nodes, and the plugin serves names only there. People who 
 this machine through a node share, not as members of the tailnet, may not reach its
 Services: their devices keep the port address.
 
-Once a name answers, the worker makes it the address in use: your `public_url`, or the
-instance's (in its registry entry and its own config). New pairing codes, QR links,
-and web addresses use the name from then on. The port entry stays, so devices paired at
-it keep working. A name that misses three checks in a row goes back to the port. Only a
-`public_url` that is a target's own port or name address changes; one you set to
-anything else stays.
+Once a name answers, the worker makes it the address in use, kept in its state (yours in
+your state folder, each person's in theirs), never in a config. New pairing codes, QR
+links, page links, and web addresses use the name from then on; messaging reads it when
+it starts and when pairing (`app_address`), and a person's worker restarts to take it.
+The port entry stays, so devices paired at it keep working. A name that misses three
+checks in a row goes back to the port. Only an address that is a target's own port or
+name address moves; a `public_url` you set to anything else stays in use.
 
 The plugin changes only what it serves for a target (`tailscale/owned.json` in the state
 directory), takes over an existing port entry that already proxies to the target, and
 never touches another entry. When an instance goes, so do its port and its name. An
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
-ports work as before. Without the plugin, `instance add` and `remove` run
-`tailscale serve` for the port themselves.
+ports work as before. Muxscope itself never runs `tailscale`: without the plugin,
+nothing serves a person's endpoint beyond this computer, and `instance add` says so.
 
 ### GitHub
 
@@ -194,8 +197,8 @@ client_id = "Ov23li..."   # your GitHub OAuth App's client ID: public, no secret
 
 Make the OAuth App once at github.com/settings/developers → **New OAuth App** (any
 homepage; the callback is unused, such as `http://127.0.0.1/`), then tick **Enable Device
-Flow**. `instance add` and `update` give people the same `client_id`; each person connects
-their own account.
+Flow**. `instance add` and `update` give people the same `client_id` while the plugin runs
+(it declares it as a setting people take); each person connects their own account.
 
 Connect from Settings → Connections, or `muxscope providers connect github`, which prints
 GitHub's code and address. The token, with scope `repo`, stays in your state folder

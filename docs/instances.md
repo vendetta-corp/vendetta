@@ -29,9 +29,9 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
   the image is built by the first `update` after they have a machine.
 - `loginctl enable-linger`, so your user manager, and their Muxscope with it, keeps
   running when you log out.
-- For their addresses on your tailnet: `sudo tailscale set --operator=$USER`, so
-  `tailscale serve` runs as you. With the [Tailscale plugin](plugins.md#tailscale) the
-  plugin does the serving.
+- For their addresses on your tailnet, the [Tailscale plugin](plugins.md#tailscale), with
+  `sudo tailscale set --operator=$USER` once, so it runs `tailscale serve` as you. Without
+  it, serve each person's port yourself; `add` says which.
 
 ## What `add` makes
 
@@ -41,15 +41,15 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
   user units, which run `muxscope person ana …` in their folder. A person runs your
   installed Muxscope.
 - A config you own (`people/ana/config/muxscope/config.toml`): the next free app port
-  from 8744 and a `public_url` on your tailnet host (from your own
-  `[plugins.messaging.app] public_url`, or `--tailnet-host`), their machines' names
+  from 8744 and a `public_url` on your tailnet host (this machine's, as the Tailscale
+  plugin reports it, else your own app address's, or `--tailnet-host`), their machines' names
   (`muxscope.ana.PROJECT`), limits, and image. `update` writes these tables again; any
   other table you add (their `[plugins.ntfy]`, say) stays.
 - Their Master: an agent in their `master` container project.
-- Their tailnet port (`tailscale serve --bg --https=PORT http://127.0.0.1:PORT`), and a
-  pairing code. With the Tailscale plugin, their own name (`muxscope-HOST-ana.TAILNET`) beside
-  it, which becomes their address once a tailnet admin defines its Service and approves
-  this machine as its host; `list` shows what it waits for.
+- A pairing code, and with the Tailscale plugin their tailnet port and their own name
+  (`muxscope-HOST-ana.TAILNET`) beside it, which becomes their address once a tailnet
+  admin defines its Service and approves this machine as its host; `list` shows what it
+  waits for.
 
 Their machines' limits are yours to set:
 
@@ -112,7 +112,8 @@ over yours there. See
 ## Their own accounts
 
 They connect GitHub (and providers like it) themselves, in their Settings → Connections,
-with the `client_id` copied from your `[plugins.github]`. Its token stays in their folder
+with your `[plugins.github] client_id`, which `add` and `update` write into their config
+while your GitHub plugin runs. Its token stays in their folder
 and reaches only their machines; you see only whether it is connected and as whom (People,
 `instance list`: "connected: GitHub: octocat").
 

@@ -1,18 +1,31 @@
-//! The worker's half of the Tailscale plugin: the addresses it serves (the
-//! admin's app endpoint and each instance's, by port), the status it reports,
-//! and each address's switch to its own tailnet name once that name answers.
-//! The plugin alone runs `tailscale`; without it, nothing here acts.
+//! The worker's half of the Tailscale plugin: the addresses it serves (this
+//! worker's app endpoint and each instance's, by port), the status it
+//! reports, and each address's switch to its own tailnet name once that name
+//! answers. The plugin alone runs `tailscale`; without it, nothing here acts.
+//!
+//! The app endpoint is whatever plugin serves the `endpoint` method; the
+//! address in use is kept here, in the worker's state (`app-address.json`),
+//! never written into anyone's config.
 
-use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+use anyhow::{Result, ensure};
+use muxscope_protocol::services::{ENDPOINT, Endpoint};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 /// The plugin's name in `[plugins.*]`.
 pub const PLUGIN: &str = "tailscale";
 /// Where the owner approves a service's host.
 pub const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
+/// Where an app endpoint's address went, in a worker's state directory: the
+/// admin's worker writes its own and each person's.
+const MOVED: &str = "app-address.json";
+/// The last endpoint a plugin served, so its restart keeps the target.
+const SERVED: &str = "app-endpoint.json";
+/// How long the plugin has to say what endpoint it runs.
+const ENDPOINT_DEADLINE: Duration = Duration::from_secs(2);
 
 /// One app endpoint the plugin serves: on its port, and at its own name.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -24,31 +37,147 @@ pub struct Target {
     pub port: u16,
 }
 
-/// The admin's own endpoint port, from `[plugins.messaging.app] listen`.
-fn admin_port(config: &toml::Table) -> Option<u16> {
-    let messaging = config.get("plugins")?.get("messaging")?;
-    if messaging.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
-        return None;
+/// An address moved from an endpoint's own `public_url`, kept while that
+/// `public_url` stays what it was.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Moved {
+    pub from: String,
+    pub url: String,
+}
+
+/// The address in use for an endpoint whose own address is `public_url`.
+pub(crate) fn in_use(moved: Option<&Moved>, public_url: &str) -> String {
+    match moved {
+        Some(moved) if moved.from == public_url => moved.url.clone(),
+        _ => public_url.to_owned(),
     }
-    messaging
-        .get("app")?
-        .get("listen")?
-        .as_str()?
-        .rsplit(':')
-        .next()?
-        .parse()
+}
+
+pub(crate) fn read_moved(state: &Path) -> Option<Moved> {
+    serde_json::from_slice(&std::fs::read(state.join(MOVED)).ok()?).ok()
+}
+
+pub(crate) fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
+    ensure!(
+        moved.url.starts_with("wss://") && !moved.url.contains(char::is_whitespace),
+        "An app address is a wss:// URL"
+    );
+    muxscope_protocol::private_state_directory(state)?;
+    crate::instances::setup::write_replacing(
+        &state.join(MOVED),
+        &serde_json::to_string(moved)?,
+        0o600,
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Served {
+    plugin: String,
+    endpoint: Endpoint,
+}
+
+/// This worker's app endpoint: as the plugin serving `endpoint` says, or,
+/// while that plugin is down but still enabled, as it last said. Only in
+/// the worker; elsewhere [`app_address`] through it.
+pub(crate) fn endpoint() -> Option<Endpoint> {
+    let state = muxscope_protocol::state_directory();
+    let path = state.join(SERVED);
+    let kept: Option<Served> = std::fs::read(&path)
         .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let listed = crate::services::list();
+    let serving = listed["services"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|service| {
+            service["methods"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|method| method["name"] == ENDPOINT)
+        });
+    if let Some(service) = serving {
+        let name = service["name"].as_str().unwrap_or_default();
+        let plugin = service["plugin"].as_str().unwrap_or_default().to_owned();
+        let answer = crate::services::call_as_worker(
+            name,
+            ENDPOINT,
+            json!({}),
+            None,
+            Some(ENDPOINT_DEADLINE),
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        match answer.map(serde_json::from_value::<Option<Endpoint>>) {
+            Ok(Ok(endpoint)) => {
+                let served = endpoint.clone().map(|endpoint| Served { plugin, endpoint });
+                if served != kept {
+                    let saved = match &served {
+                        Some(served) => muxscope_protocol::private_state_directory(&state)
+                            .and_then(|()| {
+                                crate::instances::setup::write_replacing(
+                                    &path,
+                                    &serde_json::to_string(served)?,
+                                    0o600,
+                                )
+                            }),
+                        None => std::fs::remove_file(&path)
+                            .or_else(|error| match error.kind() {
+                                std::io::ErrorKind::NotFound => Ok(()),
+                                _ => Err(error),
+                            })
+                            .map_err(Into::into),
+                    };
+                    if let Err(error) = saved {
+                        eprintln!("App endpoint: keep {}: {error:#}", path.display());
+                    }
+                }
+                return endpoint;
+            }
+            Ok(Err(error)) => eprintln!("App endpoint: {name} answered {ENDPOINT} oddly: {error}"),
+            Err(error) => eprintln!("App endpoint: {name}: {error:#}"),
+        }
+    }
+    let kept = kept?;
+    let config = crate::config::load_current().ok()?;
+    crate::plugins::enabled_plugins(&config)
+        .any(|(name, _)| *name == kept.plugin)
+        .then_some(kept.endpoint)
 }
 
-fn config_table(path: Option<&Path>) -> Option<toml::Table> {
-    toml::from_str(&std::fs::read_to_string(path?).ok()?).ok()
+/// `app_address`: this worker's app endpoint's address in use and its port,
+/// each null without an endpoint.
+pub fn app_address() -> Value {
+    let Some(endpoint) = endpoint() else {
+        return json!({"url": null, "port": null});
+    };
+    let moved = read_moved(&muxscope_protocol::state_directory());
+    json!({"url": in_use(moved.as_ref(), &endpoint.public_url), "port": endpoint.port()})
 }
 
-/// The admin's endpoint, then every instance not being removed.
+/// The app endpoint's address in use and its port, asked of this user's
+/// worker from any process; nulls without one.
+pub fn ask_app_address() -> (Option<String>, Option<u16>) {
+    let answer = muxscope_protocol::socket_path()
+        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "app-address"))
+        .and_then(|client| client.call_timeout("app_address", json!({}), Duration::from_secs(5)));
+    match answer {
+        Ok(answer) => (
+            answer["url"].as_str().map(str::to_owned),
+            answer["port"]
+                .as_u64()
+                .and_then(|port| u16::try_from(port).ok()),
+        ),
+        Err(_) => (None, None),
+    }
+}
+
+/// This worker's endpoint, then every instance not being removed.
 pub fn current_targets() -> Result<Vec<Target>> {
     let mut targets = Vec::new();
-    let path = crate::config::path(crate::master_start::config_path().map(Path::to_owned))?;
-    if let Some(port) = config_table(path.as_deref()).as_ref().and_then(admin_port) {
+    if let Some(port) = endpoint().as_ref().and_then(Endpoint::port) {
         targets.push(Target {
             id: "admin".into(),
             instance: None,
@@ -297,7 +426,7 @@ pub fn switch_to(current: &str, address: &Address) -> Option<String> {
     (current != wanted && ours.contains(&Some(current))).then(|| wanted.to_owned())
 }
 
-/// Every target's address in use: the admin's config and each instance's.
+/// Every target's address in use: this worker's and each instance's.
 fn follow(report: &Value) -> Result<()> {
     static FOLLOWING: Mutex<()> = Mutex::new(());
     let _one = FOLLOWING.lock().unwrap();
@@ -319,34 +448,25 @@ fn follow(report: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The admin's own `public_url`, in their config, which `app pair` reads.
+/// This worker's own address in use, which its endpoint's plugin reads
+/// (`app_address`), kept in its state.
 fn follow_admin(address: &Address) -> Result<()> {
-    let Some(path) = crate::config::path(crate::master_start::config_path().map(Path::to_owned))?
-    else {
+    let Some(endpoint) = endpoint() else {
         return Ok(());
     };
-    let text = std::fs::read_to_string(&path)?;
-    let table: toml::Table = toml::from_str(&text).context("config.toml must parse")?;
-    let Some(current) = table
-        .get("plugins")
-        .and_then(|v| v.get("messaging"))
-        .and_then(|v| v.get("app"))
-        .and_then(|v| v.get("public_url"))
-        .and_then(toml::Value::as_str)
-    else {
+    let state = muxscope_protocol::state_directory();
+    let current = in_use(read_moved(&state).as_ref(), &endpoint.public_url);
+    let Some(url) = switch_to(&current, address) else {
         return Ok(());
     };
-    let Some(url) = switch_to(current, address) else {
-        return Ok(());
-    };
-    let changed = crate::instances::setup::with_public_url(&text, &url)
-        .context("No public_url line in [plugins.messaging.app] to change")?;
-    let mode = {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(&path)?.permissions().mode() & 0o777
-    };
-    crate::instances::setup::write_replacing(&path, &changed, mode)?;
-    eprintln!("Your app endpoint's public_url is now {url}");
+    write_moved(
+        &state,
+        &Moved {
+            from: endpoint.public_url,
+            url: url.clone(),
+        },
+    )?;
+    eprintln!("Your app endpoint's address is now {url}");
     Ok(())
 }
 
@@ -475,14 +595,30 @@ mod tests {
     }
 
     #[test]
-    fn the_admin_port_comes_from_the_messaging_endpoint() {
-        let table: toml::Table =
-            toml::from_str("[plugins.messaging.app]\nlisten = \"127.0.0.1:8743\"\n").unwrap();
-        assert_eq!(admin_port(&table), Some(8743));
-        let off: toml::Table = toml::from_str(
-            "[plugins.messaging]\nenabled = false\n[plugins.messaging.app]\nlisten = \"127.0.0.1:8743\"\n",
-        )
-        .unwrap();
-        assert_eq!(admin_port(&off), None);
+    fn a_moved_address_holds_while_the_endpoint_keeps_its_own() {
+        let moved = Moved {
+            from: "wss://arch.t.ts.net:8743/v1".into(),
+            url: "wss://muxscope-arch.t.ts.net/v1".into(),
+        };
+        assert_eq!(
+            in_use(Some(&moved), "wss://arch.t.ts.net:8743/v1"),
+            "wss://muxscope-arch.t.ts.net/v1"
+        );
+        // The owner set another address: theirs is in use.
+        assert_eq!(
+            in_use(Some(&moved), "wss://elsewhere.example/v1"),
+            "wss://elsewhere.example/v1"
+        );
+        assert_eq!(in_use(None, "wss://a/v1"), "wss://a/v1");
+        let root = crate::test_support::tempdir().unwrap();
+        let state = root.path().join("state");
+        assert_eq!(read_moved(&state), None);
+        write_moved(&state, &moved).unwrap();
+        assert_eq!(read_moved(&state), Some(moved));
+        let bad = Moved {
+            from: String::new(),
+            url: "https://x/".into(),
+        };
+        assert!(write_moved(&state, &bad).is_err());
     }
 }

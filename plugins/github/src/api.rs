@@ -75,6 +75,11 @@ impl std::fmt::Display for Unauthorized {
 impl std::error::Error for Unauthorized {}
 
 impl Api {
+    /// The OAuth App's public client ID, which people's copies of the plugin take.
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
     pub fn new(web: &str, api: &str, client_id: &str) -> Result<Self> {
         ensure!(
             !client_id.is_empty()

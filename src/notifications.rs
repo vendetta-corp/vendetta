@@ -502,7 +502,7 @@ fn run(
             }
             // This user's sessions kept in step with what the admin shares.
             crate::shared_reload::start(server.publisher());
-            crate::capabilities::configure(&config);
+            crate::capabilities::serve();
             Some(server)
         }
         Err(error) if plugins_enabled => {
