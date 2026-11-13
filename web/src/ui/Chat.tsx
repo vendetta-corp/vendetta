@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -115,7 +115,7 @@ function tidyMenu(items: MenuItem[]): MenuItem[] {
   return kept;
 }
 
-export function Chat({ topic, inspector }: { topic?: string; inspector: boolean }) {
+export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: string; inspector: boolean; inspectorRoom?: boolean }) {
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   const all = useApp((s) => s.state.messages[topic ?? ""]);
   const synced = useApp((s) => !!s.state.epoch);
@@ -593,6 +593,15 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           {!simple && <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />}
           {!simple && topic && !inspector && <Button variant="ghost" label="Check status" icon={<Info size={18} />} onClick={() => store.inspect("status", topic)} />}
           {!simple && topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect("terminal", topic)} />}
+          {topic && inspectorRoom && (
+            <Button
+              variant="ghost"
+              label={inspector ? "Hide details" : "Show details"}
+              icon={inspector ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+              pressed={inspector}
+              onClick={() => store.toggleInspector()}
+            />
+          )}
           <Button variant="ghost" label="More" icon={<MoreHorizontal size={18} />} onClick={menu.fromButton} />
         </div>
         {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}

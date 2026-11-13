@@ -25,6 +25,9 @@ import { MediaViewerHost } from "./ui/MediaViewer";
 import { MarkEditorHost } from "./ui/MarkEditor";
 import "./ui/markViewer";
 
+/** How wide the window is when the inspector first has room beside a chat. */
+export const INSPECTOR_FROM = 1280;
+
 function useWidth(): number {
   const [width, setWidth] = useState(window.innerWidth);
   useEffect(() => {
@@ -108,8 +111,10 @@ export function App() {
   const linkedPage = useApp((s) => s.linkedPage);
   const width = useWidth();
   const simple = useApp((s) => s.simple);
-  // Simple mode has no inspector beside a chat.
-  const inspector = !simple && width >= 1500 && route.kind === "topic";
+  // Simple mode has no inspector beside a chat; from 1280 pixels there is room, and it shows unless hidden.
+  const inspectorOpen = useApp((s) => s.inspectorOpen);
+  const inspectorRoom = !simple && width >= INSPECTOR_FROM && route.kind === "topic";
+  const inspector = inspectorRoom && inspectorOpen;
   const narrow = width < 900;
 
   useEffect(() => {
@@ -141,7 +146,7 @@ export function App() {
   let screen;
   switch (route.kind) {
     case "topic":
-      screen = <Chat key={route.topic ?? "root"} topic={route.topic} inspector={inspector} />;
+      screen = <Chat key={route.topic ?? "root"} topic={route.topic} inspector={inspector} inspectorRoom={inspectorRoom} />;
       break;
     case "project":
       screen = <Project key={route.project} project={route.project} />;
