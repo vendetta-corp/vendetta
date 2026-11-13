@@ -849,11 +849,13 @@ export function providerName(provider: string): string {
 }
 
 /** A provider as its own mark (any other as a chip), in the surrounding text's colour; its name is the label. */
-export function ProviderIcon({ provider, size = 12, className }: { provider: string; size?: number; className?: string }) {
+export function ProviderIcon({ provider, size = 12, className, decorative }: { provider: string; size?: number; className?: string; decorative?: boolean }) {
   const logo = PROVIDER_LOGOS[provider];
   const name = providerName(provider);
+  // Beside its name, it is the name's picture alone.
+  const named = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": name, title: name };
   return (
-    <span className={cx("provider-icon", className)} role="img" aria-label={name} title={name} data-provider={logo ? provider : undefined}>
+    <span className={cx("provider-icon", className)} {...named} data-provider={logo ? provider : undefined}>
       {logo ? (
         <svg width={size} height={size} viewBox={logo.viewBox} fill="currentColor" aria-hidden>
           <g transform={logo.transform}>

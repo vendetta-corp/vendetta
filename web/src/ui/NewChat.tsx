@@ -10,7 +10,7 @@ import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
 import { type Outgoing, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
-import { Button, Dialog, Menu, type MenuItem, Spinner, cx, mod, useMenu } from "./common";
+import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, useMenu } from "./common";
 import { AttachmentTray, RecordingBar, VoiceButton, prepareFiles } from "./Composer";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { ContainerDialog } from "./Sharing";
@@ -162,6 +162,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
 
   const providerItems: MenuItem[] = (inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
     label: p ? (PROVIDER_NAMES[p] ?? p) : defaultLabel(options?.default_provider ? (PROVIDER_NAMES[options.default_provider] ?? options.default_provider) : undefined),
+    icon: p ? <ProviderIcon provider={p} size={14} decorative /> : undefined,
     selected: chosenProvider === p,
     onSelect: () => changeProvider(p),
   }));
@@ -249,6 +250,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
           {!simple && (
             <div className="new-chat__chips" role="group" aria-label="Agent">
               <button type="button" className="q-chip new-chat__chip" onClick={providerMenu.fromButton} aria-label={`Provider: ${providerLabel}`} aria-haspopup="menu">
+                {(chosenProvider || options?.default_provider) && <ProviderIcon provider={chosenProvider || options?.default_provider || ""} decorative />}
                 {providerLabel} <ChevronDown size={12} aria-hidden />
               </button>
               {choices && (

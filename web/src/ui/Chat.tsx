@@ -7,7 +7,7 @@ import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, reloadWords, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -135,6 +135,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const blocked = inputBlocked(shared);
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
+  const provider = useApp((s) => (topic ? s.history?.find((e) => e.topic === topic)?.provider : undefined));
   const stoppedEntry = useApp((s) => (topic && shared && info?.machine?.state === "stopped" ? s.history?.find((e) => e.topic === topic && e.exited) : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
   const hasQueue = useApp((s) => !!topic && (!!s.state.queues[topic] || !!s.state.droppedQueues[topic]));
@@ -565,6 +566,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                 )}
                 <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />
                 {project && <span className="chat__project">{project}</span>}
+                {/* The provider as its mark, as iOS's header shows it. */}
+                {provider && !simple && <ProviderIcon provider={provider} className="chat__provider" />}
                 {shared ? <span className="chat__shared">Shared by {shared.by}</span> : sharedWith(info.shares) && <span className="chat__shared">{sharedWith(info.shares)}</span>}
               </>
             ) : (

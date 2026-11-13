@@ -678,3 +678,20 @@ test("Team model & effort says so when Muxscope lists no providers, and Try agai
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog.getByRole("region")).toHaveText([/^Claude/, /^Codex/, /^OMP/, /^OpenCode/]);
 });
+
+test("providers show as their own marks in the chat's header and the new chat's provider choice", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const header = page.getByRole("main", { name: "Web client parity" }).locator(".chat__title");
+  await expect(header.getByRole("img", { name: "Claude" })).toHaveAttribute("data-provider", "claude");
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  const chip = screen.getByRole("button", { name: /^Provider: / });
+  // The server's default, Claude, leads the chip by its mark; its name stays the chip's.
+  await expect(chip.locator("[data-provider=claude] svg")).toHaveCount(1);
+  await expect(chip).toHaveAccessibleName("Provider: Claude");
+  await chip.click();
+  const codex = page.getByRole("menuitemradio", { name: "Codex", exact: true });
+  await expect(codex.locator("[data-provider=codex] svg")).toHaveCount(1);
+  await codex.click();
+  await expect(chip.locator("[data-provider=codex]")).toHaveCount(1);
+});

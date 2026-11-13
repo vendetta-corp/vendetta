@@ -55,7 +55,7 @@
 .chat__state {
   color: var(--q-ink-2);
 }
-.chat__title p > :is(.chat__project, .chat__deletes, .chat__shared)::before {
+.chat__title p > :is(.chat__project, .chat__deletes, .chat__shared, .chat__provider)::before {
   content: "·";
   display: inline;
   width: auto;
