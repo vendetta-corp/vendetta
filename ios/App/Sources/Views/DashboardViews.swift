@@ -741,6 +741,8 @@ struct FilterRow: View {
             .padding(.horizontal, Quiet.Metrics.gutter)
         }
         .scrollIndicators(.hidden)
+        // As tall as its chips, not as the room it is offered.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
