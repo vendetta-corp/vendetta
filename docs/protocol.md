@@ -99,6 +99,12 @@ the schedule tools: `list_schedules`, `create_schedule`,
 `stop_scheduler`. Guards against an agent controlling itself check the calling
 process and its ancestors.
 
+`agent_in_window {pid}` answers `{agent, in_window}`: the one agent the desktop window
+of process `pid` shows, in the pane its terminal's innermost host shows or running in it
+outside every host, else `null`; several candidates are `null` too. With no terminal or
+agent in that window, `in_window` is false and the agent is the one in the most recently
+used viewport. Dictation uses it to pick its recipient on any host.
+
 `list_history {limit?, conversation_key?}` lists the newest conversations; with
 `conversation_key`, only that conversation, found in every record of the history's
 seven days, so one that newer agents pushed out of a listing can still be resumed.

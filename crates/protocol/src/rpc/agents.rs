@@ -34,6 +34,31 @@ fn readable<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
+/// The one agent the desktop window of process `pid` shows: in the pane its
+/// terminal's innermost host shows, or running there outside every host. With
+/// no terminal in that window, the agent in the most recently used viewport.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentInWindow {
+    pub pid: u32,
+}
+
+impl Request for AgentInWindow {
+    const METHOD: &'static str = "agent_in_window";
+    type Reply = AgentShown;
+}
+
+/// What [`AgentInWindow`] found: no agent when none, or several, could be it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AgentShown {
+    #[serde(default)]
+    pub agent: Option<crate::AgentInfo>,
+    /// Whether the window held a terminal or agent, rather than the most
+    /// recently used viewport answering for it.
+    #[serde(default)]
+    pub in_window: bool,
+}
+
 requests! {
     /// What creating an agent offers: providers, models, and efforts.
     LaunchOptions = "launch_options" {};

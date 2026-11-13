@@ -89,11 +89,11 @@ A recording can run for half an hour (`max_seconds`). Past a few minutes it is
 transcribed in parts, each ending at a pause, while you keep talking, so the text
 is ready soon after you stop.
 
-The agent is the one in the active pane of the terminal's tmux client, or running
-in the terminal directly, as recording starts. With another app focused, such as
-a browser, it is the one in the active pane of the tmux client used most recently.
-When several panes or agents could be it, or that pane has none, the transcript
-is pasted; `delivery = "paste"` always pastes. `muxscope-dictation toggle --master` sends to
+The agent is the one in the pane the focused terminal shows as recording starts,
+through whichever host runs there (tmux, Kitty, or tmux inside Kitty), or running in
+the terminal outside every host. With another app focused, such as a browser, it is
+the one in the pane of the terminal used most recently. When several agents could be
+it, or that pane has none, the transcript is pasted; `delivery = "paste"` always pastes. `muxscope-dictation toggle --master` sends to
 Master instead, whatever has focus.
 
 ### Hyprland

@@ -2,8 +2,8 @@
 
 use super::*;
 use muxscope_protocol::rpc::agents::{
-    BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, ListHistory, ProcessReplaced,
-    ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
+    AgentInWindow, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, ListHistory,
+    ProcessReplaced, ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -13,6 +13,7 @@ pub(super) const METHODS: &[Method] = &[
     ("launch_options", launch_options),
     ("list_tmux_sessions", list_tmux_sessions),
     ("list_agents", list_agents),
+    ("agent_in_window", agent_in_window),
     ("read_agent", read_agent),
     ("rename_agent", rename_agent),
     ("agent_info", agent_info),
@@ -66,6 +67,56 @@ fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Resu
 fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
     Ok(json!({"sessions": control.discover_sessions()?}))
+}
+
+/// The one agent a desktop window shows, through whichever host's viewport is
+/// in it; see [`AgentInWindow`].
+fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let args: AgentInWindow = serde_json::from_value(arguments)?;
+    let listed = list_agents(control, name, json!({}))?;
+    let agents = listed["agents"].as_array().cloned().unwrap_or_default();
+    let hosts = control.hosts();
+    let shown = |viewport: &str| hosts.innermost(viewport).map(|shown| shown.pane);
+    let direct: Vec<&Value> = agents
+        .iter()
+        .filter(|agent| agent["pane"].as_str().is_some_and(str::is_empty))
+        .filter(|agent| {
+            agent["pid"]
+                .as_u64()
+                .and_then(|pid| u32::try_from(pid).ok())
+                .is_some_and(|pid| muxscope_ui_common::desktop::descendant(pid, args.pid))
+        })
+        .collect();
+    let in_window = hosts.viewport_in(args.pid);
+    let (candidates, inside): (Vec<&Value>, bool) = match (in_window, direct.is_empty()) {
+        (Some(viewport), true) => {
+            let pane = shown(&viewport);
+            (in_pane(&agents, pane.as_deref()), true)
+        }
+        // A terminal and an agent outside it could each be the one in focus.
+        (Some(_), false) => (Vec::new(), true),
+        (None, false) => (direct, true),
+        (None, true) => {
+            let last = hosts.viewports().into_iter().next();
+            let pane = last.and_then(|viewport| shown(&viewport.id));
+            (in_pane(&agents, pane.as_deref()), false)
+        }
+    };
+    let agent = match candidates[..] {
+        [agent] => agent.clone(),
+        _ => Value::Null,
+    };
+    Ok(json!({"agent": agent, "in_window": inside}))
+}
+
+fn in_pane<'a>(agents: &'a [Value], pane: Option<&str>) -> Vec<&'a Value> {
+    let Some(pane) = pane.filter(|pane| !pane.is_empty()) else {
+        return Vec::new();
+    };
+    agents
+        .iter()
+        .filter(|agent| agent["pane"].as_str() == Some(pane))
+        .collect()
 }
 
 fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
