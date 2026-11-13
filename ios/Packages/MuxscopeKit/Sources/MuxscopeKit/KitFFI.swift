@@ -5064,7 +5064,7 @@ public struct KitTopic {
     public var group: String?
     public var master: Bool
     public var manager: Bool
-    public var managedBy: String?
+    public var managers: [String]
     public var read: UInt64
     public var createdMs: Int64
     public var emoji: String?
@@ -5082,14 +5082,14 @@ public struct KitTopic {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managedBy: String?, read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?) {
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?) {
         self.id = id
         self.title = title
         self.state = state
         self.group = group
         self.master = master
         self.manager = manager
-        self.managedBy = managedBy
+        self.managers = managers
         self.read = read
         self.createdMs = createdMs
         self.emoji = emoji
@@ -5132,7 +5132,7 @@ extension KitTopic: Equatable, Hashable {
         if lhs.manager != rhs.manager {
             return false
         }
-        if lhs.managedBy != rhs.managedBy {
+        if lhs.managers != rhs.managers {
             return false
         }
         if lhs.read != rhs.read {
@@ -5187,7 +5187,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(group)
         hasher.combine(master)
         hasher.combine(manager)
-        hasher.combine(managedBy)
+        hasher.combine(managers)
         hasher.combine(read)
         hasher.combine(createdMs)
         hasher.combine(emoji)
@@ -5220,7 +5220,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 group: FfiConverterOptionString.read(from: &buf), 
                 master: FfiConverterBool.read(from: &buf), 
                 manager: FfiConverterBool.read(from: &buf), 
-                managedBy: FfiConverterOptionString.read(from: &buf), 
+                managers: FfiConverterSequenceString.read(from: &buf), 
                 read: FfiConverterUInt64.read(from: &buf), 
                 createdMs: FfiConverterInt64.read(from: &buf), 
                 emoji: FfiConverterOptionString.read(from: &buf), 
@@ -5245,7 +5245,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.group, into: &buf)
         FfiConverterBool.write(value.master, into: &buf)
         FfiConverterBool.write(value.manager, into: &buf)
-        FfiConverterOptionString.write(value.managedBy, into: &buf)
+        FfiConverterSequenceString.write(value.managers, into: &buf)
         FfiConverterUInt64.write(value.read, into: &buf)
         FfiConverterInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.emoji, into: &buf)
@@ -5611,19 +5611,25 @@ public struct KitTreeTopic {
     public var state: String
     public var group: String?
     public var master: Bool
-    public var managedBy: String?
+    /**
+     * Its managers' chats, oldest first.
+     */
+    public var managers: [String]
     public var activity: Int64
     public var declared: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, managedBy: String?, activity: Int64, declared: Bool) {
+    public init(id: String, title: String, state: String, group: String?, master: Bool, 
+        /**
+         * Its managers' chats, oldest first.
+         */managers: [String], activity: Int64, declared: Bool) {
         self.id = id
         self.title = title
         self.state = state
         self.group = group
         self.master = master
-        self.managedBy = managedBy
+        self.managers = managers
         self.activity = activity
         self.declared = declared
     }
@@ -5651,7 +5657,7 @@ extension KitTreeTopic: Equatable, Hashable {
         if lhs.master != rhs.master {
             return false
         }
-        if lhs.managedBy != rhs.managedBy {
+        if lhs.managers != rhs.managers {
             return false
         }
         if lhs.activity != rhs.activity {
@@ -5669,7 +5675,7 @@ extension KitTreeTopic: Equatable, Hashable {
         hasher.combine(state)
         hasher.combine(group)
         hasher.combine(master)
-        hasher.combine(managedBy)
+        hasher.combine(managers)
         hasher.combine(activity)
         hasher.combine(declared)
     }
@@ -5689,7 +5695,7 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
                 state: FfiConverterString.read(from: &buf), 
                 group: FfiConverterOptionString.read(from: &buf), 
                 master: FfiConverterBool.read(from: &buf), 
-                managedBy: FfiConverterOptionString.read(from: &buf), 
+                managers: FfiConverterSequenceString.read(from: &buf), 
                 activity: FfiConverterInt64.read(from: &buf), 
                 declared: FfiConverterBool.read(from: &buf)
         )
@@ -5701,7 +5707,7 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
         FfiConverterString.write(value.state, into: &buf)
         FfiConverterOptionString.write(value.group, into: &buf)
         FfiConverterBool.write(value.master, into: &buf)
-        FfiConverterOptionString.write(value.managedBy, into: &buf)
+        FfiConverterSequenceString.write(value.managers, into: &buf)
         FfiConverterInt64.write(value.activity, into: &buf)
         FfiConverterBool.write(value.declared, into: &buf)
     }
