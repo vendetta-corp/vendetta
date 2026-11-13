@@ -260,11 +260,10 @@
   color: var(--q-ink);
 }
 
-/* A prompt someone else sent in the owner's place: a compact card labeled with its sender, never the owner's band. */
+/* A prompt someone else sent in the owner's place: a card labeled with its sender, never the owner's band, as wide as a reply. */
 .bubble--origin {
   display: grid;
   gap: var(--space-3xs);
-  max-width: 640px;
   padding: 8px var(--space-sm);
   background: var(--color-paper-2);
   border: var(--rule-hair) solid var(--color-rule);
