@@ -52,7 +52,7 @@ class Jobs(StandIn):
         if method == 'list_tmux_sessions':
             return {'sessions': []}
         if method == 'launch_options':
-            return {'default_provider': 'claude', 'providers': []}
+            return {'default_provider': 'claude', 'ephemeral_after_ms': 1_800_000, 'providers': []}
         if method == 'container_projects':
             return {'projects': [{'name': 'groceries', 'state': 'running', 'repo': '/home/x/projects/groceries',
                                   'origin': 'new', 'image_current': True, 'memory': '1g', 'agents': 0}]}
