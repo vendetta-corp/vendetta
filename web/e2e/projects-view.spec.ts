@@ -12,15 +12,14 @@ test("counts each project's agents by state beside its name in the tree, and sta
   await expect(countsOf(muxscope.locator(".project")).locator(".state-dot")).toHaveCount(5);
   await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "2 ready, 1 exited");
   await muxscope.getByRole("button", { name: "Start an agent in muxscope" }).click();
-  const dialog = page.getByRole("dialog", { name: "New agent" });
-  // That project alone, with Start: one press starts it.
-  await expect(dialog.getByRole("option")).toHaveCount(1);
-  await expect(dialog.getByRole("option", { selected: true })).toContainText("muxscope");
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  // That project, already chosen.
+  await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: muxscope");
   // An agent or a manager, as from the main button.
-  await expect(dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Start the agent in muxscope" }).click();
-  await expect(page.locator(".toast")).toContainText("Starting an agent in muxscope");
-  expect((await launched()).map((l) => l.project)).toEqual(["muxscope"]);
+  await expect(screen.getByRole("button", { name: "Type: Agent" })).toBeVisible();
+  await screen.getByRole("textbox", { name: "First message" }).fill("Tidy the README");
+  await screen.getByRole("button", { name: "Start in muxscope" }).click();
+  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["muxscope"]);
 });
 
 test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
@@ -75,13 +74,14 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(names.first()).toHaveText("muxscope");
   // A + on a project starts an agent there.
   await projectRow(page, "docs-site").getByRole("button", { name: "Start an agent in docs-site" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("option")).toHaveText([/^docs-site/]);
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: docs-site");
   // A manager starts there too, the project already chosen.
-  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
-  await expect(dialog.getByRole("option", { name: /^docs-site/ })).toHaveAttribute("aria-selected", "true");
-  await expect(dialog.getByRole("button", { name: "Start manager" })).toBeEnabled();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await screen.getByRole("button", { name: "Type: Agent" }).click();
+  await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
+  await screen.getByRole("textbox", { name: "Request" }).fill("Ship the docs");
+  await expect(screen.getByRole("button", { name: "Start in docs-site" })).toBeEnabled();
+  await screen.getByRole("button", { name: "Cancel" }).click();
   // The tree, as before.
   await layout.getByRole("radio", { name: "Tree" }).click();
   await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);

@@ -534,7 +534,11 @@ export function Menu({ items, at, onClose, side, anchor, within }: { items: Menu
       if (ref.current && !ref.current.contains(event.target as Node)) onClose();
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        // The menu's Escape, never also the dialog's under it.
+        event.preventDefault();
+        onClose();
+      }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];

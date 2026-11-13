@@ -118,10 +118,12 @@ test("#14 #15 a running chat: Send sends, Queue keeps one message for after the 
 test("#16 New agent in a container project offers Claude alone and says it starts in the machine; resuming says so plainly", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
   await page.getByRole("button", { name: "New agent" }).first().tap();
-  const dialog = sheet(page);
-  await expect(dialog.getByRole("radiogroup", { name: "Provider" }).getByRole("radio")).toHaveText(["Claude"]);
-  await expect(dialog.getByText("It starts in the project’s machine.")).toBeVisible();
-  await expect(dialog.getByText(/Agents window|at the terminal/)).toHaveCount(0);
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await screen.getByRole("button", { name: /^Provider: / }).tap();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["Claude"]);
+  await page.keyboard.press("Escape");
+  await expect(screen.getByText("It starts in the project’s machine.")).toBeVisible();
+  await expect(screen.getByText(/Agents window|at the terminal/)).toHaveCount(0);
 });
 
 test("#16 for a person who uses only the apps, New agent says nothing of terminals", async ({ page }) => {
@@ -131,8 +133,9 @@ test("#16 for a person who uses only the apps, New agent says nothing of termina
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached();
   await page.getByRole("button", { name: "New agent" }).first().tap();
-  await expect(sheet(page).getByText("It starts in the project.")).toBeVisible();
-  await expect(sheet(page).getByText(/Agents window|at the terminal/)).toHaveCount(0);
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen.getByText("It starts in the project.")).toBeVisible();
+  await expect(screen.getByText(/Agents window|at the terminal/)).toHaveCount(0);
 });
 
 test("#17 Fetch branches says what it did inside the open Machine sheet, as on iOS", async ({ page }) => {
@@ -187,31 +190,14 @@ test("the pairing page asks a person for a link or code, the command only behind
 test.describe("a short phone screen", () => {
   // Safari's bars leave about this much of an iPhone's height.
   test.use({ viewport: { width: 390, height: 600 } });
-  test("New agent from a project shows that project's whole row, Start and all", async ({ page }) => {
+  test("New agent from a project fits a short screen: its project, the field, and Start all show", async ({ page }) => {
     await open(page, "#/project/groceries", ["/sharing?on"]);
     await page.getByRole("button", { name: "New agent" }).first().tap();
-    const option = sheet(page).getByRole("option", { name: /groceries/ });
-    await option.scrollIntoViewIfNeeded();
-    // The sheet slides in: measured once it stands still.
-    const measure = async () => ({
-      row: (await option.boundingBox())!,
-      picker: (await sheet(page).locator(".project-picker").boundingBox())!,
-      start: (await option.getByText("Start").boundingBox())!,
-    });
-    let boxes = await measure();
-    await expect
-      .poll(async () => {
-        const now = await measure();
-        const still = JSON.stringify(now) === JSON.stringify(boxes);
-        boxes = now;
-        return still;
-      })
-      .toBe(true);
-    const { row, picker, start } = boxes;
-    expect(row.height).toBeGreaterThanOrEqual(40);
-    expect(picker.height).toBeGreaterThanOrEqual(row.height);
-    expect(start.y).toBeGreaterThanOrEqual(picker.y - 0.5);
-    expect(start.y + start.height).toBeLessThanOrEqual(picker.y + picker.height + 0.5);
+    const screen = page.getByRole("dialog", { name: "New chat" });
+    await screen.getByRole("textbox", { name: "First message" }).fill("Restock the pantry");
+    await expect(screen.getByRole("button", { name: "Project: groceries" })).toBeInViewport({ ratio: 1 });
+    await expect(screen.getByRole("textbox", { name: "First message" })).toBeInViewport();
+    await expect(screen.getByRole("button", { name: "Start in groceries" })).toBeInViewport({ ratio: 1 });
   });
 });
 

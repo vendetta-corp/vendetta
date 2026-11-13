@@ -129,7 +129,7 @@ for (const size of sizes) {
       await shot(page, "refused");
     });
 
-    test(`New agent asks only for a project and a first message (${size.name})`, async ({ page }) => {
+    test(`New agent asks only for a project and what to do (${size.name})`, async ({ page }) => {
       const creates: Record<string, unknown>[] = [];
       page.on("websocket", (ws) =>
         ws.on("framesent", ({ payload }) => {
@@ -141,24 +141,27 @@ for (const size of sizes) {
       );
       await open(page);
       await press(page.getByRole("button", { name: "New agent" }).first());
-      const dialog = page.getByRole("dialog", { name: "New agent" });
-      for (const gone of ["Provider", "Model", "Effort", "Type", "Manager"]) await expect(dialog.getByText(gone, { exact: true })).toHaveCount(0);
-      // First the project, its folder left out; then the message.
-      await expect(dialog.getByRole("textbox", { name: "First message" })).toHaveCount(0);
-      await expect(dialog.getByText("~/projects/acme-art.shop")).toHaveCount(0);
+      const screen = page.getByRole("dialog", { name: "New chat" });
+      // No provider, model, effort, or type: the project and the message.
+      await expect(screen.getByRole("group", { name: "Agent" })).toHaveCount(0);
+      for (const gone of ["Provider", "Model", "Effort", "Manager"]) await expect(screen.getByText(gone, { exact: true })).toHaveCount(0);
+      await expect(screen.getByRole("textbox", { name: "First message" })).toBeVisible();
+      // Its projects, their folders left out, end with a way to make a new one.
+      await press(screen.getByRole("button", { name: /^Project: / }));
+      await expect(screen.getByRole("option", { name: /^acme-art\.shop/ })).toBeVisible();
+      await expect(screen.getByText("~/projects/acme-art.shop")).toHaveCount(0);
       await shot(page, "new-agent-projects");
-      // The list ends with a way to make a new project.
-      await press(dialog.getByRole("button", { name: "New project…" }));
+      await press(screen.getByRole("button", { name: "New project…" }));
       const made = page.getByRole("dialog", { name: "New project" });
       await expect(made.getByRole("textbox", { name: "Project name" })).toBeVisible();
       await press(made.getByRole("button", { name: "Cancel" }));
       await expect(made).toHaveCount(0);
-      await press(dialog.getByRole("option", { name: /^acme-art\.shop/ }));
-      await expect(dialog.getByRole("listbox", { name: "Projects" })).toHaveCount(0);
-      await expect(dialog.getByRole("button", { name: "Change" })).toBeVisible();
-      await dialog.getByRole("textbox", { name: "First message" }).fill("Tidy the checkout copy");
+      await press(screen.getByRole("button", { name: /^Project: / }));
+      await press(screen.getByRole("option", { name: /^acme-art\.shop/ }));
+      await expect(screen.getByRole("listbox", { name: "Projects" })).toHaveCount(0);
+      await screen.getByRole("textbox", { name: "First message" }).fill("Tidy the checkout copy");
       await shot(page, "new-agent");
-      await press(dialog.getByRole("button", { name: "Start the agent in acme-art.shop" }));
+      await press(screen.getByRole("button", { name: "Start in acme-art.shop" }));
       await expect.poll(() => creates[0]).toMatchObject({ project: "acme-art.shop", prompt: "Tidy the checkout copy" });
       expect(creates[0]).not.toHaveProperty("provider");
       expect(creates[0]).not.toHaveProperty("model");

@@ -1,0 +1,440 @@
+// The new chat screen: one big composer, the project and ephemeral at its top, and
+// what the agent runs on as chips. Send starts an agent with the text as its first
+// message; To Master sends it to the Master's chat instead.
+import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Timer } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readPaste } from "../kit/clipboard";
+import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { LAUNCHABLE_PROVIDERS } from "../kit/support";
+import { Recorder, type VoiceNote } from "../model/recorder";
+import { readLocal, writeLocal } from "../model/storage";
+import { type Outgoing, store, useApp } from "../model/store";
+import type * as Wire from "../kit/wire";
+import { Button, Dialog, Menu, type MenuItem, Spinner, cx, mod, useMenu } from "./common";
+import { AttachmentTray, RecordingBar, VoiceButton, prepareFiles } from "./Composer";
+import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
+import { ContainerDialog } from "./Sharing";
+import { ChoicePicker, teamDefaults } from "./TeamChoices";
+import { PROVIDER_NAMES, highlight } from "./TopicRow";
+import { finePointer } from "./viewport";
+
+const DRAFT = "newChatDraft";
+const MAX_ATTACHMENTS = 10;
+
+export function NewChat({ project: from, onClose }: { project?: string; onClose: () => void }) {
+  const listed = useApp((s) => s.projects);
+  const containers = useApp((s) => s.containers[""]);
+  const received = useApp((s) => s.state.shares?.received);
+  const jobs = useApp((s) => s.state.jobs);
+  const projects = useMemo(
+    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], received ?? [], jobs) : undefined),
+    [listed, containers, received, jobs],
+  );
+  const options = useApp((s) => s.launchOptions);
+  const online = useApp((s) => s.link.kind === "online");
+  const simple = useApp((s) => s.simple);
+  const voiceOn = useApp((s) => s.state.transcription);
+  const master = useApp((s) => Object.values(s.state.topics).find((t) => t.master)?.id);
+
+  const [text, setText] = useState(() => readLocal(DRAFT, ""));
+  const [attachments, setAttachments] = useState<Outgoing[]>([]);
+  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [ephemeral, setEphemeral] = useState(false);
+  const [kind, setKind] = useState<"agent" | "manager">("agent");
+  const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
+  const [choice, setChoice] = useState<Choice>({ model: "", effort: "" });
+  const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
+  const [choosing, setChoosing] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [busy, setBusy] = useState<"start" | "master" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** The agent started but its first message did not go: the screen says why and starts nothing more. */
+  const [started, setStarted] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const field = useRef<RichFieldHandle>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const photos = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const attachMenu = useMenu();
+  const providerMenu = useMenu();
+  const kindMenu = useMenu();
+  const recorderRef = useRef<Recorder>(null);
+  if (!recorderRef.current) {
+    recorderRef.current = new Recorder();
+    recorderRef.current.onChange = () => store.changed();
+  }
+  const recorder = recorderRef.current;
+  const recording = useApp(() => recorder.active);
+
+  useEffect(() => {
+    store.refreshProjects();
+    void store.refreshContainers();
+    dialog.current?.showModal();
+    // The keyboard comes up with the field, as on iOS.
+    field.current?.focus();
+    return () => void recorder.finish(true);
+  }, [recorder]);
+  useEffect(() => {
+    if (online && !store.launchOptions) void store.refreshLaunchOptions();
+  }, [online]);
+  useEffect(() => writeLocal(DRAFT, text), [text]);
+
+  const project = (picked !== undefined ? projects?.find((p) => launchKey(p) === picked) : undefined) ?? (projects ? defaultProject(projects, from) : undefined);
+  const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
+  const inMachine = !!project && machineOnly(project);
+  const chosenProvider = inMachine ? "claude" : provider;
+  const choices = providerChoices(options, chosenProvider);
+  const managing = kind === "manager";
+  const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
+  const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
+  const filled = !!text.trim() || attachments.length > 0;
+  // Photos and voice go with a new agent's first message, but never a manager's or one that opens in a terminal.
+  const admin = useApp((s) => s.state.admin);
+  const place = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
+  const takesFiles = !managing && place !== "terminal";
+  const filesRefused = attachments.length > 0 && !takesFiles;
+  const canStart = filled && !!project && !problem && busy === null && !started && !filesRefused;
+
+  const changeProvider = (value: string) => {
+    const next = providerChoices(options, value);
+    setChoice(keepChoice(choice, choices, next));
+    setTeamPick(keepChoice(teamPick, choices, next));
+    setProvider(value);
+    writeLocal("newAgentProvider", value);
+  };
+
+  const finish = () => {
+    writeLocal(DRAFT, "");
+    onClose();
+  };
+
+  const start = async (voice?: VoiceNote) => {
+    if (!project || busy !== null || problem || started) return;
+    if (!voice && !filled) return;
+    setBusy("start");
+    setError(null);
+    const typed = text.trim();
+    // Sent: the draft goes, and comes back only if the start is refused.
+    writeLocal(DRAFT, "");
+    const where = { project: project.name, cwd: project.cwd, ...(project.group ? { group: project.group } : {}), ...(ephemeral ? { ephemeral: true } : {}) };
+    // Simple leaves the provider and its model and effort to the server, but for a machine's Claude.
+    const runs = simple ? { provider: inMachine ? "claude" : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
+    const outcome =
+      managing && !simple
+        ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: typed, team: teamArg(choices?.provider, teamPick) })
+        : await store.createAgent({ ...where, ...runs, prompt: typed || undefined, attachments: attachments.length ? attachments : undefined, voice });
+    setBusy(null);
+    if (outcome.kind === "failed") {
+      writeLocal(DRAFT, text);
+      return setError(outcome.message);
+    }
+    const receipt = (outcome.kind === "done" ? outcome.value : undefined) as Wire.CreatedAgent | undefined;
+    if (receipt?.prompt_error) {
+      // It runs either way; what was written stays here to send in its chat.
+      writeLocal(DRAFT, text);
+      setStarted(true);
+      return setError(`The agent started, but its first message wasn’t sent: ${receipt.prompt_error}`);
+    }
+    finish();
+  };
+
+  const toMaster = (voice?: VoiceNote) => {
+    if (!master || busy !== null) return;
+    if (voice) store.sendVoice(master, voice);
+    else {
+      if (!filled) return;
+      store.send(text, master, undefined, attachments);
+    }
+    store.show({ kind: "topic", topic: master });
+    finish();
+  };
+
+  const onNote = useCallback((note: VoiceNote) => void start(note), [start]);
+
+  const attach = async (list: File[]) => {
+    const prepared = await prepareFiles(list, attachments.length);
+    setAttachments((a) => [...a, ...prepared].slice(0, MAX_ATTACHMENTS));
+  };
+
+  const providerItems: MenuItem[] = (inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
+    label: p ? (PROVIDER_NAMES[p] ?? p) : defaultLabel(options?.default_provider ? (PROVIDER_NAMES[options.default_provider] ?? options.default_provider) : undefined),
+    selected: chosenProvider === p,
+    onSelect: () => changeProvider(p),
+  }));
+  const providerLabel = chosenProvider ? (PROVIDER_NAMES[chosenProvider] ?? chosenProvider) : options?.default_provider ? (PROVIDER_NAMES[options.default_provider] ?? options.default_provider) : "Default";
+  const modelLabel = choice.model || "Default model";
+  const effortLabel = choice.effort || "default effort";
+
+  return (
+    <dialog
+      ref={dialog}
+      className="new-chat"
+      aria-label="New chat"
+      onCancel={(event) => {
+        event.preventDefault();
+        // Escape closes an open menu first, never the screen behind it.
+        if (recording || dialog.current?.querySelector("[role=menu], .project-menu__panel")) return;
+        onClose();
+      }}
+      onPaste={(event) => {
+        // Photos and files pasted anywhere here attach; the field takes the text.
+        const pasted = readPaste(event.clipboardData);
+        if (!pasted.files.length) return;
+        event.preventDefault();
+        void attach(pasted.files);
+      }}
+    >
+      <div className="new-chat__panel">
+        <header className="new-chat__bar">
+          {/* While it starts, the screen may close: the agent still gets its message once ready. */}
+          <Button variant="ghost" onClick={onClose} disabled={recording}>
+            {busy === "start" || started ? "Close" : "Cancel"}
+          </Button>
+          <span className="new-chat__spacer" />
+          <button
+            type="button"
+            className={cx("new-chat__ephemeral", ephemeral && "is-on")}
+            aria-label="Ephemeral"
+            aria-pressed={ephemeral}
+            title={ephemeral ? `Ephemeral: deletes after ${after} idle` : "Ephemeral: delete this chat once idle"}
+            onClick={() => setEphemeral(!ephemeral)}
+          >
+            <Timer size={18} aria-hidden />
+          </button>
+          <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || MACHINE_PROVIDERS.includes(provider)} onPick={(p) => setPicked(launchKey(p))} onMake={() => setMaking(true)} simple={simple} />
+        </header>
+        {ephemeral && (
+          <p className="new-chat__note" role="status">
+            <Timer size={13} aria-hidden /> Deletes after {after} idle
+          </p>
+        )}
+        <FormatBar field={field} className="new-chat__format" />
+        {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={(i) => setAttachments((a) => a.filter((_, j) => j !== i))} />}
+        <div className="new-chat__editor">
+          {recording ? (
+            <RecordingBar recorder={recorder} cancelling={cancelling} />
+          ) : (
+            <RichField
+              ref={field}
+              className="new-chat__field"
+              value={text}
+              onChange={setText}
+              label={managing ? "Request" : "First message"}
+              placeholder={managing ? "What should the team get done?" : "What should it do?"}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void start();
+                }
+              }}
+            />
+          )}
+        </div>
+        {busy === "start" && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
+        {/* Where it starts, as New agent always said; Simple leaves it out. */}
+        {!simple && <p className="muted small new-chat__place">{launchNote(place, managing)}</p>}
+        {filesRefused && (
+          <p className="muted small new-chat__refused">{managing ? "A manager’s request is text alone: send attachments To Master, or remove them." : "This project’s agents open in a terminal and take no attachments: send them To Master, or remove them."}</p>
+        )}
+        {error && (
+          <p className="new-chat__error" role="alert">
+            {error}
+          </p>
+        )}
+        <footer className="new-chat__foot">
+          <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} disabled={recording} />
+          {!simple && (
+            <div className="new-chat__chips" role="group" aria-label="Agent">
+              <button type="button" className="q-chip new-chat__chip" onClick={providerMenu.fromButton} aria-label={`Provider: ${providerLabel}`} aria-haspopup="menu">
+                {providerLabel} <ChevronDown size={12} aria-hidden />
+              </button>
+              {choices && (
+                <button type="button" className={cx("q-chip new-chat__chip", !!problem && "is-wrong")} onClick={() => setChoosing(true)} aria-label={`Model and effort: ${modelLabel}, ${effortLabel}`}>
+                  <span className="mono">{modelLabel}</span> · {effortLabel} <ChevronDown size={12} aria-hidden />
+                </button>
+              )}
+              <button type="button" className="q-chip new-chat__chip" onClick={kindMenu.fromButton} aria-label={`Type: ${managing ? "Manager" : "Agent"}`} aria-haspopup="menu">
+                {managing ? "Manager" : "Agent"} <ChevronDown size={12} aria-hidden />
+              </button>
+            </div>
+          )}
+          <span className="new-chat__spacer" />
+          {master && (
+            <Button variant="secondary" icon={<Crown size={15} />} onClick={() => toMaster()} disabled={!filled || busy !== null || recording} title="Send this to the Master’s chat instead">
+              To Master
+            </Button>
+          )}
+          {!filled && takesFiles && (voiceOn || recording) ? (
+            <VoiceButton recorder={recorder} onNote={onNote} cancelling={cancelling} setCancelling={setCancelling} />
+          ) : (
+            <button
+              type="button"
+              className="send-button"
+              onClick={() => void start()}
+              disabled={!canStart}
+              aria-label={project ? `Start in ${project.name}` : "Send"}
+              title={`Start the ${managing ? "manager" : "agent"} (${mod}+Enter)`}
+            >
+              {busy === "start" ? <Spinner size={16} label="Starting" /> : <ArrowUp size={18} />}
+            </button>
+          )}
+        </footer>
+      </div>
+      <input ref={photos} type="file" accept="image/*" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
+      <input ref={files} type="file" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
+      <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label="Take a photo" onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
+      {attachMenu.at && (
+        <Menu
+          at={attachMenu.at}
+          within={dialog.current}
+          onClose={attachMenu.close}
+          items={[
+            { label: "Photos", icon: <ImagePlus size={15} />, onSelect: () => photos.current?.click() },
+            ...(finePointer() ? [] : [{ label: "Camera", icon: <Camera size={15} />, onSelect: () => camera.current?.click() }]),
+            { label: "File", icon: <Paperclip size={15} />, onSelect: () => files.current?.click() },
+          ]}
+        />
+      )}
+      {providerMenu.at && <Menu at={providerMenu.at} within={dialog.current} onClose={providerMenu.close} items={providerItems} />}
+      {kindMenu.at && (
+        <Menu
+          at={kindMenu.at}
+          within={dialog.current}
+          onClose={kindMenu.close}
+          items={[
+            { label: "Agent", selected: !managing, onSelect: () => setKind("agent") },
+            { label: "Manager", hint: "Runs a team of agents in the project", selected: managing, onSelect: () => setKind("manager") },
+          ]}
+        />
+      )}
+      {choosing && choices && (
+        <Dialog title="Model and effort" onClose={() => setChoosing(false)} footer={<Button variant="primary" onClick={() => setChoosing(false)} disabled={!!problem}>Done</Button>}>
+          <div className="launch-choices">
+            <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={() => !problem && setChoosing(false)} />
+            {managing && (
+              <ChoicePicker key={`team-${choices.provider}`} provider={choices} choice={teamPick} onChange={setTeamPick} names={{ model: "Team model", effort: "Team effort" }} defaults={teamDefaults(choices)} />
+            )}
+          </div>
+        </Dialog>
+      )}
+      {making && (
+        <ContainerDialog
+          onClose={() => {
+            setMaking(false);
+            store.refreshProjects();
+            void store.refreshContainers();
+          }}
+        />
+      )}
+    </dialog>
+  );
+}
+
+/** The project dropdown: a compact button with the project's name, its menu searchable when long. */
+function ProjectPicker({ projects, chosen, runs, onPick, onMake, simple }: { projects?: LaunchProject[]; chosen?: LaunchProject; runs: (p: LaunchProject) => boolean; onPick: (p: LaunchProject) => void; onMake: () => void; simple: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const projectsError = useApp((s) => s.projectsError);
+  const found = useMemo(() => rankProjects(projects ?? [], query), [projects, query]);
+  const long = (projects?.length ?? 0) > 7;
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (!panel.current?.contains(event.target as Node) && !button.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  const pick = (p: LaunchProject) => {
+    onPick(p);
+    setOpen(false);
+    setQuery("");
+  };
+  return (
+    <div className="project-menu">
+      <button ref={button} type="button" className="project-menu__button" aria-haspopup="listbox" aria-expanded={open} aria-label={`Project: ${chosen?.name ?? "none"}`} onClick={() => setOpen(!open)}>
+        <Folder size={15} aria-hidden />
+        <span className="project-menu__name">{chosen?.name ?? (!projects ? "Projects…" : projects.length ? "Choose a project" : "No projects yet")}</span>
+        <ChevronDown size={14} aria-hidden />
+      </button>
+      {open && (
+        <div
+          ref={panel}
+          className="project-menu__panel"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+              button.current?.focus();
+            }
+          }}
+        >
+          {long && (
+            <span className="search">
+              <Search size={15} aria-hidden />
+              <input
+                autoFocus
+                value={query}
+                placeholder="Find a project"
+                aria-label="Find a project"
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActive(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setActive((i) => Math.max(0, Math.min(found.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
+                  } else if (e.key === "Enter" && found[active] && runs(found[active])) {
+                    e.preventDefault();
+                    pick(found[active]);
+                  }
+                }}
+              />
+            </span>
+          )}
+          <div className="project-menu__list" role="listbox" aria-label="Projects">
+            {!projects && (projectsError ? <p className="muted small">{projectsError}</p> : <Spinner label="Loading projects" />)}
+            {projects && !projects.length && <p className="muted small project-menu__none">No projects yet. An agent starts in a project: make one, empty, cloned from a URL, or one of your folders.</p>}
+            {projects && projects.length > 0 && !found.length && <p className="muted small project-menu__none">No project matches “{query.trim()}”.</p>}
+            {found.map((p, i) => (
+              <button
+                type="button"
+                role="option"
+                key={launchKey(p)}
+                aria-selected={chosen === p}
+                className={cx("project-option", i === active && long && "is-active", chosen === p && "is-chosen")}
+                disabled={!runs(p)}
+                title={runs(p) ? undefined : "Its machine runs Claude only"}
+                onClick={() => pick(p)}
+              >
+                <Folder size={16} aria-hidden />
+                <span className="project-option__text">
+                  <span className="project-option__name">{highlight(p.name, query)}</span>
+                  {/* Simple names a folder only where two projects share a name. */}
+                  {p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
+                </span>
+                {chosen === p && <Check size={16} className="project-option__check" aria-hidden />}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="project-picker__more"
+            onClick={() => {
+              setOpen(false);
+              onMake();
+            }}
+          >
+            <Plus size={15} aria-hidden /> New project…
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

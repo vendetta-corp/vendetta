@@ -1,0 +1,152 @@
+// The new chat screen: a big composer, its project and ephemeral at the top, chips for
+// what the agent runs on, Send to start it, and To Master.
+import { type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+
+async function open(page: Page, route = "", setup: string[] = []) {
+  await fetch(`${MOCK}/reset`);
+  for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+}
+
+/** With `COMPOSER_SHOTS=DIR`, keeps a picture for review. */
+async function shot(page: Page, name: string) {
+  const dir = process.env.COMPOSER_SHOTS;
+  if (dir) {
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${dir}/${name}.png` });
+  }
+}
+
+const launches = async () => (await fetch(`${MOCK}/launches`)).json() as Promise<Record<string, unknown>[]>;
+const sentPhotos = async () => (await fetch(`${MOCK}/photos`)).json() as Promise<{ topic: string; text: string }[]>;
+const screen = (page: Page) => page.getByRole("dialog", { name: "New chat" });
+
+async function newChat(page: Page, phone: boolean) {
+  if (phone) await page.locator(".dock").getByRole("button", { name: "New agent" }).click();
+  else await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
+  await expect(screen(page)).toBeVisible();
+}
+
+for (const size of [
+  { name: "phone", viewport: { width: 390, height: 844 } },
+  { name: "desktop", viewport: { width: 1600, height: 1000 } },
+]) {
+  test.describe(size.name, () => {
+    test.use({ viewport: size.viewport });
+
+    test(`starts an ephemeral agent in the chosen project with the text as its first message (${size.name})`, async ({ page }) => {
+      await open(page);
+      await newChat(page, size.name === "phone");
+      const field = screen(page).getByRole("textbox", { name: "First message" });
+      // Focused, ready to type.
+      await expect(field).toBeFocused();
+      const send = screen(page).getByRole("button", { name: /^Start in / });
+      // Nothing typed: the mic, as in a chat's composer.
+      await expect(send).toHaveCount(0);
+      await expect(screen(page).getByRole("button", { name: "Record a voice message" })).toBeVisible();
+      await shot(page, `new-chat-empty-${size.name}`);
+      // The project dropdown: the first project without conversations; another is picked from its list.
+      const projectButton = screen(page).getByRole("button", { name: /^Project: / });
+      await expect(projectButton).toHaveAccessibleName("Project: muxscope");
+      await projectButton.click();
+      await screen(page).getByRole("textbox", { name: "Find a project" }).fill("dot");
+      await screen(page).getByRole("option", { name: /^dot/ }).click();
+      await expect(projectButton).toHaveAccessibleName("Project: dot");
+      // Ephemeral: tinted, and the screen says when it goes.
+      const timer = screen(page).getByRole("button", { name: "Ephemeral" });
+      await expect(timer).toHaveAttribute("aria-pressed", "false");
+      await timer.click();
+      await expect(timer).toHaveAttribute("aria-pressed", "true");
+      await expect(screen(page).getByRole("status")).toHaveText("Deletes after 30 min idle");
+      await field.click();
+      await field.pressSequentially("Summarize the ");
+      await page.keyboard.press("Control+b");
+      await field.pressSequentially("open");
+      await page.keyboard.press("Control+b");
+      await field.pressSequentially(" issues");
+      await expect(field.locator("b, strong")).toHaveText("open");
+      // The chips show what it runs on.
+      await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /Default model · default effort/, /Agent/]);
+      await shot(page, `new-chat-typed-${size.name}`);
+      await send.click();
+      await expect(screen(page)).toHaveCount(0);
+      await expect.poll(launches).toEqual([expect.objectContaining({ project: "dot", ephemeral: true, prompt: "Summarize the **open** issues" })]);
+      // Its chat opens with the timer mark.
+      const chat = page.getByRole("main", { name: /New / });
+      await expect(chat.locator(".chat__head").getByRole("img", { name: "Ephemeral" })).toBeVisible({ timeout: 10_000 });
+    });
+
+    test(`To Master sends the text to the Master's chat and opens it (${size.name})`, async ({ page }) => {
+      await open(page);
+      await newChat(page, size.name === "phone");
+      const field = screen(page).getByRole("textbox", { name: "First message" });
+      await field.fill("Remind me what is due this week");
+      await screen(page).getByRole("button", { name: "To Master" }).click();
+      await expect(screen(page)).toHaveCount(0);
+      const chat = page.getByRole("main", { name: "Master" });
+      await expect(chat.locator(".bubble--owner").last()).toHaveText("Remind me what is due this week");
+      expect(await launches()).toEqual([]);
+    });
+  });
+}
+
+test("opened from a project, it starts there; a manager takes the text as its request; Cancel keeps the draft", async ({ page }) => {
+  await open(page, "#/project/homelab");
+  const here = page.getByRole("main", { name: "homelab" }).getByRole("button", { name: "New agent" }).first();
+  await here.click();
+  await expect(screen(page).getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: homelab");
+  const field = screen(page).getByRole("textbox", { name: "First message" });
+  await field.fill("Upgrade the cluster");
+  await screen(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(screen(page)).toHaveCount(0);
+  await here.click();
+  await expect(field).toHaveText("Upgrade the cluster");
+  await screen(page).getByRole("button", { name: "Type: Agent" }).click();
+  await page.getByRole("menuitemradio", { name: /Manager/ }).click();
+  await expect(screen(page).getByRole("textbox", { name: "Request" })).toBeVisible();
+  // Its model and effort, and its team's, in the existing pickers.
+  await screen(page).getByRole("button", { name: /^Model and effort/ }).click();
+  await expect(page.getByRole("dialog", { name: "Model and effort" }).getByRole("radiogroup", { name: "Team model" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Model and effort" }).getByRole("button", { name: "Done" }).click();
+  await screen(page).getByRole("button", { name: "Start in homelab" }).click();
+  await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project: "homelab", manager: true, task: "Upgrade the cluster" })]);
+});
+
+test("photos go with the first message to an agent in a machine, and To Master anywhere", async ({ page }) => {
+  // The admin's own projects open their agents in a terminal.
+  await open(page, "", ["/features?admin=true", "/sharing?on"]);
+  await newChat(page, false);
+  const field = screen(page).getByRole("textbox", { name: "First message" });
+  await field.fill("Crop these");
+  await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 40;
+    canvas.getContext("2d")!.fillRect(0, 0, 40, 40);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "shot.png", { type: "image/png" }));
+    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(screen(page).locator(".tray img")).toHaveCount(1);
+  // An agent that opens in a terminal takes no photos: Start waits, and says where they can go.
+  await expect(screen(page).getByRole("button", { name: "Start in muxscope" })).toBeDisabled();
+  await expect(screen(page).locator(".new-chat__refused")).toContainText("send them To Master");
+  await shot(page, "new-chat-photos-refused");
+  // A machine's agent takes them with the first message, sent in one request.
+  const projectButton = screen(page).getByRole("button", { name: /^Project: / });
+  await projectButton.click();
+  await screen(page).getByRole("textbox", { name: "Find a project" }).fill("groceries");
+  await screen(page).getByRole("option", { name: /^groceries/ }).click();
+  await screen(page).getByRole("button", { name: "Start in groceries" }).click();
+  await expect(screen(page)).toHaveCount(0, { timeout: 10_000 });
+  const [launch] = await launches();
+  expect(launch).toMatchObject({ project: "groceries", prompt: "Crop these", attachments: [expect.objectContaining({ kind: "photo", file_name: "shot.png" })] });
+  await expect.poll(sentPhotos).toEqual([expect.objectContaining({ text: "Crop these" })]);
+});

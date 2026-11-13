@@ -52,11 +52,12 @@ for (const size of sizes) {
       }
     });
 
-    test(`New agent's projects end with New project in Advanced too (${size.name})`, async ({ page }) => {
+    test(`the new chat screen's projects end with New project in Advanced too (${size.name})`, async ({ page }) => {
       await open(page, ["/sharing?on"]);
       await press(page.getByRole("button", { name: "New agent" }).first());
-      const dialog = page.getByRole("dialog", { name: "New agent" });
-      await press(dialog.getByRole("button", { name: "New project…" }));
+      const screen = page.getByRole("dialog", { name: "New chat" });
+      await press(screen.getByRole("button", { name: /^Project: / }));
+      await press(screen.getByRole("button", { name: "New project…" }));
       await expect(made(page).getByRole("textbox", { name: "Project name" })).toBeVisible();
     });
   });

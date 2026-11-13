@@ -211,3 +211,27 @@ export async function emptySpot(page: Page): Promise<{ x: number; y: number }> {
   expect(spot).toBeTruthy();
   return spot!;
 }
+
+/** The new chat screen. */
+export const newChatScreen = (page: Page) => page.getByRole("dialog", { name: "New chat" });
+
+/**
+ * On the open new chat screen: picks a provider and a project when named, types the
+ * first message (a manager's request), and starts it.
+ */
+export async function startNewChat(page: Page, { project, provider, text = "Hello" }: { project?: string; provider?: string; text?: string } = {}) {
+  const screen = newChatScreen(page);
+  await expect(screen).toBeVisible();
+  if (provider) {
+    await screen.getByRole("button", { name: /^Provider: / }).click();
+    await page.getByRole("menuitemradio", { name: provider, exact: true }).click();
+  }
+  if (project) {
+    await screen.getByRole("button", { name: /^Project: / }).click();
+    const find = screen.getByRole("textbox", { name: "Find a project" });
+    if (await find.count()) await find.fill(project);
+    await screen.getByRole("option", { name: new RegExp(`^${project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`) }).first().click();
+  }
+  await screen.getByRole("textbox", { name: /^(First message|Request)$/ }).fill(text);
+  await screen.getByRole("button", { name: /^Start in / }).click();
+}
