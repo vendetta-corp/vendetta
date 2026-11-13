@@ -226,7 +226,7 @@ struct PageSendPanel: View {
                     Text(sent.text)
                         .font(.subheadline)
                         .lineLimit(3)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.onApp)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(Color.app, in: RoundedRectangle(cornerRadius: 15, style: .continuous))

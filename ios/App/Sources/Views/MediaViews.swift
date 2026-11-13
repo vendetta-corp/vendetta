@@ -543,11 +543,11 @@ struct AudioBubble: View {
                         Circle().fill(owner ? Quiet.ink : Color.app)
                         // Drawn as a picture, as on the board, never loading: it only shows.
                         if url == nil && !finished && !staticMessages {
-                            ProgressView().controlSize(.small).tint(owner ? Quiet.paper : .white)
+                            ProgressView().controlSize(.small).tint(owner ? Quiet.paper : Color.onApp)
                         } else {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
                                 .font(.system(size: button * 0.4, weight: .bold))
-                                .foregroundStyle(owner ? Quiet.paper : Color.white)
+                                .foregroundStyle(owner ? Quiet.paper : Color.onApp)
                                 .offset(x: playing ? 0 : 1.5)
                                 .contentTransition(.symbolEffect(.replace))
                         }
@@ -689,7 +689,7 @@ struct AudioFileRow: View {
             Button(action: toggle) {
                 Image(systemName: blob.isGone ? "waveform.slash" : playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onApp)
                     .frame(width: 34, height: 34)
                     .background(blob.isGone ? Color.secondary : Color.app, in: Circle())
                     .frame(width: 44, height: 44)

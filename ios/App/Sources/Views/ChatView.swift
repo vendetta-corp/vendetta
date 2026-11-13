@@ -1497,7 +1497,7 @@ struct ListenBar: View {
             HStack(spacing: 10) {
                 Image(systemName: "waveform")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onApp)
                     .frame(width: 34, height: 34)
                     .background(Color.app.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .symbolEffect(.variableColor.iterative, isActive: !speaker.paused && !speaker.loading)
@@ -1555,7 +1555,7 @@ struct ListenBar: View {
                 } label: {
                     Image(systemName: speaker.paused ? "play.fill" : "pause.fill")
                         .font(.title2)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.onApp)
                         .frame(width: 52, height: 52)
                         .background(Color.app.gradient, in: Circle())
                         .contentTransition(.symbolEffect(.replace))

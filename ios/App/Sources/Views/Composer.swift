@@ -188,7 +188,7 @@ struct Composer: View {
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(canSend ? Color.white : Quiet.muted)
+                    .foregroundStyle(canSend ? Color.onApp : Quiet.muted)
                     .frame(width: 44, height: 44)
                     .background(canSend ? Color.app : Quiet.paper3, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
                     .contentShape(Rectangle())
@@ -816,7 +816,7 @@ struct QuickVoiceNote: View {
                 Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.title2.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.onApp)
                         .frame(width: 64, height: 64)
                         .background(Color.app, in: Circle())
                 }

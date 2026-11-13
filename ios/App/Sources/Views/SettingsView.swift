@@ -89,7 +89,12 @@ struct SettingsView: View {
             .accessibilityIdentifier("appearance")
             .quietSettingsRow()
             AccentPicker().quietSettingsRow()
-            note("Color: buttons, links, your message bubbles, and highlights.")
+            Toggle(isOn: Binding(get: { AccentStore.shared.matchProjects }, set: { AccentStore.shared.matchProjects = $0 })) {
+                SettingsLabel("Match Project Colors", symbol: "paintpalette", color: .pink)
+            }
+            .accessibilityIdentifier("match-project-colors")
+            .quietSettingsRow()
+            note("Color: buttons, links, your message bubbles, and highlights. With Match Project Colors, a chat takes its team's color, or its project's, and a project's screens take the project's.")
 
             if !model.simple { chatSettings }
 
