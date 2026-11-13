@@ -57,7 +57,8 @@ def main():
     (scratch / 'relay.py').write_text(RELAY)
     config = scratch / 'config.toml'
     model, proxy_table = proxy_fixture(scratch)
-    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
+    # Its keys: the server distinguishes Shift+Enter only once Muxscope binds keys there.
+    config.write_text(owned_worker.tmux_table(tmux_socket) + owned_worker.TMUX_KEYS + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
