@@ -59,9 +59,11 @@ test("a team's manager colour moves off its project's new colour", async ({ page
     await page.evaluate(() => (location.hash = "#/project/muxscope"));
     await expect.poll(() => context(page)).not.toBeNull();
     const project = await context(page);
+    // The chat takes its team's colour once it shows, never its project's.
     await page.evaluate(() => (location.hash = "#/topic/t1"));
-    await expect.poll(() => context(page)).not.toBeNull();
-    expect(await context(page)).not.toBe(project);
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+    await expect.poll(() => context(page)).not.toBe(project);
+    expect(await context(page)).not.toBeNull();
     await page.evaluate(() => (location.hash = "#/"));
     await expect.poll(() => context(page)).toBeNull();
   }
