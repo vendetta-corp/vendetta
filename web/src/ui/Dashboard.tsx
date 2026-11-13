@@ -170,9 +170,9 @@ function play(root: HTMLElement, layer: HTMLElement, before: Snapshot) {
   for (const [key, was] of before) if (!now.has(key)) leave(layer, was.el, was.rect);
 }
 
-/** A card gone from the dashboard fades out where it was. */
+/** A card gone from the dashboard fades out where it was, beneath the cards that stay. */
 function leave(layer: HTMLElement, el: HTMLElement, rect: DOMRect) {
-  const ghost = ghostOf(layer, el, rect);
+  const ghost = ghostOf(layer.nextElementSibling instanceof HTMLElement ? layer.nextElementSibling : layer, el, rect);
   const out = ghost.animate([{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.97)" }], { duration: EXIT_MS, easing: "ease-out" });
   out.onfinish = () => ghost.remove();
   out.oncancel = () => ghost.remove();
@@ -185,7 +185,7 @@ function useFlip(root: React.RefObject<HTMLElement | null>, layer: React.RefObje
   if (last.current !== order) {
     // Ghosts still travelling land first, so each card is read where it lies. The first lanes shown arrive still.
     if (last.current && root.current) {
-      for (const ghost of layer.current?.querySelectorAll<HTMLElement>(".is-ghost") ?? []) for (const a of ghost.getAnimations()) a.finish();
+      for (const ghost of root.current.querySelectorAll<HTMLElement>(".dash-ghosts .is-ghost")) for (const a of ghost.getAnimations()) a.finish();
       snap.current = measure(root.current);
     }
     last.current = order;
@@ -946,6 +946,7 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
       {error && overview && <p className="dash-stale">Not current: {error}</p>}
       {body}
       <div ref={layer} className="dash-ghosts" aria-hidden />
+      <div className="dash-ghosts is-under" aria-hidden />
       {filtering && dashboard && (
         <Dialog title="Filter" onClose={() => setFiltering(false)} className="dash-filter-sheet">
           <div className="dash-filters is-sheet" role="toolbar" aria-label="Filters">

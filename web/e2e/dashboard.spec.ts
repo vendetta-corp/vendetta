@@ -11,6 +11,19 @@ const lane = (page: Page, name: string) => dash(page).getByRole("region", { name
 const card = (page: Page, title: string) => dash(page).getByRole("group", { name: title, exact: true });
 const count = (page: Page, name: string) => lane(page, name).locator(".dash-lane__head .dash-count__in");
 
+/** Waits for every animation that ends to have ended: cards, ghosts, counts. Running glyphs breathe forever and are left out. */
+async function settled(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity).length), { intervals: [100] })
+    .toBe(0);
+  await expect(page.locator(".dash-ghosts > *")).toHaveCount(0);
+  // A phone's pager has stopped where its swipe or tab sent it.
+  await expect.poll(() => page.evaluate(() => document.querySelector(".dash-pager")?.scrollLeft ?? 0), { intervals: [150] }).toBe(await page.evaluate(() => {
+    const pager = document.querySelector(".dash-pager");
+    return pager ? Math.round(pager.scrollLeft / pager.clientWidth) * pager.clientWidth : 0;
+  }));
+}
+
 /** A phone's overview, opened from the chat list. */
 async function openOverview(page: Page) {
   await open(page, "#/");
@@ -69,7 +82,10 @@ test.describe("desktop", () => {
     await expect(card(page, "Resumed audit").locator(".dash-schedule")).toHaveText("⏱ daily-health-check");
     // The project's colour square is coloured.
     await expect(parity.locator(".dash-square.has-pc")).toHaveCount(1);
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-desktop.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-desktop.png` });
+    }
 
     // The todo bar grows as the list moves on.
     const width = () => parity.locator(".dash-todo__fill").evaluate((el) => el.getBoundingClientRect().width);
@@ -180,7 +196,10 @@ test.describe("desktop", () => {
     await expect(lane(page, "Working").getByRole("group").nth(1)).toHaveClass(/is-focused/);
     await page.keyboard.press("ArrowLeft");
     await expect(lane(page, "Needs you").getByRole("group").nth(1)).toHaveClass(/is-focused/);
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-desktop-focus.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-desktop-focus.png` });
+    }
     // The question's first option by its number.
     await card(page, "Fix the HUD resize").focus();
     await page.keyboard.press("1");
@@ -235,8 +254,19 @@ test.describe("desktop", () => {
     const filters = dash(page).getByRole("toolbar", { name: "Filters" });
     const active = dash(page).getByRole("group", { name: "Active filters" });
     await expect(active).toHaveCount(0);
+    // Cards the filter takes away fade under the lanes, never over the cards moving into their place.
+    await page.evaluate(() => {
+      const seen = { over: 0, under: 0 };
+      (window as unknown as { leaving: typeof seen }).leaving = seen;
+      new MutationObserver((r) => (seen.under += r.reduce((n, x) => n + x.addedNodes.length, 0))).observe(document.querySelector(".dash-ghosts.is-under")!, { childList: true });
+      new MutationObserver((r) => (seen.over += r.reduce((n, x) => n + x.addedNodes.length, 0))).observe(document.querySelector(".dash-ghosts:not(.is-under)")!, { childList: true });
+    });
     await filters.getByRole("button", { name: "Any team" }).click();
     await page.getByRole("menuitemradio", { name: "Docs lead" }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { leaving: { under: number } }).leaving.under)).toBeGreaterThan(0);
+    const under = await page.evaluate(() => getComputedStyle(document.querySelector(".dash-ghosts.is-under")!).zIndex);
+    const lanes = await page.evaluate(() => getComputedStyle(document.querySelector(".dash-lanes")!).zIndex);
+    expect(Number(under)).toBeLessThan(Number(lanes));
     // Docs lead, its members, and its sub-manager's members, in any project.
     for (const title of ["Docs lead", "Changelog sweep", "API reference lead", "Endpoint examples", "Error codes table"]) await expect(card(page, title)).toBeVisible();
     await expect(card(page, "Checkout copy")).toHaveCount(0);
@@ -247,7 +277,10 @@ test.describe("desktop", () => {
     await expect(card(page, "Changelog sweep")).toHaveCount(0);
     await expect(active.getByText("Team: Docs lead")).toBeVisible();
     await expect(active.getByText("Project: docs-site")).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-desktop-team.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-desktop-team.png` });
+    }
     // Kept on this device.
     await page.reload();
     await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
@@ -295,7 +328,10 @@ test.describe("phone", () => {
     await expect(tabs.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
     await expect(card(page, "Fix the HUD resize")).toBeInViewport();
     await expect(dash(page).getByRole("region", { name: "Coming up" })).toContainText("daily-health-check");
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-phone.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-phone.png` });
+    }
 
     // A tab scrolls to its page, and the underline follows.
     const line = () => dash(page).locator(".dash-tabs__line").evaluate((el) => el.getBoundingClientRect().left);
@@ -304,12 +340,18 @@ test.describe("phone", () => {
     await expect(tabs.getByRole("tab", { name: /Working/ })).toHaveAttribute("aria-selected", "true");
     await expect(card(page, "Web client parity")).toBeInViewport();
     await expect.poll(line).toBeGreaterThan(before + 60);
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-phone-working.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-phone-working.png` });
+    }
 
     // The filter sheet narrows to a project.
     await dash(page).getByRole("button", { name: "Filter" }).click();
     await page.getByRole("dialog", { name: "Filter" }).getByRole("button", { name: "acme-art.shop" }).click();
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-phone-filter.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-phone-filter.png` });
+    }
     await page.keyboard.press("Escape");
     await expect(card(page, "Web client parity")).toHaveCount(0);
     await tabs.getByRole("tab", { name: /Ready/ }).click();
@@ -332,7 +374,10 @@ test.describe("phone", () => {
     await page.getByRole("menuitemradio", { name: "Docs lead" }).click();
     await sheet.getByRole("button", { name: "docs-site" }).click();
     await expect(sheet.getByRole("group", { name: "Active filters" }).getByText("Team: Docs lead")).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-phone-team.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-phone-team.png` });
+    }
     await page.keyboard.press("Escape");
     await expect(dash(page).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-pressed", "true");
     const tabs = dash(page).getByRole("tablist", { name: "Lanes" });
@@ -363,7 +408,10 @@ test.describe("many agents", () => {
     await fetch(`${MOCK}/many?n=120`);
     await expect(lane(page, "Working").getByRole("group", { name: "Agent 001" })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => dash(page).getByRole("group").count()).toBeGreaterThan(120);
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-desktop-120.png` });
+    if (SHOTS) {
+      await settled(page);
+      await page.screenshot({ path: `${SHOTS}/web-desktop-120.png` });
+    }
     // Times every frame, idle and then while Agent 003, ready, starts working and moves lanes.
     const time = (n: number) =>
       page.evaluate(
