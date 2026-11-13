@@ -537,10 +537,7 @@ fn acknowledge(agent: &ureq::Agent, event: &Value, session: &Session, options: &
     // No retry, redirect, pooled-connection replay, response body, or diagnostics.
     agent
         .post(&url)
-        .header(
-            "User-Agent",
-            "DiscordBot (https://git.example.com/gngeorgiev/muxscope, 0.1.0)",
-        )
+        .header("User-Agent", "Muxscope (Discord messaging, 0.1)")
         .send_json(json!({"type": 6}))
         .is_ok_and(|response| response.status().is_success())
 }
