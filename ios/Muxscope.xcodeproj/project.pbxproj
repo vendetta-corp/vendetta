@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		74FAE35FCFD8C2B4CEA2A4D2 /* AgentsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF08639BC6C44C16A05CA309 /* AgentsModel.swift */; };
+		4CCF30D3CB46A4F9B290B185 /* CanvasModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E03A190451AA2F9D99AD3E4C /* CanvasModel.swift */; };
+		3BAC65C7EEA0DCAA7C9EA486 /* InspectionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC28ABABE9B53FFE7281622 /* InspectionModel.swift */; };
+		91E2EC171AAA1B794545F681 /* PagesModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440BBDEF77AB36EF98FC883C /* PagesModel.swift */; };
+		74616F8CCAD0D21815AC4C0C /* TimersModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC1A3235E81D721AC1845BDF /* TimersModel.swift */; };
+		48CB33C977DA8A8090A997AE /* SchedulesModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3157D9681F13FAD6ADC153E8 /* SchedulesModel.swift */; };
 		183C81AEAEC86B591718C124 /* MockProjectFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852914C43545266B7A3387A1 /* MockProjectFiles.swift */; };
 		9B6726309C163EBEE9E99D7B /* MockQuestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C0B0CF416BC6292C911D3B4 /* MockQuestions.swift */; };
 		C10B0B318B69EDC088F9DA10 /* MockCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 595E4DA2E6CE36C97FD6664A /* MockCanvas.swift */; };
@@ -111,6 +117,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		EF08639BC6C44C16A05CA309 /* AgentsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsModel.swift; sourceTree = "<group>"; };
+		E03A190451AA2F9D99AD3E4C /* CanvasModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasModel.swift; sourceTree = "<group>"; };
+		9BC28ABABE9B53FFE7281622 /* InspectionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectionModel.swift; sourceTree = "<group>"; };
+		440BBDEF77AB36EF98FC883C /* PagesModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagesModel.swift; sourceTree = "<group>"; };
+		CC1A3235E81D721AC1845BDF /* TimersModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimersModel.swift; sourceTree = "<group>"; };
+		3157D9681F13FAD6ADC153E8 /* SchedulesModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesModel.swift; sourceTree = "<group>"; };
 		852914C43545266B7A3387A1 /* MockProjectFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockProjectFiles.swift; sourceTree = "<group>"; };
 		4C0B0CF416BC6292C911D3B4 /* MockQuestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockQuestions.swift; sourceTree = "<group>"; };
 		595E4DA2E6CE36C97FD6664A /* MockCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockCanvas.swift; sourceTree = "<group>"; };
@@ -362,6 +374,12 @@
 				231F503B2F117D0674FD1697 /* Alerts.swift */,
 				501EA88741B3CE4CC419D329 /* AppModel.swift */,
 				A412D5B8206BAD8E9008F261 /* SharingModel.swift */,
+				EF08639BC6C44C16A05CA309 /* AgentsModel.swift */,
+				E03A190451AA2F9D99AD3E4C /* CanvasModel.swift */,
+				9BC28ABABE9B53FFE7281622 /* InspectionModel.swift */,
+				440BBDEF77AB36EF98FC883C /* PagesModel.swift */,
+				CC1A3235E81D721AC1845BDF /* TimersModel.swift */,
+				3157D9681F13FAD6ADC153E8 /* SchedulesModel.swift */,
 				9C0DEA100000000000000002 /* ProvidersModel.swift */,
 				9C0DEA200000000000000002 /* MockProviders.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
@@ -515,6 +533,12 @@
 				733DB3AD85050742B81A0681 /* Alerts.swift in Sources */,
 				143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */,
 				7913D3A88BA70C596FD7C4F1 /* SharingModel.swift in Sources */,
+				74FAE35FCFD8C2B4CEA2A4D2 /* AgentsModel.swift in Sources */,
+				4CCF30D3CB46A4F9B290B185 /* CanvasModel.swift in Sources */,
+				3BAC65C7EEA0DCAA7C9EA486 /* InspectionModel.swift in Sources */,
+				91E2EC171AAA1B794545F681 /* PagesModel.swift in Sources */,
+				74616F8CCAD0D21815AC4C0C /* TimersModel.swift in Sources */,
+				48CB33C977DA8A8090A997AE /* SchedulesModel.swift in Sources */,
 				9C0DEA100000000000000001 /* ProvidersModel.swift in Sources */,
 				9C0DEA200000000000000001 /* MockProviders.swift in Sources */,
 				9C0DEA300000000000000001 /* ProviderViews.swift in Sources */,
