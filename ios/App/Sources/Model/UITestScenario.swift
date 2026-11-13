@@ -129,6 +129,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var pictureData: [String: Data] = [:]
     /// History entries deleted in this run.
     nonisolated(unsafe) static var deleted: Set<String> = []
+    /// Chats deleted in this run.
+    nonisolated(unsafe) static var deletedTopics: Set<String> = []
     /// Pages pinned to each chat, in pin order, as the server keeps them.
     nonisolated(unsafe) static var pins: [String: [JSON]] = [
         "t-running": [page("page-retry")],
@@ -567,23 +569,40 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             switch frame["action"].string {
             case "history":
                 value = ["entries": .array(Self.history(now: now))]
-            case "delete_plan":
-                // As the server: only exited conversations, each with its topics and chats.
-                let id = frame["args"]["id"].string ?? ""
-                let titles = ["h-3": "Personal coach", "h-4": "Tesla news research", "h-6": "Docs pass"]
-                guard let title = titles[id], !MockSocket.deleted.contains(id) else {
+            case "delete":
+                // As the server: by chat or by conversation key, refused as the worker refuses.
+                let entries = Self.history(now: now)
+                let topic = frame["args"]["topic"].string
+                let key = topic.map(Self.conversationKey) ?? frame["args"]["conversation_key"].string ?? ""
+                let entry = entries.first { $0["conversation_key"].string == key || (topic != nil && $0["topic"].string == topic) }
+                let chat = topic ?? entry?["topic"].string
+                let state = chat.flatMap { id in snapshot()["topics"].array?.first { $0["id"].string == id } }?["state"].string
+                    ?? entry?["state"].string
+                let refusal: String? =
+                    if chat == "t-master" { "The Master is never deleted; stop it instead" }
+                    else if entry == nil && (chat.map { id in snapshot()["topics"].array?.contains { $0["id"].string == id } != true } ?? true) {
+                        "Unknown agent \(key)"
+                    }
+                    else if Self.kept.contains(key) { "It is kept; stop keeping it first" }
+                    else if chat.map({ !(Self.teams[$0] ?? []).isEmpty }) == true {
+                        "It manages a team that still has members; delete or release them first"
+                    }
+                    else if ["running", "question", "approval", "starting"].contains(state ?? "") {
+                        "It is working, asking, or waiting on an approval; wait for it, or interrupt it first"
+                    }
+                    else { nil }
+                if let refusal {
                     push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
-                          "message": "This agent is still running; stop it, or delete it from its chat"])
+                          "message": .string("\(refusal). Nothing was deleted.")])
                     return
                 }
-                let topics: JSON = id == "h-6"
-                    ? [["platform": "telegram", "name": .string(title)], ["platform": "app", "name": .string(title)]] : []
-                value = ["plan": .string("plan-\(id)"), "title": .string(title), "topics": topics]
-            case "delete":
-                let id = String((frame["args"]["plan"].string ?? "").dropFirst("plan-".count))
-                MockSocket.deleted.insert(id)
-                if id == "h-6" { event(["type": "topic_deleted", "topic": "t-docs"]) }
-                value = [:]
+                if let id = entry?["id"].string { MockSocket.deleted.insert(id) }
+                if let chat {
+                    Self.deletedTopics.insert(chat)
+                    for (manager, members) in Self.teams { Self.teams[manager] = members.filter { $0 != chat } }
+                    event(["type": "topic_deleted", "topic": .string(chat)])
+                }
+                value = ["conversation_key": .string(key)]
             case "create", "assign", "release", "managers":
                 team(frame)
                 return

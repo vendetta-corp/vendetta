@@ -24,6 +24,8 @@ struct TopicListView: View {
     @State private var resuming: HistoryEntry?
     /// Choosing agents for a team, and the ones chosen, in the order chosen.
     @State private var selecting = false
+    /// The chosen chats, to delete once confirmed.
+    @State private var deletingChosen: [AgentDeletion]?
     @State private var selected: [String] = []
     @State private var choosingManager = false
     /// Chats to take out of their teams, waiting for the owner to confirm ending a team.
@@ -89,7 +91,8 @@ struct TopicListView: View {
                                 newAgent = .init(project: chosen.first.map(model.listing.projectName), manager: true, members: members)
                             },
                             addToManager: { choosingManager = true },
-                            remove: { release(chosen.filter { $0.manager || !$0.managers.isEmpty }) })
+                            remove: { release(chosen.filter { $0.manager || !$0.managers.isEmpty }) },
+                            delete: { deletingChosen = chosen.map { .chat($0.id, title: $0.title) } })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -156,6 +159,20 @@ struct TopicListView: View {
             }
         } message: {
             Text(releaseMessage)
+        }
+        .confirmationDialog(
+            AgentDeletion.question(deletingChosen ?? []),
+            isPresented: Binding(get: { deletingChosen != nil }, set: { if !$0 { deletingChosen = nil } }), titleVisibility: .visible
+        ) {
+            if let deletions = deletingChosen {
+                Button("Delete", role: .destructive) {
+                    Task {
+                        if await model.delete(deletions) { withAnimation(.quietMotion) { selecting = false } }
+                    }
+                }
+            }
+        } message: {
+            Text(AgentDeletion.message)
         }
         .sheet(isPresented: $editingPins) { PinsSheet() }
         .confirmationDialog(
@@ -765,7 +782,7 @@ struct TopicListChrome: ViewModifier {
                 } label: {
                     Label("Select Agents", systemImage: "checkmark.circle")
                 }
-                .accessibilityHint("Choose agents to put in a manager's team")
+                .accessibilityHint("Choose agents to put in a manager's team, or to delete")
                 .accessibilityIdentifier("select-agents")
                 if listing.personalHub {
                     Button {
@@ -1001,6 +1018,7 @@ struct SelectionBar: View {
     var newManager: () -> Void
     var addToManager: () -> Void
     var remove: () -> Void
+    var delete: () -> Void
 
     var body: some View {
         // A manager joins a team as a sub-manager, keeping its own.
@@ -1018,6 +1036,9 @@ struct SelectionBar: View {
                 if inTeams {
                     action("Remove from Manager", symbol: "person.badge.minus", id: "selection-remove", enabled: true, remove)
                 }
+                action(
+                    "Delete", symbol: "trash", id: "selection-delete",
+                    enabled: joinable && selected.allSatisfy(\.access.manages), delete)
             }
         }
         .padding(.horizontal, 12)
@@ -1197,14 +1218,10 @@ struct ChatActions: ViewModifier {
             request?.wrappedValue = nil
             perform(chosen.action)
         }
-        .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Ask to Delete", role: .destructive) {
-                model.send(text: "/delete", topic: topic.id)
-                // Muxscope's own Yes/No arrives in the chat.
-                model.show(.topic(topic.id))
-            }
+        .confirmationDialog(AgentDeletion.question([.chat(topic.id, title: title)]), isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await model.delete([.chat(topic.id, title: title)]) } }
         } message: {
-            Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
+            Text(AgentDeletion.message)
         }
         .sheet(isPresented: $recording) {
             QuickVoiceNote(topic: topic.id, title: title)

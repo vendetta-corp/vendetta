@@ -487,7 +487,8 @@ extension MockSocket {
             object["machine"] = machine
             return .object(object)
         } + sharing.groups)
-        snapshot["topics"] = .array(topics + sharing.topics { Self.topic($0, $1, $2, group: $3) })
+        snapshot["topics"] = .array(
+            (topics + sharing.topics { Self.topic($0, $1, $2, group: $3) }).filter { !Self.deletedTopics.contains($0["id"].string ?? "") })
         var all = messages + sharing.messages(message)
         // As the plugin: an interrupted turn's chat keeps the mark on its newest message.
         for topic in Self.interrupted {

@@ -648,44 +648,44 @@ extension AppModel {
         return false
     }
 
-    /// What deleting an exited conversation deletes, for the owner to confirm.
-    func planDeletion(_ entry: HistoryEntry) async -> HistoryDeletion? {
-        deletingHistory.insert(entry.id)
-        defer { deletingHistory.remove(entry.id) }
-        switch await request("agents", "delete_plan", ["id": .string(entry.id)]) {
-        case .done(let value):
-            if let plan = HistoryDeletion(value, entry: entry) { return plan }
-            toast = Toast(text: "The server sent a deletion this app cannot read", isError: true)
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            await refreshHistory()
-        }
-        return nil
-    }
-
-    /// Deletes an exited conversation as confirmed: its topics and chats go,
-    /// its files stay. Nothing is retried.
+    /// Deletes the agents the owner confirmed deleting where they chose
+    /// Delete, one after another: each stopped if live and idle, then gone
+    /// with its chat, topics, and history; its files stay. Nothing is sent
+    /// into a chat or retried. One toast says how it went; true when all went.
     @discardableResult
-    func delete(_ deletion: HistoryDeletion) async -> Bool {
-        deletingHistory.insert(deletion.id)
-        defer { deletingHistory.remove(deletion.id) }
-        switch await request("agents", "delete", ["plan": .string(deletion.plan)], timeout: 60) {
-        case .done:
+    func delete(_ deletions: [AgentDeletion]) async -> Bool {
+        guard !deletions.isEmpty else { return true }
+        for deletion in deletions { deletingAgents.insert(deletion.id) }
+        defer { for deletion in deletions { deletingAgents.remove(deletion.id) } }
+        var deleted: [AgentDeletion] = []
+        var refusal: String?
+        for deletion in deletions {
+            // A live agent is stopped first, which takes the server a while.
+            switch await request("agents", "delete", .object(deletion.args), timeout: 200) {
+            case .done:
+                deleted.append(deletion)
+                history.removeAll { $0.id == deletion.id }
+                // Its chat is gone: never left open with a composer that would send elsewhere.
+                if let topic = deletion.args["topic"]?.string {
+                    if wide, selection == .topic(topic) { selection = nil }
+                    path.removeAll { $0 == .topic(topic) }
+                }
+            case .failed(let message):
+                refusal = refusal ?? message
+            case .uncertain(let message):
+                refusal = refusal ?? "\(message) It may have been deleted; check before trying again."
+            }
+        }
+        let text = AgentDeletion.outcome(deleted: deleted, of: deletions.count, error: refusal)
+        if refusal == nil {
             Haptics.success()
-            history.removeAll { $0.id == deletion.id }
-            toast = Toast(text: "Deleted \(deletion.title)")
-            await refreshHistory()
-            return true
-        case .failed(let message):
+            toast = Toast(text: text)
+        } else {
             Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have been deleted; check before trying again.", isError: true)
+            toast = Toast(text: text, isError: true)
         }
         await refreshHistory()
-        return false
+        return refusal == nil
     }
 
     func resumed(_ entry: HistoryEntry) {

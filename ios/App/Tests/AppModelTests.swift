@@ -1092,6 +1092,52 @@ final class AppModelTests: XCTestCase {
     /// manager's: it shows beneath each, oldest first. Adding a manager keeps
     /// the others; releasing from one keeps the rest; Managers… sets the
     /// exact set; a cycle is refused, changing nothing.
+    func testDeleteAsksTheServerDirectlyAndShowsItsRefusals() async throws {
+        let seeded = (MockSocket.teams, MockSocket.kept, MockSocket.deleted, MockSocket.deletedTopics)
+        defer { (MockSocket.teams, MockSocket.kept, MockSocket.deleted, MockSocket.deletedTopics) = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshHistory()
+        // An idle agent's chat goes, with nothing sent into it.
+        let audit = AgentDeletion.chat("t-audit", title: "Audit")
+        let deleted = await model.delete([audit])
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(model.toast?.text, "Deleted Audit")
+        let gone = await wait { model.state.topics["t-audit"] == nil }
+        XCTAssertTrue(gone)
+        XCTAssertFalse(model.feed("t-audit").messages.contains { $0.text == "/delete" })
+        // The Master, a kept chat, and a manager with members are refused where Delete was chosen.
+        for (topic, reason) in [
+            ("t-master", "The Master is never deleted; stop it instead. Nothing was deleted."),
+            ("t-lead", "It manages a team that still has members; delete or release them first. Nothing was deleted."),
+        ] {
+            let refused = await model.delete([.chat(topic, title: topic)])
+            XCTAssertFalse(refused)
+            XCTAssertEqual(model.toast?.text, reason)
+            XCTAssertEqual(model.toast?.isError, true)
+            XCTAssertNotNil(model.state.topics[topic])
+        }
+        await model.setKept(topic: "t-coach", true)
+        let refusedKept = await model.delete([.chat("t-coach", title: "Coach")])
+        XCTAssertFalse(refusedKept)
+        XCTAssertEqual(model.toast?.text, "It is kept; stop keeping it first. Nothing was deleted.")
+        // Several at once: those that may go go, and the toast says what did not.
+        let several = await model.delete([.chat("t-media", title: "Site intro"), .chat("t-running", title: "Fix flaky tests")])
+        XCTAssertFalse(several)
+        XCTAssertEqual(
+            model.toast?.text,
+            "Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.")
+        let mediaGone = await wait { model.state.topics["t-media"] == nil }
+        XCTAssertTrue(mediaGone)
+        XCTAssertNotNil(model.state.topics["t-running"])
+        // A history entry without a chat goes by its conversation.
+        let tesla = try XCTUnwrap(model.history.first { $0.id == "h-4" })
+        let entry = await model.delete([AgentDeletion(entry: tesla)])
+        XCTAssertTrue(entry)
+        XCTAssertFalse(model.history.contains { $0.id == "h-4" })
+    }
+
     func testAMemberOfSeveralManagersShowsBeneathEachAndTheyChange() async throws {
         let seeded = (MockSocket.teams, MockSocket.joined)
         defer { (MockSocket.teams, MockSocket.joined) = seeded }

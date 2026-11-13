@@ -619,10 +619,14 @@ struct ChatView: View {
                 info?.declared != nil
                     ? StopWording(info).message : "The agent process exits; its conversation is kept and resumes with your next prompt.")
         }
-        .confirmationDialog("Delete this agent?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Ask to delete", role: .destructive) { model.send(text: "/delete", topic: topic) }
+        .confirmationDialog(
+            AgentDeletion.question([.chat(topic ?? "", title: title)]), isPresented: $confirmDelete, titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let topic { Task { await model.delete([.chat(topic, title: title)]) } }
+            }
         } message: {
-            Text("Muxscope will ask you to confirm once more before ending the agent and removing this chat.")
+            Text(AgentDeletion.message)
         }
         .onAppear {
             model.pruneMarkDrafts()
