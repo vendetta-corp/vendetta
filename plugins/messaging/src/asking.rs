@@ -1,0 +1,558 @@
+//! What an agent asks: todos, structured questions and their menus, and approvals with their buttons.
+
+use super::*;
+
+impl Router {
+    pub(super) fn read_todos(&mut self, agent: &Agent) -> Result<Todos> {
+        let value = self.call("read_agent_todos", json!({"id":agent.id}))?;
+        ensure!(
+            serde_json::to_vec(&value)?.len() <= 64 * 1024,
+            "Native todo payload too large"
+        );
+        let snapshot: Todos =
+            serde_json::from_value(value).context("Invalid native todo inspection")?;
+        ensure!(snapshot.id == agent.id, "Native todo target changed");
+        if let Some(plan) = &snapshot.todos {
+            ensure!(
+                plan.phases.iter().map(|p| p.items.len()).sum::<usize>() <= 256,
+                "Native todo task limit exceeded"
+            );
+        }
+        // The worker read the exact process the handle names and checked it
+        // again after; the current listing confirms the binding without
+        // another scan.
+        let agents = self.discover_observed()?;
+        let fresh = self.target_in(&agents, &agent.conversation_key, false)?;
+        ensure!(
+            fresh.id == agent.id
+                && fresh.process_key == agent.process_key
+                && fresh.session_id == agent.session_id,
+            "Native todo target changed"
+        );
+        Ok(snapshot)
+    }
+
+    pub(super) fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
+        if !agent.provider.has_native_interaction()
+            || !matches!(
+                agent.state,
+                AgentState::Idle | AgentState::Input | AgentState::Running
+            )
+        {
+            return Ok(QuestionState {
+                id: agent.id.clone(),
+                question: None,
+                images_supported: false,
+            });
+        }
+        let state: QuestionState =
+            serde_json::from_value(self.call("read_agent_question", json!({"id":agent.id}))?)
+                .map_err(|_| anyhow::anyhow!("Invalid native question inspection"))?;
+        ensure!(state.id == agent.id, "Native question target changed");
+        if let Some(question) = &state.question {
+            question.validate()?;
+        }
+        Ok(state)
+    }
+
+    pub(super) fn clear_question_menus(&mut self, index: usize) -> Result<bool> {
+        if self.state.topics[index].question_menus.is_empty() {
+            return Ok(true);
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Question menu destination is unbound")?;
+        // Forget receipts before editing: an uncertain cleanup must never replay
+        // an answer or interfere with subsequent question/final delivery.
+        let menus = std::mem::take(&mut self.state.topics[index].question_menus);
+        self.save()?;
+        let mut cleared = true;
+        for id in menus {
+            self.active()?;
+            cleared &= self.transport.clear_keyboard(&destination, &id).is_ok();
+        }
+        Ok(cleared)
+    }
+
+    pub(super) fn show_question(&mut self, key: &str, destination: &Destination) -> Result<()> {
+        let draft = self
+            .questions
+            .get(key)
+            .context("Question is no longer active")?;
+        let (text, markup) = draft.render()?;
+        let card = if self.transport.question_cards() {
+            Some(serde_json::to_value(draft.card()?)?)
+        } else {
+            None
+        };
+        let mut parts = self.transport.render(&text, Format::Question)?;
+        let last = parts.last_mut().context("Question has no visible text")?;
+        last.payload["reply_markup"] = markup;
+        if let Some(card) = card {
+            last.payload["question"] = card;
+        }
+        self.notice_parts(destination, &parts)
+    }
+
+    /// Shows a question's current page in the menu that was pressed, when it
+    /// fits one message. False when it did not, for a new menu instead.
+    pub(super) fn turn_question_page(
+        &mut self,
+        key: &str,
+        destination: &Destination,
+        menu: &str,
+    ) -> bool {
+        let Some(draft) = self.questions.get(key) else {
+            return false;
+        };
+        let Ok((text, markup)) = draft.render() else {
+            return false;
+        };
+        let Ok(card) = draft.card() else {
+            return false;
+        };
+        let Ok(mut parts) = self.transport.render(&text, Format::Question) else {
+            return false;
+        };
+        let [part] = parts.as_mut_slice() else {
+            return false;
+        };
+        part.payload["reply_markup"] = markup;
+        let Ok(card) = serde_json::to_value(card) else {
+            return false;
+        };
+        part.payload["question"] = card;
+        self.transport.edit(destination, menu, part).is_ok()
+    }
+
+    pub(super) fn sync_question(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        announce: bool,
+    ) -> Result<bool> {
+        let state = self.question_state(agent)?;
+        let key = &agent.conversation_key;
+        let pending = state.question.is_some()
+            || (agent.question_pending
+                && matches!(agent.state, AgentState::Idle | AgentState::Input));
+        let id = state.question.as_ref().map(|question| question.id.clone());
+        // The native question this topic showed has just ended, here or in
+        // the terminal: a provider's status record that still says one is
+        // open lags the bridge, and is no question the bridge cannot reach.
+        if id.is_some() || !agent.question_pending {
+            self.answered.remove(key);
+        }
+        let resolved = id.is_none()
+            && (self.state.topics[index].question_id.is_some() || self.answered.contains(key));
+        let changed = self.state.topics[index].question_id != id;
+        let pending_changed = self.state.topics[index].question_pending != pending;
+        if changed {
+            self.clear_question_menus(index)?;
+        }
+        if let Some(question) = state.question {
+            if self
+                .questions
+                .get(key)
+                .is_none_or(|draft| draft.nonce() != question.id)
+            {
+                self.questions
+                    .insert(key.clone(), Draft::new(question, agent.provider.as_str())?);
+            }
+        } else {
+            self.questions.remove(key);
+        }
+        if changed || pending_changed {
+            self.state.topics[index].question_id = id;
+            self.state.topics[index].question_pending = pending;
+            self.save()?;
+            if announce && pending && !resolved {
+                let destination = self.state.topics[index]
+                    .destination
+                    .clone()
+                    .context("Unbound question topic")?;
+                if self.questions.contains_key(key) {
+                    self.show_question(key, &destination)?;
+                } else {
+                    self.status_notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    pub(super) fn request_reply(
+        &mut self,
+        destination: &Destination,
+        text: &str,
+    ) -> Result<String> {
+        // Send the complete projection first, retaining the native force-reply prompt
+        // as the final message so replies still bind to the exact question.
+        if self.personal_destination(destination) {
+            self.notice_parts(destination, &[])?;
+        }
+        ensure!(
+            !self.notice_pending(destination),
+            "A question prompt delivery is uncertain"
+        );
+        self.state.notices.push(NoticeIntent {
+            destination: destination.clone(),
+            chunk: 0,
+        });
+        self.save()?;
+        self.active()?;
+        let id = self
+            .transport
+            .request_reply(destination, text)
+            .map_err(|_| anyhow::anyhow!("Question reply prompt outcome is uncertain"))?;
+        ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
+        self.state.notices.pop();
+        self.save()?;
+        Ok(id)
+    }
+
+    /// Shows Allow/Deny for the agent's open permission dialog where the owner
+    /// can answer it, and takes them away once it closes. True while shown.
+    pub(super) fn sync_approval(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+        if !self.transport.approval_buttons() {
+            return Ok(false);
+        }
+        let open = if agent.state == AgentState::Approval {
+            let read = self.call("read_agent_approval", json!({"id": agent.id}))?;
+            ensure!(read["id"] == agent.id, "Approval target changed");
+            serde_json::from_value::<Option<OpenApproval>>(read["approval"].clone())
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let current = self.state.topics[index].approval.clone();
+        if let (Some(menu), Some(open)) = (&current, &open)
+            && menu.id == open.id
+            && menu.process_key == agent.process_key
+        {
+            return Ok(true);
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Unbound approval topic")?;
+        if let Some(menu) = current {
+            // Forgotten before the cleanup, which is never retried.
+            self.state.topics[index].approval = None;
+            self.save()?;
+            let _ = self.transport.clear_keyboard(&destination, &menu.message);
+        }
+        let Some(open) = open else {
+            return Ok(false);
+        };
+        ensure!(
+            !self.notice_pending(&destination),
+            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
+        );
+        let token: String = crate::app_devices::random_bytes::<16>()?
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let mut parts = self.transport.render(&open.text(), Format::Plain)?;
+        let last = parts.last_mut().context("Approval has no visible text")?;
+        last.payload["reply_markup"] = json!({"inline_keyboard": [[
+            {"text": "Allow", "callback_data": format!("a:{token}:allow")},
+            {"text": "Deny", "callback_data": format!("a:{token}:deny")},
+        ]]});
+        let count = parts.len();
+        for (chunk, part) in parts.iter().enumerate() {
+            self.active()?;
+            self.state.notices.push(NoticeIntent {
+                destination: destination.clone(),
+                chunk,
+            });
+            self.save()?;
+            self.active()?;
+            if chunk + 1 == count {
+                let message = self
+                    .transport
+                    .send_tracked(&destination, part)
+                    .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
+                ensure!(bounded(&message, 256), "Invalid approval receipt");
+                self.state.topics[index].approval = Some(ApprovalMenu {
+                    id: open.id.clone(),
+                    process_key: agent.process_key.clone(),
+                    message,
+                    token: token.clone(),
+                });
+            } else {
+                self.transport.send(&destination, part).map_err(|_| {
+                    anyhow::anyhow!(
+                        "Messaging notice outcome is uncertain; it will not be replayed"
+                    )
+                })?;
+            }
+            self.state.notices.pop();
+            self.save()?;
+        }
+        Ok(true)
+    }
+
+    /// The owner's Allow or Deny for the exact dialog its buttons were shown
+    /// for, once: the menu is forgotten before the answer goes out.
+    pub(super) fn approval_callback(&mut self, update: &Incoming) -> Result<()> {
+        let callback = update.callback.as_ref().context("Missing approval press")?;
+        let fields: Vec<&str> = callback.data.split(':').collect();
+        let allow = match fields.as_slice() {
+            ["a", _, "allow"] => true,
+            ["a", _, "deny"] => false,
+            _ => {
+                self.callback_notice(update, "Unknown approval control. Nothing was sent.");
+                return Ok(());
+            }
+        };
+        let token = fields[1];
+        let Some(index) = self.state.topics.iter().position(|topic| {
+            topic.destination.as_ref() == Some(&update.destination)
+                && topic
+                    .approval
+                    .as_ref()
+                    .is_some_and(|menu| menu.token == token)
+        }) else {
+            self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
+            return Ok(());
+        };
+        let menu = self.state.topics[index]
+            .approval
+            .clone()
+            .context("Approval menu vanished")?;
+        let key = self.state.topics[index].conversation_key.clone();
+        let current = self.target(&key, false).ok().filter(|agent| {
+            agent.process_key == menu.process_key && agent.state == AgentState::Approval
+        });
+        self.state.topics[index].approval = None;
+        self.save()?;
+        let _ = self
+            .transport
+            .clear_keyboard(&update.destination, &menu.message);
+        let Some(agent) = current else {
+            self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
+            return Ok(());
+        };
+        match self.call(
+            "answer_agent_approval",
+            json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
+        ) {
+            Ok(receipt) if receipt["answered"] == true => {
+                self.callback_notice(update, if allow { "Allowed" } else { "Declined" });
+                self.notice(
+                    &update.destination,
+                    if allow {
+                        "You allowed it. The agent makes the call again, which now runs once."
+                    } else {
+                        "You declined it. The agent was told."
+                    },
+                )?;
+            }
+            Ok(_) => self.callback_notice(
+                update,
+                "The dialog changed or was answered in the terminal. Nothing was sent.",
+            ),
+            Err(_) => self.callback_notice(
+                update,
+                "The answer's outcome is unknown; check the agent before answering again.",
+            ),
+        }
+        Ok(())
+    }
+
+    pub(super) fn callback_notice(&mut self, update: &Incoming, text: &str) {
+        if let Some(callback) = &update.callback {
+            let _ = self.transport.answer_callback(&callback.id, text);
+        }
+    }
+
+    pub(super) fn question_update(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        update: &Incoming,
+    ) -> Result<bool> {
+        let pending = self.sync_question(index, agent, false);
+        let pending = self.input_preflight(update, pending)?;
+        let key = &agent.conversation_key;
+        let Some(draft) = self.questions.get_mut(key) else {
+            if update.callback.is_some() {
+                self.callback_notice(update, "This question is no longer active.");
+                return Ok(true);
+            }
+            if update.reply_to.is_some() {
+                self.rejected_input(update, "This question reply is stale. It was not sent as a new prompt; use the current question's buttons.")?;
+                return Ok(true);
+            }
+            if pending {
+                self.rejected_input(update, "Answer this structured question in the provider terminal. A native question bridge is not available; nothing was sent.")?;
+            }
+            return Ok(pending);
+        };
+        if update.photo.is_some()
+            || update.voice.is_some()
+            || update.reply_voice.is_some()
+            || update.reply_photo.is_some()
+            || update.document.is_some()
+            || update.reply_document.is_some()
+        {
+            self.rejected_input(update, "Attachments are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
+            return Ok(true);
+        }
+        let nonce = draft.nonce().to_owned();
+        let action = if let Some(callback) = &update.callback {
+            draft.callback(&callback.data)
+        } else if update.reply_to.is_some() {
+            draft.text(
+                update.reply_to.as_deref(),
+                update.text.as_deref().unwrap_or_default(),
+            )
+        } else {
+            self.input_outcome(update, InputOutcome::Rejected)?;
+            self.show_question(key, &update.destination)?;
+            return Ok(true);
+        };
+        let action = match action {
+            Ok(action) => action,
+            Err(_) => {
+                self.input_outcome(update, InputOutcome::Rejected)?;
+                self.callback_notice(
+                    update,
+                    "Question view changed. Use the latest question buttons.",
+                );
+                self.show_question(key, &update.destination)?;
+                if update.callback.is_none() {
+                    self.notice(&update.destination, "That text does not match the current reply prompt. Choose Other or Note again; nothing was submitted.")?;
+                }
+                return Ok(true);
+            }
+        };
+        if let Some(callback) = &update.callback
+            && !self.state.topics[index]
+                .question_menus
+                .contains(&callback.message_id)
+        {
+            ensure!(
+                bounded(&callback.message_id, 256)
+                    && self.state.topics[index].question_menus.len() < MAX_QUESTION_MENUS,
+                "Invalid question menu receipt"
+            );
+            // A verified click also supplies the receipt for a menu already on
+            // screen before this worker began tracking question messages.
+            self.state.topics[index]
+                .question_menus
+                .push(callback.message_id.clone());
+            self.save()?;
+        }
+        match action {
+            Action::Selected(text) => self.callback_notice(update, &text),
+            Action::Render => {
+                self.callback_notice(update, "Question updated.");
+                // A card turns its page in place, so one menu stays live.
+                let turned = match &update.callback {
+                    Some(callback) if self.transport.question_cards() => {
+                        self.turn_question_page(key, &update.destination, &callback.message_id)
+                    }
+                    _ => false,
+                };
+                if !turned {
+                    self.show_question(key, &update.destination)?;
+                }
+            }
+            Action::AwaitText(text) => {
+                self.callback_notice(update, "Reply to the new question prompt.");
+                let id = self.request_reply(&update.destination, &text)?;
+                self.questions
+                    .get_mut(key)
+                    .context("Question changed")?
+                    .set_reply_target(
+                        id,
+                        update
+                            .callback
+                            .as_ref()
+                            .context("Question text requires a selected menu")?
+                            .message_id
+                            .clone(),
+                    );
+            }
+            Action::Submit(_) | Action::Cancel => {
+                let (answers, cancel) = match action {
+                    Action::Submit(answers) => (answers, false),
+                    Action::Cancel => (Vec::new(), true),
+                    _ => unreachable!(),
+                };
+                self.state.topics[index].pending = Some(Pending::Input {
+                    sequence: update.sequence,
+                });
+                self.save()?;
+                delivery_event(DeliveryEvent::Dispatching, update, None);
+                let receipt = self.call(
+                    "answer_agent_question",
+                    json!({
+                        "id":agent.id,"question_id":nonce,"answers":answers,"cancel":cancel,
+                    }),
+                )?;
+                ensure!(
+                    receipt["id"] == agent.id,
+                    "Question answer receipt target changed"
+                );
+                if receipt["submitted"] != true {
+                    ensure!(
+                        receipt["rejected"] == true,
+                        "Question answer outcome is uncertain"
+                    );
+                    self.state.topics[index].pending = None;
+                    if receipt["submitted"] == false {
+                        self.input_outcome(update, InputOutcome::Rejected)?;
+                    } else {
+                        self.save()?;
+                    }
+                    self.callback_notice(
+                        update,
+                        "Question changed or was answered locally. Nothing was submitted.",
+                    );
+                    self.sync_question(index, agent, true)?;
+                    return Ok(true);
+                }
+                let draft = self.questions.get(key);
+                let answered = draft.map(|draft| draft.answered(cancel));
+                let summary = if cancel {
+                    "Question cancelled.".to_owned()
+                } else {
+                    draft
+                        .context("Accepted question draft is unavailable")?
+                        .submitted_summary()
+                };
+                self.state.topics[index].pending = None;
+                self.state.topics[index].question_id = None;
+                self.state.topics[index].question_pending = false;
+                self.questions.remove(key);
+                self.answered.insert(key.clone());
+                self.input_outcome(update, InputOutcome::Accepted)?;
+                let cleared = self.clear_question_menus(index)?;
+                self.callback_notice(
+                    update,
+                    if !cleared {
+                        "Answer accepted, but some menu buttons could not be cleared."
+                    } else if cancel {
+                        "Question cancelled."
+                    } else {
+                        "Answer submitted."
+                    },
+                );
+                // Clients that draw question cards show the answer as one too.
+                let mut parts = self.transport.render(&summary, Format::Plain)?;
+                if self.transport.question_cards()
+                    && let (Some(answered), Some(last)) = (answered, parts.last_mut())
+                {
+                    last.payload["answered"] = serde_json::to_value(answered)?;
+                }
+                self.notice_parts(&update.destination, &parts)?;
+            }
+        }
+        Ok(true)
+    }
+}

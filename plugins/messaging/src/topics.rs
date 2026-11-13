@@ -1,0 +1,882 @@
+//! Topics: adopting live agents, renaming and archiving their topics, and showing a conversation's history and prompts.
+
+use super::*;
+
+impl Router {
+    /// Chats whose name changed since they were last synced, as by a rename,
+    /// in `order`, leaving out `fresh`: a live chat whose agent's title
+    /// changed, or an exited one whose owner name did. Each comes once per
+    /// change, whatever the platform makes of the name; never one whose last
+    /// rename is still uncertain or deferred.
+    pub(super) fn renamed_topics(
+        &mut self,
+        agents: &[Agent],
+        order: &[usize],
+        fresh: &[usize],
+    ) -> Vec<usize> {
+        let names = self.owner_names().unwrap_or_default();
+        order
+            .iter()
+            .copied()
+            .filter(|index| !fresh.contains(index))
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                if topic.rename.is_some() || topic.rename_after_ms.is_some() {
+                    return false;
+                }
+                let key = &topic.conversation_key;
+                let mut live = agents
+                    .iter()
+                    .filter(|agent| &agent.conversation_key == key)
+                    .peekable();
+                if live.peek().is_none() {
+                    // As reconcile archives it: no agent under its process either.
+                    return !agents
+                        .iter()
+                        .any(|agent| agent.process_key == topic.process_key)
+                        && names.get(key) != self.archived_names.get(key);
+                }
+                live.any(|agent| {
+                    self.synced_titles
+                        .get(key)
+                        .is_some_and(|last| *last != agent.title)
+                })
+            })
+            .take(TOPICS_PER_TICK)
+            .collect()
+    }
+
+    pub(super) fn project_group(&mut self, project: &str) -> Result<Option<String>> {
+        if !self.transport.groups_projects() {
+            return Ok(None);
+        }
+        ensure!(bounded(project, 8192), "Invalid agent project identity");
+        if let Some(group) = self
+            .state
+            .projects
+            .iter()
+            .find(|group| group.project == project)
+        {
+            return group.id.clone().map(Some).context(
+                "Project category creation outcome is uncertain; it will not be replayed",
+            );
+        }
+        ensure!(
+            self.state.projects.len() < MAX_PROJECTS,
+            "Messaging project limit reached"
+        );
+        self.state.projects.push(ProjectGroup {
+            project: project.into(),
+            id: None,
+        });
+        self.save()?;
+        self.active()?;
+        let id = self.transport.create_group(project).map_err(|_| {
+            anyhow::anyhow!(
+                "Project category creation outcome is uncertain; it will not be replayed"
+            )
+        })?;
+        ensure!(
+            bounded(&id, 256)
+                && !self
+                    .state
+                    .projects
+                    .iter()
+                    .any(|group| group.id.as_ref() == Some(&id)),
+            "Invalid or duplicate project category receipt; creation will not be replayed"
+        );
+        self.state.projects.last_mut().expect("claimed project").id = Some(id.clone());
+        self.save()?;
+        Ok(Some(id))
+    }
+
+    pub(super) fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
+        if self.state.topics.iter().any(|topic| {
+            recovery::quarantined_create(topic)
+                && (topic.conversation_key == agent.conversation_key
+                    || (!topic.session_known && topic.process_key == agent.process_key))
+        }) {
+            return Ok(());
+        }
+        if self.pending_session_launch(agent) {
+            return Ok(());
+        }
+        if self.state.topics.iter().any(|topic| {
+            matches!(&topic.pending, Some(Pending::ConversationReset { project, session, window, pane, .. })
+                if (project == &self.master_project && agent.project == *project)
+                    || agent.process_key == topic.process_key
+                    || (agent.machine.is_none() && !agent.pane.is_empty()
+                        && agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
+                        && muxscope_protocol::process_identity(&topic.process_key)
+                            .zip(muxscope_protocol::process_identity(&agent.process_key))
+                            .is_some_and(|(old, current)| old.0 == current.0)))
+        }) {
+            // A reset with a lost, replaced or ambiguous identity cannot mint a
+            // second topic or resurrect the old conversation.
+            return Ok(());
+        }
+        if self.state.topics.iter().any(|topic| {
+            topic.deleted
+                && topic.conversation_key != agent.conversation_key
+                && !topic.session_known
+                && !topic.superseded
+                && topic.process_key == agent.process_key
+        }) {
+            return Ok(());
+        }
+        // A conversation whose topic was deleted gets a new one only once it is
+        // resumed: its deleted process exited and another, live process of the
+        // same provider holds it. The deleted topic itself is never recreated.
+        let revived =
+            self.state.topics.iter().position(|topic| {
+                topic.deleted && topic.conversation_key == agent.conversation_key
+            });
+        if let Some(index) = revived {
+            let topic = &self.state.topics[index];
+            if !topic.session_known
+                || agent.session_id.is_empty()
+                || topic.pending.is_some()
+                || topic.provider != agent.provider
+                || topic.process_key == agent.process_key
+                || self.state.topics.iter().enumerate().any(|(other, topic)| {
+                    other != index
+                        && (topic.conversation_key == agent.conversation_key
+                            || (!topic.session_known && topic.process_key == agent.process_key))
+                })
+                || !self
+                    .control
+                    .process_replaced(&topic.process_key, &agent.process_key)
+            {
+                return Ok(());
+            }
+        }
+        let exact = revived
+            .is_none()
+            .then(|| {
+                self.state
+                    .topics
+                    .iter()
+                    .position(|topic| topic.conversation_key == agent.conversation_key)
+            })
+            .flatten();
+        let provisional = (!agent.session_id.is_empty())
+            .then(|| {
+                self.state.topics.iter().position(|topic| {
+                    !topic.session_known
+                        && !topic.superseded
+                        && topic.process_key == agent.process_key
+                        && topic.conversation_key != agent.conversation_key
+                })
+            })
+            .flatten();
+        if let Some(index) = provisional {
+            ensure!(
+                self.state.topics[index].pending.is_none(),
+                "Provisional agent identity has an uncertain operation"
+            );
+            if exact.is_some() {
+                if self.archive(index)? {
+                    self.state.topics[index].superseded = true;
+                    self.save()?;
+                }
+            } else {
+                let old_key = self.state.topics[index].conversation_key.clone();
+                self.handles.remove(&old_key);
+                self.synced_titles.remove(&old_key);
+                self.archived_names.remove(&old_key);
+                self.live_text.remove(&old_key);
+                let topic = &mut self.state.topics[index];
+                topic.conversation_key = agent.conversation_key.clone();
+                topic.session_known = true;
+                topic.cursor = None;
+                topic.supported = None;
+                topic.progress.clear();
+                self.save()?;
+                return Ok(());
+            }
+        }
+        if let Some(index) = exact {
+            ensure!(
+                self.state.topics[index].provider == agent.provider,
+                "Conversation provider changed; routing is blocked"
+            );
+            let topic = &mut self.state.topics[index];
+            if let Some(Pending::Input { sequence }) = topic.pending
+                && topic.session_known
+                && !agent.session_id.is_empty()
+                && !topic.superseded
+                && !topic.closing
+                && self.state.offset.is_some_and(|offset| sequence < offset)
+                && self
+                    .control
+                    .process_replaced(&topic.process_key, &agent.process_key)
+            {
+                // The old request stays consumed and its outcome stays unknown.
+                // Only future owner input may reach the exact resumed conversation.
+                // Keep the latest retired receipt; offset/history retain all older
+                // no-replay watermarks without an unbounded operation journal.
+                topic.retired_input = Some(RetiredInput {
+                    process_key: topic.process_key.clone(),
+                    sequence,
+                });
+                topic.pending = None;
+                self.save()?;
+            }
+            if let Some(Pending::Resume {
+                sequence,
+                previous_process,
+            }) = &self.state.topics[index].pending
+                && self.state.topics[index].session_known
+                && !agent.session_id.is_empty()
+                && !self.state.topics[index].superseded
+                && (!self.state.topics[index].closing || self.state.topics[index].closed)
+                && self.state.offset.is_some_and(|offset| *sequence < offset)
+                && !self.held_prompts.contains_key(&agent.conversation_key)
+                && !agent.question_pending
+                && matches!(
+                    agent.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                )
+                && self
+                    .control
+                    .process_replaced(previous_process, &agent.process_key)
+            {
+                // Observing the exact live replacement settles only the launch.
+                // The consumed owner prompt is never resubmitted.
+                self.state.topics[index].pending = None;
+                self.save()?;
+            }
+            return Ok(());
+        }
+        // Transcript-backed providers need a conversation identity before a topic
+        // is useful. Startup/helper processes may never acquire one; a process
+        // title alone must not create an orphan beside the real conversation.
+        if agent.provider.has_transcripts() && agent.session_id.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            revived.is_some() || self.state.topics.len() < MAX_TOPICS,
+            "Messaging topic limit reached"
+        );
+        let cursor = if self
+            .state
+            .session_launches
+            .iter()
+            .any(|launch| launch.completed.as_deref() == Some(agent.conversation_key.as_str()))
+        {
+            if !matches!(agent.state, AgentState::Idle | AgentState::Input)
+                || agent.question_pending
+            {
+                return Ok(());
+            }
+            // New OMP sessions have an identity before their first transcript.
+            // Reserve the existing guarded baseline, without submitting a prompt.
+            let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
+            ensure!(
+                baseline["id"] == agent.id,
+                "New session baseline identity changed"
+            );
+            Some(
+                baseline["cursor"]
+                    .as_str()
+                    .filter(|cursor| bounded(cursor, 8192))
+                    .context("Invalid new session reply baseline")?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        let original_destination = self.session_destination(agent);
+        ensure!(
+            original_destination.as_ref().is_none_or(|destination| !self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.destination.as_ref() == Some(destination))),
+            "Original topic is already bound"
+        );
+        let group = self.project_group(&agent.project)?;
+        self.active()?;
+        let mut topic = Topic {
+            provider: agent.provider.to_string(),
+            conversation_key: agent.conversation_key.clone(),
+            process_key: agent.process_key.clone(),
+            session_known: !agent.session_id.is_empty(),
+            pending: if original_destination.is_some() {
+                None
+            } else {
+                Some(Pending::Create)
+            },
+            retired_input: None,
+            retired_operations: Vec::new(),
+            destination: original_destination,
+            name: if self.transport.status_root().is_some() {
+                stable_topic_name(agent, master)
+            } else {
+                topic_name(agent, master)
+            },
+            rename: None,
+            rename_after_ms: None,
+            closed: false,
+            deleted: false,
+            superseded: false,
+            closing: false,
+            state: None,
+            observed_ms: None,
+            cursor,
+            supported: None,
+            progress: Vec::new(),
+            question_id: None,
+            question_pending: false,
+            question_menus: Vec::new(),
+            approval: None,
+            running: None,
+            card: None,
+            control: None,
+            latest_reply: None,
+            final_reference: None,
+            speech_intent: None,
+            project: String::new(),
+            title: String::new(),
+            replies: Vec::new(),
+        };
+        let index = if let Some(index) = revived {
+            // The deleted topic's no-replay watermarks stay with the conversation.
+            topic.retired_operations =
+                std::mem::take(&mut self.state.topics[index].retired_operations);
+            self.state.topics[index] = topic;
+            index
+        } else {
+            self.state.topics.push(topic);
+            self.state.topics.len() - 1
+        };
+        self.save()?;
+        if self.state.topics[index].destination.is_none() {
+            self.active()?;
+            let destination = self
+                .transport
+                .create(&self.state.topics[index].name, group.as_deref())
+                .map_err(|_| {
+                    anyhow::anyhow!("Topic creation outcome is uncertain; it will not be replayed")
+                })?;
+            ensure!(
+                valid_destination(&destination)
+                    && destination.thread.is_some()
+                    && destination.group == group
+                    && !self
+                        .state
+                        .topics
+                        .iter()
+                        .filter_map(|topic| topic.destination.as_ref())
+                        .any(|bound| {
+                            bound.channel == destination.channel
+                                && bound.thread == destination.thread
+                        }),
+                "Invalid or duplicate created destination; creation will not be replayed"
+            );
+            let cursor = self.transport.created_cursor(&destination);
+            self.state.topics[index].destination = Some(destination);
+            if let Some(cursor) = cursor {
+                ensure!(
+                    Some(&cursor.destination) == self.state.topics[index].destination.as_ref(),
+                    "Created history cursor destination mismatch"
+                );
+                self.record_history(&cursor)?;
+            }
+            self.state.topics[index].pending = None;
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
+        self.active()?;
+        if self.transport.status_root().is_some()
+            || self.state.topics[index]
+                .destination
+                .as_ref()
+                .is_some_and(|destination| destination.thread.is_none())
+        {
+            return Ok(());
+        }
+        ensure!(
+            self.state.topics[index].pending.is_none(),
+            "Topic has an uncertain operation"
+        );
+        // Cosmetic uncertainty never owns the input/reply checkpoint. An unknown
+        // attempted target cannot be verified and must never issue another rename.
+        if self.state.topics[index]
+            .rename
+            .as_ref()
+            .is_some_and(|intent| intent.name.is_none())
+        {
+            return Ok(());
+        }
+        // Compare final, length-bounded names before allocating or reading the clock.
+        if self.state.topics[index].rename.is_none()
+            && self.state.topics[index].name.trim() == name.trim()
+        {
+            return Ok(());
+        }
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis(),
+        )?;
+        if self.state.topics[index]
+            .rename_after_ms
+            .is_some_and(|after| now < after)
+        {
+            return Ok(());
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        if let Some(target) = self.state.topics[index]
+            .rename
+            .as_ref()
+            .and_then(|intent| intent.name.clone())
+        {
+            // Persist the read throttle before querying, including across restart.
+            self.state.topics[index].rename_after_ms =
+                Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
+            self.save()?;
+            self.active()?;
+            match self.transport.confirm_rename(&destination, &target) {
+                Ok(true) => {
+                    self.state.topics[index].name = target;
+                    self.state.topics[index].rename = None;
+                    self.state.topics[index].rename_after_ms = None;
+                    self.save()?;
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    eprintln!(
+                        "Topic title confirmation failed; rename remains uncertain, routing continues"
+                    );
+                }
+            }
+            return self.active();
+        }
+        self.state.topics[index].rename = Some(RenameIntent {
+            name: Some(name.clone()),
+        });
+        self.state.topics[index].rename_after_ms =
+            Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
+        self.save()?;
+        self.active()?;
+        match self.transport.rename(&destination, &name) {
+            Ok(RenameOutcome::Applied) => {
+                self.state.topics[index].name = name;
+                self.state.topics[index].rename = None;
+                self.state.topics[index].rename_after_ms = None;
+                self.save()?;
+            }
+            Ok(RenameOutcome::Deferred(delay)) => {
+                // An explicit rejection is safe to retry, using the latest desired
+                // name rather than replaying the rejected target after the delay.
+                let delay = delay.max(Duration::from_secs(1));
+                // Anchor retry_after to receipt time, not the earlier dispatch;
+                // round up milliseconds and freeze rather than truncate overflow.
+                let after = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|received| {
+                        i64::try_from(
+                            received
+                                .saturating_add(delay)
+                                .as_nanos()
+                                .div_ceil(1_000_000),
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(i64::MAX);
+                self.state.topics[index].rename = None;
+                self.state.topics[index].rename_after_ms = Some(after);
+                self.save()?;
+            }
+            Ok(RenameOutcome::Uncertain) => {}
+            Err(_) => {
+                // Transport errors guarantee dispatch never happened. Keep the
+                // cooldown, but do not leave a false uncertain mutation receipt.
+                self.state.topics[index].rename = None;
+                self.save()?;
+                eprintln!("Topic title update failed before dispatch; routing continues");
+            }
+        }
+        self.active()
+    }
+
+    /// Once per conversation and process, for transports without their own history.
+    /// Failures only cost the backfill; routing never depends on it.
+    pub(super) fn show_history(&mut self, destination: &Destination, agent: &Agent) {
+        if !self.transport.wants_history()
+            || !agent.provider.has_transcripts()
+            || !self.history_shown.insert(agent.conversation_key.clone())
+        {
+            return;
+        }
+        let result = self
+            .call(
+                "read_agent_history",
+                // The app always shows thinking, marked for each device to show or hide.
+                json!({"id": agent.id, "responses": true, "reasoning": true}),
+            )
+            .and_then(|value| {
+                Ok(serde_json::from_value::<Vec<crate::HistoryEntry>>(
+                    value["messages"].clone(),
+                )?)
+            })
+            .and_then(|mut entries| {
+                self.label_prompts(&agent.conversation_key, &mut entries);
+                // A machine's files are inside it; its replies show as text.
+                if self.transport.takes_media() && agent.machine.is_none() {
+                    for entry in entries
+                        .iter_mut()
+                        .filter(|entry| !entry.owner && !entry.response)
+                    {
+                        entry.files = crate::replies::reply_files(&entry.text, &agent.cwd);
+                    }
+                }
+                self.transport.show_history(destination, &entries)
+            });
+        if let Err(error) = result {
+            if error.downcast_ref::<crate::HistoryDeferred>().is_some() {
+                // Over this tick's budget: shown on a later one.
+                self.history_shown.remove(&agent.conversation_key);
+            } else {
+                eprintln!("Conversation history unavailable for an app topic: {error:#}");
+            }
+        }
+    }
+
+    /// A chat whose conversation has exited shows its history too, read once
+    /// from its transcript, so a device that comes after a restart sees it;
+    /// a few chats a tick. Failures only cost the backfill; a machine that
+    /// cannot answer now is asked again later.
+    pub(super) fn show_exited_history(&mut self, agents: &[Agent]) {
+        if !self.transport.wants_history() {
+            return;
+        }
+        let waiting: Vec<(String, String, Destination)> = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| {
+                !topic.deleted
+                    && !topic.superseded
+                    && Provider::parse(&topic.provider).is_some_and(Provider::has_transcripts)
+                    && !self.history_shown.contains(&topic.conversation_key)
+                    && !agents
+                        .iter()
+                        .any(|agent| agent.conversation_key == topic.conversation_key)
+            })
+            .filter_map(|topic| {
+                Some((
+                    topic.conversation_key.clone(),
+                    topic.process_key.clone(),
+                    topic.destination.clone()?,
+                ))
+            })
+            .take(EXITED_HISTORY_PER_TICK)
+            .collect();
+        for (key, process_key, destination) in waiting {
+            self.history_shown.insert(key.clone());
+            let result = (|| -> Result<()> {
+                let listed = self.call("list_history", json!({"conversation_key": key}))?;
+                let entries = listed["entries"].as_array().cloned().unwrap_or_default();
+                let Some(entry) = entries
+                    .iter()
+                    .filter(|entry| entry["conversation_key"] == key.as_str())
+                    .find(|entry| entry["process_key"] == process_key.as_str())
+                    .or_else(|| {
+                        entries
+                            .iter()
+                            .find(|entry| entry["conversation_key"] == key.as_str())
+                    })
+                else {
+                    return Ok(());
+                };
+                let id = entry["id"]
+                    .as_str()
+                    .context("A history entry without an id")?;
+                let read = self.call(
+                    "read_agent_history",
+                    json!({"id": id, "responses": true, "reasoning": true}),
+                )?;
+                let mut messages: Vec<crate::HistoryEntry> =
+                    serde_json::from_value(read["messages"].clone())?;
+                self.label_prompts(&key, &mut messages);
+                // A machine's files are inside it; its replies show as text.
+                let cwd = entry["cwd"].as_str().unwrap_or_default();
+                if self.transport.takes_media()
+                    && entry.get("machine").is_none_or(Value::is_null)
+                    && !cwd.is_empty()
+                {
+                    for message in messages
+                        .iter_mut()
+                        .filter(|message| !message.owner && !message.response)
+                    {
+                        message.files = crate::replies::reply_files(&message.text, Path::new(cwd));
+                    }
+                }
+                self.transport.show_history(&destination, &messages)
+            })();
+            if let Err(error) = result {
+                if error.downcast_ref::<crate::HistoryDeferred>().is_some()
+                    || machines::refused(&error).is_some()
+                {
+                    // Over this tick's budget, or a machine not answering: later.
+                    self.history_shown.remove(&key);
+                } else {
+                    eprintln!("An exited chat's history is unavailable: {error:#}");
+                }
+            }
+        }
+    }
+
+    /// The newest prompts, as the Master or the agent's terminal sent them,
+    /// join a chat that shows history once their turn is seen; one the chat
+    /// sent or already shows stays as it is.
+    pub(super) fn show_prompts(&mut self, destination: &Destination, agent: &Agent) {
+        if !self.transport.wants_history() || !agent.provider.has_transcripts() {
+            return;
+        }
+        let result = self
+            .call(
+                "read_agent_history",
+                json!({"id": agent.id, "limit": PROMPT_HISTORY}),
+            )
+            .and_then(|value| {
+                Ok(serde_json::from_value::<Vec<crate::HistoryEntry>>(
+                    value["messages"].clone(),
+                )?)
+            })
+            .and_then(|entries| {
+                let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
+                self.label_prompts(&agent.conversation_key, &mut prompts);
+                self.transport.show_history(destination, &prompts)
+            });
+        if let Err(error) = result {
+            eprintln!("Agent prompts unavailable for an app topic: {error:#}");
+        }
+    }
+
+    pub(super) fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
+        ensure!(
+            self.state.topics[index].provider == agent.provider,
+            "Conversation provider changed; routing is blocked"
+        );
+        let key = agent.conversation_key.clone();
+        self.synced_titles.insert(key.clone(), agent.title.clone());
+        self.handles.insert(key, agent.clone());
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        self.show_history(&destination, agent);
+        if self.state.topics[index].closed {
+            // The same process seen again, as after a worker restart, resumed nothing.
+            let resumed = self.state.topics[index].process_key != agent.process_key;
+            self.state.topics[index].closed = false;
+            self.state.topics[index].closing = false;
+            self.save()?;
+            if resumed {
+                self.status_notice(&destination, "Agent resumed in this conversation.")?;
+            }
+        }
+        let shown = self.shown_state(index, agent);
+        let showing = Agent {
+            state: shown,
+            ..agent.clone()
+        };
+        let topic = &self.state.topics[index];
+        // An agent its terminal has yet to title keeps its conversation's name.
+        let name = if agent.title.is_empty() && !master && topic_body(&topic.name).contains(" / ") {
+            inactive_topic_name(topic, status_symbol(&showing))
+        } else {
+            topic_name(&showing, master)
+        };
+        self.rename_topic(index, name)?;
+        if self.state.topics[index].process_key != agent.process_key {
+            self.bind_process(index, agent);
+            self.save()?;
+        }
+        // Unresolved topics keep reading so their failures stay visible.
+        let due = self.read_due(&agent.process_key) || self.state.topics[index].pending.is_some();
+        if due {
+            self.begin_reads(&agent.process_key);
+        }
+        let streaming = self.sync_running(index, agent, due);
+        let drained = if due {
+            self.drain(index, agent)
+        } else {
+            Ok(true)
+        };
+        if self.state.topics[index].pending.is_some() {
+            return drained.map(|_| ());
+        }
+        let question_pending = if due {
+            self.sync_question(index, agent, true)?
+        } else {
+            self.state.topics[index].question_pending
+        };
+        let approval_shown = if due {
+            self.sync_approval(index, agent)?
+        } else {
+            self.state.topics[index].approval.is_some()
+        };
+        let state_changed = self.state.topics[index].state != Some(shown);
+        let event_changed = self.state.topics[index]
+            .observed_ms
+            .is_some_and(|previous| agent.updated_ms > previous);
+        let terminal_provider = !agent.provider.has_transcripts();
+        let completed = terminal_provider
+            && !question_pending
+            && self.state.topics[index]
+                .state
+                .is_some_and(|state| state != AgentState::Unknown)
+            && matches!(agent.state, AgentState::Idle | AgentState::Input)
+            && (state_changed || event_changed);
+        if completed {
+            let snapshot = self.read_snapshot(agent)?;
+            let current = self.target(&agent.conversation_key, false)?;
+            ensure!(
+                current.id == agent.id
+                    && current.process_key == agent.process_key
+                    && current.state == agent.state
+                    && current.updated_ms == agent.updated_ms,
+                "Agent changed while capturing its terminal; snapshot was not sent"
+            );
+            self.state.topics[index].state = Some(agent.state);
+            self.state.topics[index].observed_ms = Some(agent.updated_ms);
+            // The transition and send intent are committed together by notice().
+            self.notice(&destination, &format!("{} — {}\nTerminal snapshot (untrusted; not a parsed assistant reply; may include prompts and tool output):\n{}",
+                agent.provider, status(agent.state), if snapshot.is_empty() { "(empty)" } else { &snapshot }))?;
+        } else if state_changed
+            || (terminal_provider && self.state.topics[index].observed_ms != Some(agent.updated_ms))
+        {
+            self.state.topics[index].state = Some(shown);
+            if terminal_provider {
+                self.state.topics[index].observed_ms = Some(agent.updated_ms);
+            }
+            self.save()?;
+            // An unknown state is passing, as while an agent resumes: the
+            // topic's name shows it, and input refused meanwhile says why.
+            if state_changed
+                && !question_pending
+                && !(shown == AgentState::Approval && approval_shown)
+                && !matches!(
+                    shown,
+                    AgentState::Idle
+                        | AgentState::Input
+                        | AgentState::Running
+                        | AgentState::Unknown
+                )
+            {
+                self.notice(&destination, status(shown))?;
+            }
+        }
+        // An agent no longer running is shown as listed once its chat has
+        // read everything it wrote.
+        if due
+            && streaming.is_ok()
+            && matches!(drained, Ok(true))
+            && !matches!(agent.state, AgentState::Running | AgentState::Unknown)
+        {
+            self.report_shown(agent);
+        }
+        // A throttled progress edit still needs later ticks to publish.
+        if due
+            && streaming.is_ok()
+            && matches!(drained, Ok(true))
+            && !self
+                .live_text
+                .get(&agent.conversation_key)
+                .is_some_and(|live| live.next_edit.is_some_and(|at| Instant::now() < at))
+        {
+            self.reads_complete(&agent.process_key);
+        }
+        streaming.and(drained.map(|_| ()))
+    }
+
+    /// The topic keeps its last known state until Unknown outlasts the grace.
+    /// Input guards still use the live state.
+    pub(super) fn shown_state(&mut self, index: usize, agent: &Agent) -> AgentState {
+        // A starting agent has no state of its own to keep showing.
+        if agent.state != AgentState::Unknown || agent.starting {
+            self.unknown_since.remove(&agent.process_key);
+            return agent.state;
+        }
+        let since = *self
+            .unknown_since
+            .entry(agent.process_key.clone())
+            .or_insert_with(Instant::now);
+        match self.state.topics[index].state {
+            Some(previous)
+                if previous != AgentState::Unknown && since.elapsed() < UNKNOWN_GRACE =>
+            {
+                previous
+            }
+            _ => AgentState::Unknown,
+        }
+    }
+
+    pub(super) fn archive(&mut self, index: usize) -> Result<bool> {
+        let key = self.state.topics[index].conversation_key.clone();
+        // A name the owner gave the exited conversation retitles its topic.
+        let owner = self.owner_name(&key);
+        match &owner {
+            Some(title) => self.archived_names.insert(key.clone(), title.clone()),
+            None => self.archived_names.remove(&key),
+        };
+        let topic = &self.state.topics[index];
+        if self.idle_exit_unconfirmed(&topic.conversation_key, &topic.process_key) {
+            // Discovery absence is not proof that a signaled process actually exited.
+            return Ok(false);
+        }
+        let named = owner.and_then(|title| named_topic_name(&self.state.topics[index], &title));
+        let topic = &self.state.topics[index];
+        if let Some(name) = named {
+            self.rename_topic(index, name)?;
+        } else if self.transport.silent_renames()
+            // Where a rename bumps the topic, only a stale running marker is replaced.
+            || (!self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
+                && topic.name.starts_with("▶ "))
+        {
+            self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
+        }
+        if self.state.topics[index].closed {
+            return Ok(true);
+        }
+        ensure!(
+            self.state.topics[index].pending.is_none(),
+            "Agent topic has an uncertain operation"
+        );
+        let key = self.state.topics[index].conversation_key.clone();
+        if let Some(agent) = self.handles.get(&key).cloned() {
+            match self.drain(index, &agent) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                // A stopped or unreachable machine cannot hand over the rest of
+                // its transcript yet: the topic waits for it, untouched.
+                Err(error) if machines::refused(&error).is_some() => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        } else if !self.state.topics[index].progress.is_empty() {
+            // Handles are deliberately not persisted; never discard a partial reply after restart.
+            bail!(
+                "Exited agent lacks a known handle for its partial final reply; topic remains open"
+            );
+        }
+        self.state.topics[index].closing = true;
+        self.state.topics[index].closed = true;
+        self.save()?;
+        self.handles.remove(&key);
+        self.synced_titles.remove(&key);
+        self.archived_names.remove(&key);
+        self.live_text.remove(&key);
+        Ok(true)
+    }
+}

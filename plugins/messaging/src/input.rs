@@ -1321,3 +1321,151 @@ impl Router {
         Ok(())
     }
 }
+
+impl Router {
+    pub(super) fn validate_attachment_target(
+        &mut self,
+        update: &Incoming,
+        expected: &Agent,
+        master: bool,
+    ) -> Result<()> {
+        self.active()?;
+        ensure!(update.authorized, "Unauthorized attachment input");
+        let fresh = self.target(&expected.conversation_key, master)?;
+        ensure!(
+            fresh.id == expected.id
+                && fresh.process_key == expected.process_key
+                && fresh.conversation_key == expected.conversation_key
+                && !fresh.question_pending
+                && matches!(
+                    fresh.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                ),
+            "Agent changed or input is blocked; no attachments were submitted"
+        );
+        ensure!(
+            self.question_state(&fresh)?.question.is_none(),
+            "A structured question is active; no attachments were submitted"
+        );
+        Ok(())
+    }
+
+    pub(super) fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
+        delivery_event(
+            match outcome {
+                InputOutcome::Accepted => DeliveryEvent::Accepted,
+                InputOutcome::Rejected => DeliveryEvent::Rejected,
+            },
+            update,
+            None,
+        );
+        self.refused = None;
+        if outcome == InputOutcome::Accepted {
+            // Retire interruption metadata in the same durable commit as the new
+            // owner's accepted retry, never on rejection or uncertain submission.
+            self.retire_lost_inputs(&update.destination);
+            self.start_progress_below(update);
+        }
+        if !crate::owner_chat(self.transport.platform()) {
+            return self.save();
+        }
+        // The outcome is final even if displaying it fails. Commit consumption
+        // before the single best-effort reaction; neither operation is replayed.
+        self.state.update = None;
+        self.save()?;
+        let text = update.text.as_deref().unwrap_or_default();
+        let input = outcome == InputOutcome::Accepted
+            || match commands::parse(text, self.transport.bot_username()) {
+                commands::Parsed::Plain
+                | commands::Parsed::Slash {
+                    local: None | Some("queue"),
+                    ..
+                } => true,
+                // Invalid local commands are controls except /queue's missing prompt.
+                // Parsed::Invalid already excludes commands addressed to another bot.
+                commands::Parsed::Invalid(_) => matches!(
+                    text.split_whitespace()
+                        .next()
+                        .and_then(|token| token.split('@').next()),
+                    Some("/queue" | "/q")
+                ),
+                _ => false,
+            };
+        if update.authorized
+            && update.callback.is_none()
+            && input
+            && let Some(message_id) = update.message_id.as_deref()
+            && self.active().is_ok()
+        {
+            match self
+                .transport
+                .acknowledge_input(&update.destination, message_id, outcome)
+            {
+                Err(error) => delivery_event(DeliveryEvent::ReactionFailed, update, Some(&error)),
+                // Shown refused: what this step tells the chat next is why.
+                Ok(())
+                    if outcome == InputOutcome::Rejected
+                        && self.transport.explains_rejections() =>
+                {
+                    self.refused = Some((update.destination.clone(), message_id.to_owned()));
+                }
+                Ok(()) => {}
+            }
+        }
+        for member in &update.album {
+            if let Some(message_id) = member.message_id.as_deref() {
+                self.active()?;
+                if let Err(error) =
+                    self.transport
+                        .acknowledge_input(&update.destination, message_id, outcome)
+                {
+                    delivery_event(DeliveryEvent::ReactionFailed, member, Some(&error));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Releases the operation this update claimed before the worker refused
+    /// it for a project machine, and tells the owner the worker's reason.
+    pub(super) fn release_refused(
+        &mut self,
+        update: &Incoming,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let mut input = false;
+        for topic in &mut self.state.topics {
+            if topic.destination.as_ref() != Some(&update.destination) {
+                continue;
+            }
+            match topic.pending {
+                Some(Pending::Input { sequence }) if sequence == update.sequence => input = true,
+                Some(Pending::Interrupt { sequence } | Pending::Terminate { sequence })
+                    if sequence == update.sequence => {}
+                _ => continue,
+            }
+            topic.pending = None;
+        }
+        if input {
+            self.input_outcome(update, InputOutcome::Rejected)?;
+        }
+        self.save()?;
+        self.notice(&update.destination, &format!("Nothing was sent. {error}"))
+    }
+
+    pub(super) fn rejected_input(&mut self, update: &Incoming, message: &str) -> Result<()> {
+        self.input_outcome(update, InputOutcome::Rejected)?;
+        self.notice(&update.destination, message)
+    }
+
+    // Only use before dispatching this owner input. A failed read/download is
+    // not evidence about earlier mutations; their durable checkpoints stay intact.
+    #[track_caller]
+    pub(super) fn input_preflight<T>(&mut self, update: &Incoming, result: Result<T>) -> Result<T> {
+        if let Err(error) = &result {
+            delivery_event(DeliveryEvent::PreflightFailed, update, Some(error));
+            self.input_outcome(update, InputOutcome::Rejected)?;
+        }
+        result
+    }
+}
