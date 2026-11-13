@@ -905,11 +905,13 @@ fn machine_project(links: &Arc<Links>, args: &Value) -> Option<Arc<Link>> {
     })
 }
 
-fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
-    let Some(link) = machine_project(links, args) else {
-        return Ok(None);
-    };
-    let name = link.machine.name.clone();
+/// What a machine's agent cannot start with, refused before the machine starts.
+fn refuse_in_machine(args: &Value) -> Result<()> {
+    // As a chat's send refuses them: the files are on this computer.
+    ensure!(
+        args["files"] != true,
+        "Documents cannot reach an agent in a project machine yet. Nothing was started."
+    );
     ensure!(
         !matches!(text(args, "placement"), "terminal"),
         "machine_unsupported: a machine's agents run in its tmux, never placement terminal"
@@ -918,6 +920,15 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         args.get("session_profile").is_none_or(Value::is_null),
         "machine_unsupported: session profiles stay on the host"
     );
+    Ok(())
+}
+
+fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
+    let Some(link) = machine_project(links, args) else {
+        return Ok(None);
+    };
+    let name = link.machine.name.clone();
+    refuse_in_machine(args)?;
     if let Some(members) = args["members"].as_array()
         && !members.is_empty()
     {
@@ -1129,6 +1140,17 @@ fn delete_history(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_machine_refuses_files_on_this_computer_before_it_starts() {
+        assert!(refuse_in_machine(&json!({"project": "shop", "prompt": "hi"})).is_ok());
+        let error = refuse_in_machine(&json!({"project": "shop", "files": true}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("Documents cannot reach an agent in a project machine yet"));
+        assert!(refuse_in_machine(&json!({"placement": "terminal"})).is_err());
+        assert!(refuse_in_machine(&json!({"session_profile": {"provider": "omp"}})).is_err());
+    }
     use super::*;
 
     #[test]

@@ -80,6 +80,10 @@ pub struct CreateAgent {
     /// The new conversation goes once idle for `[auto_delete] ephemeral_after`.
     #[serde(default, skip_serializing_if = "off")]
     pub ephemeral: bool,
+    /// The first message names files on this computer, which a project
+    /// machine's agent cannot read: refused there.
+    #[serde(default, skip_serializing_if = "off")]
+    pub files: bool,
     /// Photos sent with the first message, as `send_image` takes them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<crate::MessageImage>,
