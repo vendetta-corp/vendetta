@@ -1020,7 +1020,7 @@ struct ProjectColorMenu: View {
     }
 }
 
-/// The provider as its own mark (Assets' Providers folder; any other as a
+/// The provider as its own mark (Assets' `provider-claude` and so on; any other as a
 /// chip), in the surrounding text's colour; its name is what VoiceOver reads.
 struct ProviderIcon: View {
     var provider: String
@@ -1033,7 +1033,7 @@ struct ProviderIcon: View {
     /// The asset that draws a provider's mark, when it has one.
     static func asset(_ provider: String) -> String? {
         let key = provider.lowercased()
-        return marks.contains(key) ? "Providers/\(key)" : nil
+        return marks.contains(key) ? "provider-\(key)" : nil
     }
 
     static func name(_ provider: String) -> String {

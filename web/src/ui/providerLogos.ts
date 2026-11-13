@@ -1,5 +1,5 @@
 // The providers' own marks, drawn in the surrounding text's colour. The same marks are
-// ios/App/Resources/Assets.xcassets/Providers/*.svg; docs/dev/apps.md says where each came from.
+// ios/App/Resources/Assets.xcassets/Providers/provider-*.imageset; docs/dev/apps.md says where each came from.
 
 export interface ProviderLogo {
   viewBox: string;

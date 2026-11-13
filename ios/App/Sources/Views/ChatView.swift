@@ -834,7 +834,10 @@ struct FoldedResponses: View {
                             .font(Quiet.Fonts.kicker)
                             .foregroundStyle(active ? Quiet.ink2 : Quiet.muted)
                     }
-                    if !open, !line.isEmpty {
+                    // A tool call shows as one, with its icon, never as its line's mark.
+                    if !open, let call = ToolCalls.parse(line) {
+                        ToolCallLine(name: call.name, detail: call.detail)
+                    } else if !open, !line.isEmpty {
                         Text(line)
                             .font(.footnote)
                             .foregroundStyle(Quiet.muted)
@@ -1399,7 +1402,8 @@ struct WorkingBar<Accessory: View>: View {
         }
         let gap: CGFloat = 6
         // The dot, the tool's name, and the elapsed time behind its separator.
-        let lead = 8 + gap + width(tool.call.name, sans) + gap + gap + width("·", mono) + gap + width("10m 20s", mono)
+        let lead = 8 + gap + ToolIcon.side + gap + width(tool.call.name, sans) + gap + gap + width("·", mono) + gap
+            + width("10m 20s", mono)
         // The dot, the tool's name, and about 20 characters of what it was given.
         let fixed = lead + width(String(detail.prefix(21)) + (detail.count > 21 ? "…" : ""), mono)
         let progress = summary.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil }
@@ -1505,9 +1509,12 @@ struct FullToolCall: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(call.name)
-                .font(.subheadline.weight(call.done ? .regular : .medium))
-                .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
+            HStack(spacing: 6) {
+                ToolIcon(name: call.name, done: call.done, live: true)
+                Text(call.name)
+                    .font(.subheadline.weight(call.done ? .regular : .medium))
+                    .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
+            }
             if let detail = call.detail {
                 Text(detail)
                     .font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
@@ -1533,6 +1540,7 @@ struct CurrentToolLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            ToolIcon(name: call.name, done: call.done, live: true)
             Text(call.name)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)

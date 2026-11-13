@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { PROVIDER_LOGOS } from "./providerLogos";
 
-const files = import.meta.glob("../../../ios/App/Resources/Assets.xcassets/Providers/*.imageset/*.svg", { eager: true, query: "?raw", import: "default" });
-const ios = (name: string) => files[`../../../ios/App/Resources/Assets.xcassets/Providers/${name}.imageset/${name}.svg`] as string;
+const files = import.meta.glob("../../../ios/App/Resources/Assets.xcassets/Providers/provider-*.imageset/provider-*.svg", { eager: true, query: "?raw", import: "default" });
+const ios = (name: string) => files[`../../../ios/App/Resources/Assets.xcassets/Providers/provider-${name}.imageset/provider-${name}.svg`] as string;
 
 describe("provider marks", () => {
   it("match the iOS app's assets", () => {
