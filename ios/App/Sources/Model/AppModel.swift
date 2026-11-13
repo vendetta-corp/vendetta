@@ -319,7 +319,7 @@ final class AppModel {
     }
     static let dashboardFilterKey = "dashboardFilter"
     static func loadDashboardFilter() -> DashboardFilter {
-        UserDefaults.standard.data(forKey: dashboardFilterKey).flatMap { try? JSONDecoder().decode(DashboardFilter.self, from: $0) }
+        (UserDefaults.standard.object(forKey: dashboardFilterKey) as? Data).flatMap { try? JSONDecoder().decode(DashboardFilter.self, from: $0) }
             ?? DashboardFilter()
     }
     /// The dashboard last laid out, for the overview and filter it was laid out for.
