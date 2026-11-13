@@ -232,6 +232,26 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   await expect(page.getByRole("switch", { name: "Show thinking" })).toHaveAttribute("aria-checked", "false");
 });
 
+test("shows in-between responses until Settings hides them, folded into one row", async ({ page }) => {
+  await open(page, "#/settings");
+  const toggle = page.getByRole("switch", { name: "Show in-between responses" });
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.goto("/#/topic/t1");
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  await expect(chat.locator(".message", { hasText: "Ported the ranking" })).toBeVisible();
+  await expect(chat.locator(".folded")).toHaveCount(0);
+  await page.goto("/#/settings");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await page.goto("/#/topic/t1");
+  await expect(chat.locator(".folded")).toContainText("4 in-between responses");
+  // The same choice as the chat menu's folding: it holds after a reload.
+  await page.reload();
+  await expect(chat.locator(".folded")).toContainText("4 in-between responses");
+  await page.goto("/#/settings");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+});
+
 test("shows the agent's tool calls between its responses, and hides them from Settings for this browser", async ({ page }) => {
   await open(page, "#/topic/t1");
   const chat = page.getByRole("main", { name: "Web client parity" });
