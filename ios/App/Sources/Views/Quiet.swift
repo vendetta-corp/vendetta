@@ -941,6 +941,58 @@ struct ProjectBar: View {
     }
 }
 
+/// A project's Color submenu for its menus: the 12 board colours as named
+/// swatches, the current one's checked; a pick applies at once.
+struct ProjectColorMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    var project: String
+
+    var body: some View {
+        Menu {
+            let current = model.projectColor(project)
+            ForEach(ProjectColor.all, id: \.self) { color in
+                Button {
+                    Task { await model.setProjectColor(project, color: color) }
+                } label: {
+                    Label {
+                        Text(ProjectColor.name(color))
+                    } icon: {
+                        Image(uiImage: Self.swatch(color, dark: scheme == .dark, checked: current == color))
+                            .renderingMode(.original)
+                    }
+                }
+                .accessibilityAddTraits(current == color ? .isSelected : [])
+                .accessibilityIdentifier("project-color-\(color)")
+            }
+        } label: {
+            Label("Color", systemImage: "paintpalette")
+        }
+        .accessibilityIdentifier("project-color")
+    }
+
+    /// A round swatch of the colour as the board draws it in this mode, kept
+    /// in its own colour in a menu; the project's current one has a check.
+    static func swatch(_ color: UInt32, dark: Bool, checked: Bool = false) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 26, height: 26)).image { context in
+            let tint = ProjectColor.rgb(color, dark: dark)
+            UIColor(red: CGFloat(tint.r) / 255, green: CGFloat(tint.g) / 255, blue: CGFloat(tint.b) / 255, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 24, height: 24))
+            if checked {
+                let mark = UIBezierPath()
+                mark.move(to: CGPoint(x: 7.5, y: 13.5))
+                mark.addLine(to: CGPoint(x: 11.5, y: 17.5))
+                mark.addLine(to: CGPoint(x: 18.5, y: 9))
+                mark.lineWidth = 2.5
+                mark.lineCapStyle = .round
+                mark.lineJoinStyle = .round
+                (dark ? UIColor.black : UIColor.white).setStroke()
+                mark.stroke()
+            }
+        }.withRenderingMode(.alwaysOriginal)
+    }
+}
+
 /// The provider as its icon, in the surrounding text's colour; its name is
 /// what VoiceOver reads.
 struct ProviderIcon: View {

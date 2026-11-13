@@ -915,14 +915,13 @@ struct BoardSurface: View {
     private func colorMenu(_ frame: WireCanvasFrame) -> UIMenu {
         let dark = scheme == .dark
         let project = frame.project
+        let person = frame.person
         let swatches = ProjectColor.all.map { color in
-            let swatch = UIGraphicsImageRenderer(size: CGSize(width: 26, height: 26)).image { context in
-                let tint = ProjectColor.rgb(color, dark: dark)
-                UIColor(red: CGFloat(tint.r) / 255, green: CGFloat(tint.g) / 255, blue: CGFloat(tint.b) / 255, alpha: 1).setFill()
-                context.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 24, height: 24))
-            }.withRenderingMode(.alwaysOriginal)
-            return UIAction(title: ProjectColor.name(color), image: swatch, state: color == frame.color ? .on : .off) { _ in
-                Task { await model.setProjectColor(project, color: color) }
+            UIAction(
+                title: ProjectColor.name(color), image: ProjectColorMenu.swatch(color, dark: dark),
+                state: color == frame.color ? .on : .off
+            ) { _ in
+                Task { await model.setProjectColor(project, person: person, color: color) }
             } as UIMenuElement
         }
         return UIMenu(
@@ -1254,7 +1253,7 @@ struct FrameLabel: View {
         .accessibilityHint("Hold to change the project's color, or swipe up or down")
         .accessibilityAdjustableAction { direction in
             let step: UInt32 = direction == .increment ? 1 : 11
-            Task { await model.setProjectColor(frame.project, color: (frame.color + step) % 12) }
+            Task { await model.setProjectColor(frame.project, person: frame.person, color: (frame.color + step) % 12) }
         }
         .accessibilityIdentifier("canvas-label-\(frame.project)")
     }

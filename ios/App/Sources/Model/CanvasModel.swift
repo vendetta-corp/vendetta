@@ -114,11 +114,15 @@ extension AppModel {
         }
     }
 
-    /// Gives a project another of the 12 colors for every app, then rereads the board.
+    /// Gives a project, live or not, another of the 12 colors for every app;
+    /// everything drawn in it changes at once, then the board is read again.
+    /// `person` names another person's shared project.
     @discardableResult
-    func setProjectColor(_ project: String, color: UInt32) async -> Bool {
-        let outcome = await request(
-            "agents", "canvas_color", ["project": .string(project), "color": .number(Double(color))], timeout: 20)
+    func setProjectColor(_ project: String, person: String? = nil, color: UInt32) async -> Bool {
+        canvas = canvas?.recolored(project, person: person, to: color)
+        var args: [String: JSON] = ["project": .string(project), "color": .number(Double(color))]
+        if let person { args["person"] = .string(person) }
+        let outcome = await request("agents", "canvas_color", .object(args), timeout: 20)
         switch outcome {
         case .done: Haptics.select()
         case .failed(let message):
@@ -131,6 +135,13 @@ extension AppModel {
         await refreshCanvas()
         if case .done = outcome { return true }
         return false
+    }
+
+    /// Whether the owner can give `project`, as the lists name it, a colour:
+    /// one of their own, not one only another person shares.
+    func colorable(_ project: String) -> Bool {
+        let named = listing.groups.values.filter { $0.name == project }
+        return named.isEmpty || named.contains { $0.sharedBy == nil }
     }
 
     /// Lays every window out again, then rereads the board.
@@ -167,15 +178,9 @@ extension AppModel {
 // MARK: Colour that means a project or a manager
 
 extension AppModel {
-    /// Each project's board colour, 0 to 11, from the board's last read, by
-    /// project name; a project shared with the owner by `project@person`.
-    var projectColors: [String: UInt32] {
-        var colors: [String: UInt32] = [:]
-        for frame in canvas?.frames ?? [] {
-            colors[frame.person.map { "\(frame.project)@\($0)" } ?? frame.project] = frame.color
-        }
-        return colors
-    }
+    /// Each project's colour, 0 to 11, from the board's last read, by project
+    /// name, with or without a frame; a project shared with the owner by `project@person`.
+    var projectColors: [String: UInt32] { canvas?.projectColors ?? [:] }
 
     /// The project's colour, or nil while the board has given it none.
     func projectColor(_ project: String) -> UInt32? { projectColors[project] }

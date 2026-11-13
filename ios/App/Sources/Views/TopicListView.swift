@@ -548,6 +548,9 @@ struct TopicListView: View {
                 Label("Project Tasks", systemImage: "checklist")
             }
         }
+        if model.colorable(project) {
+            ProjectColorMenu(project: project)
+        }
     }
 
     private func chatRow(_ topic: Topic, depth: Int = 0, team: TeamFold? = nil) -> some View {
