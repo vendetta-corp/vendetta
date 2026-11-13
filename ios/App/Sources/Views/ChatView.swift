@@ -514,8 +514,9 @@ struct ChatView: View {
                         Button { inspecting = true } label: { Label("Usage & Context", systemImage: "gauge.with.dots.needle.50percent") }
                     }
                     if !model.simple {
-                        Toggle(isOn: $foldSetting) {
-                            Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
+                        // Stored as folding, which Off here turns on.
+                        Toggle(isOn: Binding(get: { !foldSetting }, set: { foldSetting = !$0 })) {
+                            Label("Show In-Between Responses", systemImage: "rectangle.expand.vertical")
                         }
                     }
                     if topic == nil {

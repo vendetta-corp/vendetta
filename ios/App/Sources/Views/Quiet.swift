@@ -1020,21 +1020,20 @@ struct ProjectColorMenu: View {
     }
 }
 
-/// The provider as its icon, in the surrounding text's colour; its name is
-/// what VoiceOver reads.
+/// The provider as its own mark (Assets' Providers folder; any other as a
+/// chip), in the surrounding text's colour; its name is what VoiceOver reads.
 struct ProviderIcon: View {
     var provider: String
+    /// The mark's side; by default about a caption's cap height, following the reader's text size.
+    var size: CGFloat? = nil
+    @ScaledMetric(relativeTo: .footnote) private var standard: CGFloat = 11
 
-    static func symbol(_ provider: String) -> String {
-        switch provider.lowercased() {
-        case "claude": "asterisk"
-        case "codex": "chevron.left.forwardslash.chevron.right"
-        case "omp": "terminal"
-        case "opencode": "curlybraces"
-        case "gemini": "sparkle"
-        case "aider": "wand.and.stars"
-        default: "cpu"
-        }
+    static let marks: Set<String> = ["claude", "codex", "omp", "opencode", "gemini", "aider"]
+
+    /// The asset that draws a provider's mark, when it has one.
+    static func asset(_ provider: String) -> String? {
+        let key = provider.lowercased()
+        return marks.contains(key) ? "Providers/\(key)" : nil
     }
 
     static func name(_ provider: String) -> String {
@@ -1047,9 +1046,20 @@ struct ProviderIcon: View {
 
     var body: some View {
         if !provider.isEmpty {
-            Image(systemName: Self.symbol(provider))
-                .imageScale(.small)
-                .accessibilityLabel(Self.name(provider))
+            Group {
+                if let asset = Self.asset(provider) {
+                    Image(asset)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size ?? standard, height: size ?? standard)
+                } else {
+                    Image(systemName: "cpu").imageScale(.small)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.name(provider))
+            .accessibilityAddTraits(.isImage)
         }
     }
 }
