@@ -260,7 +260,8 @@ listen = "{relay_socket}"
             key('Enter')
             waited(lambda: not listed(agent['process_key']), 'the machine agent to stop', timeout=120)
             shown(lambda s: 'Stopped 1 agent' in s, 'the stop\'s notice')
-            shown(lambda s: re.search(r'○ ▣\s+\S+ demo \(exited\) / ', s), 'the conversation exited in history')
+            # Its status may read unknown (◇) until the machine reports its last one.
+            shown(lambda s: re.search(r'[○◇] ▣\s+\S+ demo \(exited\) / ', s), 'the conversation exited in history')
             print('PASS S stops the machine agent through its worker; it stays in history')
 
             # Enter on the exited conversation resumes it in its machine and opens it.
@@ -332,6 +333,14 @@ listen = "{relay_socket}"
             run([*cli, 'start', name], env=env, timeout=240)
             waited(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running', 'the machine to start',
                    timeout=120)
+            # A machine just started lists the conversation untitled until it reads its transcript;
+            # the deletion plan names it as the worker lists it.
+            entry = lambda: next((e for e in owner.call('list_history')['entries']
+                                  if e['conversation_key'] == agent['conversation_key']), None)
+            try:
+                wait(lambda: 'hello machine' in json.dumps(entry()), 'title', timeout=60)
+            except AssertionError:
+                raise AssertionError(f'the restarted machine to list the conversation with its title: {entry()}')
             select_exited()
             key('x')
             shown(lambda s: 'Enter delete' in s and 'hello machine' in s, 'x to confirm the machine conversation\'s deletion')
