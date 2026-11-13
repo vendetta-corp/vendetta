@@ -459,3 +459,45 @@ span.video-tile__glyph:has(> .spin) {
 .video-thumb__glyph svg {
   fill: currentColor;
 }
+
+/* The owner's video before Muxscope has it, and how much of it has gone. */
+.video-tile--local {
+  cursor: default;
+  background: #000;
+}
+.video-tile--local video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-width: 220px;
+  max-width: 360px;
+  margin-top: var(--space-xs);
+}
+.upload-progress__bar {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-rule);
+}
+.upload-progress__bar > span {
+  position: absolute;
+  inset: 0;
+  background: var(--color-ink);
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+.upload-progress__label {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-ink-2);
+  white-space: nowrap;
+}

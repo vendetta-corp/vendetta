@@ -15,6 +15,7 @@ import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
 import type { VoiceNote } from "../recorder";
+import { uploads as uploaded } from "../upload";
 
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
 export const MANAGER_TIMEOUT = 210;
@@ -167,9 +168,29 @@ export class AgentsSlice {
     // Photos and files, or a voice note alone, go with the first message: Muxscope sends them in its chat once it takes input.
     // A voice note goes alone.
     const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
+    if (files.some(uploaded)) {
+      // Videos and large files upload first; the request names them, and they go once it replied.
+      try {
+        await this.uploadFiles(files, (fraction) => {
+          this.creatingUpload = fraction;
+          this.changed();
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "It could not be uploaded.";
+        this.showToast(message, true);
+        return { kind: "failed", message };
+      } finally {
+        this.creatingUpload = undefined;
+        this.changed();
+      }
+    }
     if (files.length) payload.attachments = await uploads(files);
     const caption = args.voice ? undefined : prompt;
-    if (caption || files.length) return createPrompted(this, { ...args, prompt: caption }, payload);
+    if (caption || files.length) {
+      const outcome = await createPrompted(this, { ...args, prompt: caption }, payload);
+      if (outcome.kind !== "uncertain") for (const f of files) if (f.upload) this.videoUploads.cancel(f.upload);
+      return outcome;
+    }
     const known = Object.keys(this.state.topics);
     const from = this.openChat;
     const outcome = await this.call("agents", "create", payload, 60);

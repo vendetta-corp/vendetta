@@ -1,5 +1,5 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Maximize2, Mic, Minimize2, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, Film, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Maximize2, Mic, Minimize2, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
@@ -9,6 +9,7 @@ import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
+import { MAX_UPLOAD, MAX_UPLOADS, uploads, videoMime } from "../model/upload";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { finePointer } from "./viewport";
@@ -17,7 +18,6 @@ import { press } from "./press";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
-const MAX_DOCUMENT = 20 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
 
 /** Photos go as JPEG at most 2560 px on the long side, like the iOS app sends them. */
@@ -40,19 +40,37 @@ async function preparePhoto(file: File): Promise<Outgoing> {
   throw new Error("This photo is too large to send.");
 }
 
+/**
+ * Files as they attach: photos made fit to send, MP4 and MOV videos to upload
+ * as video, anything else as a file, uploaded first when large. What can't go says why.
+ */
 export async function prepareFiles(files: File[], have: number): Promise<Outgoing[]> {
   const out: Outgoing[] = [];
   for (const file of files.slice(0, Math.max(0, MAX_ATTACHMENTS - have))) {
     try {
+      const video = videoMime(file);
       if (file.type.startsWith("image/") && file.type !== "image/svg+xml" && file.type !== "image/gif") out.push(await preparePhoto(file));
-      else if (file.size > MAX_DOCUMENT) store.showToast(`${file.name} is over 20 MB.`, true);
-      else out.push({ kind: "document", mime: file.type || "application/octet-stream", data: file, fileName: file.name });
+      else if (file.size > MAX_UPLOAD) store.showToast(`${file.name} is over 256 MB.`, true);
+      else if (video) out.push({ kind: "video", mime: video, data: file, fileName: file.name });
+      else {
+        // Only MP4 and MOV play as video; another kind goes as a file.
+        if (file.type.startsWith("video/")) store.showToast(`${file.name} goes as a file: only MP4 and MOV videos play in the chat.`);
+        out.push({ kind: "document", mime: file.type || "application/octet-stream", data: file, fileName: file.name });
+      }
     } catch (error) {
       store.showToast(error instanceof Error ? error.message : "That file could not be attached.", true);
     }
   }
   if (files.length > MAX_ATTACHMENTS - have) store.showToast("Up to ten attachments at once.", true);
   return out;
+}
+
+/** Attachments added to those already there: ten at most, four of them videos or files over 20 MB. */
+export function attachAll(current: Outgoing[], added: Outgoing[]): Outgoing[] {
+  let large = current.filter(uploads).length;
+  const kept = added.filter((a) => !uploads(a) || ++large <= MAX_UPLOADS);
+  if (kept.length < added.length) store.showToast("Up to four videos or files over 20 MB in a message.", true);
+  return [...current, ...kept].slice(0, MAX_ATTACHMENTS);
 }
 
 export function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; onRemove: (index: number) => void }) {
@@ -70,7 +88,7 @@ export function AttachmentTray({ attachments, onRemove }: { attachments: Outgoin
             <img src={urls[i]} alt="" />
           ) : (
             <span className="tray__file">
-              <FileText size={20} aria-hidden />
+              {a.kind === "video" ? <Film size={20} aria-hidden /> : <FileText size={20} aria-hidden />}
               <span>{a.fileName ?? "File"}</span>
             </span>
           )}
@@ -486,7 +504,7 @@ export function Composer({
   useEffect(() => store.setDraft(text, topic), [text, topic]);
   useEffect(() => {
     if (pending.length) {
-      setAttachments((current) => [...current, ...pending].slice(0, MAX_ATTACHMENTS));
+      setAttachments((current) => attachAll(current, pending));
       clearPending();
       field.current?.focus();
     }
@@ -509,7 +527,7 @@ export function Composer({
       if (!pasted.files.length) return;
       if (!pasted.text || !inField) event.preventDefault();
       if (!inField) el.focus();
-      void prepareFiles(pasted.files, attachedCount.current).then((prepared) => setAttachments((a) => [...a, ...prepared].slice(0, MAX_ATTACHMENTS)));
+      void prepareFiles(pasted.files, attachedCount.current).then((prepared) => setAttachments((a) => attachAll(a, prepared)));
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
@@ -748,7 +766,7 @@ export function Composer({
         hidden
         onChange={async (event) => {
           const prepared = await prepareFiles([...(event.target.files ?? [])], attachments.length);
-          setAttachments((a) => [...a, ...prepared]);
+          setAttachments((a) => attachAll(a, prepared));
           event.target.value = "";
         }}
       />
@@ -762,7 +780,7 @@ export function Composer({
         aria-label="Take a photo"
         onChange={async (event) => {
           const prepared = await prepareFiles([...(event.target.files ?? [])], attachments.length);
-          setAttachments((a) => [...a, ...prepared]);
+          setAttachments((a) => attachAll(a, prepared));
           event.target.value = "";
         }}
       />
@@ -773,7 +791,7 @@ export function Composer({
         hidden
         onChange={async (event) => {
           const prepared = await prepareFiles([...(event.target.files ?? [])], attachments.length);
-          setAttachments((a) => [...a, ...prepared]);
+          setAttachments((a) => attachAll(a, prepared));
           event.target.value = "";
         }}
       />

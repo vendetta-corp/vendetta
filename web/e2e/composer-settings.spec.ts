@@ -354,15 +354,15 @@ test("attaches photos by dropping or pasting files", async ({ page }) => {
   await expect(page.locator(".message--owner .images .tile")).toHaveCount(2);
 });
 
-test("a video picked from Photos attaches as a file, and one over 20 MB says so", async ({ page }) => {
+test("an MP4 picked from Photos attaches as a video, and a WebM goes as a file and says so", async ({ page }) => {
   await open(page, "#/topic/t5");
   const library = page.locator("input[type=file][accept='image/*,video/*']:not([capture])");
   await library.setInputFiles({ name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096, 1) });
   await expect(page.locator(".tray__item")).toHaveCount(1);
   await expect(page.locator(".tray__item")).toContainText("clip.mp4");
-  await library.setInputFiles({ name: "long.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 1) });
-  await expect(page.locator(".toast--error")).toHaveText("long.mov is over 20 MB.");
-  await expect(page.locator(".tray__item")).toHaveCount(1);
+  await library.setInputFiles({ name: "screen.webm", mimeType: "video/webm", buffer: Buffer.alloc(4096, 1) });
+  await expect(page.locator(".toast")).toHaveText("screen.webm goes as a file: only MP4 and MOV videos play in the chat.");
+  await expect(page.locator(".tray__item")).toHaveCount(2);
 });
 
 test("copies a link from a message's menu", async ({ page }) => {

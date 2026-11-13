@@ -1,21 +1,23 @@
 // Attachments: photo and video collages, voice and audio, and documents.
-import { Download, ExternalLink, FileText, ImageOff, Music, Pause, Play } from "lucide-react";
+import { Download, ExternalLink, FileText, ImageOff, Music, Pause, Play, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isVideo, isVisual } from "../kit/media";
+import { NO_LONGER_KEPT, isGone, isVideo, isVisual } from "../kit/media";
 import { type Blob, type Message, aspectRatio } from "../kit/models";
 import { keptMedia } from "../model/kept";
-import type { Stream } from "../model/media";
+import { type Stream, saveMedia } from "../model/media";
 import { type ViewerItem, openMedia } from "../model/viewer";
 import { fnv } from "../kit/support";
 import { clock } from "../kit/time";
-import { store } from "../model/store";
+import { store, useApp } from "../model/store";
 import { Dialog, Spinner, cx, useBlobUrl } from "./common";
-import { VideoTile } from "./Video";
+import { VideoTile, mediaSources } from "./Video";
 import { MarkButton } from "./MarkEditor";
 
 // MARK: Images
 
 function Tile({ blob, onOpen, overlay, inline = false }: { blob: Blob; onOpen: Opener; overlay?: string; inline?: boolean }) {
+  // The owner's video before Muxscope has it: its first frame from this browser's copy.
+  if (isVideo(blob) && blob.id.startsWith("local-")) return <LocalVideoTile blob={blob} />;
   if (isVideo(blob)) return <VideoTile blob={blob} inline={inline} onOpen={onOpen} />;
   return <PhotoTile blob={blob} onOpen={onOpen} overlay={overlay} />;
 }
@@ -30,6 +32,34 @@ function PhotoTile({ blob, onOpen, overlay }: { blob: Blob; onOpen: Opener; over
       {url ? <img src={url} alt="" loading="lazy" decoding="async" /> : done ? <ImageOff size={18} aria-label="Unavailable" /> : <Spinner />}
       {overlay && <span className="tile__more">{overlay}</span>}
     </button>
+  );
+}
+
+function LocalVideoTile({ blob }: { blob: Blob }) {
+  const { url } = useBlobUrl(blob.id);
+  return (
+    <div className="tile video-tile video-tile--local" data-blob={blob.id} aria-label={`Video ${blob.fileName ?? ""}`.trim()}>
+      {url && <video src={`${url}#t=0.1`} preload="metadata" muted playsInline />}
+    </div>
+  );
+}
+
+/** How much of the owner's videos and large files Muxscope holds while they upload, with Stop. */
+export function UploadProgress({ message }: { message: Message }) {
+  const fraction = useApp((s) => (message.clientId ? s.uploading.get(message.clientId) : undefined));
+  if (fraction === undefined || !message.clientId) return null;
+  const percent = Math.floor(fraction * 100);
+  const clientId = message.clientId;
+  return (
+    <div className="upload-progress" role="group" aria-label="Upload">
+      <div className="upload-progress__bar" role="progressbar" aria-label="Uploading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <span style={{ transform: `scaleX(${fraction})` }} />
+      </div>
+      <span className="upload-progress__label num">Uploading {percent}%</span>
+      <button type="button" className="icon-button upload-progress__stop" onClick={() => store.stopUpload(clientId)} aria-label="Stop upload" title="Stop upload">
+        <X size={14} />
+      </button>
+    </div>
   );
 }
 
@@ -363,6 +393,39 @@ function size(bytes: number): string {
 }
 
 export function DocumentBubble({ blob }: { blob: Blob }) {
+  // An uploaded file Muxscope keeps as media: saved from its URL, which always downloads.
+  if (blob.id.startsWith("m-")) return <KeptDocument blob={blob} />;
+  return <InlineDocument blob={blob} />;
+}
+
+function KeptDocument({ blob }: { blob: Blob }) {
+  const name = blob.fileName ?? "Document";
+  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
+  const save = async () => {
+    setState("saving");
+    const saved = await saveMedia(blob, mediaSources).catch(() => false);
+    setState(saved ? "idle" : "failed");
+  };
+  return (
+    <div className="document">
+      <FileText size={22} aria-hidden />
+      <div className="document__body">
+        <span className="document__name">{name}</span>
+        <span className="document__meta num">{isGone(blob) ? NO_LONGER_KEPT : state === "failed" ? "Unavailable" : size(blob.size)}</span>
+      </div>
+      {!isGone(blob) &&
+        (state === "saving" ? (
+          <Spinner />
+        ) : (
+          <button type="button" className="btn btn--ghost btn--sm btn--icon" onClick={() => void save()} aria-label={`Download ${name}`} title="Download">
+            <Download size={16} />
+          </button>
+        ))}
+    </div>
+  );
+}
+
+function InlineDocument({ blob }: { blob: Blob }) {
   const { url, done } = useBlobUrl(blob.id);
   const name = blob.fileName ?? "Document";
   return (

@@ -38,6 +38,7 @@ import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, 
 import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
+import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
 import { repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
@@ -150,17 +151,23 @@ export function parseRoute(hash: string): Route {
 
 /** An attachment prepared for upload. */
 export interface Outgoing {
-  kind: "photo" | "voice" | "document";
+  kind: "photo" | "voice" | "document" | "video";
   mime: string;
   data: Blob;
   fileName?: string;
   duration?: number;
+  /** An uploaded video's or large file's upload ID, once its upload started: sending again resumes it. */
+  upload?: string;
 }
 
-/** Attachments as `send` and `agents create` carry them. */
+/** Attachments as `send` and `agents create` carry them; a video or large file by its complete upload, without its bytes. */
 export function uploads(attachments: Outgoing[]): Promise<Wire.Upload[]> {
   return Promise.all(
     attachments.map(async (a) => {
+      if (uploaded(a)) {
+        if (!a.upload) throw new Error("It goes once it is uploaded");
+        return { kind: a.kind, mime: a.mime, upload: a.upload, ...(a.fileName ? { file_name: a.fileName } : {}) };
+      }
       const value: Wire.Upload = { kind: a.kind, mime: a.mime, data: await blobToBase64(a.data) };
       if (a.fileName) value.file_name = a.fileName;
       if (a.duration !== undefined) value.duration = a.duration;
@@ -352,6 +359,12 @@ export class AppStore {
   });
   /** The owner's mark drafts and marked sends, kept until accepted. */
   readonly marks: MarkStore = new MarkStore(this);
+  /** The owner's videos and large files uploading before the message that names them. */
+  readonly videoUploads = new VideoUploads({ send: (frame) => this.sendFrame(frame), online: () => this.isOnline });
+  /** How much of each message's uploads Muxscope holds, 0 to 1, by client ID, while they upload. */
+  uploading: ReadonlyMap<string, number> = new Map();
+  /** How much of a new agent's uploads Muxscope holds, 0 to 1, while they upload. */
+  creatingUpload?: number;
   /** Videos' subtitle tracks and the caption chosen over each. */
   readonly subtitles = new Subtitles(async (id, fresh) => {
     const grant = await this.media.grant(id, fresh);
@@ -842,8 +855,11 @@ export class AppStore {
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
       for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied; check the chat before sending again." });
+      // Uploads resume from what Muxscope holds once a connection is back.
+      this.videoUploads.dropped();
     }
     if (state.kind === "online") {
+      this.videoUploads.online();
       // Agents may have changed while away: each chat asks again for its commands.
       this.dropCommands();
       this.sendPresence();
@@ -930,6 +946,7 @@ export class AppStore {
       // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
       if (event.type === "sent" || event.type === "send_failed") this.inFlight.delete(String(event.client_id));
+      if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
@@ -945,9 +962,12 @@ export class AppStore {
         const ids = ((message.blobs as { id: string }[] | undefined) ?? []).map((b) => b.id);
         ids.forEach((id, index) => {
           if (!uploads[index]) return;
-          this.blobs.store(id, uploads[index].data, !!note);
+          // An uploaded one streams from Muxscope like an agent's media.
+          if (!uploaded(uploads[index])) this.blobs.store(id, uploads[index].data, !!note);
           this.blobs.remove(`local-${client}-${index}`);
         });
+        // Muxscope has the message: its uploads are no longer needed.
+        for (const a of uploads) if (a.upload) this.videoUploads.cancel(a.upload);
         this.localUploads.delete(client);
       }
       if (note) {
@@ -1118,12 +1138,52 @@ export class AppStore {
       if (replyTo) frame.reply_to = replyTo;
       if (page) frame.page = page.blob;
       if (attachments.length) {
+        try {
+          await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction));
+        } catch (error) {
+          this.setUploading(clientId, undefined);
+          // Stopped by the owner, or failed: it waits, failed, for Send again, which resumes it.
+          if (chat.findLocal(this.state, clientId)?.delivery === "sending") this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
+          return;
+        }
+        this.setUploading(clientId, undefined);
         frame.attachments = await uploads(attachments);
       }
       await this.sendOwned(frame, clientId);
     })();
     this.scheduleSave();
     return clientId;
+  }
+
+  /**
+   * Uploads the videos and large files among `attachments`, one after another,
+   * each under the ID it keeps for sending again; `progress` gets the share of their bytes held.
+   */
+  async uploadFiles(attachments: Outgoing[], progress: (fraction: number) => void) {
+    const files = attachments.filter(uploaded);
+    if (!files.length) return;
+    const total = files.reduce((sum, a) => sum + a.data.size, 0) || 1;
+    let before = 0;
+    progress(0);
+    for (const file of files) {
+      file.upload ??= crypto.randomUUID();
+      await this.videoUploads.upload(file.upload, file.kind === "video" ? "video" : "document", file.data, file.mime, file.fileName, (received) => progress((before + received) / total));
+      before += file.data.size;
+    }
+  }
+
+  private setUploading(clientId: string, fraction: number | undefined) {
+    if (this.uploading.get(clientId) === fraction) return;
+    const next = new Map(this.uploading);
+    if (fraction === undefined) next.delete(clientId);
+    else next.set(clientId, fraction);
+    this.uploading = next;
+    this.changed();
+  }
+
+  /** Stops a message's uploads: it waits, failed, and Send again resumes it. */
+  stopUpload(clientId: string) {
+    for (const a of this.localUploads.get(clientId) ?? []) if (a.upload) this.videoUploads.stop(a.upload);
   }
 
   /**
@@ -1272,15 +1332,20 @@ export class AppStore {
   private async savedAttachments(message: Message): Promise<Outgoing[] | undefined> {
     const attachments: Outgoing[] = [];
     for (const blob of message.blobs) {
+      const video = blob.mime === "video/mp4" || blob.mime === "video/quicktime";
       let data = await this.blobs.blob(blob.id);
       // Read whole, so the copy this browser kept can go once it is sent again.
       if (data) data = new Blob([await data.arrayBuffer()], { type: data.type });
-      else if (!blob.id.startsWith("local-")) {
+      else if (blob.id.startsWith("m-")) {
+        // What Muxscope keeps as media (a video, an uploaded file) comes from its URL, never through `fetch`.
+        const grant = await this.media.grant(blob.id);
+        data = grant.kind === "url" ? await fetch(grant.url).then((r) => (r.ok ? r.blob() : undefined)).catch(() => undefined) : undefined;
+      } else if (!blob.id.startsWith("local-")) {
         const url = await this.blobUrl(blob.id);
         data = url ? await fetch(url).then((r) => r.blob()).catch(() => undefined) : undefined;
       }
       if (!data) return undefined;
-      const kind = message.kind === "voice" ? "voice" : blob.mime.startsWith("image/") ? "photo" : "document";
+      const kind = message.kind === "voice" ? "voice" : blob.mime.startsWith("image/") ? "photo" : video ? "video" : "document";
       attachments.push({ kind, mime: blob.mime, data, fileName: blob.fileName, duration: blob.duration });
     }
     return attachments;
@@ -1291,6 +1356,8 @@ export class AppStore {
     const current = chat.findLocal(this.state, message.clientId);
     if (current?.delivery !== "failed") return;
     this.state = chat.discard(this.state, message.clientId);
+    // Its uploads are no longer wanted: Muxscope drops what it holds of them.
+    for (const a of this.localUploads.get(message.clientId) ?? []) if (a.upload) this.videoUploads.cancel(a.upload);
     this.localUploads.delete(message.clientId);
     for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
     this.release(message.clientId);
