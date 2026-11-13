@@ -487,21 +487,21 @@ fn placements(
     let mut placements: std::collections::HashMap<String, crate::app::Placement> =
         std::collections::HashMap::new();
     for team in teams["teams"].as_array().into_iter().flatten() {
-        let manager = team["manager"]
-            .as_str()
-            .and_then(|key| chats.get(key))
-            .map(|topic| (*topic).to_owned());
-        if let Some(manager) = &manager {
-            placements.entry(manager.clone()).or_default().manager = true;
+        if let Some(topic) = team["manager"].as_str().and_then(|key| chats.get(key)) {
+            placements.entry((*topic).to_owned()).or_default().manager = true;
         }
-        for member in team["members"].as_array().into_iter().flatten() {
-            if let Some(topic) = member.as_str().and_then(|key| chats.get(key)) {
-                placements
-                    .entry((*topic).to_owned())
-                    .or_default()
-                    .managed_by = manager.clone();
-            }
-        }
+    }
+    for (member, managers) in teams["managers"].as_object().into_iter().flatten() {
+        let Some(topic) = chats.get(member.as_str()) else {
+            continue;
+        };
+        placements.entry((*topic).to_owned()).or_default().managers = managers
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|key| chats.get(key.as_str()?))
+            .map(|topic| (*topic).to_owned())
+            .collect();
     }
     placements
 }
@@ -1477,6 +1477,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     ("assign_agents", assign_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "release" {
                     ("release_agents", release_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "managers" {
+                    ("set_managers", managers_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "create" {
                     ("create_agent", create_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "info" {
@@ -2244,9 +2246,22 @@ fn assign_args(shared: &Shared, args: &Value) -> Result<Value> {
     Ok(json!({"manager": manager[0], "members": members}))
 }
 
-/// The chats to take out of their teams, or whose teams to dissolve.
+/// The chats to take out of one manager's team, or out of every team, or
+/// whose teams to dissolve.
 fn release_args(shared: &Shared, args: &Value) -> Result<Value> {
-    Ok(json!({"agents": chat_conversations(shared, &args["topics"], "chats")?}))
+    let mut call = json!({"agents": chat_conversations(shared, &args["topics"], "chats")?});
+    if !args["manager"].is_null() {
+        call["manager"] =
+            json!(chat_conversations(shared, &json!([args["manager"]]), "manager")?[0]);
+    }
+    Ok(call)
+}
+
+/// A chat's managers, set to exactly these chats.
+fn managers_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let agent = chat_conversations(shared, &json!([args["topic"]]), "chat")?;
+    let managers = chat_conversations(shared, &args["managers"], "managers")?;
+    Ok(json!({"agent": agent[0], "managers": managers}))
 }
 
 /// The manager behind a chat, for its team's model and effort.

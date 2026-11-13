@@ -1966,12 +1966,13 @@ fn team_places_map_conversations_to_bound_chats() {
     let teams = json!({"teams": [
         {"manager": "conv-lead", "members": ["conv-a", "conv-unbound"]},
         // A manager without a chat still leaves its members in a team.
-        {"manager": "conv-chatless", "members": ["conv-b"]},
-    ]});
+        {"manager": "conv-chatless", "members": ["conv-b", "conv-a"]},
+    ], "managers": {"conv-a": ["conv-chatless", "conv-lead"], "conv-unbound": ["conv-lead"],
+        "conv-b": ["conv-chatless"]}});
     let places = placements(&bindings, &teams);
-    assert!(places["t-lead"].manager && places["t-lead"].managed_by.is_none());
-    assert_eq!(places["t-a"].managed_by.as_deref(), Some("t-lead"));
-    assert!(!places["t-b"].manager && places["t-b"].managed_by.is_none());
+    assert!(places["t-lead"].manager && places["t-lead"].managers.is_empty());
+    assert_eq!(places["t-a"].managers, vec!["t-lead".to_owned()]);
+    assert!(!places["t-b"].manager && places["t-b"].managers.is_empty());
     assert!(!places.contains_key("t-free"));
     assert_eq!(places.len(), 3);
 }

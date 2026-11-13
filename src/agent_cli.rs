@@ -701,6 +701,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         })?,
         Command::Release { agents } => typed(ReleaseAgents {
             agents: conversations(client, &agents)?,
+            manager: None,
         })?,
         Command::Notify => ("notify_reply", json!({})),
         Command::Mute { agents } => typed(MuteAgents {

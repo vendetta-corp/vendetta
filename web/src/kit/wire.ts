@@ -912,10 +912,10 @@ export interface Topic {
 	state: TopicState;
 	group?: string;
 	master: boolean;
-	/** The agent manages a team: the chats whose `managed_by` names it. */
+	/** The agent manages a team: the chats whose `managers` name it. */
 	manager: boolean;
-	/** The chat of the manager whose team this agent is in. */
-	managed_by?: string;
+	/** The chats of the managers whose teams this agent is in, oldest first. */
+	managers?: string[];
 	/** The newest message read on any device. */
 	read: string;
 	created_ms: number;

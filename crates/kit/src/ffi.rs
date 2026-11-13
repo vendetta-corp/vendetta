@@ -1435,7 +1435,8 @@ pub struct KitTreeTopic {
     pub state: String,
     pub group: Option<String>,
     pub master: bool,
-    pub managed_by: Option<String>,
+    /// Its managers' chats, oldest first.
+    pub managers: Vec<String>,
     pub activity: i64,
     pub declared: bool,
 }
@@ -1476,7 +1477,7 @@ fn tree_topics(topics: &[KitTreeTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             state: crate::models::AgentState::parse(&t.state),
             group: t.group.as_deref(),
             master: t.master,
-            managed_by: t.managed_by.as_deref(),
+            managers: t.managers.iter().map(String::as_str).collect(),
             activity: t.activity,
             declared: t.declared,
         })
@@ -1558,7 +1559,7 @@ pub fn tree_arrange(
             state: crate::models::AgentState::Unknown,
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: 0,
             declared: false,
         })
@@ -1592,7 +1593,7 @@ fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
             state: crate::models::AgentState::Unknown,
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: 0,
             declared: false,
         })
@@ -1637,7 +1638,7 @@ pub fn tree_live_and_ended(rows: Vec<KitTreeRow>, alive: Vec<bool>) -> KitLiveAn
             },
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: 0,
             declared: false,
         })
@@ -1674,7 +1675,7 @@ pub fn tree_simple(
             state: crate::models::AgentState::parse(state),
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: *activity,
             declared: false,
         })

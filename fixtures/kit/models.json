@@ -10309,7 +10309,7 @@
     "id": "3",
     "kept": true,
     "ephemeral": false,
-    "managed_by": "2",
+    "managers": ["2", "1"],
     "manager": false,
     "master": false,
     "muted": false,

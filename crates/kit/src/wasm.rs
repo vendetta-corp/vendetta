@@ -1084,7 +1084,8 @@ struct ListTopic {
     group: Option<String>,
     #[serde(default)]
     master: bool,
-    managed_by: Option<String>,
+    #[serde(default)]
+    managers: Vec<String>,
     activity: f64,
     #[serde(default)]
     declared: bool,
@@ -1139,7 +1140,7 @@ fn list_topics(topics: &[ListTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             state: crate::models::AgentState::parse(&t.state),
             group: t.group.as_deref(),
             master: t.master,
-            managed_by: t.managed_by.as_deref(),
+            managers: t.managers.iter().map(String::as_str).collect(),
             activity: t.activity as i64,
             declared: t.declared,
         })
@@ -1190,7 +1191,7 @@ pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u3
             state: crate::models::AgentState::Unknown,
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: 0,
             declared: false,
         })
@@ -1222,7 +1223,7 @@ pub fn tree_live_and_ended(rows: Vec<u32>, alive: Vec<u8>) -> String {
             },
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: 0,
             declared: false,
         })
@@ -1249,7 +1250,7 @@ pub fn tree_simple(
             state: crate::models::AgentState::parse(state),
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: *activity as i64,
             declared: false,
         })
@@ -1331,7 +1332,7 @@ pub fn tree_arrange(json: &str) -> String {
             state: crate::models::AgentState::Unknown,
             group: None,
             master: false,
-            managed_by: None,
+            managers: Vec::new(),
             activity: 0,
             declared: false,
         })

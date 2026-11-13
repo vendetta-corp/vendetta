@@ -1,5 +1,5 @@
 //! The chat list as both apps show it, as the iOS kit built it: chats by
-//! project, each team beneath its manager wherever its members run, a
+//! project, each team beneath its managers wherever its members run, a
 //! project's page with its teams together, pinned projects and chats first,
 //! a project's search, and Simple mode's flat lists.
 use crate::models::AgentState;
@@ -13,7 +13,8 @@ pub struct TreeTopic<'a> {
     pub state: AgentState,
     pub group: Option<&'a str>,
     pub master: bool,
-    pub managed_by: Option<&'a str>,
+    /// The chats of its managers, oldest first.
+    pub managers: Vec<&'a str>,
     /// When it was last active, in milliseconds.
     pub activity: i64,
     /// A project file declares it: it always runs.
@@ -21,7 +22,9 @@ pub struct TreeTopic<'a> {
 }
 
 /// One row: a chat, by its index in the topics given, and how many managers
-/// above it it is listed beneath.
+/// above it it is listed beneath. A chat with several shown managers has a
+/// row beneath each; the row's manager is the nearest row above it one
+/// level up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     pub topic: usize,
@@ -71,45 +74,57 @@ pub struct Query<'a> {
     pub project: Option<&'a str>,
 }
 
-/// Each shown chat's shown manager, at any depth. A chat whose managers lead
-/// back to it, which the worker never makes, has none.
+/// Each shown chat's shown managers, oldest first. A link on a loop, a chat
+/// its own manager at any depth, which the worker never makes, is left out.
 fn managers(
     topics: &[TreeTopic],
     shown: &HashSet<usize>,
     by_id: &HashMap<&str, usize>,
-) -> HashMap<usize, usize> {
-    let mut managers = HashMap::new();
+) -> HashMap<usize, Vec<usize>> {
+    let mut managers: HashMap<usize, Vec<usize>> = HashMap::new();
     for &index in shown {
         let topic = &topics[index];
-        let Some(above) = topic.managed_by.filter(|id| *id != topic.id) else {
-            continue;
-        };
-        if let Some(&manager) = by_id.get(above).filter(|m| shown.contains(m)) {
-            managers.insert(index, manager);
+        let mut list: Vec<usize> = Vec::new();
+        for above in &topic.managers {
+            if let Some(&manager) = by_id.get(above).filter(|m| shown.contains(m))
+                && !list.contains(&manager)
+            {
+                list.push(manager);
+            }
+        }
+        if !list.is_empty() {
+            managers.insert(index, list);
         }
     }
-    let looping: Vec<usize> = managers
-        .keys()
-        .copied()
-        .filter(|&start| {
-            let mut seen = HashSet::new();
-            let mut current = start;
-            while let Some(&above) = managers.get(&current) {
-                if above == start {
-                    return true;
-                }
-                if !seen.insert(above) {
-                    return false;
-                }
-                current = above;
-            }
-            false
-        })
+    let looping: Vec<(usize, usize)> = managers
+        .iter()
+        .flat_map(|(&member, list)| list.iter().map(move |&manager| (member, manager)))
+        .filter(|&(member, manager)| above_any(&managers, manager, member))
         .collect();
-    for index in looping {
-        managers.remove(&index);
+    for (member, manager) in looping {
+        if let Some(list) = managers.get_mut(&member) {
+            list.retain(|&m| m != manager);
+            if list.is_empty() {
+                managers.remove(&member);
+            }
+        }
     }
     managers
+}
+
+/// Whether `target` is `start` or a manager above it at any depth.
+fn above_any(managers: &HashMap<usize, Vec<usize>>, start: usize, target: usize) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![start];
+    while let Some(current) = stack.pop() {
+        if current == target {
+            return true;
+        }
+        if seen.insert(current) {
+            stack.extend(managers.get(&current).into_iter().flatten().copied());
+        }
+    }
+    false
 }
 
 /// The chats by project, as the list shows them; `groups` are each group's ID and title.
@@ -169,7 +184,10 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
                 .iter()
                 .copied()
                 .filter(|i| {
-                    !shown.contains(i) && manager_of.get(i).is_some_and(|m| shown.contains(m))
+                    !shown.contains(i)
+                        && manager_of
+                            .get(i)
+                            .is_some_and(|ms| ms.iter().any(|m| shown.contains(m)))
                 })
                 .collect();
             if added.is_empty() {
@@ -187,14 +205,16 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
     };
     let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
     for &index in &shown {
-        if let Some(&manager) = manager_of.get(&index) {
+        for &manager in manager_of.get(&index).into_iter().flatten() {
             members.entry(manager).or_default().push(index);
         }
     }
     fn everyone(members: &HashMap<usize, Vec<usize>>, id: usize, out: &mut Vec<usize>) {
         for &member in members.get(&id).into_iter().flatten() {
-            out.push(member);
-            everyone(members, member, out);
+            if !out.contains(&member) {
+                out.push(member);
+                everyone(members, member, out);
+            }
         }
     }
     // Beneath the deepest level, the rest of a team shows at that level.

@@ -70,7 +70,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -87,9 +87,10 @@ Events (`type`):
   starts or the agent stops running, as a terminal keeps showing it while the
   agent thinks. A `topic` event follows each change. It is live state, never history, for
   each device to show or hide. `manager` marks an agent that manages a team, and
-  `managed_by` names the chat of the manager whose team the agent is in, absent when
-  it has none or that manager has no chat; a `topic` event follows each change, and
-  clients show members beneath their manager. `pins` lists the pages pinned to the chat in the
+  `managers` names the chats of the managers whose teams the agent is in, oldest first,
+  leaving out a manager with no chat, absent when none is left; a `topic` event follows
+  each change. Clients show a member beneath each of its managers, marked there with
+  the other managers' names. `pins` lists the pages pinned to the chat in the
   order they were pinned, each `{page,title,blob}`: `page` is the page's file
   name without `.html`, kept as the agent rewrites the page; `title` its
   `<title>` or readable file name; `blob` the ID `fetch` returns its current
@@ -883,11 +884,16 @@ Teams (see [the protocol](protocol.md#teams)): `create` with `manager: true`, an
 optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
 that team and replies once it was briefed, up to about a minute later: the receipt's
 `briefed: false` with `brief_error` says why it was not, the manager and its team
-standing either way. `assign {manager, members}` (chat IDs) puts agents in a manager's
-team, `release {topics}` takes them out or dismisses managers among them; they reply
-`{manager, members, notified, notice_error?}` and `{released, dismissed, notified,
-notice_error?}` with conversation keys, `notified: false` with `notice_error` when the
-manager could not be told. The chats' `topic` events bring the new places.
+standing either way. `assign {manager, members}` (chat IDs) adds a manager to agents,
+which keep the managers they had; `release {topics, manager?}` takes them out of
+`manager`'s team, or, without it, out of every team, dismissing managers among them in
+none; `managers {topic, managers}` (`set_managers`) sets a chat's managers to exactly
+those chats, `[]` for none. They reply `{manager, members, notified, notice_error?}`,
+`{released, dismissed, notified, notice_error?}`, and `{agent, managers, added,
+removed, notified, notice_error?}` with conversation keys, `notified: false` with
+`notice_error` when a manager could not be told; a link that would make an agent its
+own manager at any depth is refused, changing nothing. The chats' `topic` events bring
+the new places.
 `create` with `manager: true` also takes `team: {PROVIDER: {model?, effort?}}`, what the
 agents it creates run with. `team_choices {topic}` (`team`) replies `{choices:
 {PROVIDER: {model?, effort?}}}` for the manager behind the chat, and `set_team_choice

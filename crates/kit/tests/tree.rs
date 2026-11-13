@@ -45,7 +45,12 @@ fn the_list_is_built_as_on_ios() {
                 state: AgentState::parse(t["state"].as_str().unwrap()),
                 group: t["group"].as_str(),
                 master: t["master"].as_bool().unwrap_or(false),
-                managed_by: t["managedBy"].as_str(),
+                managers: t["managers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str())
+                    .collect(),
                 activity: t["created"].as_i64().unwrap(),
                 declared: t["declared"].as_bool().unwrap_or(false),
             })
@@ -142,4 +147,66 @@ fn the_list_is_built_as_on_ios() {
             }
         }
     }
+}
+
+#[test]
+fn a_member_of_several_managers_shows_beneath_each() {
+    let topic = |id: &'static str, managers: Vec<&'static str>, activity: i64| TreeTopic {
+        id,
+        title: id,
+        state: AgentState::Idle,
+        group: Some("g"),
+        master: false,
+        managers,
+        activity,
+        declared: false,
+    };
+    let topics = vec![
+        topic("lead", vec![], 30),
+        topic("other", vec![], 20),
+        topic("both", vec!["lead", "other"], 10),
+        topic("sub", vec!["both"], 5),
+        // Each other's manager: the worker never makes it; neither nests.
+        topic("x", vec!["y"], 2),
+        topic("y", vec!["x"], 1),
+    ];
+    let query = Query {
+        filter: "",
+        exited: true,
+        starting: &[],
+        project: None,
+    };
+    let built = tree::tree(&topics, &[("g", "G")], &query);
+    assert_eq!(
+        rows(&built.sections[0].rows, &topics),
+        json!([
+            {"id": "lead", "depth": 0}, {"id": "both", "depth": 1}, {"id": "sub", "depth": 2},
+            {"id": "other", "depth": 0}, {"id": "both", "depth": 1}, {"id": "sub", "depth": 2},
+            {"id": "x", "depth": 0}, {"id": "y", "depth": 0},
+        ])
+    );
+    // A project's page brings in a member any of whose managers it shows.
+    let elsewhere = vec![
+        topic("lead", vec![], 30),
+        TreeTopic {
+            group: Some("h"),
+            ..topic("both", vec!["away", "lead"], 10)
+        },
+        TreeTopic {
+            group: Some("h"),
+            ..topic("away", vec![], 5)
+        },
+    ];
+    let page = tree::tree(
+        &elsewhere,
+        &[("g", "G"), ("h", "H")],
+        &Query {
+            project: Some("G"),
+            ..query
+        },
+    );
+    assert_eq!(
+        rows(&page.sections[0].rows, &elsewhere),
+        json!([{"id": "lead", "depth": 0}, {"id": "both", "depth": 1}])
+    );
 }

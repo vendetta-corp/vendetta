@@ -299,7 +299,8 @@ pub(crate) struct BoundChat {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Placement {
     pub manager: bool,
-    pub managed_by: Option<String>,
+    /// Its managers' chats, oldest first.
+    pub managers: Vec<String>,
 }
 
 /// A pinned page as its file was when last read.
@@ -799,11 +800,18 @@ impl State {
             group: topic.group.clone(),
             master: name == "Master",
             manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
-            managed_by: self
+            managers: self
                 .teams
                 .get(&topic.id)
-                .and_then(|place| place.managed_by.clone())
-                .filter(|manager| self.persisted.topics.contains_key(manager)),
+                .map(|place| {
+                    place
+                        .managers
+                        .iter()
+                        .filter(|manager| self.persisted.topics.contains_key(*manager))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default(),
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             avatar: topic.avatar.clone(),

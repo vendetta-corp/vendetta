@@ -66,16 +66,52 @@ impl Request for AssignAgents {
     type Reply = TeamChange;
 }
 
-/// Takes agents out of their teams, dismissing managers among them.
+/// Takes agents out of one manager's team, or, for the owner naming no
+/// manager, out of every team, dismissing managers among them in none.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseAgents {
     pub agents: Vec<String>,
+    /// The manager they leave; the calling agent when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
 }
 
 impl Request for ReleaseAgents {
     const METHOD: &'static str = "release_agents";
     type Reply = TeamChange;
+}
+
+/// The owner sets an agent's managers to exactly these, oldest kept first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetManagers {
+    pub agent: String,
+    pub managers: Vec<String>,
+}
+
+impl Request for SetManagers {
+    const METHOD: &'static str = "set_managers";
+    type Reply = ManagersSet;
+}
+
+/// What `set_managers` changed, and who was told.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManagersSet {
+    #[serde(deserialize_with = "super::lenient")]
+    pub agent: String,
+    /// Its managers now, oldest first.
+    #[serde(deserialize_with = "super::lenient")]
+    pub managers: Vec<String>,
+    #[serde(deserialize_with = "super::lenient")]
+    pub added: Vec<String>,
+    #[serde(deserialize_with = "super::lenient")]
+    pub removed: Vec<String>,
+    #[serde(deserialize_with = "super::lenient")]
+    pub notified: bool,
+    #[serde(deserialize_with = "super::lenient")]
+    pub notice_error: Option<String>,
 }
 
 /// What `assign_agents` and `release_agents` changed, and who was told.

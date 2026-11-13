@@ -1525,11 +1525,11 @@ pub struct Topic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     pub master: bool,
-    /// The agent manages a team: the chats whose `managed_by` names it.
+    /// The agent manages a team: the chats whose `managers` name it.
     pub manager: bool,
-    /// The chat of the manager whose team this agent is in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub managed_by: Option<String>,
+    /// The chats of the managers whose teams this agent is in, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub managers: Vec<String>,
     /// The newest message read on any device.
     pub read: String,
     pub created_ms: Millis,
