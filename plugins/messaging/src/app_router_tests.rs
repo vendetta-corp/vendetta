@@ -2611,16 +2611,20 @@ fn an_exited_chat_shows_its_history_after_a_restart() {
     assert_eq!(texts, [json!("Plan the week"), json!("Here is the plan")]);
 }
 
-/// An app router with 31 chats under an event inbox, ticked until each has
-/// synced, and the chat its rotation reaches last.
-fn many_app_chats() -> (
+/// A fixture directory, harness, hub, router, its event inbox, and the chat
+/// its rotation reaches last.
+type ManyChats = (
     TempDir,
     Arc<Mutex<Harness>>,
     Arc<crate::app::Hub>,
     Router,
     Arc<crate::inbox::Inbox>,
     usize,
-) {
+);
+
+/// An app router with 31 chats under an event inbox, ticked until each has
+/// synced, and the chat its rotation reaches last.
+fn many_app_chats() -> ManyChats {
     let (directory, harness, hub, mut router) = app_fixture("running");
     {
         let mut harness = harness.lock();
