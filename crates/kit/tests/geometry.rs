@@ -449,3 +449,14 @@ fn marks_are_what_ios_made() {
         );
     }
 }
+
+#[test]
+fn each_project_color_has_its_own_name_and_any_index_wraps() {
+    use muxscope_kit::canvas::{PROJECT_COLOR_NAMES, project_color_name};
+    let names: std::collections::HashSet<_> = PROJECT_COLOR_NAMES.iter().collect();
+    assert_eq!(names.len(), 12);
+    assert_eq!(project_color_name(0), "Amber");
+    assert_eq!(project_color_name(8), "Violet");
+    assert_eq!(project_color_name(11), "Orange");
+    assert_eq!(project_color_name(12), "Amber");
+}

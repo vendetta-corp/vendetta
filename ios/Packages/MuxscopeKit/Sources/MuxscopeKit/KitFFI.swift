@@ -8001,6 +8001,16 @@ public func pageWaitingText(delivery: String?, reason: String?) -> String  {
     )
 })
 }
+/**
+ * A project colour's name, as both apps show it.
+ */
+public func projectColorName(color: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_project_color_name(
+        FfiConverterUInt32.lower(color),$0
+    )
+})
+}
 public func providerButtons(origin: String, actions: [String], showingFlow: Bool) -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_provider_buttons(
@@ -8885,6 +8895,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_page_waiting_text() != 39522) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_project_color_name() != 42475) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_provider_buttons() != 19498) {
