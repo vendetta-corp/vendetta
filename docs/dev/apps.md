@@ -53,3 +53,18 @@ when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server agai
 endpoint with system Chrome.
 iOS changes run `swift test --package-path ios/Packages/MuxscopeKit -Xlinker -L"$(ios/scripts/kit.sh linux)"`
 on Linux; on a Mac, `ios/scripts/kit.sh apple` first. CI runs the app's tests and builds an unsigned IPA.
+
+App changes (`ios/App`, the kit, the project) also run `ios/scripts/linux-check.sh`, which builds
+the unmodified MuxscopeKit, app, and MuxscopeTests for arm64-apple-ios against Apple's SDK and
+links the app and its test bundle with the Rust kit; `--isim` then runs MuxscopeTests in isim,
+less the media classes that crash isim. It needs, on this machine:
+- `~/.local/share/muxscope-ios/xcode/current`: the iPhoneOS SDK, the iPhoneOS platform's XCTest,
+  and Xcode's `usr/lib/swift` and `usr/lib/clang`, as the Mac runner's Xcode has them
+  (`XCODE_PIECES` names another). Never commit them.
+- The swift.org Linux toolchain of the Swift that Xcode ships (`IOS_SWIFT`; Xcode 27.2 is Swift
+  6.4.2), LLVM 23's `ld64.lld` (`IOS_LD`), and rustup's `aarch64-apple-ios`.
+- For `--isim`: isim and `~/.local/share/muxscope-ios/tools` (`isim_shim.py`, `isim_kit.sh`).
+
+The script differs from Xcode in two ways: iOS 27's `@State` macro has only a macOS plugin, so it
+compiles against a copy of SwiftUICore without that macro (State the property wrapper), and asset
+catalogs, Info.plist, signing, and the UI tests are not built.
