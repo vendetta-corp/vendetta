@@ -697,6 +697,7 @@ therefore add and remove people and their containers.
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `instance_remove {plan}` | A job, only while the plan is unchanged. |
 | `instance_rename {name, display_name}` | |
+| `capabilities {}` | `{claude, git, voice}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report and the [speech](#speech) service's `offer`. Any caller. |
 
 ### Container projects
 
@@ -740,7 +741,8 @@ keeps only known fields (an offer keeps its own, up to 2 KiB).
 
 | Method | Caller | Result |
 |---|---|---|
-| `set_providers {providers}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins and the worker's own; `origin` is always `own`); they end with its connection. Publishes `providers`. |
+| `set_providers {providers}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins and the worker's own; `origin` is always `own`); they end with its connection. Publishes `providers`. A provider may carry `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `instance add` and `update`. Public values only; never listed with the provider. |
+| `provider_inherits {}` | any | `{plugins: {NAME: {KEY: VALUE}}}`: what running plugins declare in `inherit`. |
 | `providers {}` | any | `{version: 1, providers}`: the worker's own first, then the plugins', by id. |
 | `provider_call {provider, action, args?}` | any of this user's callers, agents included | The owning plugin's answer: the worker publishes `provider_call {call, provider}` and waits 30 s for `list`, 10 s otherwise (`provider_timeout`; never resent). One call per provider and action at a time (`provider_busy`). |
 | `provider_take {call}` | the owning plugin | `{call, provider, action, args}`, once. |
@@ -813,6 +815,16 @@ ends, the call is cancelled; either way the worker publishes `service_cancelled
 gets. When the plugin's connection ends, its calls fail with `service_gone` and its
 services go. Other errors: `service_unknown`, `service_refused` (not a caller the
 method names), `service_too_large` (args), and `service_busy` (`max_calls` under way).
+
+### Methods the worker asks for
+
+The worker looks these up by method name in every service, so any plugin may serve them;
+it calls them as itself.
+
+| Method | Result |
+|---|---|
+| `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. |
+| `bound_topics {conversation_key, process_key}` | `{topics: [{account, owner, destination, platform, name}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan. A deletion plan asks every plugin that serves it and lists them all; the owner's chooser asks too (declare `callers: ["owner"]`), and the worker asks again before carrying the plan out. A plugin's error fails the plan. Messaging serves both, from its checkpoints. |
 
 ### Speech
 
@@ -943,8 +955,9 @@ instance's host Claude, an instance's machine) on a Unix socket of its own, and 
 | `claude_proxy_report {source, targets}` | the supervised `claude-proxy` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
-`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
-the access token's expiry only. Each target: `{id, kind, instance, machine, state, last_used_ms,
+`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, git}`,
+the access token's expiry only; `git` says it serves the admin's git login. While a report
+is kept, people may take the admin's Claude login, and with `git` its git login. Each target: `{id, kind, instance, machine, state, last_used_ms,
 requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms, mcp_in_use}`, `mcp_in_use` `{NAME: count}` the Claude sessions connected to each shared server now, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another account in
 the last hour), or `error`. Connections are limited per target and per person. Counts are since the plugin started; `last_used_ms` persists.
@@ -993,14 +1006,17 @@ changed server definition needs no reload: the bridge connects again and tells C
 
 The `tailscale` plugin serves each target (the admin's app endpoint, each instance's) on
 the tailnet by port and at its own name ([plugins](plugins.md#tailscale)). The worker
-switches a target's `public_url` to its name once the name answers, and back to its port
-when it stops answering, only between those two addresses.
+moves a target's address in use to its name once the name answers, and back to its port
+when it stops answering, only between those two addresses. It keeps the address in its
+state (`app-address.json`: the admin's in its own, each person's in theirs), never in a
+config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `tailscale_targets {}` | the supervised `tailscale` plugin | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the admin's `[plugins.messaging.app] listen` port while messaging is enabled, and every instance not being removed. |
+| `tailscale_targets {}` | the supervised `tailscale` plugin | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
 | `tailscale_sync {}` | any | Publishes `tailscale`, so the plugin passes now; `instance add` and `remove` call it, then wait on `tailnet`. `{}`. |
 | `tailscale_report {node, targets}` | the supervised `tailscale` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `tailnet`. |
+| `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `muxscope page link` and `instance add` read it. |
 | `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
 
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.

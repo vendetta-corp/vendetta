@@ -21,13 +21,15 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
   (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
   own plugins do not serve, and fills in what they leave for a method that says `fill`
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
-  `src/capabilities.rs`: what the admin has configured to share.
+  `src/capabilities.rs`: what the admin has to share now, from the Claude proxy's report and
+  the speech service's offer.
 - `src/person.rs`: a person's Muxscope under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `muxscope
   person NAME …`, which the `muxscope-person-{schedule,notify}@NAME` units run.
 - `src/instances/`: `muxscope instance`, people: checked steps with no root (`system.rs` runs
-  `systemctl --user`, `tailscale`, and `muxscope person`), `instances.json`, and `setup.rs`, their
-  folder and config as the admin writes them. `docs/instances.md` is its guide.
+  `systemctl --user` and `muxscope person`), `instances.json`, and `setup.rs`, their
+  folder and config as the admin writes them, with the settings the admin's plugins declare
+  for people (`provider_inherits`). `docs/instances.md` is its guide.
 
 ## Behavior to preserve
 
@@ -82,9 +84,10 @@ Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the choose
 owned worker against a scripted sharer on its link socket: the received project's row, a
 viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
 Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
-command with people's real workers under the test's account, against stand-in `systemctl` and
-`tailscale` (`tests/stand_in_instances.py`; the units are the test's own XDG_CONFIG_HOME's),
-failing at several steps and rerunning; never sudo, the owner's units, or the tailnet.
+command with people's real workers under the test's account, against a stand-in `systemctl`
+(`tests/stand_in_instances.py`; the units are the test's own XDG_CONFIG_HOME's), failing at
+several steps and rerunning, and the settings the admin's GitHub plugin gives people; never
+sudo, the owner's units, or the tailnet.
 People's machines also run `python3 tests/machines.py --runtime podman --people`: two people
 (`test-*`) each with a Master and a machine of the same name, their names, labels, and limits,
 neither acting on the other's container, nothing inside reaching another's or any link or

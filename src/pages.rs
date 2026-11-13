@@ -1,6 +1,5 @@
 //! `muxscope page`: what agents run on the pages they write for the app.
 
-use crate::config::Config;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +19,7 @@ pub(crate) enum Command {
     },
 }
 
-pub(crate) fn command(config: &Config, command: Command) -> Result<()> {
+pub(crate) fn command(command: Command) -> Result<()> {
     match command {
         Command::Check { file } => {
             let problems = check(&file, &folder())?;
@@ -34,7 +33,7 @@ pub(crate) fn command(config: &Config, command: Command) -> Result<()> {
                     if problems.len() == 1 { "" } else { "s" }
                 );
             }
-            let (link, note) = Page::find(&file, &folder())?.link(public_url(config).as_deref());
+            let (link, note) = Page::find(&file, &folder())?.link(public_url().as_deref());
             println!("ok: link the page as {link}");
             if let Some(note) = note {
                 eprintln!("{note}");
@@ -43,7 +42,7 @@ pub(crate) fn command(config: &Config, command: Command) -> Result<()> {
         }
         Command::Link { file } => {
             let page = Page::find(&file, &folder())?;
-            let (link, note) = page.link(public_url(config).as_deref());
+            let (link, note) = page.link(public_url().as_deref());
             println!("{link}");
             if let Some(note) = note {
                 eprintln!("{note}");
@@ -241,18 +240,9 @@ pub(crate) fn folder() -> PathBuf {
     muxscope_protocol::state_directory().join("pages")
 }
 
-/// The app endpoint's `public_url`, while the messaging plugin runs it.
-fn public_url(config: &Config) -> Option<String> {
-    let messaging = config
-        .plugins
-        .get(crate::plugins::MESSAGING)
-        .filter(|plugin| plugin.enabled)?;
-    Some(
-        messaging
-            .setting(&["app", "public_url"])?
-            .as_str()?
-            .to_owned(),
-    )
+/// The app endpoint's address in use, as the worker knows it.
+fn public_url() -> Option<String> {
+    crate::tailnet::ask_app_address().0
 }
 
 /// A page file: its canonical path and its name without `.html`.
@@ -292,9 +282,9 @@ impl Page {
             None => (
                 format!("file://{}", self.path.display()).replace(' ', "%20"),
                 Some(
-                    "No [plugins.messaging.app] public_url is configured, so this is the file's \
-                     own link: it opens on this computer, and the app still shows the page in \
-                     the chat.",
+                    "No app endpoint address is known (no worker, or no app endpoint), so this \
+                     is the file's own link: it opens on this computer, and the app still shows \
+                     the page in the chat.",
                 ),
             ),
         }
@@ -409,29 +399,8 @@ mod tests {
         assert!(check(&folder.join("missing.html"), &folder).is_err());
     }
 
-    fn config(source: &str) -> Config {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(file.path(), source).unwrap();
-        Config::load(Some(file.path().into())).unwrap()
-    }
-
     #[test]
-    fn links_come_from_the_app_endpoint_s_public_url() {
-        let app = "[plugins.host-tmux]\nsocket = '/tmp/muxscope-page-test.sock'\n\
-                   [plugins.messaging.app]\npublic_url = 'wss://arch.example.ts.net:8743/v1'\n";
-        assert_eq!(
-            public_url(&config(app)).as_deref(),
-            Some("wss://arch.example.ts.net:8743/v1")
-        );
-        let disabled = format!("{app}[plugins.messaging]\nenabled = false\n");
-        assert!(
-            config(&disabled).plugins["messaging"]
-                .setting(&["app", "public_url"])
-                .is_some()
-        );
-        assert_eq!(public_url(&config(&disabled)), None);
-        assert_eq!(public_url(&config("")), None);
-
+    fn links_come_from_the_app_endpoint_s_address() {
         let directory = tempfile::tempdir().unwrap();
         let folder = directory.path().join("pages");
         std::fs::create_dir(&folder).unwrap();
@@ -439,7 +408,7 @@ mod tests {
         std::fs::write(&file, "<title>Arms</title>").unwrap();
         let page = Page::find(&file, &folder).unwrap();
         assert_eq!(
-            page.link(public_url(&config(app)).as_deref()),
+            page.link(Some("wss://arch.example.ts.net:8743/v1")),
             (
                 "https://arch.example.ts.net:8743/?page=2026-10-29-arms%20delts".to_owned(),
                 None
@@ -451,7 +420,7 @@ mod tests {
             link,
             format!("file://{}", canonical.display()).replace(' ', "%20")
         );
-        assert!(note.unwrap().contains("public_url"));
+        assert!(note.unwrap().contains("No app endpoint address"));
 
         std::fs::write(directory.path().join("outside.html"), "x").unwrap();
         std::fs::write(folder.join("notes.txt"), "x").unwrap();

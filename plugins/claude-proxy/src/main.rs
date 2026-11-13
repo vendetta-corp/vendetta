@@ -329,7 +329,7 @@ fn state_of(live: &Live, now: u64) -> &'static str {
     }
 }
 
-fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
+fn report(targets: &BTreeMap<String, Live>, login: &token::Login, git: bool) -> Value {
     let now = token::now_ms();
     let (token, refresh, refreshed) = login.status();
     json!({
@@ -338,6 +338,8 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
             "refresh": refresh.map(token::Refresh::name),
+            // Whether it serves the admin's git login: what people may take.
+            "git": git,
         },
         "targets": targets.values().map(|live| {
             let used = live.stats.last_used_ms.load(Ordering::Relaxed);
@@ -537,7 +539,7 @@ fn run() -> Result<()> {
         }
         if report_at.elapsed() >= Duration::from_secs(2) {
             report_at = Instant::now();
-            let value = report(&targets, &login);
+            let value = report(&targets, &login, git_on);
             let text = value.to_string();
             if text != reported {
                 client.call("claude_proxy_report", value)?;

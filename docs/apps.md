@@ -107,10 +107,10 @@ and keep its state in `<page>.state.json` beside it, which the agent can read
 and edit too. Pin a page you reuse, such as a release checklist: the chat keeps up
 to ten pinned pages above its messages, and a page the agent rewrites stays
 pinned with its new content. Agents link a page by its web link, which
-`muxscope page link FILE` prints: `https://<public_url's host>/?page=<name>`.
-In a terminal it opens the page in the web client, sending and saving
-included; in the apps it shows the page in the chat. Without a `public_url` it prints a
-`file://` link. `muxscope page check FILE` reports, one fixable line each, what would
+`muxscope page link FILE` prints: `https://<app address's host>/?page=<name>`, the
+address your worker says the app endpoint is reached at. In a terminal it opens the page
+in the web client, sending and saving included; in the apps it shows the page in the
+chat. Without a worker or an app endpoint it prints a `file://` link. `muxscope page check FILE` reports, one fixable line each, what would
 keep a page from working: a file outside the pages folder or over 1 MiB, network loads,
 browser storage, or a missing viewport, title, or dark colours.
 
@@ -152,8 +152,8 @@ muxscope-messaging app revoke ID # disconnect a device
 ```
 
 With `[plugins.tailscale]` ([plugins](plugins.md#tailscale)) you skip the `tailscale serve`
-line: the plugin serves the port, and `https://muxscope.your-tailnet.ts.net/` beside it,
-which becomes your `public_url` once a tailnet admin approves it.
+line: the plugin serves the port, and `https://muxscope-HOST.your-tailnet.ts.net/` beside
+it, which devices are given in place of your `public_url` once a tailnet admin approves it.
 
 Every connection needs a paired device token. Messages and media stay in the
 plugin's memory, apart from the private cache of files handed to agents; each device

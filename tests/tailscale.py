@@ -9,9 +9,9 @@ Nothing runs sudo. Checked: the admin's port entry taken over and every
 other entry left alone; an instance served by port and by name through the
 plugin, never by `muxscope` itself; a name waiting for approval, with the
 one-time step, while the port address stays in use; the switch once it
-answers (the registry, their config, the admin's config); the fallback to the
-port when it stops answering and on an untagged node; and removal clearing
-only the instance's entries.
+answers (kept in each worker's state, read back through `app_address`, and no
+config rewritten); the fallback to the port when it stops answering and on an
+untagged node; and removal clearing only the instance's entries.
 """
 import argparse
 import contextlib
@@ -56,9 +56,16 @@ def target(control, id):
     return next((t for t in status['targets'] if t['id'] == id), None)
 
 
+def moved(state):
+    """Where a worker's app address went, as its state keeps it."""
+    path = state / 'muxscope/app-address.json'
+    return json.loads(path.read_text())['url'] if path.exists() else None
+
+
 def scenario(fixture, control, admin_port):
     base = fixture.base
     serve_file = base / 'serve.json'
+    admin_config = fixture.config.read_text()
 
     def serve():
         return json.loads(serve_file.read_text())
@@ -107,6 +114,9 @@ def scenario(fixture, control, admin_port):
     check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
     config = fixture.root_of('ana') / 'config/muxscope/config.toml'
     check(f'public_url = "{port_url}"' in config.read_text(), config.read_text())
+    their_config = config.read_text()
+    their_state = fixture.root_of('ana') / 'state'
+    check(moved(their_state) is None, 'moved before it answered')
     row = wait('ana waiting', lambda: (r := fixture.listed()['ana'])['address'] and
                r['address']['state'] == 'waiting' and r)
     check(row['web'] == f'https://arch.test.ts.net:{port}/', row)
@@ -131,8 +141,12 @@ def scenario(fixture, control, admin_port):
     # Approved: the name answers, and becomes their address; the port stays served.
     (base / 'approved').write_text('muxscope-ana.test.ts.net\n')
     sync()
-    wait('ana switched', lambda: fixture.entry('ana')['public_url'] == name_url)
-    wait('their config switched', lambda: f'public_url = "{name_url}"' in config.read_text())
+    wait('ana switched', lambda: moved(their_state) == name_url)
+    check(config.read_text() == their_config, 'their config was rewritten')
+    check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
+    # Her worker gives her messaging the new address.
+    ana = owned_worker.Control(fixture.person_env('ana'), name='app')
+    wait('her worker has it', lambda: ana.call('app_address')['url'] == name_url)
     row = fixture.listed()['ana']
     check(row['address']['state'] == 'answering' and row['web'] == 'https://muxscope-ana.test.ts.net/',
           row)
@@ -140,24 +154,27 @@ def scenario(fixture, control, admin_port):
     check(serve()['Web'][f'arch.test.ts.net:{port}']['Handlers']['/']['Proxy'] ==
           f'http://127.0.0.1:{port}', 'the port entry went')
 
-    # The admin's name approved too: their own config's public_url follows.
+    # The admin's name approved too: their own address in use follows.
     (base / 'approved').write_text('muxscope-ana.test.ts.net\nmuxscope.test.ts.net\n')
     sync()
     wait('the admin switched',
-         lambda: 'public_url = "wss://muxscope.test.ts.net/v1"' in fixture.config.read_text())
-    check('[plugins.tailscale]' in fixture.config.read_text(), 'the rest of the config went')
+         lambda: control.call('app_address')['url'] == 'wss://muxscope.test.ts.net/v1')
+    check(moved(Path(fixture.env['XDG_STATE_HOME'])) == 'wss://muxscope.test.ts.net/v1',
+          'not kept in the admin state')
+    check(fixture.config.read_text() == admin_config, 'the admin config was rewritten')
+    check(control.call('app_address')['port'] == admin_port, control.call('app_address'))
     check(f'arch.test.ts.net:{admin_port}' in serve()['Web'], 'the admin port entry went')
 
     # The name stops answering: after three misses, back to the port.
     (base / 'approved').write_text('muxscope.test.ts.net\n')
     sync()
     time.sleep(1)
-    check(fixture.entry('ana')['public_url'] == name_url, 'one miss switched back')
+    check(moved(their_state) == name_url, 'one miss switched back')
     for _ in range(3):
         sync()
         time.sleep(0.5)
-    wait('ana back on the port', lambda: fixture.entry('ana')['public_url'] == port_url, timeout=90)
-    wait('their config back', lambda: f'public_url = "{port_url}"' in config.read_text())
+    wait('ana back on the port', lambda: moved(their_state) == port_url, timeout=90)
+    check(config.read_text() == their_config, 'their config was rewritten')
 
     # An untagged node: no names at all, and the port in use.
     (base / 'tags').write_text('')
@@ -206,6 +223,7 @@ def main():
     binary = Path(options.binary).resolve()
     plugin = binary.parent / 'muxscope-tailscale'
     check(plugin.exists(), f'build {plugin} first')
+    check((binary.parent / 'muxscope-messaging').exists(), 'build muxscope-messaging first')
     with tempfile.TemporaryDirectory(prefix='mx-tailscale-', dir=HERE.parent / 'target') as base:
         base = Path(base)
         fixture = Fixture(base, binary)

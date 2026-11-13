@@ -210,6 +210,10 @@ impl Shared {
                        {"kind": "git_host", "hosts": [self.host]}],
         });
         let mut provider = base;
+        if let Some(api) = &self.api {
+            // A person's GitHub signs in through the admin's OAuth App.
+            provider["inherit"] = json!({"client_id": api.client_id()});
+        }
         if self.api.is_none() {
             provider["state"] =
                 json!({"status": "unavailable", "detail": "Set [plugins.github] client_id"});

@@ -17,7 +17,7 @@ use registry::{Instance, Registry, State, Store};
 use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
-use system::{Cmd, Serve, System, Wait};
+use system::{Cmd, System, Wait};
 
 const FIRST_PORT: u16 = 8744;
 /// Podman's unit that starts `unless-stopped` containers after a reboot.
@@ -66,7 +66,7 @@ pub(crate) enum Command {
         /// Their app port (default: the next free from 8744).
         #[arg(long)]
         port: Option<u16>,
-        /// The tailnet host (default: your own public_url's).
+        /// The tailnet host (default: this machine's, from the Tailscale plugin, else your app address's).
         #[arg(long)]
         tailnet_host: Option<String>,
         /// What people see them called (default: NAME).
@@ -162,7 +162,8 @@ struct Admin {
     config: Option<PathBuf>,
     machines: crate::machines::Settings,
     people: crate::person::Limits,
-    github_client_id: Option<String>,
+    /// What people's copies of the admin's plugins take, as they declare it.
+    inherited: toml::Table,
 }
 
 impl Admin {
@@ -172,18 +173,12 @@ impl Admin {
             loaded.person.is_none(),
             "A person's Muxscope has no people of its own"
         );
-        let github_client_id = loaded
-            .plugins
-            .get("github")
-            .cloned()
-            .and_then(|plugin| plugin.settings::<toml::Table>().ok())
-            .and_then(|table| table.get("client_id")?.as_str().map(str::to_owned))
-            .filter(|id| setup::valid_client_id(id));
+        let inherited = inherited_settings();
         Ok(Admin {
             config,
             machines: loaded.machines,
             people: loaded.people,
-            github_client_id,
+            inherited,
         })
     }
 }
@@ -199,9 +194,6 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     let directory = muxscope_protocol::state_directory();
     let admin = Admin::load(config)?;
     if let Command::List { json } = command {
-        if let Ok(loaded) = crate::config::Config::load(admin.config.clone()) {
-            crate::capabilities::configure(&loaded);
-        }
         return list(&system, &directory, json);
     }
     if let Command::Add { name, .. }
@@ -358,9 +350,8 @@ struct Seen {
     active: bool,
     enabled: bool,
     endpoint: bool,
-    serve: Serve,
-    /// The Tailscale plugin's status, while it runs: it serves the ports,
-    /// and `serve` is not read.
+    /// The Tailscale plugin's status, while it runs: it serves the ports.
+    /// Without it, nothing here serves them beyond this computer.
     tailnet: Option<serde_json::Value>,
     /// Their container projects.
     machines: Vec<String>,
@@ -470,12 +461,33 @@ impl Layout {
             public_url,
             machines: &admin.machines,
             limits: &admin.people,
-            github_client_id: admin.github_client_id.as_deref(),
+            inherited: &admin.inherited,
         }
     }
 }
 
 static ADMIN_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The settings the admin's running plugins declare for people's copies of
+/// them (`provider_inherits`); none without a worker, and then their config
+/// keeps what it has.
+fn inherited_settings() -> toml::Table {
+    let answer = muxscope_protocol::socket_path()
+        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "instances"))
+        .and_then(|client| {
+            client.call_timeout(
+                "provider_inherits",
+                serde_json::json!({}),
+                std::time::Duration::from_secs(5),
+            )
+        });
+    // What a person's config already has of them is kept until one answers.
+    answer
+        .ok()
+        .and_then(|answer| toml::Value::try_from(&answer["plugins"]).ok())
+        .and_then(|value| value.as_table().cloned())
+        .unwrap_or_default()
+}
 
 fn observe(
     system: &System,
@@ -509,10 +521,6 @@ fn observe(
         active: system.active(&units),
         enabled: units.iter().all(|unit| system.enabled(unit)),
         endpoint: port.is_some_and(system::endpoint_up),
-        serve: match tailnet {
-            Some(_) => Serve::default(),
-            None => system.serve_status().unwrap_or_default(),
-        },
         tailnet,
         master: projects.iter().any(|project| project == setup::MASTER),
         master_agent: master_listed(name),
@@ -683,7 +691,6 @@ impl Plan<'_> {
 
     fn remove(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
         let name = self.name;
-        let target = format!("http://127.0.0.1:{}", self.port);
         let mut steps = vec![
             Step::new(
                 "removing",
@@ -695,24 +702,17 @@ impl Plan<'_> {
                 Vec::new(),
             )
             .internal(Internal::Removing),
-            match &seen.tailnet {
-                Some(status) => {
-                    let id = format!("instance:{name}");
-                    Step::new(
-                        "serve",
-                        done_if(crate::tailnet::target(status, &id).is_none()),
-                        vec![Cmd::Wait(Wait::Tailnet { id, served: false })],
-                    )
-                }
-                None => Step::new(
+            {
+                let id = format!("instance:{name}");
+                let served = seen
+                    .tailnet
+                    .as_ref()
+                    .is_some_and(|status| crate::tailnet::target(status, &id).is_some());
+                Step::new(
                     "serve",
-                    done_if(seen.serve.proxies.get(&self.port) != Some(&target)),
-                    vec![Cmd::tailscale([
-                        "serve".to_owned(),
-                        format!("--https={}", self.port),
-                        "off".into(),
-                    ])],
-                ),
+                    done_if(!served),
+                    vec![Cmd::Wait(Wait::Tailnet { id, served: false })],
+                )
             },
         ];
         // Each machine: its volumes kept first when the state is, then the
@@ -865,43 +865,25 @@ fn pair_command(name: &str) -> Cmd {
     Cmd::person(name, ["messaging", "app", "pair"])
 }
 
+/// The Tailscale plugin serving their endpoint, at its port and its own name.
+/// Without the plugin nothing does, and there is nothing to wait for.
 fn serve_step(seen: &Seen, name: &str, port: u16) -> Step {
-    if let Some(status) = &seen.tailnet {
-        // The Tailscale plugin serves it, at its port and its own name.
-        let id = format!("instance:{name}");
-        let status = match crate::tailnet::target(status, &id) {
+    let id = format!("instance:{name}");
+    let status = match &seen.tailnet {
+        None => Status::Done,
+        Some(status) => match crate::tailnet::target(status, &id) {
             Some(target) if target["port_state"] == "served" => Status::Done,
             Some(target) if target["port_state"] == "taken" => Status::Blocked(format!(
                 "https:{port} is already served elsewhere: {}",
                 target["port_error"].as_str().unwrap_or("not this person's")
             )),
             _ => Status::Todo,
-        };
-        return Step::new(
-            "serve",
-            status,
-            vec![Cmd::Wait(Wait::Tailnet { id, served: true })],
-        );
-    }
-    let serve = &seen.serve;
-    let target = format!("http://127.0.0.1:{port}");
-    let status = match serve.proxies.get(&port) {
-        Some(proxy) if *proxy == target => Status::Done,
-        Some(proxy) => Status::Blocked(format!("https:{port} is already served to {proxy}")),
-        None if serve.ports.contains(&port) => {
-            Status::Blocked(format!("tailscale already serves port {port}"))
-        }
-        None => Status::Todo,
+        },
     };
     Step::new(
         "serve",
         status,
-        vec![Cmd::tailscale([
-            "serve".to_owned(),
-            "--bg".into(),
-            format!("--https={port}"),
-            target,
-        ])],
+        vec![Cmd::Wait(Wait::Tailnet { id, served: true })],
     )
 }
 
@@ -921,24 +903,6 @@ fn choose_port(requested: Option<u16>, recorded: Option<u16>, taken: &HashSet<u1
     (FIRST_PORT..=u16::MAX)
         .find(|port| !taken.contains(port))
         .context("No free port")
-}
-
-/// The owner's own `[plugins.messaging.app]`: its public_url and listen port.
-fn owner_app(config: Option<PathBuf>) -> Result<(Option<String>, Option<u16>)> {
-    let Some(path) = crate::config::path(config)? else {
-        return Ok((None, None));
-    };
-    let raw = std::fs::read_to_string(&path)?;
-    let table: toml::Table = toml::from_str(&raw).context("Your config.toml must parse")?;
-    let app = table
-        .get("plugins")
-        .and_then(|v| v.get("messaging"))
-        .and_then(|v| v.get("app"));
-    let field = |key: &str| app.and_then(|v| v.get(key)).and_then(toml::Value::as_str);
-    let port = field("listen")
-        .and_then(|listen| listen.rsplit(':').next())
-        .and_then(|port| port.parse().ok());
-    Ok((field("public_url").map(str::to_owned), port))
 }
 
 /// Run `plan` to the end: observe, run the first step not done, again. A step
@@ -1067,24 +1031,32 @@ fn add(
             root_of(name).display()
         );
     }
-    let (owner_url, owner_port) = owner_app(admin.config.clone())?;
+    // The admin's own endpoint, as their worker knows it.
+    let (owner_url, owner_port) = crate::tailnet::ask_app_address();
     let mut taken = system.listening_ports();
-    match crate::tailnet::read() {
-        Some(status) => taken.extend(
+    let tailnet = crate::tailnet::read();
+    if let Some(status) = &tailnet {
+        taken.extend(
             status["node"]["ports"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(|port| u16::try_from(port.as_u64()?).ok()),
-        ),
-        None => taken.extend(&system.serve_status()?.ports),
+        );
     }
     taken.extend(registry.instances.iter().map(|i| i.port));
     taken.extend(owner_port);
     let port = choose_port(port, entry.as_ref().map(|e| e.port), &taken)?;
     let public_url = match &entry {
         Some(entry) => entry.public_url.clone(),
-        None => system::public_url(owner_url.as_deref(), tailnet_host, port)?,
+        None => {
+            // The machine's own name: the owner's address may be a service's.
+            let node = tailnet
+                .as_ref()
+                .and_then(|status| status["node"]["host"].as_str())
+                .filter(|host| !host.is_empty());
+            system::public_url(owner_url.as_deref(), tailnet_host.or(node), port)?
+        }
     };
     let plan = Plan {
         name,
@@ -1157,6 +1129,12 @@ fn add(
          Their phone needs tailnet access to this machine (invite them or share the machine).",
         system::web_url(&public_url)
     );
+    if tailnet.is_none() {
+        println!(
+            "Nothing serves their endpoint (127.0.0.1:{port}) beyond this computer: enable \
+             [plugins.tailscale], or serve it at {public_url} yourself."
+        );
+    }
     Ok(())
 }
 
@@ -1303,9 +1281,6 @@ fn removal_lines(
         if let Some(service) = served["service"].as_str() {
             line.push_str(&format!(", and {service}"));
         }
-        both(line.clone(), line);
-    } else if seen.serve.proxies.get(&entry.port) == Some(&target) {
-        let line = format!("tailscale serve https:{} → {target}", entry.port);
         both(line.clone(), line);
     }
     let digest = {
@@ -1468,9 +1443,20 @@ fn remove_tree(path: &Path) -> Result<()> {
     }
 }
 
+/// Where `instance`'s app endpoint is reached now: where the Tailscale
+/// plugin's report moved it, else the address it was given.
+fn address_in_use(instance: &Instance) -> String {
+    let state = crate::person::state_directory(&root_of(&instance.name));
+    crate::tailnet::in_use(
+        crate::tailnet::read_moved(&state).as_ref(),
+        &instance.public_url,
+    )
+}
+
 /// The Tailscale plugin's report moved `name`'s address (its name answers,
-/// or stopped answering): their config's `public_url`, which their `app pair`
-/// reads, then the registry. `switch` gives the new address for the current.
+/// or stopped answering): kept in their state, where their worker answers
+/// `app_address` from, then their worker restarted so their messaging plugin
+/// takes it. `switch` gives the new address for the current.
 pub(crate) fn follow_address(
     name: &str,
     switch: impl FnOnce(&str) -> Option<String>,
@@ -1482,11 +1468,16 @@ pub(crate) fn follow_address(
     if entry.state != State::Ready {
         return Ok(());
     }
-    let Some(url) = switch(&entry.public_url) else {
+    let Some(url) = switch(&address_in_use(&entry)) else {
         return Ok(());
     };
-    let store = Store::open(&directory)?;
-    setup::set_url(&root_of(name), &url)?;
+    crate::tailnet::write_moved(
+        &crate::person::state_directory(&root_of(name)),
+        &crate::tailnet::Moved {
+            from: entry.public_url.clone(),
+            url: url.clone(),
+        },
+    )?;
     let system = System::from_environment()?;
     system.run(
         &Cmd::systemctl([
@@ -1495,10 +1486,6 @@ pub(crate) fn follow_address(
         ])
         .tolerant(),
     )?;
-    store.update(name, |entry| {
-        entry.public_url = url.clone();
-        true
-    })?;
     eprintln!("{name}'s address is now {url}");
     Ok(())
 }
@@ -1873,7 +1860,7 @@ fn rows(system: &System, directory: &Path) -> Result<Vec<serde_json::Value>> {
             "name": instance.name,
             "display_name": instance.display_name.as_deref().unwrap_or(&instance.name),
             "port": instance.port,
-            "web": system::web_url(&instance.public_url),
+            "web": system::web_url(&address_in_use(instance)),
             "state": state,
             "worker": if worker { "running" } else { "stopped" },
             "endpoint": if endpoint { "up" } else { "down" },
@@ -2012,8 +1999,18 @@ mod tests {
         assert!(shown.contains(
             &"systemctl --user enable --now muxscope-person-schedule@ana.service muxscope-person-notify@ana.service".to_owned()
         ));
+        // Muxscope never runs tailscale: without the plugin nothing serves it, and
+        // there is nothing to wait for.
         assert!(
-            shown.contains(&"tailscale serve --bg --https=8744 http://127.0.0.1:8744".to_owned())
+            shown.iter().all(|line| !line.starts_with("tailscale")),
+            "{shown:?}"
+        );
+        assert_eq!(
+            steps
+                .iter()
+                .find(|step| step.name == "serve")
+                .map(|step| &step.status),
+            Some(&Status::Done)
         );
         assert!(shown.contains(&"muxscope person ana machine project add master --new".to_owned()));
     }

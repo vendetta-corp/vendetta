@@ -416,7 +416,7 @@ fn main() -> Result<()> {
     harnesses::configure(&config.harnesses)?;
     terminal::configure(&config.launch)?;
     if let Some(Action::Page { command }) = cli.command {
-        return pages::command(&config, command);
+        return pages::command(command);
     }
     if let Some(Action::Schedule { command }) = cli.command {
         let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());

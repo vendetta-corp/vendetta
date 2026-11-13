@@ -15,7 +15,6 @@ it serves the admin, and the job ending with its worker.
 import argparse
 import contextlib
 import datetime
-import re
 import json
 import os
 from pathlib import Path
@@ -33,6 +32,7 @@ import owned_worker  # noqa: E402
 import stand_in_instances  # noqa: E402,F401  (its module is what the links run)
 
 ADMIN = subprocess.run(['id', '-un'], capture_output=True, text=True).stdout.strip()
+HOST = ('--tailnet-host', 'test.ts.net')
 
 
 def free_port():
@@ -165,6 +165,7 @@ def main():
     options = parser.parse_args()
     binary = Path(options.binary).resolve()
     check((binary.parent / 'muxscope-messaging').exists(), 'build muxscope-messaging first')
+    check((binary.parent / 'muxscope-github').exists(), 'build muxscope-github first')
     with tempfile.TemporaryDirectory(prefix='mx-instances-', dir=HERE.parent / 'target') as base:
         cli = Path(base) / 'cli'
         cli.mkdir()
@@ -187,29 +188,33 @@ def scenario(fixture):
     port = free_port()
 
     # A dry run prints the plan with the next free port and changes nothing.
-    plan = fixture.run('add', 'ana', '--dry-run').stdout
+    # No worker here, so no app address to take the host from: it is given.
+    refused = fixture.run('add', 'ana', '--dry-run', ok=False)
+    check('--tailnet-host' in refused.stderr, refused.stderr)
+    plan = fixture.run('add', 'ana', '--dry-run', *HOST).stdout
     check('sudo' not in plan, plan)
     check('systemctl --user enable --now muxscope-person-schedule@ana.service '
           'muxscope-person-notify@ana.service' in plan, plan)
-    check(re.search(r'tailscale serve --bg --https=(\d+) http://127\.0\.0\.1:\1\n', plan), plan)
+    # Muxscope never runs tailscale; without the plugin nothing serves the port.
+    check('tailscale' not in plan, plan)
     check(fixture.actions() == [], 'a dry run changed something')
     check(not fixture.registry.exists(), 'a dry run wrote the registry')
     check(not fixture.people().exists(), 'a dry run made a folder')
 
     # The admin is never a person; a folder Muxscope did not make is never taken.
-    refused = fixture.run('add', ADMIN, ok=False)
+    refused = fixture.run('add', ADMIN, *HOST, ok=False)
     check('is you' in refused.stderr, refused.stderr)
     (fixture.people() / 'bob').mkdir(parents=True)
-    refused = fixture.run('add', 'bob', ok=False)
+    refused = fixture.run('add', 'bob', *HOST, ok=False)
     check('not a person Muxscope added' in refused.stderr, refused.stderr)
     shutil.rmtree(fixture.people() / 'bob')
     check(fixture.actions() == [], 'refusing ran something')
 
     # Fail at several steps; each rerun goes on without repeating what is done.
     done = []
-    for failing in ('daemon-reload', 'enable --now', 'serve --bg'):
+    for failing in ('daemon-reload', 'enable --now'):
         fixture.fail_at(failing)
-        result = fixture.run('add', 'ana', '--port', str(port), ok=False)
+        result = fixture.run('add', 'ana', '--port', str(port), *HOST, ok=False)
         check('Rerun `muxscope instance add ana`' in result.stderr, result.stderr)
         ran = fixture.actions()
         if done:
@@ -219,13 +224,15 @@ def scenario(fixture):
         check(fixture.entry('ana')['state'] == 'adding', fixture.entry('ana'))
         check(fixture.listed()['ana']['state'].startswith('incomplete: '), fixture.listed())
         done.append(failing)
-    check(fixture.entry('ana')['failed_step'] == 'serve', fixture.entry('ana'))
+    check(fixture.entry('ana')['failed_step'] == 'worker', fixture.entry('ana'))
     result = fixture.run('add', 'ana')
     ran = fixture.actions()
-    check(ran[0] == f'tailscale serve --bg --https={port} http://127.0.0.1:{port}', ran)
-    check(not any('daemon-reload' in command or 'enable' in command for command in ran), ran)
+    check(ran[0].startswith('systemctl --user enable --now'), ran)
+    check(not any('daemon-reload' in command or command.startswith('tailscale')
+                  for command in ran), ran)
     check('Pairing code:' in result.stdout and 'Server: wss://test.ts.net' in result.stdout,
           result.stdout)
+    check(f'Nothing serves their endpoint (127.0.0.1:{port})' in result.stdout, result.stdout)
     check(not any('sudo' in command for command in fixture.commands()), 'sudo ran')
 
     # Their folder: private, their config the admin's, their units the admin's.
@@ -240,7 +247,8 @@ def scenario(fixture):
     check(f'public_url = "wss://test.ts.net:{port}/v1"' in config, config)
     check('prefix = "muxscope.ana."' in config and 'runtime = "podman"' in config, config)
     check('pids = 1024' in config and 'max_projects = 5' in config, config)
-    check('client_id = "Ov23liFixture"' in config, config)
+    # Without the admin's worker, no plugin declares what people inherit.
+    check('client_id' not in config, config)
     check('enabled = false' in config, 'their tmux host is not off')
     units = fixture.xdg_config / 'systemd/user'
     for name in ('muxscope-person-schedule@.service', 'muxscope-person-notify@.service'):
@@ -274,7 +282,7 @@ def scenario(fixture):
     check('not a person Muxscope added' in refused.stderr, refused.stderr)
 
     # A finished add only shows a new pairing code.
-    fixture.run('add', 'ana', '--no-pair')
+    fixture.run('add', 'ana', '--no-pair', *HOST)
     check(fixture.actions() == [], f'a finished add ran something: {fixture.actions()}')
 
     # Update: what she takes changes; her worker restarts and her machines move.
@@ -299,30 +307,29 @@ def scenario(fixture):
     check('needs a terminal' in refused.stderr, refused.stderr)
     fixture.actions()
     plan = fixture.run('remove', 'ana', '--dry-run').stdout
-    check(f'tailscale serve --https={port} off' in plan, plan)
+    check('tailscale' not in plan, plan)
     check('systemctl --user disable --now' in plan, plan)
     check(fixture.actions() == [], f'a dry remove changed something: {fixture.actions()}')
     result = fixture.run('remove', 'ana', '--confirm', 'ana')
     check("ana's folder goes" in result.stdout, result.stdout)
     ran = fixture.actions()
-    check(ran[0] == f'tailscale serve --https={port} off', ran)
+    check(not any(c.startswith('tailscale') for c in ran), ran)
     check(any(c.startswith('systemctl --user disable --now') for c in ran), ran)
     check(not root.exists(), 'folder left behind')
     check(not (fixture.runtime / 'muxscope/people/ana').exists(), 'runtime left behind')
     check(not (fixture.links() / 'ana').exists(), 'link sockets left behind')
     check(fixture.entry('ana') is None, 'registry entry left behind')
-    check(json.loads((fixture.base / 'serve.json').read_text())['Web'] == {}, 'serve left')
     check(fixture.listed() == {}, fixture.listed())
 
     # --keep-state keeps the folder.
-    fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair')
+    fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair', *HOST)
     fixture.actions()
     fixture.run('remove', 'cat', '--keep-state', '--confirm', 'cat')
     kept = fixture.people() / '.removed' / f'cat-{datetime.date.today():%Y%m%d}'
     check((kept / 'config/muxscope/config.toml').is_file(), 'state not kept')
     check(not fixture.root_of('cat').exists(), 'folder left in place')
     # A kept folder is never in the way of a new person of that name.
-    fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair')
+    fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair', *HOST)
     fixture.run('remove', 'cat', '--confirm', 'cat')
 
 
@@ -376,6 +383,12 @@ def worker_scenario(fixture):
         admin = owned_worker.Control(fixture.env, name='app')
         fixture.commands()
         check(admin.call('instances')['instances'] == [], 'people before any')
+        # The admin's GitHub plugin declares the client ID people take, and messaging
+        # its endpoint, whose host new people's addresses use.
+        wait(lambda: admin.call('provider_inherits')['plugins'].get('github') ==
+             {'client_id': 'Ov23liFixture'}, 'the GitHub plugin never declared its client_id')
+        wait(lambda: admin.call('app_address')['url'] == 'wss://test.ts.net:8743/v1',
+             'no app address from the messaging endpoint')
 
         # A failing step fails the job with its output; running it again finishes it.
         port = free_port()
@@ -390,6 +403,8 @@ def worker_scenario(fixture):
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
         check(ended['result']['web_url'] == f'https://test.ts.net:{port}/', ended)
+        their_config = (fixture.root_of('ana') / 'config/muxscope/config.toml').read_text()
+        check('client_id = "Ov23liFixture"' in their_config, their_config)
         # Done brings her first code: her worker linked first.
         first = ended['result']['pairing']
         check(first and len(first['code']) >= 16 and first['qr'].startswith('muxscope://pair?'), ended)
