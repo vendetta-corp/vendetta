@@ -129,12 +129,8 @@ Do not emit tool start/finish/failure notices. Final answers stay separate.
 Baseline restarts without replay; recover late transcripts only for observed
 new runs. Across OMP transcript rewrites, resume only after an unchanged,
 unambiguous consumed record within the bounded scan, never a header alone or
-a partially delivered final. Keep progress text in memory. A failed progress
-send or edit backs off (2 s doubling to 5 min, or the platform's retry delay):
-a refusal sent nothing; a message gone or too long starts a new one; the next
-edit overwrites an uncertain edit; a send without a receipt continues in a new
-message. Progress failures never block final delivery or mark messaging
-unavailable.
+a partially delivered final. Progress text stays in memory; failed
+progress retries with backoff, blocking nothing.
 
 ### Questions, bridges, and interrupts
 
