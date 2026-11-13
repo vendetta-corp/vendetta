@@ -275,7 +275,7 @@ struct HistoryList: View {
                 Button("Delete", role: .destructive) { Task { await model.delete([deletion]) } }
             }
         } message: {
-            Text(AgentDeletion.message)
+            Text(AgentDeletion.message(deleting.map { [$0] } ?? []))
         }
     }
 
