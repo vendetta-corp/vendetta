@@ -426,7 +426,8 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
         let prefix = format!("muxscope-webhooks: {} run {}", job.hook, job.run);
         let trigger = TriggerSchedule {
             id: job.schedule,
-            hook: job.hook,
+            source: "webhook".into(),
+            name: job.hook,
             run: job.run,
             data: job.data,
         };

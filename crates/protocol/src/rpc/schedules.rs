@@ -95,13 +95,16 @@ impl Request for ScheduleHistory {
     type Reply = Value;
 }
 
-/// A webhook's run of one enabled schedule, its request body passed on as
-/// untrusted data when the hook says so.
+/// A plugin's run of one enabled schedule, such as a webhook's, what its
+/// trigger sent passed on as untrusted data when the plugin says so.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerSchedule {
     pub id: String,
-    pub hook: String,
+    /// What kind of trigger it is, such as `webhook`.
+    pub source: String,
+    /// Which one of its kind, such as the hook's name.
+    pub name: String,
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,

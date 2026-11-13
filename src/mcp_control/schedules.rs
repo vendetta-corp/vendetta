@@ -27,13 +27,14 @@ fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Re
     crate::scheduling::preview(text("cron"), text("at"), text("timezone"))
 }
 
-/// A webhook's run of one enabled schedule, with its request body
-/// passed on as untrusted data when the hook says so.
+/// A plugin's run of one enabled schedule, such as a webhook's, with what
+/// its trigger sent passed on as untrusted data when the plugin says so.
 fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
     let args: TriggerSchedule = serde_json::from_value(arguments)?;
     let trigger = crate::scheduling::Trigger {
-        hook: args.hook,
+        source: args.source,
+        name: args.name,
         run: args.run,
         data: args.data,
     };
