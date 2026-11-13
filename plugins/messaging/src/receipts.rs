@@ -246,11 +246,14 @@ impl Router {
                 entry.text = rest;
             }
         }
-        let Ok(listed) = self.call("prompts", json!({})).and_then(|value| {
-            Ok(serde_json::from_value::<Vec<Listed>>(
-                value["prompts"].clone(),
-            )?)
-        }) else {
+        let Ok(listed) = self
+            .call("prompts", json!({"conversation_key": conversation_key}))
+            .and_then(|value| {
+                Ok(serde_json::from_value::<Vec<Listed>>(
+                    value["prompts"].clone(),
+                )?)
+            })
+        else {
             return;
         };
         for entry in entries.iter_mut().filter(|entry| entry.owner) {
