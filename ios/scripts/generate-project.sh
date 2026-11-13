@@ -14,4 +14,4 @@ if [ ! -x "$CACHE/.build/release/xcodegen" ]; then
 fi
 # Presets resolve relative to the build path, so mount the sources at /src.
 docker run --rm -e USER=builder -e LOGNAME=builder -v "$PWD":/work -v "$CACHE":/src -w /work swift:6.2 \
-  bash -c "/src/.build/release/xcodegen generate --spec project.yml && chown -R $(id -u):$(id -g) Muxscope.xcodeproj App"
+  bash -c "/src/.build/release/xcodegen generate --spec project.yml && chown -R $(id -u):$(id -g) Muxscope.xcodeproj App Share"

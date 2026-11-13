@@ -24,6 +24,10 @@ targets:
       - App/Resources
     dependencies:
       - package: MuxscopeKit
+        product: MuxscopeKit
+      - package: MuxscopeKit
+        product: ShareQueue
+      - target: MuxscopeShare
     info:
       path: App/Info.plist
       properties:
@@ -66,6 +70,8 @@ targets:
       path: App/Muxscope.entitlements
       properties:
         aps-environment: development
+        com.apple.security.application-groups:
+          - group.dev.gngeorgiev.muxscope
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope
@@ -74,6 +80,44 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+  # Muxscope in the share sheet. Its App Group is `group.` and the app's bundle ID;
+  # scripts/sign-ipa.sh signs it with its own profile.
+  MuxscopeShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+    dependencies:
+      - package: MuxscopeKit
+        product: ShareQueue
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Muxscope
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: Share/MuxscopeShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.gngeorgiev.muxscope
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        # It opens the app on a share through the responder chain's UIApplication.
+        APPLICATION_EXTENSION_API_ONLY: NO
   MuxscopeTests:
     type: bundle.unit-test
     platform: iOS

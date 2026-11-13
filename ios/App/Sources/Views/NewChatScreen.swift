@@ -172,6 +172,12 @@ struct NewChatScreen: View {
         .onChange(of: model.shared != nil, initial: true) { _, shared in
             guard shared, let files = model.shared else { return }
             model.shared = nil
+            if let caption = model.sharedCaption {
+                text = text.isEmpty ? caption : text + "\n" + caption
+            }
+            if let project = model.sharedProject { chosen = project }
+            model.sharedCaption = nil
+            model.sharedProject = nil
             if managing {
                 model.toast = .init(text: "A manager's first message takes no attachments.", isError: true)
                 return

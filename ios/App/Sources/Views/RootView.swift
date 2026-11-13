@@ -1,4 +1,5 @@
 import MuxscopeKit
+import ShareQueue
 import SwiftUI
 
 struct RootView: View {
@@ -51,6 +52,9 @@ struct RootView: View {
                 guard model.hasCredentials else { return }
                 if url.isFileURL {
                     model.receiveShared(url)
+                } else if ShareQueue.shareID(url) != nil {
+                    // The share extension left files for a chat or a new chat.
+                    model.takeShares()
                 } else if url.scheme == "muxscope", url.host() == "voice" {
                     // muxscope://voice talks to Master from wherever you are;
                     // muxscope://voice/<topic> opens that agent's chat to talk there.
