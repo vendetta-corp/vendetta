@@ -69,6 +69,8 @@ pub(crate) struct Options {
     pub teams: bool,
     /// `[plugins.messaging.voice] max_seconds`.
     pub voice_max_seconds: u32,
+    /// `[plugins.messaging.narration.rewrite]`.
+    pub rewrite: Option<crate::narration::RewriteSettings>,
 }
 
 struct Shared {
@@ -76,6 +78,8 @@ struct Shared {
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
+    /// `[plugins.messaging.narration.rewrite]`, for each narrator.
+    rewrite: Option<crate::narration::RewriteSettings>,
     /// The worker's providers layer version, once it answered `providers`.
     providers_version: std::sync::atomic::AtomicU32,
     directory: PathBuf,
@@ -169,11 +173,11 @@ pub(crate) fn start(
     };
     // The speech service's voice: asked now, and again by `watch_voice`, as
     // the speech plugin, or a person's link to the admin, comes and goes.
-    let narrator = crate::narration::offer(&options.control).map(|offer| {
-        Arc::new(crate::narration::from_offer(
-            &offer,
+    let narrator = crate::narration::offered(&options.control).then(|| {
+        Arc::new(crate::narration::narrator(
             &options.control,
             &options.directory,
+            options.rewrite.as_ref(),
         ))
     });
     let web = crate::app_web::root(settings.web.as_deref())?;
@@ -184,6 +188,7 @@ pub(crate) fn start(
     let shared = Arc::new(Shared {
         hub,
         narrator: Mutex::new(narrator),
+        rewrite: options.rewrite.clone(),
         providers_version: std::sync::atomic::AtomicU32::new(0),
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
@@ -3183,18 +3188,18 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                     shared
                         .tasks
                         .store(tasks_served(&shared.control), Ordering::Relaxed);
-                    let offer = crate::narration::offer(&shared.control);
+                    let offered = crate::narration::offered(&shared.control);
                     let mut narrator = shared.narrator.lock().unwrap();
-                    match (&offer, narrator.is_some()) {
-                        (Some(offer), false) => {
-                            *narrator = Some(Arc::new(crate::narration::from_offer(
-                                offer,
+                    match (offered, narrator.is_some()) {
+                        (true, false) => {
+                            *narrator = Some(Arc::new(crate::narration::narrator(
                                 &shared.control,
                                 &shared.directory,
+                                shared.rewrite.as_ref(),
                             )));
                         }
                         // A reading under way keeps the narrator it started with.
-                        (None, true) => *narrator = None,
+                        (false, true) => *narrator = None,
                         _ => {}
                     }
                 }

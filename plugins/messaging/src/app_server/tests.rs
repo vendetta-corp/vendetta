@@ -54,6 +54,7 @@ fn fixture_with(control: Option<&str>) -> Fixture {
         control: state.join(control.unwrap_or("missing-control.sock")),
         teams: false,
         voice_max_seconds: 900,
+        rewrite: None,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
@@ -470,9 +471,7 @@ fn serve_control(
                     ))
                 } else if method == "service_call" && params["method"] == "offer" {
                     // The start's question whether the speech service narrates: no test's.
-                    Some(Ok(
-                        json!({"transcription": null, "narration": false, "rewrite": null}),
-                    ))
+                    Some(Ok(json!({"transcription": null, "narration": false})))
                 } else if method == "services" {
                     // Whether tasks are served: asked at start and every few seconds.
                     let served = if tasks {
