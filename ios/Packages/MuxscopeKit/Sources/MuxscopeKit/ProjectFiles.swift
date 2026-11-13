@@ -1,29 +1,11 @@
 import Foundation
 
 extension WireProjectFileState {
-    public var label: String {
-        switch self {
-        case .untrusted: "Not trusted"
-        case .invalid: "Invalid"
-        case .missing: "Missing"
-        case .trusted: "Trusted"
-        }
-    }
+    public var label: String { fileStateLabel(state: rawValue) }
 }
 
 extension WireDeclaredState {
-    public var label: String {
-        switch self {
-        case .running: "Running"
-        case .starting: "Starting"
-        case .waiting: "Waiting to start"
-        case .paused: "Paused"
-        case .failed: "Failed"
-        case .superseded: "Superseded"
-        case .awaitingApproval: "Awaiting approval"
-        case .untrusted: "Not trusted"
-        }
-    }
+    public var label: String { declaredStateLabel(state: rawValue) }
 }
 
 extension WireDeclaredAgent: Identifiable {
@@ -33,38 +15,21 @@ extension WireDeclaredAgent: Identifiable {
     public var startable: Bool { state == .paused || state == .failed }
 
     /// Its state in words, with why where the worker says.
-    public var detail: String {
-        reason.map { "\(state.label) · \(DeclaredReason.label($0))" } ?? state.label
-    }
+    public var detail: String { declaredDetail(state: state.rawValue, reason: reason) }
 
     /// What it runs with: its provider, model, effort, and whether it leads a team.
-    public var run: String {
-        var parts = [provider] + [model, effort].compactMap { $0 }
-        if manages == true { parts.append("manages a team") }
-        return parts.joined(separator: " · ")
-    }
+    public var run: String { declaredSetup(provider: provider, model: model, effort: effort, manages: manages == true) }
 }
 
 extension WireFileSchedule: Identifiable {
-    /// When it runs, whom it prompts, and where.
-    public var run: String {
-        var parts: [String] = []
-        if let cron {
-            parts.append("cron \(cron)" + (timezone.map { " (\($0))" } ?? ""))
-        } else if let at {
-            parts.append("once at \(at)")
-        } else {
-            parts.append("run by hand or webhook")
-        }
-        if let agent {
-            parts.append("prompts \(agent)")
-        } else {
-            parts.append(reuse == true ? "same agent each run" : "new agent each run")
-            parts.append(provider)
-            if let cwd { parts.append("in \(cwd)") }
-        }
-        return parts.joined(separator: " · ")
+    var words: KitScheduleWords {
+        fileScheduleWords(
+            schedule: KitFileSchedule(
+                id: id, cron: cron, at: at, timezone: timezone, agent: agent, provider: provider, reuse: reuse == true, cwd: cwd))
     }
+
+    /// When it runs, whom it prompts, and where.
+    public var run: String { words.run }
 }
 
 extension WirePendingItem: Identifiable {
@@ -94,6 +59,9 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public var pending: [Pending]
     public var id: String { folder }
 
+    /// What the kit worked out of it once: its lines and needs.
+    let view: KitFileView?
+
     public init(wire: WireProjectFile) {
         folder = wire.folder
         project = wire.project
@@ -104,18 +72,11 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
         agents = wire.agents ?? []
         schedules = wire.schedules ?? []
         pending = wire.pending ?? []
+        view = (try? JSONEncoder().encode(wire)).flatMap { String(data: $0, encoding: .utf8) }.flatMap(fileView)
     }
 
     /// What the owner should know about the file, under its state; its `error` shows apart.
-    public var note: String {
-        switch state {
-        case .untrusted:
-            error == nil ? "Nothing in it runs until you trust this folder." : "It doesn't check, so it can't be trusted yet. Fix the file first."
-        case .invalid: "It doesn't check, so nothing changed from it. What it declared runs on as it was."
-        case .missing: "It's gone or empty. What it declared runs on as it was."
-        case .trusted: pending.isEmpty ? "Its agents always run, and its schedules run." : "Added since you trusted it, waiting for you:"
-        }
-    }
+    public var note: String { view?.note ?? "" }
 
     /// Trust is offered only for an untrusted folder whose file checks.
     public var canTrust: Bool { !trusted && error == nil }
@@ -150,48 +111,31 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public static let changedMessage = "muxscope.toml changed since it was shown. Look at it again."
 
     /// A pending item as listed: an agent by its name.
-    public func label(_ item: Pending) -> String {
-        if let agent = item.agent { return "Agent \(agent.title)" }
-        return item.kind == "schedule" ? "Schedule \(item.id)" : "\(item.kind) \(item.id)"
-    }
+    public func label(_ item: Pending) -> String { pendingWords(item)?.label ?? "\(item.kind) \(item.id)" }
 
     /// An agent's run and the team it joins.
     public func run(_ agent: Agent) -> String {
-        var parts = [agent.run]
-        if let manager = agent.manager {
-            let declared = agents.first { $0.id == manager } ?? pending.compactMap(\.agent).first { $0.id == manager }
-            parts.append("in \(declared?.title ?? manager)'s team")
-        }
-        return parts.joined(separator: " · ")
+        agents.firstIndex(of: agent).flatMap { view?.agentRuns[$0] }
+            ?? pending.firstIndex { $0.agent == agent }.flatMap { pendingWords(pending[$0])?.run } ?? agent.run
     }
 
     /// What approving an item starts or schedules.
-    public func runLine(_ item: Pending) -> String {
-        item.agent.map(run) ?? item.schedule?.run ?? ""
-    }
+    public func runLine(_ item: Pending) -> String { pendingWords(item)?.run ?? "" }
 
     /// One line for an item: its label and run.
-    public func summary(_ item: Pending) -> String {
-        let line = runLine(item)
-        return line.isEmpty ? label(item) : "\(label(item)): \(line)"
+    public func summary(_ item: Pending) -> String { pendingWords(item)?.summary ?? label(item) }
+
+    func pendingWords(_ item: Pending) -> KitPendingWords? {
+        pending.firstIndex(of: item).flatMap { index in view.flatMap { index < $0.pending.count ? $0.pending[index] : nil } }
     }
 
     /// Exactly what trusting starts and schedules, one line each.
-    public var trustSummary: [String] {
-        agents.filter { $0.state != .superseded }.map { "Agent \($0.title): \(run($0))" }
-            + schedules.map { "Schedule \($0.id): \($0.run)" }
-    }
+    public var trustSummary: [String] { view?.trustSummary ?? [] }
 }
 
 /// Why a declared agent failed, as the worker words it.
 public enum DeclaredReason {
-    public static func label(_ reason: String) -> String {
-        switch reason {
-        case "crash_loop": "kept exiting"
-        case "start_uncertain": "start uncertain"
-        default: reason
-        }
-    }
+    public static func label(_ reason: String) -> String { declaredReasonLabel(reason: reason) }
 }
 
 extension WireDeclared {
@@ -199,10 +143,7 @@ extension WireDeclared {
     public var startable: Bool { paused || failed != nil }
 
     /// Paused or failed, in words; nil while it runs as declared.
-    public var stateLabel: String? {
-        if let failed { return "Failed · \(DeclaredReason.label(failed))" }
-        return paused ? "Paused" : nil
-    }
+    public var stateLabel: String? { declaredLine(paused: paused, failed: failed) }
 }
 
 extension Topic {

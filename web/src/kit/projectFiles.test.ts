@@ -39,15 +39,15 @@ describe("project files", () => {
   it("says exactly what trusting or approving starts", () => {
     const [api] = files;
     const [lead, docs, , qa] = api.agents;
-    expect(agentLine(lead, api.agents)).toBe("Agent Lead (lead): Claude Code, opus, high effort, manages a team");
-    expect(agentLine(qa, api.agents)).toBe("Agent QA (qa): Claude Code, manages a team, in Lead’s team");
-    expect(agentLine(docs, api.agents)).toBe("Agent docs: omp, in Lead’s team");
+    expect(agentLine(lead, api.agents)).toBe("Agent Lead: claude · opus · high · manages a team");
+    expect(agentLine(qa, api.agents)).toBe("Agent QA: claude · manages a team · in Lead's team");
+    expect(agentLine(docs, api.agents)).toBe("Agent docs: omp · in Lead's team");
     expect(api.schedules.map(scheduleLine)).toEqual([
-      "Schedule nightly: cron 0 3 * * * (Europe/Athens), prompts lead",
-      "Schedule deps: once at 2026-12-01T09:00:00+02:00, the same Codex agent each run in /home/demo/api/backend",
-      "Schedule sweep: on demand, a new omp agent each run",
+      "Schedule nightly: cron 0 3 * * * (Europe/Athens) · prompts lead",
+      "Schedule deps: once at 2026-12-01T09:00:00+02:00 · same agent each run · codex · in /home/demo/api/backend",
+      "Schedule sweep: run by hand or webhook · new agent each run · omp",
     ]);
-    expect(pendingLine(api.pending[0], api.agents)).toBe("Agent docs: omp, in Lead’s team");
+    expect(pendingLine(api.pending[0], api.agents)).toBe("Agent docs: omp · in Lead's team");
     expect(pendingLine({ kind: "schedule", id: "deps", schedule: api.schedules[1] })).toBe(scheduleLine(api.schedules[1]));
   });
 
@@ -73,9 +73,9 @@ describe("project files", () => {
   });
 
   it("says why an agent failed, and knows a changed file's refusal", () => {
-    expect(reasonText("crash_loop")).toBe("kept exiting soon after starting");
-    expect(reasonText("start_uncertain: the pane never showed")).toBe("its start is uncertain: the pane never showed");
-    expect(reasonText("start_uncertain")).toBe("its start is uncertain");
+    expect(reasonText("crash_loop")).toBe("kept exiting");
+    expect(reasonText("start_uncertain: the pane never showed")).toBe("start_uncertain: the pane never showed");
+    expect(reasonText("start_uncertain")).toBe("start uncertain");
     expect(reasonText(undefined)).toBeUndefined();
     expect(changedRefusal("changed: /home/demo/api's muxscope.toml changed since it was shown; look at it again")).toBe(true);
     expect(changedRefusal("That folder is not trusted")).toBe(false);
@@ -153,8 +153,8 @@ describe("a file's section", () => {
   });
 
   it("sums up a declared agent's setup", () => {
-    expect(agentSetup({ id: "a", state: "running", provider: "claude", model: "opus", effort: "medium" })).toBe("Claude Code · opus · medium effort");
-    expect(agentSetup({ id: "a", state: "running", provider: "codex" })).toBe("Codex");
+    expect(agentSetup({ id: "a", state: "running", provider: "claude", model: "opus", effort: "medium" })).toBe("claude · opus · medium");
+    expect(agentSetup({ id: "a", state: "running", provider: "codex" })).toBe("codex");
   });
 });
 

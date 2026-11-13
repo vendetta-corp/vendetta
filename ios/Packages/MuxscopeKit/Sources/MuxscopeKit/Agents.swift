@@ -472,16 +472,7 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
 
     /// The provider's name as people write it.
     public var providerName: String {
-        switch (model?.provider ?? provider ?? "").lowercased() {
-        case "claude", "anthropic": return "Claude"
-        case "codex": return "Codex"
-        case "openai": return "OpenAI"
-        case "omp": return "OMP"
-        case "opencode": return "OpenCode"
-        case "gemini", "google": return "Gemini"
-        case "aider": return "Aider"
-        case let other: return other.isEmpty ? "Agent" : other.prefix(1).uppercased() + other.dropFirst()
-        }
+        wordsProviderName(provider: model?.provider ?? provider ?? "")
     }
 
     /// A count of tokens as 950, 12.3k, or 4.5M.
@@ -494,7 +485,7 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
 
     /// A plan as people write it: "max 20x" is "Max 20x".
     public static func planName(_ plan: String) -> String {
-        plan.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        wordsPlanName(plan: plan)
     }
 }
 

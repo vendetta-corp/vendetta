@@ -331,9 +331,59 @@ int64_t uniffi_muxscope_kit_fn_func_canvas_rows(double content, int64_t columns,
 RustBuffer uniffi_muxscope_kit_fn_func_canvas_tree_route(RustBuffer parent, RustBuffer child, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CRON_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CRON_WORDS
+RustBuffer uniffi_muxscope_kit_fn_func_cron_words(RustBuffer cron, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_DETAIL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_DETAIL
+RustBuffer uniffi_muxscope_kit_fn_func_declared_detail(RustBuffer state, RustBuffer reason, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_LINE
+RustBuffer uniffi_muxscope_kit_fn_func_declared_line(int8_t paused, RustBuffer failed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_REASON_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_REASON_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_declared_reason_label(RustBuffer reason, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_SETUP
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_SETUP
+RustBuffer uniffi_muxscope_kit_fn_func_declared_setup(RustBuffer provider, RustBuffer model, RustBuffer effort, int8_t manages, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_STATE_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_declared_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ELAPSED_TEXT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ELAPSED_TEXT
 RustBuffer uniffi_muxscope_kit_fn_func_elapsed_text(double seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_NEED_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_NEED_WORDS
+RustBuffer uniffi_muxscope_kit_fn_func_file_need_words(RustBuffer need, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_SCHEDULE_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_SCHEDULE_WORDS
+RustBuffer uniffi_muxscope_kit_fn_func_file_schedule_words(RustBuffer schedule, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_STATE_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_file_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILE_VIEW
+RustBuffer uniffi_muxscope_kit_fn_func_file_view(RustBuffer file, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
@@ -344,6 +394,16 @@ int8_t uniffi_muxscope_kit_fn_func_fold_matches(RustBuffer query, RustBuffer tex
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_TEXT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_TEXT
 RustBuffer uniffi_muxscope_kit_fn_func_fold_text(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_INSTANT_PARSE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_INSTANT_PARSE
+RustBuffer uniffi_muxscope_kit_fn_func_instant_parse(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_INSTANT_STAMP
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_INSTANT_STAMP
+RustBuffer uniffi_muxscope_kit_fn_func_instant_stamp(int64_t ms, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_KIT_VERSION
@@ -612,6 +672,31 @@ RustBuffer uniffi_muxscope_kit_fn_func_provider_status_line(RustBuffer status, R
 RustBuffer uniffi_muxscope_kit_fn_func_provider_switch_on(RustBuffer actions, RustBuffer status, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_RUN_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_RUN_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_schedule_run_label(RustBuffer status, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_RUNS_READ
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_RUNS_READ
+RustBuffer uniffi_muxscope_kit_fn_func_schedule_runs_read(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_TARGET_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_TARGET_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_schedule_target_label(RustBuffer target, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_TARGET_PROVIDERS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_TARGET_PROVIDERS
+RustBuffer uniffi_muxscope_kit_fn_func_schedule_target_providers(RustBuffer target, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULES_READ
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULES_READ
+RustBuffer uniffi_muxscope_kit_fn_func_schedules_read(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_ACCESSIBILITY
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SHARING_ACCESSIBILITY
 RustBuffer uniffi_muxscope_kit_fn_func_sharing_accessibility(RustBuffer by, int8_t linked, RustCallStatus *_Nonnull out_status
@@ -747,6 +832,21 @@ RustBuffer uniffi_muxscope_kit_fn_func_subtitle_send_problem(RustBuffer marks, R
 RustBuffer uniffi_muxscope_kit_fn_func_subtitle_track_title(RustBuffer label, RustBuffer language, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TASK_ORDER
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TASK_ORDER
+RustBuffer uniffi_muxscope_kit_fn_func_task_order(RustBuffer tasks, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TASK_PRIORITY_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TASK_PRIORITY_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_task_priority_label(RustBuffer priority, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TASK_STATUS_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TASK_STATUS_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_task_status_label(RustBuffer status, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
 RustBuffer uniffi_muxscope_kit_fn_func_timer_clock(int64_t seconds, RustCallStatus *_Nonnull out_status
@@ -805,6 +905,16 @@ RustBuffer uniffi_muxscope_kit_fn_func_words_countdown(int64_t at_ms, int64_t no
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_DELETES_IN
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_DELETES_IN
 RustBuffer uniffi_muxscope_kit_fn_func_words_deletes_in(int64_t deletes_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_PLAN_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_PLAN_NAME
+RustBuffer uniffi_muxscope_kit_fn_func_words_plan_name(RustBuffer plan, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_PROVIDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_PROVIDER_NAME
+RustBuffer uniffi_muxscope_kit_fn_func_words_provider_name(RustBuffer provider, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_TOKENS
@@ -1188,9 +1298,69 @@ uint16_t uniffi_muxscope_kit_checksum_func_canvas_tree_route(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
+uint16_t uniffi_muxscope_kit_checksum_func_cron_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_DETAIL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_DETAIL
+uint16_t uniffi_muxscope_kit_checksum_func_declared_detail(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_LINE
+uint16_t uniffi_muxscope_kit_checksum_func_declared_line(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_REASON_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_REASON_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_declared_reason_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_SETUP
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_SETUP
+uint16_t uniffi_muxscope_kit_checksum_func_declared_setup(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_STATE_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_declared_state_label(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ELAPSED_TEXT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ELAPSED_TEXT
 uint16_t uniffi_muxscope_kit_checksum_func_elapsed_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_NEED_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_NEED_WORDS
+uint16_t uniffi_muxscope_kit_checksum_func_file_need_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_SCHEDULE_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_SCHEDULE_WORDS
+uint16_t uniffi_muxscope_kit_checksum_func_file_schedule_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_STATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_STATE_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_file_state_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILE_VIEW
+uint16_t uniffi_muxscope_kit_checksum_func_file_view(void
     
 );
 #endif
@@ -1203,6 +1373,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_fold_matches(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_TEXT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_TEXT
 uint16_t uniffi_muxscope_kit_checksum_func_fold_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_INSTANT_PARSE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_INSTANT_PARSE
+uint16_t uniffi_muxscope_kit_checksum_func_instant_parse(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_INSTANT_STAMP
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_INSTANT_STAMP
+uint16_t uniffi_muxscope_kit_checksum_func_instant_stamp(void
     
 );
 #endif
@@ -1524,6 +1706,36 @@ uint16_t uniffi_muxscope_kit_checksum_func_provider_switch_on(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_RUN_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_RUN_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_schedule_run_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_RUNS_READ
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_RUNS_READ
+uint16_t uniffi_muxscope_kit_checksum_func_schedule_runs_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_TARGET_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_TARGET_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_schedule_target_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_TARGET_PROVIDERS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULE_TARGET_PROVIDERS
+uint16_t uniffi_muxscope_kit_checksum_func_schedule_target_providers(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULES_READ
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SCHEDULES_READ
+uint16_t uniffi_muxscope_kit_checksum_func_schedules_read(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_ACCESSIBILITY
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SHARING_ACCESSIBILITY
 uint16_t uniffi_muxscope_kit_checksum_func_sharing_accessibility(void
@@ -1686,6 +1898,24 @@ uint16_t uniffi_muxscope_kit_checksum_func_subtitle_track_title(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_ORDER
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_ORDER
+uint16_t uniffi_muxscope_kit_checksum_func_task_order(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_PRIORITY_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_PRIORITY_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_task_priority_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_STATUS_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_STATUS_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_task_status_label(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_CLOCK
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_CLOCK
 uint16_t uniffi_muxscope_kit_checksum_func_timer_clock(void
@@ -1755,6 +1985,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_words_countdown(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_DELETES_IN
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_DELETES_IN
 uint16_t uniffi_muxscope_kit_checksum_func_words_deletes_in(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_PLAN_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_PLAN_NAME
+uint16_t uniffi_muxscope_kit_checksum_func_words_plan_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_PROVIDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WORDS_PROVIDER_NAME
+uint16_t uniffi_muxscope_kit_checksum_func_words_provider_name(void
     
 );
 #endif

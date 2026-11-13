@@ -1,0 +1,724 @@
+{
+ "history": {
+  "history": [
+   {
+    "finished_ms": 2000,
+    "id": "s",
+    "occurrence": "minute:5",
+    "receipt": {
+     "tmux_session": "t"
+    },
+    "started_ms": 1000,
+    "status": "succeeded"
+   },
+   {
+    "error": "boom",
+    "id": "s",
+    "occurrence": "webhook:hook1:abc:def",
+    "started_ms": 3000,
+    "status": "failed",
+    "topic": "7"
+   },
+   {
+    "id": "s",
+    "occurrence": "manual:1",
+    "receipt": {
+     "replaced": {
+      "reason": "deleted",
+      "session_id": "x"
+     }
+    },
+    "started_ms": 4000,
+    "status": "uncertain"
+   },
+   {
+    "id": "s",
+    "occurrence": "at:2026",
+    "receipt": {
+     "replaced": {
+      "session_id": "y"
+     }
+    },
+    "started_ms": 5000,
+    "status": "other"
+   },
+   {
+    "id": "s",
+    "occurrence": "webhook:only",
+    "started_ms": 6000,
+    "status": "suppressed"
+   },
+   {
+    "started_ms": 1,
+    "status": "failed"
+   }
+  ]
+ },
+ "instants": [
+  {
+   "ms": 1794562200000,
+   "stamp": "2026-11-13T09:30:00Z",
+   "text": "2026-11-13T09:30:00Z"
+  },
+  {
+   "ms": 1794555000000,
+   "stamp": "2026-11-13T07:30:00Z",
+   "text": "2026-11-13T09:30:00.123+02:00"
+  },
+  {
+   "ms": 1794582000000,
+   "stamp": "2026-11-13T15:00:00Z",
+   "text": "2026-11-13T09:30:00.5-05:30"
+  },
+  {
+   "ms": 1772323200000,
+   "stamp": "2026-03-01T00:00:00Z",
+   "text": "2026-02-29T00:00:00Z"
+  },
+  {
+   "ms": 1709251199000,
+   "stamp": "2024-02-29T23:59:59Z",
+   "text": "2024-02-29T23:59:59Z"
+  },
+  {
+   "ms": 946684799000,
+   "stamp": "1999-12-31T23:59:59Z",
+   "text": "1999-12-31T23:59:59.999999Z"
+  },
+  {
+   "ms": null,
+   "stamp": null,
+   "text": "bad"
+  },
+  {
+   "ms": null,
+   "stamp": null,
+   "text": "2026-11-13"
+  },
+  {
+   "ms": null,
+   "stamp": null,
+   "text": "2026-11-13T09:30Z"
+  },
+  {
+   "ms": null,
+   "stamp": null,
+   "text": "2026-13-01T00:00:00Z"
+  },
+  {
+   "ms": 0,
+   "stamp": "1970-01-01T00:00:00Z",
+   "text": "1970-01-01T00:00:00Z"
+  }
+ ],
+ "plans": [
+  {
+   "name": "Max 20x",
+   "plan": "max 20x"
+  },
+  {
+   "name": "Pro",
+   "plan": "pro"
+  },
+  {
+   "name": "Team Plan",
+   "plan": "  team  plan "
+  },
+  {
+   "name": "Enterprise",
+   "plan": "Enterprise"
+  }
+ ],
+ "providers": [
+  {
+   "name": "Claude",
+   "provider": "claude"
+  },
+  {
+   "name": "Claude",
+   "provider": "Anthropic"
+  },
+  {
+   "name": "Codex",
+   "provider": "codex"
+  },
+  {
+   "name": "OpenAI",
+   "provider": "openai"
+  },
+  {
+   "name": "OMP",
+   "provider": "omp"
+  },
+  {
+   "name": "OpenCode",
+   "provider": "opencode"
+  },
+  {
+   "name": "Gemini",
+   "provider": "gemini"
+  },
+  {
+   "name": "Gemini",
+   "provider": "google"
+  },
+  {
+   "name": "Aider",
+   "provider": "aider"
+  },
+  {
+   "name": "Agent",
+   "provider": ""
+  },
+  {
+   "name": "Xai",
+   "provider": "xai"
+  },
+  {
+   "name": "Mistral",
+   "provider": "Mistral"
+  }
+ ],
+ "records": [
+  {
+   "description": "Daily at 03:00",
+   "last_outcome": {
+    "at_ms": 1700000000000,
+    "occurrence": "minute:1",
+    "status": "failed"
+   },
+   "next_run": "2026-11-14T03:00:00Z",
+   "recovery_needed": true,
+   "schedule": {
+    "cron": "0 3 * * *",
+    "cwd": "/p",
+    "enabled": true,
+    "id": "b-nightly",
+    "new": true,
+    "prompt": "go",
+    "provider": "claude",
+    "timezone": "UTC",
+    "tmux_session": "t"
+   }
+  },
+  {
+   "conversation": {
+    "conversation_key": "k",
+    "provider": "codex",
+    "session_id": "sess",
+    "since_ms": 5
+   },
+   "last_claimed_at": "2026-11-14T09:00:00.5+02:00",
+   "schedule": {
+    "at": "2026-11-14T09:00:00.5+02:00",
+    "enabled": false,
+    "id": "A-once",
+    "provider": "codex",
+    "session_id": "sess"
+   }
+  },
+  {
+   "schedule": {
+    "id": "c-reuse",
+    "provider": "omp",
+    "reuse": true,
+    "source": {
+     "agent": "lead",
+     "folder": "/f",
+     "id": "Zed",
+     "kind": "file"
+    }
+   }
+  },
+  {
+   "schedule": {
+    "id": "d-demand",
+    "new": true,
+    "provider": "claude",
+    "session_id": "s"
+   }
+  },
+  {
+   "schedule": {
+    "hub": "x",
+    "id": "hub"
+   }
+  },
+  {
+   "schedule": {}
+  },
+  {
+   "last_outcome": {
+    "status": "weird_one thing"
+   },
+   "schedule": {
+    "id": "e",
+    "new": false,
+    "session_id": "s2"
+   },
+   "source": {
+    "folder": "/g",
+    "id": "a-file",
+    "kind": "file"
+   }
+  }
+ ],
+ "runs": [
+  {
+   "error": null,
+   "finishedMs": null,
+   "label": "Skipped",
+   "manual": true,
+   "occurrence": "webhook:only",
+   "replaced": null,
+   "replacedReason": null,
+   "schedule": "s",
+   "startedMs": 6000,
+   "tmuxSession": null,
+   "topic": null,
+   "troubled": false,
+   "webhook": null
+  },
+  {
+   "error": null,
+   "finishedMs": null,
+   "label": "Other",
+   "manual": false,
+   "occurrence": "at:2026",
+   "replaced": "y",
+   "replacedReason": "its provider no longer has it",
+   "schedule": "s",
+   "startedMs": 5000,
+   "tmuxSession": null,
+   "topic": null,
+   "troubled": false,
+   "webhook": null
+  },
+  {
+   "error": null,
+   "finishedMs": null,
+   "label": "Outcome unknown",
+   "manual": true,
+   "occurrence": "manual:1",
+   "replaced": "x",
+   "replacedReason": "it was deleted from the history",
+   "schedule": "s",
+   "startedMs": 4000,
+   "tmuxSession": null,
+   "topic": null,
+   "troubled": true,
+   "webhook": null
+  },
+  {
+   "error": "boom",
+   "finishedMs": null,
+   "label": "Failed",
+   "manual": false,
+   "occurrence": "webhook:hook1:abc:def",
+   "replaced": null,
+   "replacedReason": null,
+   "schedule": "s",
+   "startedMs": 3000,
+   "tmuxSession": null,
+   "topic": "7",
+   "troubled": true,
+   "webhook": "hook1"
+  },
+  {
+   "error": null,
+   "finishedMs": 2000,
+   "label": "Prompt sent",
+   "manual": false,
+   "occurrence": "minute:5",
+   "replaced": null,
+   "replacedReason": null,
+   "schedule": "s",
+   "startedMs": 1000,
+   "tmuxSession": "t",
+   "topic": null,
+   "troubled": false,
+   "webhook": null
+  }
+ ],
+ "schedules": [
+  {
+   "at": null,
+   "consumed": false,
+   "conversation": null,
+   "cron": null,
+   "cwd": "",
+   "description": null,
+   "enabled": false,
+   "file": {
+    "agent": null,
+    "folder": "/g",
+    "id": "a-file"
+   },
+   "id": "e",
+   "lastAtMs": 0,
+   "lastLabel": "Weird_One Thing",
+   "lastOccurrence": "",
+   "nextRunMs": null,
+   "onDemand": true,
+   "onceMs": null,
+   "prompt": "",
+   "provider": null,
+   "recoveryNeeded": false,
+   "sessionFile": null,
+   "sessionId": "s2",
+   "target": "session",
+   "targetLabel": "Resume one",
+   "timezone": null,
+   "title": "a-file",
+   "tmuxSession": ""
+  },
+  {
+   "at": "2026-11-14T09:00:00.5+02:00",
+   "consumed": true,
+   "conversation": {
+    "conversationKey": "k",
+    "provider": "codex",
+    "sessionFile": null,
+    "sessionId": "sess",
+    "sinceMs": 5
+   },
+   "cron": null,
+   "cwd": "",
+   "description": null,
+   "enabled": false,
+   "file": null,
+   "id": "A-once",
+   "lastAtMs": null,
+   "lastLabel": null,
+   "lastOccurrence": null,
+   "nextRunMs": null,
+   "onDemand": false,
+   "onceMs": 1794639600000,
+   "prompt": "",
+   "provider": "codex",
+   "recoveryNeeded": false,
+   "sessionFile": null,
+   "sessionId": "sess",
+   "target": "session",
+   "targetLabel": "Resume one",
+   "timezone": null,
+   "title": "A-once",
+   "tmuxSession": ""
+  },
+  {
+   "at": null,
+   "consumed": false,
+   "conversation": null,
+   "cron": "0 3 * * *",
+   "cwd": "/p",
+   "description": "Daily at 03:00",
+   "enabled": true,
+   "file": null,
+   "id": "b-nightly",
+   "lastAtMs": 1700000000000,
+   "lastLabel": "Failed",
+   "lastOccurrence": "minute:1",
+   "nextRunMs": 1794625200000,
+   "onDemand": false,
+   "onceMs": null,
+   "prompt": "go",
+   "provider": "claude",
+   "recoveryNeeded": true,
+   "sessionFile": null,
+   "sessionId": null,
+   "target": "new",
+   "targetLabel": "New each time",
+   "timezone": "UTC",
+   "title": "b-nightly",
+   "tmuxSession": "t"
+  },
+  {
+   "at": null,
+   "consumed": false,
+   "conversation": null,
+   "cron": null,
+   "cwd": "",
+   "description": null,
+   "enabled": false,
+   "file": null,
+   "id": "d-demand",
+   "lastAtMs": null,
+   "lastLabel": null,
+   "lastOccurrence": null,
+   "nextRunMs": null,
+   "onDemand": true,
+   "onceMs": null,
+   "prompt": "",
+   "provider": "claude",
+   "recoveryNeeded": false,
+   "sessionFile": null,
+   "sessionId": "s",
+   "target": "new",
+   "targetLabel": "New each time",
+   "timezone": null,
+   "title": "d-demand",
+   "tmuxSession": ""
+  },
+  {
+   "at": null,
+   "consumed": false,
+   "conversation": null,
+   "cron": null,
+   "cwd": "",
+   "description": null,
+   "enabled": false,
+   "file": {
+    "agent": "lead",
+    "folder": "/f",
+    "id": "Zed"
+   },
+   "id": "c-reuse",
+   "lastAtMs": null,
+   "lastLabel": null,
+   "lastOccurrence": null,
+   "nextRunMs": null,
+   "onDemand": true,
+   "onceMs": null,
+   "prompt": "",
+   "provider": "omp",
+   "recoveryNeeded": false,
+   "sessionFile": null,
+   "sessionId": null,
+   "target": "reuse",
+   "targetLabel": "Same agent each time",
+   "timezone": null,
+   "title": "Zed",
+   "tmuxSession": ""
+  }
+ ],
+ "targets": [
+  {
+   "label": "New each time",
+   "providers": [
+    "claude",
+    "codex",
+    "omp",
+    "opencode"
+   ],
+   "target": "new"
+  },
+  {
+   "label": "Same agent each time",
+   "providers": [
+    "claude",
+    "codex",
+    "omp"
+   ],
+   "target": "reuse"
+  },
+  {
+   "label": "Resume one",
+   "providers": [
+    "claude",
+    "codex",
+    "omp",
+    "opencode",
+    "gemini",
+    "aider"
+   ],
+   "target": "session"
+  }
+ ],
+ "taskFrames": [
+  {
+   "hash": "h",
+   "id": "1",
+   "priority": "high",
+   "status": "in_progress",
+   "title": "beta"
+  },
+  {
+   "deadline": {
+    "instant": "2026-11-10T10:00:00Z"
+   },
+   "hash": "h",
+   "id": "2",
+   "priority": "urgent",
+   "title": "Alpha"
+  },
+  {
+   "hash": "h",
+   "id": "3",
+   "priority": "low",
+   "project_ids": [
+    "Zeta"
+   ],
+   "scheduled": {
+    "instant": "2026-11-20T10:00:00Z"
+   },
+   "title": "gamma"
+  },
+  {
+   "deadline": {
+    "instant": "2026-11-20T10:00:00Z"
+   },
+   "hash": "h",
+   "id": "4",
+   "project_ids": [
+    "alpha"
+   ],
+   "status": "blocked",
+   "title": "delta"
+  },
+  {
+   "hash": "h",
+   "id": "5",
+   "priority": "weird",
+   "project_ids": [
+    "alpha",
+    "Zeta"
+   ],
+   "status": "done",
+   "title": "epsilon"
+  },
+  {
+   "hash": "h",
+   "id": "6",
+   "priority": "high",
+   "title": "Beta"
+  },
+  {
+   "hash": "h",
+   "id": "7",
+   "priority": "urgent",
+   "scheduled": {
+    "instant": "2026-11-20T10:00:00Z"
+   },
+   "status": "canceled",
+   "title": "eta"
+  },
+  {
+   "deadline": {
+    "instant": "2026-11-12T10:00:00Z"
+   },
+   "hash": "h",
+   "id": "8",
+   "title": "theta"
+  }
+ ],
+ "tasks": {
+  "grouped": [
+   {
+    "project": null,
+    "tasks": [
+     "2",
+     "8",
+     "7",
+     "1",
+     "6"
+    ]
+   },
+   {
+    "project": "alpha",
+    "tasks": [
+     "4",
+     "5"
+    ]
+   },
+   {
+    "project": "Zeta",
+    "tasks": [
+     "3"
+    ]
+   }
+  ],
+  "keys": [
+   {
+    "dueMs": null,
+    "id": "1",
+    "overdue": false,
+    "priority": "high",
+    "priorityLabel": "High",
+    "status": "in_progress",
+    "statusLabel": "In Progress",
+    "title": "beta"
+   },
+   {
+    "dueMs": 1794304800000,
+    "id": "2",
+    "overdue": false,
+    "priority": "urgent",
+    "priorityLabel": "Urgent",
+    "status": "open",
+    "statusLabel": "Open",
+    "title": "Alpha"
+   },
+   {
+    "dueMs": 1795168800000,
+    "id": "3",
+    "overdue": false,
+    "priority": "low",
+    "priorityLabel": "Low",
+    "status": "open",
+    "statusLabel": "Open",
+    "title": "gamma"
+   },
+   {
+    "dueMs": 1795168800000,
+    "id": "4",
+    "overdue": false,
+    "priority": "normal",
+    "priorityLabel": "Normal",
+    "status": "blocked",
+    "statusLabel": "Blocked",
+    "title": "delta"
+   },
+   {
+    "dueMs": null,
+    "id": "5",
+    "overdue": false,
+    "priority": "normal",
+    "priorityLabel": "Normal",
+    "status": "done",
+    "statusLabel": "Done",
+    "title": "epsilon"
+   },
+   {
+    "dueMs": null,
+    "id": "6",
+    "overdue": false,
+    "priority": "high",
+    "priorityLabel": "High",
+    "status": "open",
+    "statusLabel": "Open",
+    "title": "Beta"
+   },
+   {
+    "dueMs": 1795168800000,
+    "id": "7",
+    "overdue": false,
+    "priority": "urgent",
+    "priorityLabel": "Urgent",
+    "status": "canceled",
+    "statusLabel": "Canceled",
+    "title": "eta"
+   },
+   {
+    "dueMs": 1794477600000,
+    "id": "8",
+    "overdue": false,
+    "priority": "normal",
+    "priorityLabel": "Normal",
+    "status": "open",
+    "statusLabel": "Open",
+    "title": "theta"
+   }
+  ],
+  "nowMs": 1763030000000,
+  "ordered": [
+   "2",
+   "8",
+   "7",
+   "4",
+   "3",
+   "1",
+   "6",
+   "5"
+  ]
+ }
+}

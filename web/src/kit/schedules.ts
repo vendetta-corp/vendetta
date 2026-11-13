@@ -1,24 +1,13 @@
 // Native Muxscope schedules, their runs, and the scheduler's five-field cron.
-import { arr, bool, num, obj, str } from "./models";
+import { obj, str } from "./models";
+import * as kit from "./rust";
 import { parseInstant } from "./time";
 
 /** How an occurrence ended. A sent prompt is not the agent finishing the work. */
 export type RunStatus = "succeeded" | "submitted" | "suppressed" | "failed" | "uncertain" | string;
 
 export function runLabel(status: RunStatus): string {
-  switch (status) {
-    case "succeeded":
-    case "submitted":
-      return "Prompt sent";
-    case "suppressed":
-      return "Skipped";
-    case "failed":
-      return "Failed";
-    case "uncertain":
-      return "Outcome unknown";
-    default:
-      return status ? status[0].toUpperCase() + status.slice(1) : "Unknown";
-  }
+  return kit.scheduleRunLabel(status);
 }
 
 export interface ScheduleOutcome {
@@ -80,53 +69,62 @@ export interface ScheduleFile {
   agent?: string;
 }
 
-function parseSource(value: unknown): ScheduleFile | undefined {
-  const source = obj(value);
-  const folder = str(source.folder);
-  const id = str(source.id);
-  if (source.kind !== "file" || !folder || !id) return undefined;
-  const agent = str(source.agent);
-  return { folder, id, ...(agent ? { agent } : {}) };
+/** One schedule as the kit read it (`schedules::Schedule`). */
+interface KitSchedule {
+  id: string;
+  cron: string | null;
+  at: string | null;
+  onDemand: boolean;
+  timezone: string | null;
+  provider: string | null;
+  sessionId: string | null;
+  target: "new" | "reuse" | "session";
+  sessionFile: string | null;
+  cwd: string;
+  tmuxSession: string;
+  prompt: string;
+  enabled: boolean;
+  recoveryNeeded: boolean;
+  lastStatus: string | null;
+  lastAtMs: number | null;
+  lastOccurrence: string | null;
+  consumed: boolean;
+  nextRunMs: number | null;
+  description: string | null;
+  conversation: { provider: string; sessionId: string; conversationKey: string; sessionFile: string | null; sinceMs: number } | null;
+  file: { folder: string; id: string; agent: string | null } | null;
+}
+
+const some = <T>(value: T | null): T | undefined => (value === null ? undefined : value);
+
+function fromKit(s: KitSchedule): Schedule {
+  return {
+    id: s.id,
+    cron: some(s.cron),
+    at: some(s.at),
+    onDemand: s.onDemand,
+    timezone: some(s.timezone),
+    provider: some(s.provider),
+    sessionId: some(s.sessionId),
+    isNew: s.target === "new",
+    reuse: s.target === "reuse",
+    conversation: s.conversation ? { provider: s.conversation.provider, sessionId: s.conversation.sessionId, conversationKey: s.conversation.conversationKey, sessionFile: some(s.conversation.sessionFile), since: new Date(s.conversation.sinceMs) } : undefined,
+    sessionFile: some(s.sessionFile),
+    cwd: s.cwd,
+    tmuxSession: s.tmuxSession,
+    prompt: s.prompt,
+    enabled: s.enabled,
+    recoveryNeeded: s.recoveryNeeded,
+    lastOutcome: s.lastStatus !== null ? { status: s.lastStatus, at: new Date(s.lastAtMs ?? 0), occurrence: s.lastOccurrence ?? "" } : undefined,
+    consumed: s.consumed,
+    nextRun: s.nextRunMs !== null ? new Date(s.nextRunMs) : undefined,
+    description: some(s.description),
+    ...(s.file ? { file: { folder: s.file.folder, id: s.file.id, ...(s.file.agent ? { agent: s.file.agent } : {}) } } : {}),
+  };
 }
 
 export function parseSchedule(record: unknown): Schedule | undefined {
-  const r = obj(record);
-  const s = obj(r.schedule);
-  const scheduleId = str(s.id);
-  if (!scheduleId || (s.hub !== undefined && s.hub !== null)) return undefined;
-  const outcome = obj(r.last_outcome);
-  const status = str(outcome.status);
-  const reuse = bool(s.reuse) === true;
-  const remembered = obj(r.conversation);
-  const sessionId = str(remembered.session_id);
-  const key = str(remembered.conversation_key);
-  const file = parseSource(s.source ?? r.source);
-  return {
-    id: scheduleId,
-    cron: str(s.cron),
-    at: str(s.at),
-    onDemand: !str(s.cron) && !str(s.at),
-    timezone: str(s.timezone),
-    provider: str(s.provider),
-    sessionId: str(s.session_id),
-    isNew: !reuse && (bool(s.new) ?? !str(s.session_id)),
-    reuse,
-    conversation:
-      sessionId && key
-        ? { provider: str(remembered.provider) ?? str(s.provider) ?? "", sessionId, conversationKey: key, sessionFile: str(remembered.session_file), since: new Date(num(remembered.since_ms) ?? 0) }
-        : undefined,
-    sessionFile: str(s.session_file),
-    cwd: str(s.cwd) ?? "",
-    tmuxSession: str(s.tmux_session) ?? "",
-    prompt: str(s.prompt) ?? "",
-    enabled: bool(s.enabled) ?? false,
-    recoveryNeeded: bool(r.recovery_needed) ?? false,
-    lastOutcome: status ? { status, at: new Date(num(outcome.at_ms) ?? 0), occurrence: str(outcome.occurrence) ?? "" } : undefined,
-    consumed: !!str(s.at) && str(r.last_claimed_at) === str(s.at),
-    nextRun: parseInstant(r.next_run),
-    description: str(r.description),
-    ...(file ? { file } : {}),
-  };
+  return parseStatus({ schedules: [record] }).schedules[0];
 }
 
 export function once(schedule: Schedule): Date | undefined {
@@ -168,14 +166,8 @@ export interface SchedulerStatus {
 }
 
 export function parseStatus(value: unknown): SchedulerStatus {
-  const json = obj(value);
-  return {
-    running: bool(json.running) ?? false,
-    schedules: arr(json.schedules)
-      .map(parseSchedule)
-      .filter((s): s is Schedule => !!s)
-      .sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: "base" })),
-  };
+  const read = JSON.parse(kit.schedulesRead(JSON.stringify(value ?? null))) as { running: boolean; schedules: KitSchedule[] };
+  return { running: read.running, schedules: read.schedules.map(fromKit) };
 }
 
 /** One past occurrence of a schedule. */
@@ -199,39 +191,22 @@ export interface ScheduleRun {
 }
 
 export function parseRuns(value: unknown): ScheduleRun[] {
-  const json = obj(value);
-  const list = Array.isArray(value) ? value : arr(json.history);
-  return list
-    .flatMap((item) => {
-      const r = obj(item);
-      const schedule = str(r.id);
-      const status = str(r.status);
-      const started = num(r.started_ms);
-      if (!schedule || !status || started === undefined) return [];
-      const occurrence = str(r.occurrence) ?? "";
-      const finished = num(r.finished_ms);
-      const receipt = obj(r.receipt);
-      const replaced = obj(receipt.replaced);
-      const replacedId = str(replaced.session_id);
-      const webhook = /^webhook:([^:]+):/.exec(occurrence)?.[1];
-      return [
-        {
-          key: `${schedule}|${occurrence}|${started}`,
-          schedule,
-          occurrence,
-          status,
-          started: new Date(started),
-          finished: finished !== undefined ? new Date(finished) : undefined,
-          error: str(r.error),
-          tmuxSession: str(receipt.tmux_session),
-          topic: str(r.topic),
-          manual: !webhook && !occurrence.startsWith("minute:") && !occurrence.startsWith("at:"),
-          ...(webhook ? { webhook } : {}),
-          ...(replacedId ? { replaced: { sessionId: replacedId, reason: str(replaced.reason) ?? "" } } : {}),
-        },
-      ];
-    })
-    .reverse();
+  type KitRun = { schedule: string; occurrence: string; status: string; startedMs: number; finishedMs: number | null; error: string | null; tmuxSession: string | null; manual: boolean; webhook: string | null; topic: string | null; replaced: string | null; replacedCause: string | null };
+  const runs = JSON.parse(kit.scheduleRunsRead(JSON.stringify(value ?? null))) as KitRun[];
+  return runs.map((r) => ({
+    key: `${r.schedule}|${r.occurrence}|${r.startedMs}`,
+    schedule: r.schedule,
+    occurrence: r.occurrence,
+    status: r.status,
+    started: new Date(r.startedMs),
+    finished: r.finishedMs !== null ? new Date(r.finishedMs) : undefined,
+    error: some(r.error),
+    tmuxSession: some(r.tmuxSession),
+    topic: some(r.topic),
+    manual: r.manual,
+    ...(r.webhook ? { webhook: r.webhook } : {}),
+    ...(r.replaced ? { replaced: { sessionId: r.replaced, reason: r.replacedCause ?? "missing" } } : {}),
+  }));
 }
 
 /** A draft's timing as the scheduler reads it: its next run and cron in words. */

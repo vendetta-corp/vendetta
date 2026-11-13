@@ -542,11 +542,7 @@ pub fn cue_words(
 pub type Send = (Vec<Mark>, Vec<BlobRef>, BTreeMap<String, Vec<Cue>>);
 
 /// A send's marks and media as the wire has them, and the loaded cues by track, from JSON.
-pub fn read_send(
-    marks: &str,
-    media: &str,
-    cues: &str,
-) -> Option<Send> {
+pub fn read_send(marks: &str, media: &str, cues: &str) -> Option<Send> {
     Some((
         serde_json::from_str(marks).ok()?,
         serde_json::from_str(media).ok()?,

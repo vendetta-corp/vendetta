@@ -942,3 +942,113 @@ pub fn subtitle_role_words(role: Option<String>) -> String {
     let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
     crate::subtitles::role_words(role).to_owned()
 }
+
+#[wasm_bindgen(js_name = cronWords)]
+pub fn cron_words(cron: &str) -> String {
+    crate::files::cron_words(cron)
+}
+
+/// A `ProjectFile` as the wire has it, in JSON, to `files::FileView` in JSON.
+#[wasm_bindgen(js_name = fileView)]
+pub fn file_view(file: &str) -> Option<String> {
+    let file: muxscope_app_wire::ProjectFile = serde_json::from_str(file).ok()?;
+    serde_json::to_string(&crate::files::view(&file)).ok()
+}
+
+/// A `FileSchedule` as the wire has it, in JSON: `[run, when, target]`.
+#[wasm_bindgen(js_name = fileScheduleWords)]
+pub fn file_schedule_words(schedule: &str) -> Vec<String> {
+    let Ok(schedule) = serde_json::from_str(schedule) else {
+        return Vec::new();
+    };
+    vec![
+        crate::files::schedule_run(&schedule),
+        crate::files::schedule_when(&schedule),
+        crate::files::schedule_target(&schedule),
+    ]
+}
+
+/// A `DeclaredAgent` as the wire has it, in JSON: `[title, state label, detail, setup]`.
+#[wasm_bindgen(js_name = declaredWords)]
+pub fn declared_words(agent: &str) -> Vec<String> {
+    let Ok(agent) = serde_json::from_str::<muxscope_app_wire::DeclaredAgent>(agent) else {
+        return Vec::new();
+    };
+    vec![
+        crate::files::agent_title(&agent).to_owned(),
+        crate::files::declared_state_label(agent.state).to_owned(),
+        crate::files::agent_detail(&agent),
+        crate::files::agent_setup(&agent),
+    ]
+}
+
+#[wasm_bindgen(js_name = declaredLine)]
+pub fn declared_line(paused: bool, failed: Option<String>) -> Option<String> {
+    crate::files::declared_line(paused, failed.as_deref())
+}
+
+#[wasm_bindgen(js_name = scheduleRunLabel)]
+pub fn schedule_run_label(status: &str) -> String {
+    crate::schedules::run_label(status)
+}
+
+/// `schedules` `list` read, as JSON: `{running, schedules}`, by title.
+#[wasm_bindgen(js_name = schedulesRead)]
+pub fn schedules_read(json: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let (running, list) = crate::schedules::status(&value);
+    serde_json::json!({"running": running, "schedules": list}).to_string()
+}
+
+#[wasm_bindgen(js_name = scheduleRunsRead)]
+pub fn schedule_runs_read(json: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    serde_json::to_string(&crate::schedules::runs(&value)).unwrap_or_default()
+}
+
+#[wasm_bindgen(js_name = taskStatusLabel)]
+pub fn task_status_label(status: &str) -> String {
+    crate::tasks::status_label(status).to_owned()
+}
+
+/// The tasks' order; the lists run in parallel, a due time of NaN being none.
+#[wasm_bindgen(js_name = taskOrder)]
+pub fn task_order(
+    overdue: Vec<u8>,
+    due_ms: Vec<f64>,
+    priorities: Vec<String>,
+    titles: Vec<String>,
+) -> Vec<u32> {
+    let keys: Vec<crate::tasks::TaskKey> = (0..titles.len())
+        .map(|i| crate::tasks::TaskKey {
+            overdue: overdue[i] != 0,
+            due_ms: (!due_ms[i].is_nan()).then_some(due_ms[i] as i64),
+            priority: &priorities[i],
+            title: &titles[i],
+        })
+        .collect();
+    crate::tasks::order(&keys)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+#[wasm_bindgen(js_name = instantParse)]
+pub fn instant_parse(text: &str) -> Option<f64> {
+    crate::clock::parse(text).map(|ms| ms as f64)
+}
+
+#[wasm_bindgen(js_name = instantStamp)]
+pub fn instant_stamp(ms: f64) -> String {
+    crate::clock::stamp(ms as i64)
+}
+
+#[wasm_bindgen(js_name = wordsProviderName)]
+pub fn words_provider_name(provider: &str) -> String {
+    crate::words::provider_name(provider)
+}
+
+#[wasm_bindgen(js_name = wordsPlanName)]
+pub fn words_plan_name(plan: &str) -> String {
+    crate::words::plan_name(plan)
+}

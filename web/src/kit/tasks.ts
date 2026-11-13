@@ -1,5 +1,6 @@
 // The Master's personal tasks from the hub, their edits, and the calendar agenda.
 import { arr, bool, num, obj, str } from "./models";
+import * as kit from "./rust";
 import { addDays, dayString, localZone, parseInstant, stamp, startOfDay, validZone, zonedInstant } from "./time";
 
 /** A hub date: a whole day, or an exact moment, in a named time zone. */
@@ -45,13 +46,7 @@ export function sameHubTime(a?: HubTime, b?: HubTime): boolean {
 export type TaskStatus = "open" | "in_progress" | "blocked" | "done" | "canceled";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 
-export const statusLabel: Record<TaskStatus, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  blocked: "Blocked",
-  done: "Done",
-  canceled: "Canceled",
-};
+export const statusLabel = Object.fromEntries((["open", "in_progress", "blocked", "done", "canceled"] as TaskStatus[]).map((s) => [s, kit.taskStatusLabel(s)])) as Record<TaskStatus, string>;
 export const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 export const priorityRank = (p: TaskPriority) => PRIORITIES.indexOf(p);
 
@@ -134,18 +129,14 @@ export function parseTaskList(frame: Record<string, unknown>): TaskList {
 
 /** Overdue first, then by deadline or start, then priority; undated last. */
 export function ordered(list: TaskList, now = new Date()): PersonalTask[] {
-  return list.tasks.slice().sort((a, b) => {
-    const la = overdue(a, now);
-    const lb = overdue(b, now);
-    if (la !== lb) return la ? -1 : 1;
-    const da = due(a);
-    const db = due(b);
-    if (da && db && da.getTime() !== db.getTime()) return da.getTime() - db.getTime();
-    if (da && !db) return -1;
-    if (!da && db) return 1;
-    if (a.priority !== b.priority) return priorityRank(b.priority) - priorityRank(a.priority);
-    return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
-  });
+  const tasks = list.tasks;
+  const order = kit.taskOrder(
+    Uint8Array.from(tasks.map((t) => (overdue(t, now) ? 1 : 0))),
+    Float64Array.from(tasks.map((t) => due(t)?.getTime() ?? NaN)),
+    tasks.map((t) => t.priority),
+    tasks.map((t) => t.title),
+  );
+  return Array.from(order, (i) => tasks[i]);
 }
 
 /** Tasks by project: personal ones first, then projects by name, each ordered. */

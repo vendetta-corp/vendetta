@@ -3,6 +3,7 @@
 // the owner's approval (docs/project-file.md).
 import { MAX_TEAM_DEPTH } from "./chatState";
 import { arr } from "./models";
+import * as kit from "./rust";
 import type * as Wire from "./wire";
 
 export type ProjectFile = Wire.ProjectFile & Required<Pick<Wire.ProjectFile, "hash" | "agents" | "schedules" | "pending">>;
@@ -22,23 +23,13 @@ export function parseProjectFiles(value: unknown): ProjectFile[] {
 export const filesOf = (files: readonly ProjectFile[] | undefined, project: string): ProjectFile[] => (files ?? []).filter((f) => f.project === project);
 
 /** What a declared agent's state reads as. */
-export const DECLARED_LABEL: Record<DeclaredState, string> = {
-  running: "Running",
-  starting: "Starting",
-  waiting: "Waiting to start",
-  paused: "Paused",
-  failed: "Failed",
-  superseded: "Superseded",
-  awaiting_approval: "Awaiting approval",
-  untrusted: "Untrusted",
-};
+export const DECLARED_LABEL = Object.fromEntries(
+  (["running", "starting", "waiting", "paused", "failed", "superseded", "awaiting_approval", "untrusted"] as DeclaredState[]).map((state) => [state, kit.declaredWords(JSON.stringify({ id: "", state, provider: "" }))[1]]),
+) as Record<DeclaredState, string>;
 
 /** A failure's reason in words; one this client does not know shows as the worker wrote it. */
 export function reasonText(reason?: string): string | undefined {
-  if (!reason) return undefined;
-  if (reason === "crash_loop") return "kept exiting soon after starting";
-  if (reason.startsWith("start_uncertain")) return `its start is uncertain${reason.length > "start_uncertain".length ? `: ${reason.slice("start_uncertain".length).replace(/^[:\s]+/, "")}` : ""}`;
-  return reason;
+  return reason ? kit.declaredWords(JSON.stringify({ id: "", state: "failed", provider: "", reason }))[2].replace(/^Failed · /, "") : undefined;
 }
 
 /** Trust is offered only for an untrusted folder whose file checks; Untrust only for a trusted one (`trusted`). */
@@ -145,44 +136,64 @@ export function placeDeclared<R extends { topic: { id: string; declared?: { fold
 
 const placedDepth = <R extends { depth: number }>(p: PlacedRow<R>): number => (p.kind === "chat" ? p.row.depth : p.depth);
 
-const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", omp: "omp", opencode: "OpenCode" };
-const providerName = (provider: string) => PROVIDERS[provider] ?? provider;
-
-/** What starting a declared agent starts, in one line: "Lead (lead): Claude Code, opus, medium effort, manages a team, in Lead's team". */
+/** What starting a declared agent starts, in one line: "Agent Lead: claude · opus · manages a team · in Boss's team". */
 export function agentLine(agent: DeclaredAgent, agents: readonly DeclaredAgent[] = []): string {
-  const manager = agent.manager ? agents.find((a) => a.id === agent.manager) : undefined;
-  const parts = [providerName(agent.provider), agent.model, agent.effort && `${agent.effort} effort`, agent.manages && "manages a team", agent.manager && `in ${manager?.name ?? agent.manager}’s team`];
-  return `Agent ${agent.name ?? agent.id}${agent.name && agent.name !== agent.id ? ` (${agent.id})` : ""}: ${parts.filter(Boolean).join(", ")}`;
+  const view = fileView({ folder: "", project: "", hash: "", state: "trusted", trusted: true, agents: [...agents.filter((a) => a.id !== agent.id), agent], schedules: [], pending: [] });
+  return `Agent ${kit.declaredWords(JSON.stringify(agent))[0]}: ${view?.agents.at(-1)?.run ?? ""}`;
 }
 
-/** When a file schedule runs and what it starts, in one line: "Schedule nightly-review: cron 0 3 * * * (Europe/Athens), prompts lead". */
+/** When a file schedule runs and what it starts, in one line: "Schedule nightly-review: cron 0 3 * * * (Europe/Athens) · prompts lead". */
 export function scheduleLine(schedule: FileSchedule): string {
-  const when = schedule.cron ? `cron ${schedule.cron}${schedule.timezone ? ` (${schedule.timezone})` : ""}` : schedule.at ? `once at ${schedule.at}` : "on demand";
-  const what = schedule.agent ? `prompts ${schedule.agent}` : `${schedule.reuse ? "the same" : "a new"} ${providerName(schedule.provider)} agent each run${schedule.cwd ? ` in ${schedule.cwd}` : ""}`;
-  return `Schedule ${schedule.id}: ${when}, ${what}`;
+  return `Schedule ${schedule.id}: ${kit.fileScheduleWords(JSON.stringify(schedule))[0]}`;
 }
 
 /** What approving a pending item starts, from the detail it carries. */
 export function pendingLine(item: Wire.PendingItem, agents: readonly DeclaredAgent[] = []): string {
-  if (item.agent) return agentLine(item.agent, agents);
-  if (item.schedule) return scheduleLine(item.schedule);
-  return `${item.kind === "agent" ? "Agent" : "Schedule"} ${item.id}`;
+  const view = fileView({ folder: "", project: "", hash: "", state: "trusted", trusted: true, agents: [...agents], schedules: [], pending: [item] });
+  return view?.pending[0]?.summary ?? `${item.kind} ${item.id}`;
+}
+
+/** What both apps show of a file, worked out by the kit. */
+export interface FileView {
+  state_line: string;
+  state_label: string;
+  note: string;
+  need?: "trust" | "invalid" | "approval";
+  can_trust: boolean;
+  can_untrust: boolean;
+  needs_owner: boolean;
+  trust_summary: string[];
+  agents: { title: string; label: string; detail: string; setup: string; run: string; startable: boolean }[];
+  schedules: { run: string; when: string; target: string }[];
+  pending: { key: string; label: string; run: string; summary: string }[];
+}
+
+/** Worked out once per file. */
+const views = new WeakMap<object, FileView | undefined>();
+
+export function fileView(file: ProjectFile): FileView | undefined {
+  if (views.has(file)) return views.get(file);
+  const json = kit.fileView(JSON.stringify(file));
+  const view = json === undefined ? undefined : (JSON.parse(json) as FileView);
+  views.set(file, view);
+  return view;
 }
 
 /** Whether a refusal says the file changed since the owner was shown it. */
 export const changedRefusal = (message: string): boolean => /(^|\b)changed:/.test(message);
 
 /** A file's state in a word or two, as its section's header shows it. */
-export const FILE_LABEL: Record<ProjectFile["state"], string> = { untrusted: "Waiting for trust", invalid: "Invalid", missing: "Missing", trusted: "Trusted" };
+export const FILE_LABEL = Object.fromEntries(
+  (["untrusted", "invalid", "missing", "trusted"] as ProjectFile["state"][]).map((state) => [state, fileView({ folder: "", project: "", hash: "", state, trusted: state !== "untrusted", agents: [], schedules: [], pending: [] })?.state_line ?? state]),
+) as Record<ProjectFile["state"], string>;
 
 /** A file's state as its section shows it, folded or not: "Trusted · 2 awaiting approval". */
 export function fileStateLine(file: ProjectFile): string {
-  const pending = pendingCount(file);
-  return pending ? `${fileState(file)} · ${pending}` : fileState(file);
+  return fileView(file)?.state_line ?? FILE_LABEL[file.state];
 }
 
 /** A file's state alone: an untrusted one that does not check reads as both. */
-export const fileState = (file: ProjectFile): string => (file.state === "untrusted" && file.error ? "Untrusted, invalid" : FILE_LABEL[file.state]);
+export const fileState = (file: ProjectFile): string => fileStateLine({ ...file, pending: [] });
 
 /** "2 awaiting approval", or nothing when the file added nothing since it was trusted. */
 export const pendingCount = (file: ProjectFile): string | undefined => (file.pending.length ? `${file.pending.length} awaiting approval` : undefined);
@@ -193,58 +204,9 @@ export const fileNeedsOwner = (file: ProjectFile): boolean => file.state === "un
 /** Whether its section shows folded: the owner's choice for the folder, else folded unless it waits on the owner. */
 export const fileFolded = (file: ProjectFile, chosen: Readonly<Record<string, boolean>>): boolean => chosen[file.folder] ?? !fileNeedsOwner(file);
 
-const WEEKDAY_NAMES = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
-const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
-const isNumber = (field: string) => /^\d+$/.test(field);
-
-/** A cron's day-of-week field in words, for single days, lists, and ranges: "Mondays", "Weekdays", "Mondays and Thursdays". */
-function weekdays(field: string): string | undefined {
-  const days = new Set<number>();
-  for (const part of field.split(",")) {
-    const range = /^(\d)(?:-(\d))?$/.exec(part);
-    if (!range) return undefined;
-    const from = Number(range[1]);
-    const to = range[2] === undefined ? from : Number(range[2]);
-    if (from > 7 || to > 7 || to < from) return undefined;
-    for (let d = from; d <= to; d++) days.add(d % 7);
-  }
-  const sorted = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
-  if (sorted.length === 7) return "Daily";
-  if (sorted.length === 5 && [1, 2, 3, 4, 5].every((d) => days.has(d))) return "Weekdays";
-  if (sorted.length === 2 && days.has(0) && days.has(6)) return "Weekends";
-  const names = sorted.map((d) => WEEKDAY_NAMES[d]);
-  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-}
-
 /** A five-field cron in words for the common patterns ("Daily at 10:30", "Every 15 minutes"); others as "On cron". */
 export function cronInWords(cron: string): string {
-  const fields = cron.trim().split(/\s+/);
-  if (fields.length !== 5) return "On cron";
-  const [minute, hour, day, month, weekday] = fields;
-  const step = /^\*\/(\d+)$/;
-  if (hour === "*" && day === "*" && month === "*" && weekday === "*") {
-    if (minute === "*") return "Every minute";
-    const every = step.exec(minute);
-    if (every) return every[1] === "1" ? "Every minute" : `Every ${every[1]} minutes`;
-    if (isNumber(minute)) return Number(minute) === 0 ? "Hourly" : `Hourly at :${minute.padStart(2, "0")}`;
-    return "On cron";
-  }
-  if (!isNumber(minute)) return "On cron";
-  const everyHours = step.exec(hour);
-  if (everyHours && day === "*" && month === "*" && weekday === "*") return `Every ${everyHours[1]} hours at :${minute.padStart(2, "0")}`;
-  if (!isNumber(hour)) return "On cron";
-  const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
-  if (day === "*" && month === "*") {
-    const days = weekday === "*" ? "Daily" : weekdays(weekday);
-    return days ? `${days} at ${time}` : "On cron";
-  }
-  if (isNumber(day) && weekday === "*") {
-    if (month === "*") return `Monthly on the ${ordinal(Number(day))} at ${time}`;
-    if (isNumber(month) && Number(month) >= 1 && Number(month) <= 12) return `Yearly on ${MONTH_NAMES[Number(month) - 1]} ${Number(day)} at ${time}`;
-  }
-  return "On cron";
+  return kit.cronWords(cron);
 }
 
 /**
@@ -252,16 +214,13 @@ export function cronInWords(cron: string): string {
  * Europe/Athens (30 10 * * *)". A cron without a timezone runs in UTC, and says so.
  */
 export function scheduleWhen(schedule: FileSchedule): string {
-  if (schedule.cron) return `${cronInWords(schedule.cron)}, ${schedule.timezone ?? "UTC (no timezone given)"} (${schedule.cron})`;
-  if (schedule.at) return `Once at ${schedule.at}${schedule.timezone ? `, ${schedule.timezone}` : ""}`;
-  return "On demand: run now and webhooks only";
+  return kit.fileScheduleWords(JSON.stringify(schedule))[1];
 }
 
 /** What a file schedule starts each run: "Prompts declared agent lead", or "A new Codex agent each run". */
 export function scheduleTarget(schedule: FileSchedule): string {
-  if (schedule.agent) return `Prompts declared agent ${schedule.agent}, while it runs`;
-  return schedule.reuse ? `${providerName(schedule.provider)}, the same conversation each run` : `A new ${providerName(schedule.provider)} agent each run`;
+  return kit.fileScheduleWords(JSON.stringify(schedule))[2];
 }
 
-/** A declared agent's provider, model, and effort in one line: "Claude Code · opus · medium effort". */
-export const agentSetup = (agent: DeclaredAgent): string => [providerName(agent.provider), agent.model, agent.effort && `${agent.effort} effort`].filter(Boolean).join(" · ");
+/** A declared agent's provider, model, and effort in one line: "claude · opus · high". */
+export const agentSetup = (agent: DeclaredAgent): string => kit.declaredWords(JSON.stringify(agent))[3];

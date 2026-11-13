@@ -1156,3 +1156,252 @@ pub fn subtitle_role_words(role: Option<String>) -> String {
     let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
     crate::subtitles::role_words(role).to_owned()
 }
+
+#[uniffi::export]
+pub fn cron_words(cron: String) -> String {
+    crate::files::cron_words(&cron)
+}
+
+#[uniffi::export]
+pub fn declared_line(paused: bool, failed: Option<String>) -> Option<String> {
+    crate::files::declared_line(paused, failed.as_deref())
+}
+
+fn wire_name<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::from(name)).ok()
+}
+
+#[uniffi::export]
+pub fn file_state_label(state: String) -> String {
+    wire_name(&state)
+        .map_or("Not trusted", crate::files::file_state_label)
+        .to_owned()
+}
+
+#[uniffi::export]
+pub fn declared_state_label(state: String) -> String {
+    wire_name(&state)
+        .map_or("Not trusted", crate::files::declared_state_label)
+        .to_owned()
+}
+
+#[uniffi::export]
+pub fn declared_reason_label(reason: String) -> String {
+    crate::files::reason_label(&reason).to_owned()
+}
+
+/// A declared agent's state with why the worker says.
+#[uniffi::export]
+pub fn declared_detail(state: String, reason: Option<String>) -> String {
+    let label = declared_state_label(state);
+    match reason {
+        Some(reason) => format!("{label} · {}", crate::files::reason_label(&reason)),
+        None => label,
+    }
+}
+
+/// What a declared agent runs with: its provider, model, effort, and whether it leads a team.
+#[uniffi::export]
+pub fn declared_setup(
+    provider: String,
+    model: Option<String>,
+    effort: Option<String>,
+    manages: bool,
+) -> String {
+    let mut parts = vec![provider];
+    parts.extend(model);
+    parts.extend(effort);
+    if manages {
+        parts.push("manages a team".to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// A file schedule's run, when, and target, in words.
+#[derive(uniffi::Record)]
+pub struct KitScheduleWords {
+    pub run: String,
+    pub when: String,
+    pub target: String,
+}
+
+/// A schedule a project file declares, as the wire has it.
+#[derive(uniffi::Record)]
+pub struct KitFileSchedule {
+    pub id: String,
+    pub cron: Option<String>,
+    pub at: Option<String>,
+    pub timezone: Option<String>,
+    pub agent: Option<String>,
+    pub provider: String,
+    pub reuse: bool,
+    pub cwd: Option<String>,
+}
+
+#[uniffi::export]
+pub fn file_schedule_words(schedule: KitFileSchedule) -> KitScheduleWords {
+    let schedule = muxscope_app_wire::FileSchedule {
+        id: schedule.id,
+        cron: schedule.cron,
+        at: schedule.at,
+        timezone: schedule.timezone,
+        agent: schedule.agent,
+        provider: schedule.provider,
+        reuse: schedule.reuse,
+        cwd: schedule.cwd,
+    };
+    KitScheduleWords {
+        run: crate::files::schedule_run(&schedule),
+        when: crate::files::schedule_when(&schedule),
+        target: crate::files::schedule_target(&schedule),
+    }
+}
+
+/// A file need's tag and what a screen reader says of it: `trust`, `invalid`, or `approval`.
+#[uniffi::export]
+pub fn file_need_words(need: String) -> Vec<String> {
+    let need: Option<crate::files::Need> = wire_name(&need);
+    need.map_or_else(Vec::new, |need| {
+        vec![need.tag().to_owned(), need.spoken().to_owned()]
+    })
+}
+
+/// What both apps show of a project file, worked out once.
+#[derive(uniffi::Record)]
+pub struct KitFileView {
+    pub state_line: String,
+    pub note: String,
+    /// `trust`, `invalid`, or `approval`.
+    pub need: Option<String>,
+    pub need_tag: Option<String>,
+    pub need_spoken: Option<String>,
+    pub trust_summary: Vec<String>,
+    /// Each agent's run and the team it joins, in the file's order.
+    pub agent_runs: Vec<String>,
+    pub pending: Vec<KitPendingWords>,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitPendingWords {
+    pub label: String,
+    pub run: String,
+    pub summary: String,
+}
+
+/// `file` is a `ProjectFile` as the wire has it, in JSON.
+#[uniffi::export]
+pub fn file_view(file: String) -> Option<KitFileView> {
+    let file: muxscope_app_wire::ProjectFile = serde_json::from_str(&file).ok()?;
+    let view = crate::files::view(&file);
+    Some(KitFileView {
+        state_line: view.state_line,
+        note: view.note.to_owned(),
+        need: view
+            .need
+            .and_then(|need| serde_json::to_value(need).ok())
+            .and_then(|v| v.as_str().map(str::to_owned)),
+        need_tag: view.need.map(|need| need.tag().to_owned()),
+        need_spoken: view.need.map(|need| need.spoken().to_owned()),
+        trust_summary: view.trust_summary,
+        agent_runs: view.agents.into_iter().map(|a| a.run).collect(),
+        pending: view
+            .pending
+            .into_iter()
+            .map(|p| KitPendingWords {
+                label: p.label,
+                run: p.run,
+                summary: p.summary,
+            })
+            .collect(),
+    })
+}
+
+#[uniffi::export]
+pub fn schedule_run_label(status: String) -> String {
+    crate::schedules::run_label(&status)
+}
+
+#[uniffi::export]
+pub fn schedule_target_label(target: String) -> String {
+    crate::schedules::target_label(&target).to_owned()
+}
+
+#[uniffi::export]
+pub fn schedule_target_providers(target: String) -> Vec<String> {
+    crate::schedules::target_providers(&target)
+        .iter()
+        .map(|p| (*p).to_owned())
+        .collect()
+}
+
+/// `schedules` `list` read: whether the scheduler runs, and its schedules
+/// (`schedules::Schedule`s) as JSON, by title.
+#[uniffi::export]
+pub fn schedules_read(json: String) -> String {
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+    let (running, list) = crate::schedules::status(&value);
+    serde_json::json!({"running": running, "schedules": list}).to_string()
+}
+
+/// A schedule's runs (`schedules::Run`s), newest first, as JSON.
+#[uniffi::export]
+pub fn schedule_runs_read(json: String) -> String {
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+    serde_json::to_string(&crate::schedules::runs(&value)).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn task_status_label(status: String) -> String {
+    crate::tasks::status_label(&status).to_owned()
+}
+
+#[uniffi::export]
+pub fn task_priority_label(priority: String) -> String {
+    crate::tasks::priority_label(&priority).to_owned()
+}
+
+/// What ordering reads of a task.
+#[derive(uniffi::Record)]
+pub struct KitTaskKey {
+    pub overdue: bool,
+    pub due_ms: Option<i64>,
+    pub priority: String,
+    pub title: String,
+}
+
+#[uniffi::export]
+pub fn task_order(tasks: Vec<KitTaskKey>) -> Vec<u32> {
+    let keys: Vec<crate::tasks::TaskKey> = tasks
+        .iter()
+        .map(|t| crate::tasks::TaskKey {
+            overdue: t.overdue,
+            due_ms: t.due_ms,
+            priority: &t.priority,
+            title: &t.title,
+        })
+        .collect();
+    crate::tasks::order(&keys)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+#[uniffi::export]
+pub fn instant_parse(text: String) -> Option<i64> {
+    crate::clock::parse(&text)
+}
+
+#[uniffi::export]
+pub fn instant_stamp(ms: i64) -> String {
+    crate::clock::stamp(ms)
+}
+
+#[uniffi::export]
+pub fn words_provider_name(provider: String) -> String {
+    crate::words::provider_name(&provider)
+}
+
+#[uniffi::export]
+pub fn words_plan_name(plan: String) -> String {
+    crate::words::plan_name(&plan)
+}

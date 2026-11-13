@@ -1,0 +1,6909 @@
+{
+ "crons": [
+  {
+   "cron": "* * * * *",
+   "words": "Every minute"
+  },
+  {
+   "cron": "*/1 * * * *",
+   "words": "Every minute"
+  },
+  {
+   "cron": "*/15 * * * *",
+   "words": "Every 15 minutes"
+  },
+  {
+   "cron": "0 * * * *",
+   "words": "Hourly"
+  },
+  {
+   "cron": "5 * * * *",
+   "words": "Hourly at :05"
+  },
+  {
+   "cron": "x * * * *",
+   "words": "On cron"
+  },
+  {
+   "cron": "30 10 * * *",
+   "words": "Daily at 10:30"
+  },
+  {
+   "cron": "0 */2 * * *",
+   "words": "Every 2 hours at :00"
+  },
+  {
+   "cron": "5 9 * * 1-5",
+   "words": "Weekdays at 09:05"
+  },
+  {
+   "cron": "0 9 * * 0,6",
+   "words": "Weekends at 09:00"
+  },
+  {
+   "cron": "0 9 * * 1,4",
+   "words": "Mondays and Thursdays at 09:00"
+  },
+  {
+   "cron": "0 9 * * 7",
+   "words": "Sundays at 09:00"
+  },
+  {
+   "cron": "0 9 * * 0-6",
+   "words": "Daily at 09:00"
+  },
+  {
+   "cron": "0 9 * * 1-1",
+   "words": "Mondays at 09:00"
+  },
+  {
+   "cron": "0 9 * * 5-3",
+   "words": "On cron"
+  },
+  {
+   "cron": "0 9 * * 8",
+   "words": "On cron"
+  },
+  {
+   "cron": "0 9 * * 10",
+   "words": "On cron"
+  },
+  {
+   "cron": "0 9 1 * *",
+   "words": "Monthly on the 1st at 09:00"
+  },
+  {
+   "cron": "0 9 2 * *",
+   "words": "Monthly on the 2nd at 09:00"
+  },
+  {
+   "cron": "0 9 3 * *",
+   "words": "Monthly on the 3rd at 09:00"
+  },
+  {
+   "cron": "0 9 11 * *",
+   "words": "Monthly on the 11th at 09:00"
+  },
+  {
+   "cron": "0 9 22 * *",
+   "words": "Monthly on the 22nd at 09:00"
+  },
+  {
+   "cron": "0 9 23 * *",
+   "words": "Monthly on the 23rd at 09:00"
+  },
+  {
+   "cron": "0 9 31 12 *",
+   "words": "Yearly on December 31 at 09:00"
+  },
+  {
+   "cron": "0 9 31 13 *",
+   "words": "On cron"
+  },
+  {
+   "cron": "0 9 * 1 *",
+   "words": "On cron"
+  },
+  {
+   "cron": "0 9 1 * 1",
+   "words": "On cron"
+  },
+  {
+   "cron": "bad",
+   "words": "On cron"
+  },
+  {
+   "cron": "1 2 3 4",
+   "words": "On cron"
+  },
+  {
+   "cron": "  0   9 * * *  ",
+   "words": "Daily at 09:00"
+  },
+  {
+   "cron": "0 9 * * Mon",
+   "words": "On cron"
+  },
+  {
+   "cron": "07 7 * * *",
+   "words": "Daily at 07:07"
+  },
+  {
+   "cron": "0 9 * * 1,",
+   "words": "On cron"
+  },
+  {
+   "cron": "0 25 * * *",
+   "words": "Daily at 25:00"
+  }
+ ],
+ "declared": [
+  {
+   "failed": null,
+   "line": null,
+   "paused": false
+  },
+  {
+   "failed": null,
+   "line": "Paused",
+   "paused": true
+  },
+  {
+   "failed": "crash_loop",
+   "line": "Failed · kept exiting",
+   "paused": false
+  },
+  {
+   "failed": "start_uncertain",
+   "line": "Failed · start uncertain",
+   "paused": true
+  },
+  {
+   "failed": "x",
+   "line": "Failed · x",
+   "paused": false
+  }
+ ],
+ "files": [
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "trust",
+   "needsOwner": true,
+   "note": "Nothing in it runs until you trust this folder.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "stateLabel": "Not trusted",
+   "stateLine": "Waiting for trust",
+   "tag": "trust?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "trust",
+   "needsOwner": true,
+   "note": "Nothing in it runs until you trust this folder.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "stateLabel": "Not trusted",
+   "stateLine": "Waiting for trust · 1 awaiting approval",
+   "tag": "trust?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "trust",
+   "needsOwner": true,
+   "note": "Nothing in it runs until you trust this folder.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "stateLabel": "Not trusted",
+   "stateLine": "Waiting for trust · 1 awaiting approval",
+   "tag": "trust?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "trust",
+   "needsOwner": true,
+   "note": "Nothing in it runs until you trust this folder.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "stateLabel": "Not trusted",
+   "stateLine": "Waiting for trust · 1 awaiting approval",
+   "tag": "trust?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so it can't be trusted yet. Fix the file first.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Not trusted",
+   "stateLine": "Untrusted, invalid",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so it can't be trusted yet. Fix the file first.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Not trusted",
+   "stateLine": "Untrusted, invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so it can't be trusted yet. Fix the file first.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Not trusted",
+   "stateLine": "Untrusted, invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "untrusted",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so it can't be trusted yet. Fix the file first.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Not trusted",
+   "stateLine": "Untrusted, invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": true,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": false,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": false
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "invalid",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It doesn't check, so nothing changed from it. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Invalid",
+   "stateLine": "Invalid · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Missing",
+   "stateLine": "Missing",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Missing",
+   "stateLine": "Missing · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Missing",
+   "stateLine": "Missing · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Missing",
+   "stateLine": "Missing · 1 awaiting approval",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Missing",
+   "stateLine": "Missing",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Missing",
+   "stateLine": "Missing · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Missing",
+   "stateLine": "Missing · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "missing",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "It's gone or empty. What it declared runs on as it was.",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Missing",
+   "stateLine": "Missing · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": null,
+   "needsOwner": false,
+   "note": "Its agents always run, and its schedules run.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": null,
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted",
+   "tag": null,
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "approval",
+   "needsOwner": true,
+   "note": "Added since you trusted it, waiting for you:",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml added agents or schedules that wait for your approval",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted · 1 awaiting approval",
+   "tag": "approve?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "approval",
+   "needsOwner": true,
+   "note": "Added since you trusted it, waiting for you:",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml added agents or schedules that wait for your approval",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted · 1 awaiting approval",
+   "tag": "approve?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "approval",
+   "needsOwner": true,
+   "note": "Added since you trusted it, waiting for you:",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml added agents or schedules that wait for your approval",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted · 1 awaiting approval",
+   "tag": "approve?",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": false,
+   "note": "Its agents always run, and its schedules run.",
+   "pending": [],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "agent": {
+       "id": "new",
+       "manager": "lead",
+       "model": "opus",
+       "name": "Newbie",
+       "provider": "claude",
+       "state": "awaiting_approval"
+      },
+      "id": "new",
+      "kind": "agent"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "Added since you trusted it, waiting for you:",
+   "pending": [
+    {
+     "key": "agent:new",
+     "label": "Agent Newbie",
+     "run": "claude · opus · in Lead's team",
+     "summary": "Agent Newbie: claude · opus · in Lead's team"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "nightly",
+      "kind": "schedule",
+      "schedule": {
+       "cron": "0 3 * * *",
+       "id": "nightly",
+       "provider": "codex"
+      }
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "Added since you trusted it, waiting for you:",
+   "pending": [
+    {
+     "key": "schedule:nightly",
+     "label": "Schedule nightly",
+     "run": "cron 0 3 * * * · new agent each run · codex",
+     "summary": "Schedule nightly: cron 0 3 * * * · new agent each run · codex"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  },
+  {
+   "agents": [
+    {
+     "detail": "Running",
+     "label": "Running",
+     "run": "claude · opus · high · manages a team",
+     "setup": "claude · opus · high · manages a team",
+     "startable": false,
+     "title": "Lead"
+    },
+    {
+     "detail": "Failed · kept exiting",
+     "label": "Failed",
+     "run": "claude · in Lead's team",
+     "setup": "claude",
+     "startable": true,
+     "title": "w"
+    },
+    {
+     "detail": "Superseded",
+     "label": "Superseded",
+     "run": "claude · in ghost's team",
+     "setup": "claude",
+     "startable": false,
+     "title": "x"
+    },
+    {
+     "detail": "Paused · start uncertain",
+     "label": "Paused",
+     "run": "claude",
+     "setup": "claude",
+     "startable": true,
+     "title": "y"
+    },
+    {
+     "detail": "Not trusted · other_reason",
+     "label": "Not trusted",
+     "run": "claude",
+     "setup": "claude",
+     "startable": false,
+     "title": "z"
+    }
+   ],
+   "canTrust": false,
+   "canUntrust": true,
+   "file": {
+    "agents": [
+     {
+      "effort": "high",
+      "id": "lead",
+      "manages": true,
+      "model": "opus",
+      "name": "Lead",
+      "provider": "claude",
+      "state": "running"
+     },
+     {
+      "id": "w",
+      "manager": "lead",
+      "provider": "claude",
+      "reason": "crash_loop",
+      "state": "failed"
+     },
+     {
+      "id": "x",
+      "manager": "ghost",
+      "name": "",
+      "provider": "claude",
+      "state": "superseded"
+     },
+     {
+      "id": "y",
+      "provider": "claude",
+      "reason": "start_uncertain",
+      "state": "paused"
+     },
+     {
+      "id": "z",
+      "provider": "claude",
+      "reason": "other_reason",
+      "state": "untrusted"
+     }
+    ],
+    "error": "bad toml",
+    "folder": "/p",
+    "hash": "h",
+    "pending": [
+     {
+      "id": "x",
+      "kind": "thing"
+     }
+    ],
+    "project": "p",
+    "schedules": [
+     {
+      "cron": "*/15 * * * *",
+      "cwd": "/p/x",
+      "id": "s",
+      "provider": "codex",
+      "timezone": "Europe/Athens"
+     },
+     {
+      "at": "2026-11-14T09:00:00Z",
+      "id": "o",
+      "provider": "codex",
+      "reuse": true
+     },
+     {
+      "agent": "lead",
+      "id": "d",
+      "provider": "claude"
+     },
+     {
+      "cron": "0 9 * * 1-5",
+      "id": "u",
+      "provider": "omp"
+     }
+    ],
+    "state": "trusted",
+    "trusted": true
+   },
+   "need": "invalid",
+   "needsOwner": true,
+   "note": "Added since you trusted it, waiting for you:",
+   "pending": [
+    {
+     "key": "thing:x",
+     "label": "thing x",
+     "run": "",
+     "summary": "thing x"
+    }
+   ],
+   "schedules": [
+    {
+     "run": "cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+     "target": "A new Codex agent each run",
+     "when": "Every 15 minutes, Europe/Athens (*/15 * * * *)"
+    },
+    {
+     "run": "once at 2026-11-14T09:00:00Z · same agent each run · codex",
+     "target": "Codex, the same conversation each run",
+     "when": "Once at 2026-11-14T09:00:00Z"
+    },
+    {
+     "run": "run by hand or webhook · prompts lead",
+     "target": "Prompts declared agent lead, while it runs",
+     "when": "On demand: run now and webhooks only"
+    },
+    {
+     "run": "cron 0 9 * * 1-5 · new agent each run · omp",
+     "target": "A new omp agent each run",
+     "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
+    }
+   ],
+   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "stateLabel": "Trusted",
+   "stateLine": "Trusted · 1 awaiting approval",
+   "tag": "toml invalid",
+   "trustSummary": [
+    "Agent Lead: claude · opus · high · manages a team",
+    "Agent w: claude · in Lead's team",
+    "Agent y: claude",
+    "Agent z: claude",
+    "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
+    "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
+    "Schedule d: run by hand or webhook · prompts lead",
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+   ]
+  }
+ ]
+}

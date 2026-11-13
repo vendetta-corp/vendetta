@@ -11,6 +11,7 @@ import {
   DECLARED_LABEL,
   agentLine,
   agentSetup,
+  fileView,
   awaitsApproval,
   canStart,
   canTrust,
@@ -180,7 +181,6 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
 /** Everything the app knows of one project file: where it is, what its state means, and what it declares. */
 export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFile; onClose: () => void; onConfirm: (c: Confirmation) => void }) {
   const note = fileNote(file);
-  const byId = new Map(file.agents.map((a) => [a.id, a]));
   return (
     <Dialog title={`muxscope.toml in ${shortPath(file.folder)}`} onClose={onClose} wide className="file-info" footer={<TrustActions file={file} onConfirm={onConfirm} />}>
       <RuledTable className="file-info__facts">
@@ -205,7 +205,6 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
           <ul className="file-info__list">
             {declaredTree(file.agents).map(({ agent }) => {
               const why = reasonText(agent.reason);
-              const manager = agent.manager ? byId.get(agent.manager) : undefined;
               return (
                 <li key={agent.id} data-declared={agent.id}>
                   <span className="file-info__line">
@@ -217,9 +216,7 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
                     </span>
                   </span>
                   <span className="file-info__detail muted">
-                    {agentSetup(agent)}
-                    {agent.manages && " · manages a team"}
-                    {agent.manager && ` · in ${manager?.name ?? agent.manager}’s team`}
+                    {fileView(file)?.agents[file.agents.indexOf(agent)]?.run ?? agentSetup(agent)}
                   </span>
                 </li>
               );
