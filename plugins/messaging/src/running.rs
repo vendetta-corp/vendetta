@@ -167,7 +167,11 @@ impl Router {
             }
             live.cursor = Some(batch.cursor);
             live.fresh_start = false;
-            live.schedule_run = if personal { batch.schedule_run } else { None };
+            let master = self.state.topics[index]
+                .destination
+                .as_ref()
+                .is_some_and(|destination| self.master_destination(destination));
+            live.schedule_run = if master { batch.schedule_run } else { None };
             live.turn_id = batch.turn_id;
             if !batch.text.is_empty() && live.turn_id.is_some() {
                 live.text.push_str(if live.text.is_empty() {
@@ -502,7 +506,7 @@ impl Router {
                 self.show_prompts(&destination, agent);
             }
             for message in &batch.messages {
-                let personal = self.personal_destination(&destination);
+                let master = self.master_destination(&destination);
                 // Consumed replies include timed-out uncertain deliveries. Never
                 // rebuild or resend them, even if rendering has since changed.
                 if self.state.topics[index].progress.iter().any(|progress| {
@@ -510,7 +514,7 @@ impl Router {
                 }) {
                     continue;
                 }
-                let reminder = if personal {
+                let reminder = if master {
                     message.schedule_run.as_deref()
                 } else {
                     None

@@ -454,7 +454,10 @@ fn hub_snapshot(generation: &str, count: usize) -> Value {
 fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &mut Router) {
     harness.lock().hub_snapshot_path = Some(directory.path().join("snapshot.json"));
     router.master_project = "project".into();
-    router.configure_personal_hub(true);
+    harness
+        .lock()
+        .services
+        .push(json!({"name": "tasks", "plugin": "hub", "methods": []}));
     router.discover().unwrap();
 }
 

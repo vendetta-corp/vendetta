@@ -41,7 +41,7 @@ about a fifth of its size. Shorter frames are text.
 ## Synchronization
 
 `snapshot` carries `epoch`, `seq`, `device`, `features`
-(`personal_hub`, `narration`, `narration_rewrite`, `transcription`: the server can
+(`personal_hub`: a plugin serves [tasks](protocol.md#tasks), `narration`, `narration_rewrite`, `transcription`: the server can
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
@@ -256,7 +256,7 @@ the client sends).
 | `push_token {token, sandbox, bundle?}` | `push_registered`; `bundle` is the app's bundle identifier, the APNs topic its pushes use |
 | `web_push_subscribe {key, subscription}` | `web_push_registered` (see [Web Push](#web-push)) |
 | `web_push_unsubscribe` | `web_push_unregistered` |
-| `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
+| `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (while a plugin serves tasks) |
 | `task {request, action:"mutate", args}` | later `task_result` |
 | `schedule {request, action, args?}` | later `schedule_result` |
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
@@ -538,7 +538,7 @@ spoken reply's copy has empty `text` and its transcript in `spoken`.
 
 ### Tasks
 
-`tasks` lists the personal hub's active tasks with `id`, `hash`, `title`,
+`tasks` lists the active tasks of the plugin serving [tasks](protocol.md#tasks) with `id`, `hash`, `title`,
 `details` (multiline notes), `status`, `priority`, `scheduled`, `deadline`, `snoozed_until`, `next_reminder`,
 `reminder_times`, `project_ids`, and `updated_at`. A vault that cannot be read
 completely replies `available: false`, never a shorter list. While a device is

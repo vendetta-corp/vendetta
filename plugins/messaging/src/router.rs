@@ -36,6 +36,8 @@ const PAGES_PER_TICK: usize = 4;
 const PROMPT_HISTORY: usize = 6;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
+/// How long `services` saying whether tasks are served is trusted.
+const TASKS_RECHECK: Duration = Duration::from_secs(10);
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Helper handoffs and tool starts report Unknown for under a second.
 const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
@@ -1340,7 +1342,8 @@ pub(crate) struct Router {
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
     deferred_inputs: Vec<album::Deferred>,
-    personal_hub: bool,
+    /// Whether a plugin serves tasks, and when `services` last said so.
+    tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
@@ -1469,7 +1472,7 @@ impl Router {
             initial_sessions: Vec::new(),
             albums: Vec::new(),
             deferred_inputs: Vec::new(),
-            personal_hub: false,
+            tasks_served: std::cell::Cell::new(None),
             personal_master: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
@@ -1540,15 +1543,38 @@ impl Router {
         self.progress_content = content;
     }
 
-    pub(crate) fn configure_personal_hub(&mut self, enabled: bool) {
-        self.personal_hub = enabled;
+    /// Whether a plugin serves the `tasks` service, as `services` said at
+    /// most [`TASKS_RECHECK`] ago.
+    fn tasks_served(&self) -> bool {
+        if let Some((at, served)) = self.tasks_served.get()
+            && at.elapsed() < TASKS_RECHECK
+        {
+            return served;
+        }
+        let served = self
+            .control
+            .call("services", json!({}))
+            .is_ok_and(|listed| {
+                listed["services"].as_array().is_some_and(|services| {
+                    services
+                        .iter()
+                        .any(|service| service["name"] == muxscope_protocol::tasks::SERVICE)
+                })
+            });
+        self.tasks_served.set(Some((Instant::now(), served)));
+        served
     }
 
+    /// The owner's chat with the Master, while a plugin serves tasks: its
+    /// messages carry them.
     fn personal_destination(&self, destination: &Destination) -> bool {
-        if !crate::owner_chat(self.transport.platform())
-            || !self.personal_hub
-            || self.master_project.is_empty()
-        {
+        self.master_destination(destination) && self.tasks_served()
+    }
+
+    /// The owner's chat with the configured Master, whose schedule runs a
+    /// plugin may hold back or acknowledge.
+    pub(crate) fn master_destination(&self, destination: &Destination) -> bool {
+        if !crate::owner_chat(self.transport.platform()) || self.master_project.is_empty() {
             return false;
         }
         let Some((conversation, process)) = &self.personal_master else {
@@ -1573,7 +1599,6 @@ impl Router {
     }
 
     fn personal_footer(&self) -> super::StyledText {
-        assert!(self.personal_hub, "configured hub");
         personal_projection(self.control.call(
             "service_call",
             crate::app_server::tasks_call(muxscope_protocol::tasks::PROJECTION, json!({})),

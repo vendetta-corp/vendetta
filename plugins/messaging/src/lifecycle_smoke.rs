@@ -54,12 +54,9 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     // Voice notes go to the owned worker's loopback transcription service,
     // when the smoke configures one.
     let control = PathBuf::from(get(muxscope_protocol::SOCKET_ENV));
-    let transcription = muxscope_transcription::Worker::offered(
-        &muxscope_protocol::Client::connect(&control, "messaging").unwrap(),
-        control,
-        "messaging",
-    )
-    .unwrap();
+    let worker = muxscope_protocol::Client::connect(&control, "messaging").unwrap();
+    let transcription =
+        muxscope_transcription::Worker::offered(&worker, control, "messaging").unwrap();
     let mut router = Router::open(
         state_path,
         backend,
@@ -70,7 +67,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     )
     .unwrap();
     router.configure_sessions(loaded.master.sessions.clone());
-    router.configure_default_provider(loaded.default_provider);
+    router.configure_default_provider(crate::default_provider(&worker));
     (owned, router)
 }
 

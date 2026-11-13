@@ -1,9 +1,9 @@
 //! The plugin reads the same `config.toml` as the core: the shared `[master]`
-//! table, its own `[plugins.messaging]` table, whether `[plugins.personal-hub]`
-//! runs, and the default harness.
+//! table and its own `[plugins.messaging]` table. What else runs, and the
+//! default provider, it asks the worker.
 use crate::{Settings, validate};
 use anyhow::{Context, Result};
-use muxscope_protocol::{Master, Provider};
+use muxscope_protocol::Master;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -12,8 +12,6 @@ pub use muxscope_protocol::CONFIG_ENV;
 pub struct Loaded {
     pub master: Master,
     pub settings: Settings,
-    pub personal_hub: bool,
-    pub default_provider: Provider,
 }
 
 #[derive(Default, Deserialize)]
@@ -21,23 +19,14 @@ pub struct Loaded {
 struct File {
     master: Master,
     plugins: Plugins,
-    harnesses: Harnesses,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Plugins {
     messaging: Settings,
-    #[serde(rename = "personal-hub")]
-    personal_hub: Option<toml::Table>,
     #[serde(flatten)]
     _others: toml::Table,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Harnesses {
-    default: Option<String>,
 }
 
 pub use muxscope_protocol::config_path as path;
@@ -57,16 +46,6 @@ fn parse(raw: &str) -> Result<Loaded> {
     Ok(Loaded {
         master: file.master,
         settings: file.plugins.messaging,
-        personal_hub: file
-            .plugins
-            .personal_hub
-            .is_some_and(|table| table.get("enabled") != Some(&toml::Value::Boolean(false))),
-        default_provider: file
-            .harnesses
-            .default
-            .as_deref()
-            .and_then(Provider::parse)
-            .unwrap_or(Provider::Claude),
     })
 }
 
@@ -103,8 +82,6 @@ default = "omp"
         assert_eq!(loaded.master.project, "master");
         assert_eq!(loaded.master.sessions.profiles.len(), 1);
         assert!(loaded.settings.telegram.is_some());
-        assert!(loaded.personal_hub);
-        assert_eq!(loaded.default_provider, Provider::Omp);
     }
 
     #[test]
