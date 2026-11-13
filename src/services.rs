@@ -190,6 +190,12 @@ fn service(declared: &ServiceDeclaration) -> Result<Service> {
             "service {}: a plugin raises only {RAISABLE_EVENTS:?}",
             declared.name
         );
+        // Each event belongs to its service's contract: `tasks` to `tasks`.
+        ensure!(
+            *event == declared.name,
+            "service {}: only the {event} service raises {event}",
+            declared.name
+        );
     }
     let mut events = declared.events.clone();
     events.sort_unstable();
@@ -564,10 +570,13 @@ mod tests {
     use std::sync::Arc;
 
     fn hub(callers: &[&str]) -> Value {
-        json!([{"name": "test-hub", "events": ["tasks"], "methods": [
-            {"name": "snapshot", "callers": callers, "deadline_ms": 2000, "max_calls": 1, "max_result": 64},
-            {"name": "slow", "deadline_ms": 50},
-        ]}])
+        json!([
+            {"name": "test-hub", "methods": [
+                {"name": "snapshot", "callers": callers, "deadline_ms": 2000, "max_calls": 1, "max_result": 64},
+                {"name": "slow", "deadline_ms": 50},
+            ]},
+            {"name": "tasks", "events": ["tasks"], "methods": [{"name": "projection"}]},
+        ])
     }
 
     /// The registry is the process's: these tests take turns.
@@ -595,6 +604,18 @@ mod tests {
         )
         .unwrap_err();
         assert!(event.to_string().contains("raises tasks"), "{event}");
+        // Only the tasks service raises tasks.
+        assert!(
+            set(
+                other,
+                "other",
+                &json!([{"name": "elsewhere", "events": ["tasks"],
+                "methods": [{"name": "x"}]}])
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("only the tasks service")
+        );
         for bad in [
             json!([{"name": "Bad", "methods": [{"name": "x"}]}]),
             json!([{"name": "b", "methods": []}]),

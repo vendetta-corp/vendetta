@@ -543,10 +543,10 @@ spoken reply's copy has empty `text` and its transcript in `spoken`.
 `reminder_times`, `project_ids`, and `updated_at`. A vault that cannot be read
 completely replies `available: false`, never a shorter list. While a device is
 connected, the server sends a changed list as a `tasks` event as soon as the
-Personal Hub plugin reports a vault change, so changes made elsewhere appear without asking.
+plugin serving tasks reports a change, so changes made elsewhere appear without asking.
 
 `task` `mutate` takes `{id?, expected_hash?, mutation_id, patch}`, the
-[personal-hub service](protocol.md#personal-hub)'s `task_mutate`: an edit names the task's current `hash` and conflicts if the
+[`tasks` service](protocol.md#tasks)'s `task_mutate`: an edit names the task's current `hash` and conflicts if the
 task changed; a snooze sets `snoozed_until` alone and never moves a deadline.
 `project_ids` lists Muxscope project names (hub project IDs where the hub has
 that project); a task without one is personal. `details` is plain text up to

@@ -1914,7 +1914,7 @@ impl App {
 
     fn open_tasks(&mut self, socket: &std::path::Path, calendar: bool) {
         if matches!(self.hub, crate::tasks_ui::Hub::Off) {
-            self.error = "Personal tasks need [plugins.personal-hub] and the chooser on the worker's tmux server.".into();
+            self.error = "Tasks need a plugin that serves them, such as personal-hub, and the chooser on the worker's tmux server.".into();
             return;
         }
         let mut screen = crate::tasks_ui::Screen::new(socket, self.hub_refresh.clone());

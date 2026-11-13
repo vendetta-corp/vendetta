@@ -144,15 +144,15 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             std::thread::sleep(refresh);
         }
     });
-    let hub_config = config.clone();
-    let mut hub_receiver = None;
+    let hub_receiver;
     let mut app = App::new(config);
     app.wake = Some(wake_sender.clone());
     app.hide_exited = load_hide_exited();
     app.file_open = load_file_open();
-    // Personal tasks come from the worker, reread when it reports a change. The
-    // worker serves the Master's tmux server, so other servers never read them.
-    if hub_config.serves_personal_hub() {
+    // Tasks come from whichever plugin serves the `tasks` service, through the
+    // worker, reread when it reports a change to them or to what is served.
+    // The worker serves the Master's tmux server, so other servers never read them.
+    {
         let (hub_sender, hub_results) = mpsc::sync_channel(1);
         let (refresh, refresh_requests) = mpsc::sync_channel::<()>(1);
         let hub_wake = wake_sender.clone();
@@ -166,19 +166,29 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             &socket,
                             &[
                                 muxscope_protocol::Topic::Tasks,
+                                muxscope_protocol::Topic::Services,
                                 muxscope_protocol::Topic::Resync,
                             ],
                         )?);
                     }
                     let watcher = watcher.as_ref().context("No worker connection")?;
-                    watcher.call(
-                        "service_call",
-                        serde_json::json!({"service": muxscope_protocol::services::PERSONAL_HUB,
-                            "method": "projection"}),
-                    )
+                    if !crate::tasks_ui::served(&watcher.call("services", serde_json::json!({}))?) {
+                        return Ok(None);
+                    }
+                    watcher
+                        .call(
+                            "service_call",
+                            serde_json::json!({"service": muxscope_protocol::tasks::SERVICE,
+                                "method": muxscope_protocol::tasks::PROJECTION}),
+                        )
+                        .map(Some)
                 })()
                 .map_err(|error| format!("{error:#}"))
-                .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot));
+                .and_then(|snapshot| {
+                    snapshot
+                        .map(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot))
+                        .transpose()
+                });
                 let failed = result.is_err();
                 if hub_sender.send(result).is_err() {
                     break;
@@ -207,7 +217,6 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
             }
         });
-        app.hub = crate::tasks_ui::Hub::Loading;
         app.hub_refresh = Some(refresh);
         hub_receiver = Some(hub_results);
     }
@@ -345,7 +354,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             }
             while let Some(result) = hub_receiver.as_ref().and_then(|r| r.try_recv().ok()) {
                 app.hub = match result {
-                    Ok(list) => crate::tasks_ui::Hub::Ready(list),
+                    Ok(None) => crate::tasks_ui::Hub::Off,
+                    Ok(Some(list)) => crate::tasks_ui::Hub::Ready(list),
                     Err(error) => crate::tasks_ui::Hub::Failed(error),
                 };
             }

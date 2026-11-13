@@ -27,10 +27,10 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
     let master = crate::config::load_current()
         .map(|config| config.master.project)
         .unwrap_or_default();
-    // The Personal Hub plugin's tasks, when it serves them.
+    // The tasks plugin's tasks, when one serves them.
     let tasks = match crate::services::call_as_worker(
-        muxscope_protocol::services::PERSONAL_HUB,
-        "projection",
+        muxscope_protocol::tasks::SERVICE,
+        muxscope_protocol::tasks::PROJECTION,
         json!({}),
         None,
         Some(OVERVIEW_TASKS),
@@ -127,5 +127,5 @@ fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<V
     Ok(json!({}))
 }
 
-/// How long the overview waits for the Personal Hub's tasks.
+/// How long the overview waits for the tasks plugin.
 const OVERVIEW_TASKS: std::time::Duration = std::time::Duration::from_secs(20);

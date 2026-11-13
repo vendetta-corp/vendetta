@@ -1483,8 +1483,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     ensure!(action == "mutate", "Unsupported task action");
                     (
                         "service_call",
-                        json!({"service": muxscope_protocol::services::PERSONAL_HUB,
-                            "method": "task_mutate", "args": value["args"]}),
+                        tasks_call(muxscope_protocol::tasks::TASK_MUTATE, value["args"].clone()),
                     )
                 };
                 spawn_call(
@@ -3012,9 +3011,9 @@ fn spawn_narration(
     Ok(())
 }
 
-/// A call to the Personal Hub plugin's service.
-pub(crate) fn hub_call(method: &str, args: Value) -> Value {
-    json!({"service": muxscope_protocol::services::PERSONAL_HUB, "method": method, "args": args})
+/// A call to the `tasks` service.
+pub(crate) fn tasks_call(method: &str, args: Value) -> Value {
+    json!({"service": muxscope_protocol::tasks::SERVICE, "method": method, "args": args})
 }
 
 /// The personal hub's active tasks for the Master's task view, with each
@@ -3026,7 +3025,7 @@ fn tasks(shared: &Shared) -> Value {
     let result = client(shared).and_then(|client| {
         client.call_timeout(
             "service_call",
-            hub_call("projection", json!({})),
+            tasks_call(muxscope_protocol::tasks::PROJECTION, json!({})),
             CALL_TIMEOUT,
         )
     });

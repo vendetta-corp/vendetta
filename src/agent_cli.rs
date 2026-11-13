@@ -387,7 +387,7 @@ pub(crate) fn hub(operation: HubOperation, request: Option<String>) -> Result<()
         ensure!(request.is_object(), "The request must be a JSON object");
         worker()?.call(
             "service_call",
-            serde_json::json!({"service": muxscope_protocol::services::PERSONAL_HUB,
+            serde_json::json!({"service": "personal-hub",
                 "method": method, "args": request}),
         )
     });

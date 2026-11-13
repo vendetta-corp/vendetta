@@ -22,7 +22,7 @@ plugin can ask but never decide.
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `muxscope providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
-| `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD, and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
+| `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`muxscope.TAILNET`, `muxscope-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
@@ -227,6 +227,9 @@ reads with `service_take` and answers with `service_reply`. A call is never rese
 plugin that serves something may also raise its change event (`raise_event`) and keep
 schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
 [protocol](protocol.md#services); `tests/services.py` runs a scripted one.
+
+Serving the [`tasks` service](protocol.md#tasks) (`projection`, `task_mutate`, and the
+`tasks` event) makes a plugin the task source every client shows.
 
 ## Turning one on
 

@@ -136,8 +136,8 @@ draws it there. Tab labels put each agent's status in the tmux status bar, over 
 
 Send a prompt on a cron schedule, once at a set time, or when a [webhook](docs/webhooks.md)
 calls, to a new agent, the same agent each time, or an existing conversation, with no
-crontab involved. Personal tasks live in the same screens when you use
-the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](docs/tasks.md)
+crontab involved. Personal tasks live in the same screens when a plugin serves them,
+such as the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](docs/tasks.md)
 
 ![The web client's schedules: a schedule's timing, agent, prompt, and run history](docs/images/web-schedules.png)
 

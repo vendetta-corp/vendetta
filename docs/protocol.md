@@ -58,7 +58,7 @@ connections always scan afresh.
 | `transcript {process_key}` | That agent's transcript grew or was replaced. |
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed. |
-| `tasks` | The Personal Hub's tasks or captures changed; the [personal-hub](#personal-hub) plugin raises it. |
+| `tasks` | The owner's tasks changed; the plugin serving [`tasks`](#tasks) raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
 | `alerts` | An agent's alert was set, came due, or was cancelled; read it through `alerts`. |
@@ -753,7 +753,7 @@ call to the plugin. Types are `muxscope-protocol`'s `services` module.
 | `service_call {service, method, args?, deadline_ms?}` | whoever the method's `callers` name | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. |
 | `service_take {call}` | the serving plugin | `{call, service, method, args, caller, deadline_ms}`, once; `deadline_ms` is when the caller stops waiting, in ms since the epoch. |
 | `service_reply {call, result?, error?}` | the serving plugin | Answers a call it took. `error` reaches the caller, cut to 400 characters. |
-| `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised. |
+| `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised, by the [`tasks`](#tasks) service. |
 
 A service: `{name, methods, events?}`. A method: `{name, callers?, deadline_ms?, max_args?,
 max_result?, max_calls?, people?}`; `people` `{each, all, max_args?, fill?}` lets people under
@@ -839,17 +839,53 @@ right before submitting: `{eligible: false}` ends the run `suppressed`, and an e
 it. Schedules with `master` are listed and changed only for the owner's chooser and
 supervised plugins.
 
-### Personal Hub
+### Tasks
 
-The `personal-hub` plugin serves the `personal-hub` service over a
-[Personal Hub](tasks.md) vault and raises `tasks`:
+One plugin may serve the `tasks` service: the owner's tasks for the chooser (**`p`**, **`C`**,
+project headers), the `overview`, the apps, messaging's Master messages, and the HUD. Clients
+find it in `services {}` and show no tasks while nothing serves it. It declares `events:
+["tasks"]` and raises `tasks` whenever its tasks change. Types are `muxscope-protocol`'s
+`tasks` module.
 
 | Method | Callers | Result |
 |---|---|---|
-| `snapshot`, `mutate`, `resolve`, `validate_reminder` | `master` | The hub operation of the same name (`validate_reminder` is `validate-reminder`) with `args` as its JSON request, as `muxscope hub` runs them. |
+| `projection {}` | `owner`, `plugin` | Every task, as one snapshot (below). |
+| `task_mutate {id?, expected_hash?, mutation_id, patch}` | `owner`, `plugin` | Applies an owner's edit: `{hash, ...}`, the task's new `hash`. |
+
+A projection: `{generation, complete, errors, timezone, as_of, tasks, pending,
+project_names, presentation_warnings}`. `generation` changes with anything in it;
+`complete: false` or any `errors` makes clients show nothing rather than a shorter list.
+`timezone` is an IANA zone and `as_of` an RFC 3339 time. `pending` lists `{id}` for each
+capture not yet a task; clients count them. `project_names` maps project ids to display
+names; `presentation_warnings` are display problems, such as a name that could not be
+read, which clients note but never show.
+
+A task: `{id, hash, title, details?, status, priority?, project_ids, scheduled?, deadline?,
+snoozed_until?, next_reminder?, reminder_times?, created_at?, updated_at?}`. `status` is
+`open`, `in_progress`, `blocked`, `done`, or `canceled`; `priority` `low`, `normal`,
+`high`, or `urgent`. `project_ids` are Muxscope project names; a task without one is
+personal. Times are RFC 3339. `scheduled` and `deadline` are `{zone, instant, local}`, an
+exact moment with `local` the same moment in `zone`'s offset, or `{zone, date,
+sort_instant}`, a whole day (`YYYY-MM-DD`) with `sort_instant` its start for `scheduled`
+and its end for `deadline`.
+
+A `task_mutate` edit names the task's current `hash` as `expected_hash` and must conflict,
+not overwrite, when the task changed; a new task has no `id` and needs a `title`.
+`mutation_id` (at most 128 bytes) makes a repeat of the same edit a no-op. `patch` holds
+only `title`, `details` (text up to 16 KiB), `status`, `priority`, `scheduled`, `deadline`,
+`snoozed_until`, and `project_ids` (up to 8 names of 1 to 128 bytes). A `title` comes with
+explicit `scheduled` and `deadline`, so no date is read from its words; `snoozed_until`
+comes alone and never moves a deadline. Callers never retry a failed or uncertain edit.
+
+### Personal Hub
+
+The `personal-hub` plugin serves [`tasks`](#tasks) from a [Personal Hub](tasks.md) vault,
+and the hub's own operations as the `personal-hub` service:
+
+| Method | Callers | Result |
+|---|---|---|
+| `snapshot`, `mutate`, `resolve`, `validate_reminder` | `master` | The hub operation of the same name (`validate_reminder` is `validate-reminder`) with `args` as its JSON request, as `muxscope service call personal-hub METHOD` runs them. |
 | `context`, `record_change` | `any` | The same, for project knowledge only. |
-| `projection` | `owner`, `plugin` | The hub's snapshot of tasks and captures. |
-| `task_mutate {id?, expected_hash?, mutation_id, patch}` | `owner`, `plugin` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a snooze changes nothing else. |
 | `reminder_status {provider, session_id, key}` | `plugin` | `{status}`: a reminder's delivery for that conversation (`submitted`, `suppressed`, `uncertain`, `delivered`), or `null`. |
 | `validate_reminder_eligibility {key}` | `plugin` | The hub's `validate-reminder`. |
 | `mark_reminders {keys, status}` | `plugin` | Messaging's receipt, `delivered`, `suppressed`, or `uncertain`, only for reminders now `submitted` or already so; the hub is told. |

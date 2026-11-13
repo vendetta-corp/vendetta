@@ -1,6 +1,7 @@
-//! Personal tasks and their calendar from the personal hub. Every edit goes
-//! through the hub's own guarded mutation, so the app and Telegram show the same
-//! thing. Hub calls never run on the input thread.
+//! Personal tasks and their calendar from the plugin serving the `tasks`
+//! service (docs/protocol.md, "Tasks"). Every edit goes through its guarded
+//! `task_mutate`, so the app and Telegram show the same thing. Calls never
+//! run on the input thread.
 use crate::{
     dialog::{self, BLUE, FG, GREEN, MUTED, PEACH, RED, SURFACE, YELLOW},
     keys::{Action, Keys},
@@ -568,13 +569,21 @@ struct Entry<'a> {
     late: bool,
 }
 
-/// The hub feed as the chooser last read it.
+/// Whether a `services` listing has a plugin serving tasks.
+pub(crate) fn served(listing: &Value) -> bool {
+    listing["services"].as_array().is_some_and(|services| {
+        services
+            .iter()
+            .any(|service| service["name"] == muxscope_protocol::tasks::SERVICE)
+    })
+}
+
+/// The tasks feed as the chooser last read it.
 #[derive(Default)]
 pub(crate) enum Hub {
-    /// Not configured, or not this chooser's tmux socket.
+    /// No plugin serves tasks, or not this chooser's tmux socket.
     #[default]
     Off,
-    Loading,
     Ready(TaskList),
     Failed(String),
 }
@@ -856,7 +865,7 @@ impl Screen {
             request["id"] = json!(task.id);
             request["expected_hash"] = json!(task.hash);
         }
-        // The Personal Hub plugin checks the change with the same validator as the app's.
+        // The tasks plugin checks the change with the same validator as the app's.
         let socket = self.socket.clone();
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
@@ -864,8 +873,8 @@ impl Screen {
                 .and_then(|server| {
                     server.call(
                         "service_call",
-                        json!({"service": muxscope_protocol::services::PERSONAL_HUB,
-                            "method": "task_mutate", "args": request}),
+                        json!({"service": muxscope_protocol::tasks::SERVICE,
+                            "method": muxscope_protocol::tasks::TASK_MUTATE, "args": request}),
                     )
                 })
                 .map_err(|error| format!("{error:#}"));
@@ -2004,10 +2013,9 @@ impl Screen {
         );
         let Some(list) = hub.list() else {
             let (text, tone) = match hub {
-                Hub::Loading => ("Reading personal tasks…".to_owned(), dialog::Tone::Info),
                 Hub::Failed(error) => (format!("Personal tasks are unavailable: {error}"), dialog::Tone::Bad),
                 _ => (
-                    "Personal tasks need [plugins.personal-hub] and the chooser on the worker's tmux server.".to_owned(),
+                    "Tasks need a plugin that serves them, such as personal-hub, and the chooser on the worker's tmux server.".to_owned(),
                     dialog::Tone::Info,
                 ),
             };

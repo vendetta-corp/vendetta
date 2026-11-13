@@ -104,7 +104,7 @@ type = "agents"
 # max = 8            # rows, 1–50
 
 [[plugins.hud.sections]]
-type = "todo"        # needs [plugins.personal-hub]
+type = "todo"        # needs a plugin serving tasks, such as personal-hub
 # max = 10
 
 [[plugins.hud.sections]]
