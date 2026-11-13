@@ -808,6 +808,7 @@ impl State {
             pins: self.pins(topic),
             muted: self.muted.contains(&topic.id),
             kept: self.kept.contains(&topic.id),
+            ephemeral: false,
             reload_pending: self.reloading.contains(&topic.id),
             deletes_ms: self.deletes.get(&topic.id).copied(),
             machine: self.machines.get(&topic.id).cloned(),

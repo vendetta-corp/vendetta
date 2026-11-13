@@ -91,7 +91,7 @@ Agent tools, which `muxscope agent` calls (its `--help` describes their argument
 `send_message`, `interrupt_agent`, `close_agent`, `create_agent`,
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
-`mute_agents`, `keep_agents`, `delete_member`, `auto_delete_plan`, `notify_reply`,
+`mute_agents`, `keep_agents`, `ephemeral_agents`, `delete_member`, `auto_delete_plan`, `notify_reply`,
 `launch_options`, and
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
@@ -167,8 +167,9 @@ one team. The Master neither manages a team nor joins one.
 | `teams` | `{teams: [{manager, members: [key], choices}]}`, members in the order they joined. A sub-manager is one team's `manager` and another's member. |
 | `team {manager?}` | `{manager, members, choices}`: the manager and each direct member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown", manager, managed_by, muted, kept}` when neither does), and its team's `choices`. A member with `manager: true` leads a team of its own. Without `manager`, the calling agent's team. |
 | `set_team_choice {manager?, provider?, model?, effort?}` | Sets what the manager's agents of `provider` (default: `[harnesses] default`) run with, replacing what it had; a part left out falls to `[harnesses.PROVIDER] team`. `{manager, choices}`. Without `manager`, the calling agent's team; an agent sets only its own. Refuses an effort or model the provider does not take. |
-| `launch_options` | What `create_agent` takes: `{default_provider, providers: [{provider, models, efforts, team: {model?, effort?}}]}`, each launchable provider's suggested models (`[harnesses.PROVIDER] models`; any other may be named), its efforts lowest first (none for OpenCode), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
+| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, providers: [{provider, models, efforts, team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, each launchable provider's suggested models (`[harnesses.PROVIDER] models`; any other may be named), its efforts lowest first (none for OpenCode), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
+| `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; the Master refuses it. |
 | `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. The receipt adds `conversation_key`, `prompted`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/muxscope/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. A manager that a manager creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Moves `members` into the manager's team, making it a manager. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (that manager when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its manager, and, when muted, that its replies reach that manager, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
@@ -257,10 +258,29 @@ process key until the provider names one). `list_agents`, `list_history`, `team`
 `deletes_ms`, when auto-delete will delete them (past means the next pass), while it
 is enabled and they are not excluded; absent otherwise.
 
+An ephemeral conversation is the owner's per-chat request that it go once idle: it is
+deleted after `[auto_delete] ephemeral_after` (default `30m`, from `1m` to `6d`) without
+activity, even while `[auto_delete] enabled` is false, and whatever `projects` and
+`skip_projects` say. Idle means no running turn, no open question or approval, no prompt
+waiting to be read, and no status change, message in, or reply out for that long. A live
+idle one is stopped with one SIGTERM, as `close_agent` stops an idle agent, judged afresh
+right before, and once seen exited is deleted as a confirmed `delete_history` deletes;
+a stopped one is deleted that long after it stopped. Files stay. Never the Master, a
+declared one, a manager whose team has members, a member while its manager runs, or one a
+schedule reuses or targets by session, and nothing while that state cannot be read. A
+check runs every minute, so one goes within two minutes of its deadline; it deletes at
+most 4 a check. Ephemeral conversations are kept like kept ones, in `ephemeral.json`.
+Keeping and ephemeral exclude each other: making a conversation ephemeral stops keeping
+it, and keeping it makes it no longer ephemeral. Deleting one by hand forgets it.
+`list_agents`, `list_history`, `team`, `overview`, and `canvas` entries carry `ephemeral`,
+always present, and an ephemeral one, live or exited, carries `deletes_ms` while it is
+idle and not exempt (past means the next check).
+
 | Method | Notes |
 |---|---|
 | `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
-| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (its manager is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
+| `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `muxscope agent ephemeral AGENT…` and `--off` call it. |
+| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (its manager is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
 
 Agents running in a [project machine](#project-machines) are listed too, under their
 own keys; see there for what differs.

@@ -70,7 +70,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,reload_pending,deletes_ms?,machine?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -104,6 +104,11 @@ Events (`type`):
   auto-delete never removes it. `deletes_ms`, on a stopped conversation only
   while auto-delete is on and would remove it, is when it will; clients show
   "Deletes in …" from it, and a bookmark glyph on kept chats' rows and header.
+  `ephemeral`, always present, marks a conversation that goes once idle for the
+  server's `ephemeral_after_ms` (see [the protocol](protocol.md#auto-delete)),
+  whether or not auto-delete is on; its `deletes_ms`, live or stopped, is when it
+  will while it stays idle, absent while it works, asks, or waits on an approval.
+  Clients show a timer glyph on ephemeral chats' rows and header.
   `reload_pending`, always present, is live state: the session reloads for new tools
   the admin shared once it is idle (it is working, asking, or waiting on approval
   now). Clients show a small quiet marker on the chat's row and header ("Updating
@@ -813,13 +818,14 @@ reply whole, Markdown included.
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
 replied as `sessions:[{name,cwd}]` once each by name, most recently used first,
 as the chooser ranks them), `options` (`launch_options`, replied as
-`{default_provider, providers:[{provider, models, efforts, team:{model?, effort?}}]}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models, efforts, team:{model?, effort?}}]}`:
 what `create` may take), `history` (`list_history`,
-replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,deletes_ms?}]`,
+replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (`create_agent`; an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
-project's group, starts it there, at its sharer's; `prompt`, its first message, is sent
+project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral, and
+the reply carries `ephemeral`; `prompt`, its first message, is sent
 once it takes input, through the usual guards, and the reply waits for that, up to
 about 30 s, with `prompted` and `prompt_error`), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
@@ -836,6 +842,11 @@ conversation from auto-delete, or no longer, by its chat or, for a `history`
 entry without one, its key; it replies `{conversation_key, kept}`, and every
 device gets the chat's `topic` event. Typing `/keep` or `/unkeep` in the chat
 does the same. A conversation deleted by hand loses its keep.
+
+`ephemeral {topic, ephemeral}` or `{conversation_key, ephemeral}` (`ephemeral_agents`)
+makes a conversation ephemeral, or no longer, the same way; it replies
+`{conversation_key, ephemeral}`, and every device gets the chat's `topic` event. Making a
+conversation ephemeral stops keeping it, and keeping it ends ephemeral.
 
 Teams (see [the protocol](protocol.md#teams)): `create` with `manager: true`, an
 optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
@@ -912,8 +923,8 @@ confirmation. Auto-delete removes a conversation the same way, with the same
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
-`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,deletes_ms?,peek?}`,
-`kept` and `deletes_ms` as on a chat, `peek` a live agent's newest prompts, replies, and in-between text, oldest first,
+`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?,peek?}`,
+`kept`, `ephemeral`, and `deletes_ms` as on a chat, `peek` a live agent's newest prompts, replies, and in-between text, oldest first,
 as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 (questions and approvals the longest waiting first, the rest the newest first,
 `ended` those that exited in the last day, whose `id` `resume` takes);
@@ -931,7 +942,7 @@ the unfinished tasks overdue, due, or starting today. Clients reread it on
 `canvas` (the core's `canvas`) replies with the board the desktop clients
 draw: every live agent as a window, in one frame per project, positions and
 sizes in terminal cells. `{as_of_ms, windows, frames}`: windows
-`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,exited?,kept,deletes_ms?,peek?,shared?}`,
+`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,exited?,kept,ephemeral,deletes_ms?,peek?,shared?}`,
 `parent` the `key` of the window whose agent launched this one, `terminal`
 whether `screens` has its screen, read by its `topic` (without either, show
 `peek`, as in the overview);
