@@ -169,16 +169,20 @@ fn sessions(client: &muxscope_protocol::Client) -> Result<Vec<Session>> {
 /// The Mod's helper for a Claude process: a plugin reload starts a new one.
 fn helper(pid: u32, start: &str) -> Option<String> {
     let prefix = format!("claude-native-{pid}-{start}-");
-    std::fs::read_dir(muxscope_protocol::state_directory())
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_owned();
+    let native = |path: &std::path::Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".json"))
+    };
+    crate::listing::list(&muxscope_protocol::state_directory(), native)?
+        .into_iter()
+        .filter_map(|(path, metadata)| {
+            let name = path.file_name()?.to_str()?.to_owned();
             let rest = name
                 .strip_prefix(&prefix)?
                 .strip_suffix(".json")?
                 .to_owned();
-            let modified = entry.metadata().ok()?.modified().ok()?;
+            let modified = metadata.modified().ok()?;
             Some((modified, rest))
         })
         .max()

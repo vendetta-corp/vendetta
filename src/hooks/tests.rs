@@ -325,3 +325,42 @@ fn aider_only_becomes_writable_at_an_explicit_normal_prompt() {
         );
     }
 }
+
+#[test]
+fn a_native_record_a_listing_missed_keeps_its_session() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let pid = std::process::id();
+    let start = process_start(pid);
+    let record = HookState {
+        provider: "claude".into(),
+        pid,
+        process_start: start.clone(),
+        session_id: "native-session".into(),
+        state: State::Idle,
+        activity: None,
+        question_pending: Some(false),
+        detail: "claude-native-idle".into(),
+        updated_ms: chrono::Utc::now().timestamp_millis(),
+        heartbeat_ms: chrono::Utc::now().timestamp_millis(),
+    };
+    let native = dir
+        .path()
+        .join(format!("claude-native-{pid}-{start}-{}-0.json", u32::MAX));
+    fs::write(&native, serde_json::to_vec(&record).unwrap()).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let listed = |paths: Vec<PathBuf>, seen: &mut std::collections::HashSet<PathBuf>| {
+        let found = crate::listing::complete(paths, seen, |_: &std::path::Path| true);
+        load_paths(found.into_iter().map(|(path, _)| path))
+    };
+    assert_eq!(
+        listed(vec![native.clone()], &mut seen)[&pid][0].session_id,
+        "native-session"
+    );
+    // The helper's heartbeat renamed over it while the directory was listed.
+    let temporary = native.with_extension("tmp");
+    fs::write(&temporary, serde_json::to_vec(&record).unwrap()).unwrap();
+    fs::rename(&temporary, &native).unwrap();
+    let missed = listed(Vec::new(), &mut seen);
+    assert_eq!(missed[&pid].len(), 1);
+    assert_eq!(missed[&pid][0].session_id, "native-session");
+}

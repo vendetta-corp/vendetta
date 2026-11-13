@@ -80,16 +80,17 @@ pub fn load() -> HashMap<u32, Vec<HookState>> {
 }
 
 fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
+    // A record renamed over during the listing is still read by its path:
+    // missing it would drop a live Claude's session for that scan.
+    let json = |path: &std::path::Path| path.extension().is_some_and(|s| s == "json");
+    let paths = crate::listing::list(dir, json).unwrap_or_default();
+    load_paths(paths.into_iter().map(|(path, _)| path))
+}
+
+fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookState>> {
     let mut hooks: HashMap<u32, Vec<HookState>> = HashMap::new();
     let mut native: HashMap<(u32, String), (HookState, bool)> = HashMap::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return hooks;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.extension().is_some_and(|s| s == "json") {
-            continue;
-        }
+    for path in paths {
         let Ok(raw) = fs::read(&path) else {
             continue;
         };

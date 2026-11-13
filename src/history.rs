@@ -774,7 +774,14 @@ fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
 }
 
 fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
-    let Ok(files) = fs::read_dir(dir) else {
+    // A journal renamed over during the listing is still read by its path.
+    let journal = |path: &Path| {
+        path.file_name().is_some_and(|name| name != "deleted.json")
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "json" || extension == "lock")
+    };
+    let Some(files) = crate::listing::list(dir, journal) else {
         return vec![];
     };
     let cleanup_lock = fs::File::open(dir)
@@ -794,17 +801,9 @@ fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
     let removed: std::collections::HashSet<_> =
         removed.into_iter().map(|entry| entry.agent).collect();
     let mut files: Vec<_> = files
-        .flatten()
-        .filter_map(|file| {
-            let path = file.path();
-            if file.file_name() == "deleted.json" {
-                return None;
-            }
+        .into_iter()
+        .filter_map(|(path, metadata)| {
             let extension = path.extension()?;
-            if extension != "json" && extension != "lock" {
-                return None;
-            }
-            let metadata = file.metadata().ok()?;
             let modified = metadata.modified().ok()?;
             if expired(modified) {
                 if cleanup_lock.is_some() {
@@ -915,20 +914,15 @@ fn own_session_file(
         .filter(|removed| removed.deleted_ms >= now - MAX_AGE_MS)
         .map(|removed| removed.agent)
         .collect();
-    fs::read_dir(directory)
-        .ok()?
-        .flatten()
-        .filter(|file| {
-            file.file_name()
-                .to_str()
-                .is_some_and(|name| name.ends_with(&suffix))
-                && file
-                    .metadata()
-                    .ok()
-                    .and_then(|metadata| metadata.modified().ok())
-                    .is_some_and(|modified| !expired(modified))
-        })
-        .filter_map(|file| fs::read(file.path()).ok())
+    let named = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(&suffix))
+    };
+    crate::listing::list(directory, named)?
+        .into_iter()
+        .filter(|(_, metadata)| metadata.modified().is_ok_and(|modified| !expired(modified)))
+        .filter_map(|(path, _)| fs::read(path).ok())
         .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
         .flatten()
         .filter(|entry| {
