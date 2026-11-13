@@ -5,6 +5,7 @@
 
 /// A point on a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct MarkPoint {
     pub x: f64,
     pub y: f64,
@@ -12,6 +13,7 @@ pub struct MarkPoint {
 
 /// A rectangle on a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct MarkRect {
     pub x: f64,
     pub y: f64,

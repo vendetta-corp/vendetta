@@ -67,17 +67,16 @@ public struct MarkStroke: Equatable, Sendable, Codable {
     public func simplified(aspect: Double = 1) -> MarkStroke {
         MarkStroke(
             width: markStrokeWidth(width: width),
-            points: markStrokePoints(points: points.map(\.kit), aspect: aspect).map { MarkPoint($0.x, $0.y) })
+            points: KitC.strokePoints(points, aspect: aspect))
     }
 
     /// Its points' bounds, widened by half its width (in the picture's
     /// height units through `aspect`, width over height), clamped to the picture.
     public func bounds(aspect: Double = 1) -> MarkRect {
-        let rect = markStrokeBounds(width: width, points: points.map(\.kit), aspect: aspect)
-        return MarkRect(x: rect.x, y: rect.y, w: rect.w, h: rect.h)
+        KitC.strokeBounds(width: width, points: points, aspect: aspect)
     }
 
-    public var isValid: Bool { markStrokeValid(width: width, points: points.map(\.kit)) }
+    public var isValid: Bool { KitC.strokeValid(width: width, points: points) }
 }
 
 /// Where on a picture a mark is.
@@ -473,7 +472,7 @@ public enum StrokeSimplifier {
     /// points remain, then even sampling. `aspect` (width over height) makes
     /// distances square on the picture.
     public static func simplify(_ points: [MarkPoint], max: Int, aspect: Double = 1) -> [MarkPoint] {
-        markSimplify(points: points.map(\.kit), max: UInt32(Swift.max(2, max)), aspect: aspect).map { MarkPoint($0.x, $0.y) }
+        KitC.simplify(points, max: Swift.max(2, max), aspect: aspect)
     }
 }
 

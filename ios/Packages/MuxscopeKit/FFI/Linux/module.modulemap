@@ -2,6 +2,7 @@
 // `ios/scripts/kit.sh linux`, found with `swift test -Xlinker -L<its folder>`.
 module MuxscopeKitFFI [system] {
     header "../include/MuxscopeKitFFI.h"
+    header "../include/MuxscopeKitC.h"
     link "muxscope_kit"
     export *
 }
