@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, preview } from "../kit/models";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, notifies, preview } from "../kit/models";
 import { type SchedulerStatus } from "../kit/schedules";
 import {
   type HistoryEntry,
@@ -1708,9 +1708,9 @@ export class AppStore {
     if (this.pushEnabled && !this.foreground) return;
     // A muted chat notifies no one; its alerts still sound, as `alert` does.
     if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
+    // A turn's in-between responses notify no one, as the server's pushes do not: only its end does.
+    if (!notifies(message)) return;
     const body = preview(message);
-    // A turn's thinking or tool calls alone notify no one, as the server's pushes do not.
-    if (!body && message.from === "agent" && message.kind === "text" && (message.format === "progress" || !!message.responses?.length)) return;
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
     const n = new Notification(title, { body: body || "New message", tag: `muxscope-${message.topic ?? "root"}` });
     n.onclick = () => {

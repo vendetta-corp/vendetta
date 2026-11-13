@@ -853,3 +853,31 @@ describe("a frame the client cannot apply", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("the browser's own notifications", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
+  it("never for a turn's in-between responses, only for its reply", () => {
+    const shown: { title: string; body?: string }[] = [];
+    class FakeNotification {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string, options: { body?: string }) {
+        shown.push({ title, body: options.body });
+      }
+      close() {}
+    }
+    vi.stubGlobal("Notification", FakeNotification);
+    if (typeof window !== "undefined") (window as unknown as { Notification: unknown }).Notification = FakeNotification;
+    const { store, receive } = connected();
+    Object.assign(store, { notificationsEnabled: true, pushEnabled: false, foreground: false });
+    const topic = { id: "t1", title: "tq-i-toi", state: "running", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false };
+    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic], messages: [], root_read: "0", queues: [] });
+    const message = (id: string, fields: Record<string, unknown>) => ({ id, topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "", format: "markdown", ...fields });
+    receive({ type: "message", seq: 2, message: message("10", { format: "progress", responses: ["By V I'll take it you mean B…"] }) });
+    receive({ type: "message", seq: 3, message: message("11", { format: "progress", text: "Reading the logs" }) });
+    expect(shown).toEqual([]);
+    receive({ type: "message", seq: 4, message: message("12", { text: "It means B." }) });
+    expect(shown).toEqual([{ title: "tq-i-toi", body: "It means B." }]);
+    vi.unstubAllGlobals();
+  });
+});

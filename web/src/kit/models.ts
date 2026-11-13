@@ -713,6 +713,17 @@ export function isFinal(message: Message): boolean {
   return message.from === "agent" && message.format === "markdown" && !message.step;
 }
 
+/**
+ * Whether a message may notify the owner: never a turn's in-between work (its
+ * running copy, a step, or one carrying responses), only what ends or stops a
+ * turn and what an agent sends on purpose; an alert always, as the server's
+ * pushes do.
+ */
+export function notifies(message: Message): boolean {
+  if (message.alert) return true;
+  return !(message.format === "progress" || !!message.step || !!message.responses?.length);
+}
+
 /** A chat row: one message, or a run of in-between responses shown folded. */
 export type ChatRow = { id: string; message: Message } | { id: string; responses: Message[] };
 

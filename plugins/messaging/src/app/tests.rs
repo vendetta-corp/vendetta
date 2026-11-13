@@ -835,8 +835,8 @@ fn thinking_and_tool_calls_are_marked_and_never_pushed() {
     );
     assert_eq!(message["thinking"], json!([0, 2]));
     assert_eq!(message["same"].as_array().unwrap().len(), 4);
-    // Tool calls are shown in the chat but never pushed.
-    assert_eq!(receiver.try_recv().unwrap().body, "Looking now");
+    // A turn's in-between responses are shown in the chat but never pushed.
+    assert!(receiver.try_recv().is_err());
     // Thinking alone is shown in the chat but pushes nothing.
     app.send_tracked(
         &destination,
@@ -867,6 +867,63 @@ fn thinking_and_tool_calls_are_marked_and_never_pushed() {
     let message = hub.lock().message_json(&topic, &id).unwrap();
     assert_eq!(message["responses"], json!(["Plain"]));
     assert!(message.get("thinking").is_none());
+}
+
+#[test]
+fn only_a_turns_end_a_question_and_an_alert_push_never_its_in_between_responses() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    // The turn's first response and later steps: shown, never pushed.
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(
+                json!({"text":"\u{2029}By V I'll take it you mean B\u{2029}","format":"progress"}),
+            ),
+        )
+        .unwrap();
+    app.edit(
+        &destination,
+        &id,
+        &rendered(json!({"text":"\u{2029}By V I'll take it you mean B\u{2029}\n\n\u{2029}Checking\u{2029}","format":"progress"})),
+    )
+    .unwrap();
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"Reading the logs","format":"progress"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().is_err());
+    // Its final reply pushes.
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"It means B.","format":"markdown"})),
+    )
+    .unwrap();
+    assert_eq!(receiver.try_recv().unwrap().body, "It means B.");
+    // A question pushes, marked as one.
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"Which corner?","format":"question"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().unwrap().question);
+    // An alert pushes with its sound.
+    app.alert(
+        Some(&destination),
+        7,
+        "Rest is over",
+        crate::app_wire::AlertSound::Bell,
+    )
+    .unwrap();
+    let alert = receiver.try_recv().unwrap();
+    assert_eq!(
+        (alert.body.as_str(), alert.sound),
+        ("Rest is over", Some(crate::app_wire::AlertSound::Bell))
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]

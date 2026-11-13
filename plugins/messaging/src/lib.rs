@@ -828,7 +828,8 @@ pub(crate) trait Transport: Send {
     /// auto-delete or when that deletes it.
     fn set_chats(&mut self, _chats: &[Chat]) {}
     /// While set, what is sent goes without a sound, as into a muted chat:
-    /// the router sets it around a quiet turn's final reply and progress.
+    /// the router sets it around every turn's progress and a quiet turn's
+    /// final reply.
     fn set_quiet(&mut self, _quiet: bool) {}
     /// Whether this transport's clients open `muxscope://` references
     /// themselves; for any other the router rewrites them first.
