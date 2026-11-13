@@ -244,6 +244,25 @@ test("a phone's attach menu offers the camera, as on iOS", async ({ page }) => {
   expect(await picked.element().getAttribute("capture")).toBe("environment");
 });
 
+test("each mark draws in its brand's colours, the dark variant on a dark page", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radio", { name: "History" }).tap();
+  const overview = page.locator(".sidebar");
+  const fills = async (name: string) => {
+    const mark = overview.getByRole("img", { name, exact: true }).first();
+    await expect(mark.locator("path").first(), name).toBeAttached();
+    return mark.locator("path").evaluateAll((paths) => paths.map((p) => getComputedStyle(p).fill));
+  };
+  // Claude's coral either way; OpenAI's mark white on a dark page, black on a light one; OMP's bars likewise.
+  expect((await fills("Claude"))[0]).toBe("rgb(217, 119, 87)");
+  expect(await fills("Codex")).toEqual(["rgb(255, 255, 255)"]);
+  expect((await fills("OMP")).slice(0, 2)).toEqual(["rgb(250, 250, 250)", "rgb(249, 115, 22)"]);
+  await page.emulateMedia({ colorScheme: "light" });
+  expect((await fills("Claude"))[0]).toBe("rgb(217, 119, 87)");
+  expect(await fills("Codex")).toEqual(["rgb(0, 0, 0)"]);
+  expect((await fills("OMP")).slice(0, 2)).toEqual(["rgb(13, 13, 13)", "rgb(249, 115, 22)"]);
+});
+
 test("each provider shows as its own small mark, named for assistive technology", async ({ page }) => {
   await open(page);
   await page.getByRole("radio", { name: "History" }).tap();

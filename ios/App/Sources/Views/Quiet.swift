@@ -1028,8 +1028,9 @@ struct ProjectColorMenu: View {
     }
 }
 
-/// The provider as its own mark (Assets' `provider-claude` and so on; any other as a
-/// chip), in the surrounding text's colour; its name is what VoiceOver reads.
+/// The provider as its own mark in the brand's own colours, its dark variant in dark
+/// mode (Assets' `provider-claude` and so on; any other as a chip in the text's colour);
+/// its name is what VoiceOver reads.
 struct ProviderIcon: View {
     var provider: String
     /// The mark's side; by default about a caption's cap height, following the reader's text size.
@@ -1067,7 +1068,7 @@ struct ProviderIcon: View {
             Group {
                 if let asset = Self.asset(provider) {
                     Image(asset)
-                        .renderingMode(.template)
+                        .renderingMode(.original)
                         .resizable()
                         .scaledToFit()
                         .frame(width: size ?? standard, height: size ?? standard)

@@ -474,12 +474,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A provider, as its icon in the line's colour. */
+/* A provider, as its mark in the brand's own colours: its dark variant on a dark page. */
 .provider-icon {
   display: inline-flex;
   flex: none;
   align-items: center;
   align-self: center;
+}
+.provider-icon__fill {
+  fill: var(--mark-d);
+}
+:root[data-mode="light"] .provider-icon__fill {
+  fill: var(--mark-l);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-mode]) .provider-icon__fill {
+    fill: var(--mark-l);
+  }
 }
 /* In a row's meta line, the bar leads the project's name. */
 .row__meta .q-pbar {

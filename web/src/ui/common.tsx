@@ -1,6 +1,6 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
 import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Users } from "lucide-react";
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
 import { stateLabel } from "../kit/models";
@@ -848,20 +848,35 @@ export function providerName(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 
-/** A provider as its own mark (any other as a chip), in the surrounding text's colour; its name is the label. */
+/** A provider as its own mark in its own colours (any other as a chip, in the text's colour); its name is the label. */
 export function ProviderIcon({ provider, size = 12, className, decorative }: { provider: string; size?: number; className?: string; decorative?: boolean }) {
   const logo = PROVIDER_LOGOS[provider];
+  const gradient = useId();
   const name = providerName(provider);
   // Beside its name, it is the name's picture alone.
   const named = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": name, title: name };
   return (
     <span className={cx("provider-icon", className)} {...named} data-provider={logo ? provider : undefined}>
       {logo ? (
-        <svg width={size} height={size} viewBox={logo.viewBox} fill="currentColor" aria-hidden>
+        <svg width={size} height={size} viewBox={logo.viewBox} aria-hidden>
+          {logo.gradient && (
+            <defs>
+              <radialGradient id={gradient} cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform={logo.gradient.transform}>
+                {logo.gradient.stops.map(([offset, color]) => (
+                  <stop key={offset} offset={offset} stopColor={color} />
+                ))}
+              </radialGradient>
+            </defs>
+          )}
           <g transform={logo.transform}>
-            {logo.paths.map((p, i) => (
-              <path key={i} d={p.d} fillRule={p.rule} fillOpacity={p.opacity} />
-            ))}
+            {logo.paths.map((p, i) =>
+              p.fill === "gradient" ? (
+                <path key={i} d={p.d} fill={`url(#${gradient})`} fillRule={p.rule} fillOpacity={p.opacity} />
+              ) : (
+                // The page's mode picks the brand's light or dark colour (quiet.css).
+                <path key={i} d={p.d} className="provider-icon__fill" style={{ "--mark-l": p.fill, "--mark-d": p.dark ?? p.fill } as CSSProperties} fillRule={p.rule} fillOpacity={p.opacity} />
+              ),
+            )}
           </g>
         </svg>
       ) : (
