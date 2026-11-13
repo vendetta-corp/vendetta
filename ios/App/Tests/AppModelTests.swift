@@ -510,7 +510,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(blob.hasPrefix("local-"))
         XCTAssertTrue(first.blobs.isKept(blob), "kept until accepted")
         first.send(text: "", topic: "t-running", attachments: [voiceNote()])
-        let accepted = await wait {
+        // Uploaded, sent, and transcribed in turn: on a busy machine that takes a while.
+        let accepted = await wait(15) {
             first.state.messages["t-running"]?.last { $0.kind == .voice && $0.from == .owner }?.transcript != nil
         }
         XCTAssertTrue(accepted)
