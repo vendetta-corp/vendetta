@@ -72,42 +72,52 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     }
 }
 
-/// What deleting an exited conversation deletes, for the owner to confirm,
-/// and the plan to send back unchanged.
-public struct HistoryDeletion: Equatable, Sendable, Identifiable {
-    /// A topic or chat the deletion removes.
-    public struct Place: Equatable, Sendable, Hashable {
-        public var platform: String
-        public var name: String
+/// An agent the owner chose to delete: the one behind a chat, or a history
+/// entry's conversation. The app asks where Delete was chosen, then sends
+/// `agents delete` with `args`; nothing goes into the chat.
+public struct AgentDeletion: Equatable, Sendable, Identifiable {
+    /// The chat's ID, or the history entry's.
+    public var id: String
+    public var title: String
+    /// What `agents delete` names: the chat, or the conversation.
+    public var args: [String: JSON]
 
-        /// As a confirmation names it, such as Telegram topic “Coach”.
-        public var label: String {
-            let kind =
-                switch platform {
-                case "telegram": "Telegram topic"
-                case "discord": "Discord channel"
-                case "app": "App chat"
-                default: platform.capitalized
-                }
-            return "\(kind) “\(name)”"
-        }
+    /// The agent behind a chat.
+    public static func chat(_ topic: String, title: String) -> AgentDeletion {
+        AgentDeletion(id: topic, title: title, args: ["topic": .string(topic)])
     }
 
-    public var entry: HistoryEntry
-    public var plan: String
-    public var title: String
-    public var places: [Place]
-    public var id: String { entry.id }
+    /// A history entry's conversation, by its key; by its chat when it has none.
+    public init(entry: HistoryEntry) {
+        id = entry.id
+        title = entry.title
+        args = entry.conversationKey.isEmpty
+            ? ["topic": entry.topic.map(JSON.string) ?? .null]
+            : ["conversation_key": .string(entry.conversationKey)]
+    }
 
-    public init?(_ value: JSON, entry: HistoryEntry) {
-        guard let plan = value["plan"].string, !plan.isEmpty else { return nil }
-        self.entry = entry
-        self.plan = plan
-        title = value["title"].string.flatMap { $0.isEmpty ? nil : $0 } ?? entry.title
-        places = (value["topics"].array ?? []).compactMap { topic in
-            guard let platform = topic["platform"].string, let name = topic["name"].string else { return nil }
-            return Place(platform: platform, name: name)
+    init(id: String, title: String, args: [String: JSON]) {
+        self.id = id
+        self.title = title
+        self.args = args
+    }
+
+    /// What goes, and what stays, under the confirmation's question.
+    public static let message =
+        "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay."
+
+    /// The confirmation's question: one by its title, several by count.
+    public static func question(_ deletions: [AgentDeletion]) -> String {
+        deletions.count == 1 ? "Delete \(deletions[0].title)?" : "Delete \(deletions.count) Chats?"
+    }
+
+    /// What the toast says once done: those `deleted` of `total`, and the
+    /// first refusal when any was refused.
+    public static func outcome(deleted: [AgentDeletion], of total: Int, error: String?) -> String {
+        guard let error else {
+            return deleted.count == 1 ? "Deleted \(deleted[0].title)" : "Deleted \(deleted.count) chats"
         }
+        return total == 1 || deleted.isEmpty ? error : "Deleted \(deleted.count) of \(total); \(error)"
     }
 }
 

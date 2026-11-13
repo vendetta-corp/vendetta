@@ -339,8 +339,8 @@ final class AppModel {
     /// shown as starting until the server lists them live or a minute passes.
     var resumingConversations: Set<String> = []
     var resumingTopics: Set<String> = []
-    /// History entries being planned for deletion or deleted, by history ID.
-    var deletingHistory: Set<String> = []
+    /// Agents being deleted, by chat or history entry ID.
+    var deletingAgents: Set<String> = []
     /// Agents started from this device, until their chats appear.
     var launches = Launches()
     /// Agents started from this device whose chats have yet to appear.

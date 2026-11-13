@@ -209,7 +209,7 @@ struct HistoryList: View {
     var query: String
     @Binding var tab: HomeTab
     @State private var resuming: HistoryEntry?
-    @State private var deleting: HistoryDeletion?
+    @State private var deleting: AgentDeletion?
     @State private var loaded = false
 
     var body: some View {
@@ -268,25 +268,15 @@ struct HistoryList: View {
             Text(model.resumeWording(resuming?.project))
         }
         .confirmationDialog(
-            "Delete \(deleting?.title ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible
+            deleting.map { AgentDeletion.question([$0]) } ?? "",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible
         ) {
             if let deletion = deleting {
-                Button("Delete", role: .destructive) { Task { await model.delete(deletion) } }
+                Button("Delete", role: .destructive) { Task { await model.delete([deletion]) } }
             }
         } message: {
-            if let deletion = deleting {
-                Text(Self.deletes(deletion))
-            }
+            Text(AgentDeletion.message)
         }
-    }
-
-    /// What a deletion takes with it, and what it keeps.
-    static func deletes(_ deletion: HistoryDeletion) -> String {
-        let places = deletion.places.isEmpty
-            ? "It has no chats or topics."
-            : "Also deletes " + ListFormatter.localizedString(byJoining: deletion.places.map(\.label)) + "."
-        return places + " The conversation's files stay on the computer."
     }
 
     /// A conversation to keep: one with a key, or a chat here; never the Master's.
@@ -297,9 +287,7 @@ struct HistoryList: View {
     }
 
     private func askToDelete(_ entry: HistoryEntry) {
-        Task {
-            if let plan = await model.planDeletion(entry) { deleting = plan }
-        }
+        deleting = AgentDeletion(entry: entry)
     }
 
     /// A quiet section label, like the chat list's project headers.
@@ -352,7 +340,7 @@ struct HistoryList: View {
                 Button { Task { await model.setKept(entry, !kept) } } label: {
                     kept ? Label("Don’t Keep", systemImage: "bookmark.slash") : Label("Keep", systemImage: "bookmark")
                 }
-                .disabled(model.keeping.contains(model.keepKey(entry)) || model.deletingHistory.contains(entry.id))
+                .disabled(model.keeping.contains(model.keepKey(entry)) || model.deletingAgents.contains(entry.id))
                 .accessibilityIdentifier("history-keep")
             }
             if exited {
@@ -403,7 +391,7 @@ struct HistoryRow: View {
                     TeamTagMark(topic: topic, part: .member, separated: true)
                     Spacer(minLength: 4)
                     DeletesIn(deletesMs: entry.deletesMs, font: Quiet.Fonts.time)
-                    if model.deletingHistory.contains(entry.id) {
+                    if model.deletingAgents.contains(entry.id) {
                         Spinner(color: Quiet.alarm, lineWidth: 1.5).frame(width: 13, height: 13)
                             .accessibilityLabel("Deleting")
                     } else if exited {

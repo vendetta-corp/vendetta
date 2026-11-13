@@ -344,19 +344,28 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(projects, [ProjectSession(name: "alpha", cwd: "/a"), ProjectSession(name: "zeta", cwd: "/z")])
     }
 
-    func testADeletionPlanNamesEachTopicAndKeepsThePlanAsSent() {
-        let entry = HistoryEntry.list([
-            "entries": [["id": "h1", "title": "Coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false]]
-        ])[0]
-        let plan = HistoryDeletion(
-            ["plan": #"{"entries":[1]}"#, "title": "Personal coach",
-             "topics": [["platform": "telegram", "name": "Coach"], ["platform": "app", "name": "Coach"], ["platform": "discord"]]],
-            entry: entry)
-        XCTAssertEqual(plan?.plan, #"{"entries":[1]}"#)
-        XCTAssertEqual(plan?.title, "Personal coach")
-        XCTAssertEqual(plan?.places.map(\.label), ["Telegram topic “Coach”", "App chat “Coach”"])
-        XCTAssertNil(HistoryDeletion(["title": "Coach"], entry: entry), "nothing to confirm without a plan")
-        XCTAssertEqual(HistoryDeletion(["plan": "p", "topics": []], entry: entry)?.title, "Coach")
+    func testADeletionNamesTheChatOrConversationAndReadsAsAsked() {
+        let entries = HistoryEntry.list([
+            "entries": [
+                ["id": "h1", "title": "Coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1,
+                 "conversation_key": "k", "kept": false, "ephemeral": false],
+                ["id": "h2", "title": "Docs", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1,
+                 "topic": "t-docs", "conversation_key": "", "kept": false, "ephemeral": false],
+            ]
+        ])
+        let coach = AgentDeletion(entry: entries[0])
+        XCTAssertEqual(coach.args, ["conversation_key": "k"])
+        XCTAssertEqual(AgentDeletion(entry: entries[1]).args, ["topic": "t-docs"], "an entry with no key goes by its chat")
+        let chat = AgentDeletion.chat("t-lead", title: "Release lead")
+        XCTAssertEqual(chat.args, ["topic": "t-lead"])
+        XCTAssertEqual(AgentDeletion.question([chat]), "Delete Release lead?")
+        XCTAssertEqual(AgentDeletion.question([chat, coach]), "Delete 2 Chats?")
+        XCTAssertEqual(AgentDeletion.outcome(deleted: [chat], of: 1, error: nil), "Deleted Release lead")
+        XCTAssertEqual(AgentDeletion.outcome(deleted: [chat, coach], of: 2, error: nil), "Deleted 2 chats")
+        let refused = "It is kept; stop keeping it first. Nothing was deleted."
+        XCTAssertEqual(AgentDeletion.outcome(deleted: [], of: 1, error: refused), refused)
+        XCTAssertEqual(AgentDeletion.outcome(deleted: [chat], of: 2, error: refused), "Deleted 1 of 2; \(refused)")
+        XCTAssertEqual(AgentDeletion.outcome(deleted: [], of: 2, error: refused), refused)
     }
 
     func testPinsPutPinnedProjectsAndChatsFirstInPinOrder() {
