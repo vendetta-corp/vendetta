@@ -78,9 +78,9 @@ swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing \
   -c -o "$out/ShareQueue.o" "$pkg/Sources/ShareQueue/"*.swift || fail "ShareQueue"
 
 step "MuxscopeShare (the share extension)"
-mapfile -t share < <(sources "$ios/Share")
+mapfile -t appex < <(sources "$ios/Share")
 swiftc -module-name MuxscopeShare -parse-as-library -wmo -D DEBUG -I "$out" \
-  -c -o "$out/MuxscopeShare.o" "${share[@]}" || fail "the share extension"
+  -c -o "$out/MuxscopeShare.o" "${appex[@]}" || fail "the share extension"
 
 step "Muxscope (the app)"
 mapfile -t app < <(sources "$ios/App/Sources")
