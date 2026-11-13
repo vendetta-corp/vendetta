@@ -44,7 +44,7 @@ final class StatePersistenceTests: XCTestCase {
         XCTAssertEqual(StatePersistence(url: url).load(), state)
 
         state.upsert(Message(id: "4", topic: "t1", from: .agent, ts: 4, text: "four"))
-        state.messages["t2"] = nil
+        state.remove("t2") { _ in true }
         persistence.save(state)
         persistence.saveNow(state)
         XCTAssertEqual(chats(persistence).count, 2)
