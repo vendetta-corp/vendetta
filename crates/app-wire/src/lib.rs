@@ -1903,6 +1903,10 @@ pub struct Overview {
     /// Project files waiting for trust or invalid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub project_files: Vec<ProjectFile>,
+    /// Every project colour the server keeps, each live project's among
+    /// them, so lists colour projects with no live agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<ProjectColor>,
 }
 
 #[typeshare]
@@ -1942,6 +1946,12 @@ pub struct OverviewAgent {
     /// first, when it has a transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peek: Vec<OverviewMessage>,
+    /// A live agent's todo list of its current or last turn, in its chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo: Option<TodoProgress>,
+    /// The schedule that started this live agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
 }
 
 /// One message of an overview peek, as one plain paragraph.
@@ -2041,208 +2051,24 @@ pub struct OverviewTask {
     pub overdue: bool,
 }
 
-/// The canvas: every live agent as a window on a board, in one frame per
-/// project. Positions and sizes are in terminal cells.
+/// A project's own colour, as `canvas_color` set it or the server gave it.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Canvas {
-    pub as_of_ms: Millis,
-    pub windows: Vec<CanvasWindow>,
-    pub frames: Vec<CanvasFrame>,
-    /// What started windows besides the owner and other agents.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<CanvasNote>,
-    /// Every project colour the server keeps, frame or not, so lists colour
-    /// projects with no live agent.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub colors: Vec<CanvasColor>,
-}
-
-/// A project's own colour, as `canvas_color` set it or the board gave it.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CanvasColor {
+pub struct ProjectColor {
     pub project: String,
-    /// Another person's shared project: their name, as on its frame.
+    /// Another person's shared project: their name, which `canvas_color` takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
     /// 0 to 11: hue `45 + 30 × color` degrees.
     pub color: u32,
 }
 
-/// A note on the board for what started agents: a schedule. It sits in the
-/// frame of the agents it started, above them; their `parent` is its `key`.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CanvasNote {
-    pub key: String,
-    pub kind: NoteKind,
-    /// The schedule's id, which the schedule screens open.
-    pub id: String,
-    pub title: String,
-    pub detail: String,
-    pub project: String,
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-}
-
+/// How far an agent is through its current turn's todo list.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NoteKind {
-    Schedule,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CanvasWindow {
-    /// What `canvas_move` takes: the conversation, or the process before
-    /// its provider names one.
-    pub key: String,
-    pub title: String,
-    pub provider: String,
-    pub project: String,
-    pub state: TopicState,
-    pub detail: String,
-    pub updated_ms: Millis,
-    /// Its app chat, when it has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
-    pub conversation_key: String,
-    /// The `key` of the window whose agent launched this one, or of the
-    /// note for the schedule that did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-    /// It runs in a terminal whose screen `screens` sends; otherwise show
-    /// its `peek`.
-    pub terminal: bool,
-    /// An ended conversation: one that started a live window, or any, when
-    /// the client asked for them.
-    #[serde(default)]
-    pub exited: bool,
-    /// The owner keeps the conversation: auto-delete never removes it.
-    pub kept: bool,
-    /// It goes once idle for the server's `ephemeral_after_ms`; its
-    /// `deletes_ms`, live or stopped, is when, while it stays idle.
-    pub ephemeral: bool,
-    /// When auto-delete will remove this stopped conversation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deletes_ms: Option<Millis>,
-    /// The project machine the agent runs in; absent for the computer's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<AgentMachine>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub peek: Vec<OverviewMessage>,
-    /// Another person shares this agent; its frame is their project's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared: Option<SharedFrom>,
-}
-
-/// What a project's frame shows: its most urgent window.
-#[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FrameState {
-    /// A question or an approval.
-    Attention,
-    Running,
-    Ready,
-    Unknown,
-}
-
-/// A project's frame: its windows' bounds, with room for its header.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CanvasFrame {
-    pub project: String,
-    pub state: FrameState,
-    /// The project's own color, 0 to 11: hue `45 + 30 × color` degrees.
-    pub color: u32,
-    /// The project of the frame above it in the board's tree.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-    /// Another person's project shared with the owner: their name, which
-    /// `canvas_color` takes with the project, apart from a same-named one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub person: Option<String>,
-    /// That person's display name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_by: Option<String>,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CanvasMove {
-    pub key: String,
-    pub x: i32,
-    pub y: i32,
-}
-
-/// A window's height on this client's board, in rows: in Chat view, its
-/// title bar and its whole latest exchange at 80 columns.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CanvasSize {
-    pub key: String,
-    pub h: u32,
-}
-
-/// A chat's terminal screen, as `screens` sends it.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Screen {
-    pub topic: String,
-    /// Changes whenever the screen does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cols: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rows: Option<u32>,
-    /// Absent when `hash` is the one the client sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lines: Option<Vec<Vec<ScreenRun>>>,
-    /// `no_terminal`, `not_live`, or `error`, when there is no screen.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<String>,
-}
-
-/// Text in one style. A color is `"0"` to `"15"`, the client's terminal
-/// palette, or `"#rrggbb"`.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScreenRun {
-    pub t: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fg: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bg: Option<String>,
-    /// Bold.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub b: bool,
-    /// Dim.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub d: bool,
-    /// Italic.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub i: bool,
-    /// Underlined.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub u: bool,
-    /// Inverse: foreground and background swapped.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub v: bool,
+pub struct TodoProgress {
+    pub done: u32,
+    pub total: u32,
 }
 
 /// A frame of the given `type` with the value's fields.

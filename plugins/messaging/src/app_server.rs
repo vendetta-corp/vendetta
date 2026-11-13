@@ -53,8 +53,6 @@ const ACCEPT_WATCH: Duration = Duration::from_secs(60);
 /// A connection's pass: past a worker call's [`CALL_TIMEOUT`] and a write's 10 s.
 const CONNECTION_WATCH: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-/// The most chats whose screens one `screens` asks for.
-const SCREENS: usize = 24;
 /// A manual run launches or resumes an agent and waits for its prompt.
 const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 /// Failed authentications tolerated per window before all attempts wait.
@@ -1543,18 +1541,6 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     )?;
                     return Ok(None);
                 }
-                if kind == "agents" && action == "screens" {
-                    let wanted = screen_args(shared, &value["args"])?;
-                    spawn_request(
-                        shared,
-                        connection,
-                        kind,
-                        request,
-                        action.to_owned(),
-                        move |worker| screens(worker, &wanted),
-                    )?;
-                    return Ok(None);
-                }
                 if kind == "agents" && action == "avatar" {
                     set_avatar(shared, &value["args"])?;
                     return Ok(Some(
@@ -1697,7 +1683,7 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 
 /// The agent tool behind an app action: projects to start in, history of live
 /// and exited conversations, starting a new agent, resuming an exited one, the
-/// overview, and the canvas. History handles stay valid on this plugin's shared control connection.
+/// overview, and a project's colour. History handles stay valid on this plugin's shared control connection.
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_tmux_sessions",
@@ -1710,9 +1696,6 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "trust_project" => "trust_project",
         "start_declared" => "start_declared",
         "approve_project_item" => "approve_project_item",
-        "canvas" => "canvas",
-        "canvas_move" => "canvas_move",
-        "canvas_tidy" => "canvas_tidy",
         "canvas_color" => "canvas_color",
         _ => bail!("Unsupported agent action"),
     };
@@ -1721,25 +1704,6 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         Value::Object(_) => args.clone(),
         _ => bail!("Agent arguments must be an object"),
     };
-    if matches!(action, "canvas" | "canvas_move") {
-        let sizes: Vec<wire::CanvasSize> = match &args["sizes"] {
-            Value::Null => Vec::new(),
-            sizes => serde_json::from_value(sizes.clone()).context("Invalid canvas sizes")?,
-        };
-        arguments = json!({ "sizes": sizes });
-    }
-    if matches!(action, "canvas" | "canvas_move" | "canvas_tidy") {
-        let exited = match &args["exited"] {
-            Value::Null => false,
-            exited => exited.as_bool().context("Invalid canvas exited flag")?,
-        };
-        arguments["exited"] = json!(exited);
-    }
-    if action == "canvas_move" {
-        let moves: Vec<wire::CanvasMove> =
-            serde_json::from_value(args["moves"].clone()).context("Invalid canvas moves")?;
-        arguments["moves"] = json!(moves);
-    }
     if action == "canvas_color" {
         let project = args["project"].as_str().context("Missing canvas project")?;
         let color = args["color"].as_u64().context("Missing canvas color")?;
@@ -1794,109 +1758,6 @@ fn stop_args(shared: &Shared, args: &Value, action: &str) -> Result<String> {
         .as_str()
         .unwrap_or_default()
         .to_owned())
-}
-
-/// A chat whose screen `screens` asks for: its conversation when it has
-/// one, and the screen's hash the client already has.
-struct Wanted {
-    topic: String,
-    conversation: Option<String>,
-    hash: Option<String>,
-}
-
-/// The chats whose screens `screens` asks for: each topic, its conversation
-/// when it has one, and the screen's hash the client already has.
-fn screen_args(shared: &Shared, args: &Value) -> Result<Vec<Wanted>> {
-    let topics = args["topics"].as_array().context("Missing chats")?;
-    ensure!(topics.len() <= SCREENS, "At most {SCREENS} screens at once");
-    let bindings = bindings(shared);
-    topics
-        .iter()
-        .map(|wanted| {
-            let topic = wanted["topic"].as_str().context("Missing chat")?.to_owned();
-            let conversation = bindings
-                .get(&topic)
-                .and_then(|binding| binding["conversation_key"].as_str())
-                .map(str::to_owned);
-            let hash = wanted["hash"].as_str().map(str::to_owned);
-            Ok(Wanted {
-                topic,
-                conversation,
-                hash,
-            })
-        })
-        .collect()
-}
-
-/// Each chat's terminal screen through the worker's `screen`, without its
-/// lines while the client's hash is current. Reads only, so nothing here is
-/// uncertain.
-fn screens(worker: &Shared, wanted: &[Wanted]) -> Result<Value> {
-    let client = client(worker)?;
-    let listed = client.call_timeout("list_agents", json!({}), CALL_TIMEOUT)?;
-    let agents = listed["agents"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut screens = Vec::new();
-    for Wanted {
-        topic,
-        conversation,
-        hash,
-    } in wanted
-    {
-        let mut screen = wire::Screen {
-            topic: topic.clone(),
-            hash: None,
-            cols: None,
-            rows: None,
-            lines: None,
-            unavailable: None,
-        };
-        let running: Vec<&Value> = agents
-            .iter()
-            .filter(|agent| {
-                conversation
-                    .as_deref()
-                    .is_some_and(|key| agent["conversation_key"] == key)
-            })
-            .collect();
-        let agent = match running.as_slice() {
-            [agent] => *agent,
-            _ => {
-                screen.unavailable = Some("not_live".into());
-                screens.push(screen);
-                continue;
-            }
-        };
-        if !has_terminal(agent) {
-            screen.unavailable = Some("no_terminal".into());
-            screens.push(screen);
-            continue;
-        }
-        match client.call_timeout("screen", json!({"id": agent["id"]}), CALL_TIMEOUT) {
-            Ok(value) => {
-                let current = value["hash"].as_str().map(str::to_owned);
-                if current.is_some() && current != *hash {
-                    screen.cols = value["cols"].as_u64().and_then(|n| u32::try_from(n).ok());
-                    screen.rows = value["rows"].as_u64().and_then(|n| u32::try_from(n).ok());
-                    screen.lines = Some(serde_json::from_value(value["lines"].clone())?);
-                }
-                screen.hash = current;
-            }
-            Err(error) => {
-                if error
-                    .downcast_ref::<muxscope_protocol::Uncertain>()
-                    .is_some()
-                {
-                    forget_client(worker);
-                }
-                screen.unavailable = Some("error".into());
-            }
-        }
-        screens.push(screen);
-    }
-    Ok(json!({ "screens": screens }))
 }
 
 /// Sets a chat's picture: `{topic, emoji}`, `{topic, image, mime}` with the
@@ -2504,14 +2365,20 @@ fn spawn_call(
                     |agent| &agent["conversation_key"],
                 );
             }
-            value = json!(overview(&value));
-        } else if method == "canvas" {
-            link_chats(
-                worker,
-                &mut value["windows"],
-                |window| &window["conversation_key"],
-            );
-            value = json!(canvas(&value));
+            let mut overview = overview(&value);
+            let hub = worker.hub.lock();
+            for agent in [
+                &mut overview.attention,
+                &mut overview.running,
+                &mut overview.ready,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                agent.todo = agent.topic.as_deref().and_then(|topic| hub.todo(topic));
+            }
+            drop(hub);
+            value = json!(overview);
         }
         Ok(value)
     })
@@ -3099,17 +2966,7 @@ fn app_state(state: &Value) -> wire::TopicState {
     }
 }
 
-/// Whether the worker can read the agent's screen: its host pane, or a
-/// running machine's own terminal (`screen` reaches it through the machine;
-/// a machine agent's host tmux fields are always empty).
-fn has_terminal(agent: &Value) -> bool {
-    match crate::app_wire::machine_from_entry(agent) {
-        Some(machine) => machine.state == wire::MachineState::Running && agent["exited"] != true,
-        None => !agent["pane"].as_str().unwrap_or_default().is_empty(),
-    }
-}
-
-/// An agent's newest messages, as the overview and canvas send them.
+/// An agent's newest messages, as the overview sends them.
 fn peek(value: &Value) -> Vec<wire::OverviewMessage> {
     value
         .as_array()
@@ -3122,106 +2979,6 @@ fn peek(value: &Value) -> Vec<wire::OverviewMessage> {
             ts_ms: message["ts_ms"].as_i64().unwrap_or_default(),
         })
         .collect()
-}
-
-/// The worker's canvas as the app shows it: clean titles, app states, each
-/// window's chat that `link_chats` found, and no terminal handles.
-fn canvas(value: &Value) -> wire::Canvas {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let int = |value: &Value| {
-        value
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())
-            .unwrap_or_default()
-    };
-    let size = |value: &Value| {
-        value
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or_default()
-    };
-    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    wire::Canvas {
-        as_of_ms: value["as_of_ms"].as_i64().unwrap_or_default(),
-        windows: items(&value["windows"])
-            .iter()
-            .map(|window| {
-                let provider = text(&window["provider"]);
-                wire::CanvasWindow {
-                    key: text(&window["key"]),
-                    title: display_title(&window["title"], &provider),
-                    project: text(&window["project"]),
-                    provider,
-                    state: app_state(&window["state"]),
-                    detail: text(&window["detail"]),
-                    updated_ms: window["updated_ms"].as_i64().unwrap_or_default(),
-                    topic: window["topic"].as_str().map(str::to_owned),
-                    conversation_key: text(&window["conversation_key"]),
-                    parent: window["parent"].as_str().map(str::to_owned),
-                    x: int(&window["x"]),
-                    y: int(&window["y"]),
-                    w: size(&window["w"]),
-                    h: size(&window["h"]),
-                    terminal: has_terminal(window),
-                    exited: window["exited"].as_bool().unwrap_or_default(),
-                    kept: window["kept"].as_bool().unwrap_or_default(),
-                    ephemeral: window["ephemeral"] == true,
-                    deletes_ms: window["deletes_ms"].as_i64(),
-                    machine: crate::app_wire::machine_from_entry(window),
-                    peek: peek(&window["peek"]),
-                    shared: serde_json::from_value(window["shared"].clone()).ok(),
-                }
-            })
-            .collect(),
-        notes: items(&value["notes"])
-            .iter()
-            .filter(|note| note["kind"] == "schedule")
-            .map(|note| wire::CanvasNote {
-                key: text(&note["key"]),
-                kind: wire::NoteKind::Schedule,
-                id: text(&note["id"]),
-                title: text(&note["title"]),
-                detail: text(&note["detail"]),
-                project: text(&note["project"]),
-                x: int(&note["x"]),
-                y: int(&note["y"]),
-                w: size(&note["w"]),
-                h: size(&note["h"]),
-            })
-            .collect(),
-        frames: items(&value["frames"])
-            .iter()
-            .map(|frame| wire::CanvasFrame {
-                project: text(&frame["project"]),
-                state: match frame["state"].as_str().unwrap_or_default() {
-                    "attention" => wire::FrameState::Attention,
-                    "running" => wire::FrameState::Running,
-                    "ready" => wire::FrameState::Ready,
-                    _ => wire::FrameState::Unknown,
-                },
-                color: size(&frame["color"]),
-                parent: frame["parent"].as_str().map(str::to_owned),
-                x: int(&frame["x"]),
-                y: int(&frame["y"]),
-                w: size(&frame["w"]),
-                h: size(&frame["h"]),
-                person: frame["person"].as_str().map(str::to_owned),
-                shared_by: frame["shared_by"].as_str().map(str::to_owned),
-            })
-            .collect(),
-        colors: items(&value["colors"])
-            .iter()
-            .filter_map(|entry| {
-                Some(wire::CanvasColor {
-                    project: entry["project"].as_str()?.to_owned(),
-                    person: entry["person"].as_str().map(str::to_owned),
-                    color: u32::try_from(entry["color"].as_u64()?)
-                        .ok()
-                        .filter(|color| *color < 12)?,
-                })
-            })
-            .collect(),
-    }
 }
 
 /// The worker's overview as the app shows it: clean titles, app states, and
@@ -3254,6 +3011,8 @@ fn overview(value: &Value) -> wire::Overview {
                     declared: crate::app_wire::declared_from_entry(agent),
                     shared: None,
                     peek: peek(&agent["peek"]),
+                    todo: None,
+                    schedule: agent["schedule"].as_str().map(str::to_owned),
                 }
             })
             .collect()
@@ -3318,6 +3077,18 @@ fn overview(value: &Value) -> wire::Overview {
                 .collect(),
         },
         project_files: serde_json::from_value(value["project_files"].clone()).unwrap_or_default(),
+        colors: items(&value["colors"])
+            .iter()
+            .filter_map(|entry| {
+                Some(wire::ProjectColor {
+                    project: entry["project"].as_str()?.to_owned(),
+                    person: entry["person"].as_str().map(str::to_owned),
+                    color: u32::try_from(entry["color"].as_u64()?)
+                        .ok()
+                        .filter(|color| *color < 12)?,
+                })
+            })
+            .collect(),
     }
 }
 
