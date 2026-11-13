@@ -409,16 +409,17 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # reviewed = [] # "SKILL/PATH:SHA256" of a file the secret scan flagged that you checked.
 
 # Your app endpoint and each person's on the tailnet, by port and at its own name
-# (svc:muxscope, svc:muxscope-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
+# (svc:muxscope-HOST, svc:muxscope-HOST-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
 # Your own GitHub, as a provider (docs/plugins.md#github); connect from Settings → Connections.
 # [plugins.github]
 # client_id = "Ov23li..." # Your GitHub OAuth App's client ID, Device Flow enabled; no secret.
 # host = "github.com" # Or a GitHub Enterprise Server's host name.
 
 # [plugins.tailscale]
-# admin = "muxscope" # "" serves yours by port only.
-# prefix = "muxscope-" # "" serves each person's by port only.
+# admin = "muxscope-arch" # Default muxscope-HOST, this machine's tailnet name; "" serves yours by port only.
+# prefix = "muxscope-arch-" # Default muxscope-HOST-; "" serves each person's by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
+# curl = "curl" # Checks that a name answers.
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope-hud-kitty start`. They read agents from the worker's control

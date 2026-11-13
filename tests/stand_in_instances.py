@@ -137,7 +137,7 @@ def tailscale(args):
     if args == ['serve', 'status', '--json']:
         print(json.dumps(serve))
         return 0
-    if args == ['status', '--json']:
+    if args == ['status', '--json', '--peers=false']:
         tags = BASE / 'tags'
         print(json.dumps({'Self': {'DNSName': 'arch.test.ts.net.', 'Tags':
                                    tags.read_text().split() if tags.exists() else []}}))

@@ -127,8 +127,8 @@ until you pick it.
 
 ```toml
 [plugins.tailscale]
-# admin = "muxscope"            # your name: svc:muxscope; "" serves you by port only
-# prefix = "muxscope-"          # each person's: svc:muxscope-ana; "" serves them by port only
+# admin = "muxscope-arch"       # your name; default muxscope-HOST; "" serves you by port only
+# prefix = "muxscope-arch-"     # each person's: svc:muxscope-arch-ana; "" serves them by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
 ```
@@ -137,7 +137,9 @@ The plugin serves your app endpoint (`[plugins.messaging.app] listen`) and each
 [instance](instances.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
-that each name answers with an HTTPS request from this machine.
+that each name answers with an HTTPS request from this machine. A Service name belongs to
+the whole tailnet, so the default names carry this machine's tailnet name (HOST in
+`HOST.tailnet.ts.net`): `muxscope-arch` and `muxscope-arch-ana` on `arch`.
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and
@@ -145,7 +147,7 @@ machine as its host. Until then the address in use stays the port's, and
 
 1. Define each name, once: in the admin console's
    [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
-   Service, with its name (`muxscope`, `muxscope-ana`, …) and the endpoint `tcp:443`. A
+   Service, with its name (`muxscope-arch`, `muxscope-arch-ana`, …) and the endpoint `tcp:443`. A
    host's advertisement shows for approval only once its Service is defined.
 2. Approve this machine as each name's host there, or add the snippet they show to the
    tailnet policy, once for every current name: its `autoApprovers` approve this
@@ -154,12 +156,12 @@ machine as its host. Until then the address in use stays the port's, and
 ```json
 "autoApprovers": {
   "services": {
-    "svc:muxscope": ["tag:server"],
-    "svc:muxscope-ana": ["tag:server"]
+    "svc:muxscope-arch": ["tag:server"],
+    "svc:muxscope-arch-ana": ["tag:server"]
   }
 },
 "grants": [
-  {"src": ["autogroup:member"], "dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]}
+  {"src": ["autogroup:member"], "dst": ["svc:muxscope-arch", "svc:muxscope-arch-ana"], "ip": ["tcp:443"]}
 ]
 ```
 

@@ -224,6 +224,8 @@ def main():
                 f'public_url = "wss://arch.test.ts.net:{admin_port}/v1"\n\n'
                 '[plugins.tailscale]\n'
                 f'command = ["{plugin}"]\n'
+                'admin = "muxscope"\n'
+                'prefix = "muxscope-"\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
                 f'curl = "{base}/bin/curl"\n\n'
                 '[people]\nmaster = false\n')
