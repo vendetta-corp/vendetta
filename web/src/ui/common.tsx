@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { Asterisk, BellOff, Bookmark, Braces, CodeXml, Container, Cpu, Crown, Folder, Loader2, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
+import { Asterisk, BellOff, Bookmark, Braces, Check as CheckIcon, CodeXml, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -9,7 +9,7 @@ import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
 import { clip, isManager, memberTag, teamSize } from "../kit/teams";
 import { boardColors, managerColor } from "../kit/colors";
-import { projectColor } from "../kit/canvas";
+import { PROJECT_COLOR_NAMES, projectColor } from "../kit/canvas";
 import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
@@ -666,6 +666,40 @@ export function useBoardColors(): Map<string, number> {
     if (!map) colorsOf.set(s.canvas, (map = boardColors(s.canvas)));
     return map;
   });
+}
+
+/** Whether the theme shows dark, following the system unless Settings pick one. */
+export function useDark(): boolean {
+  const appearance = useApp((s) => s.appearance);
+  const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = matchMedia("(prefers-color-scheme: dark)");
+    const change = () => setSystem(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  return appearance === "system" ? system : appearance === "dark";
+}
+
+/** The 12 project colours as named swatches, `current` ticked; picking another calls `pick` with it. */
+export function colorItems(current: number | undefined, dark: boolean, pick: (color: number) => void): MenuItem[] {
+  return PROJECT_COLOR_NAMES.map((name, index) => ({
+    label: name,
+    icon: (
+      <span className="swatch-dot" style={{ "--swatch": projectColor(index, dark) } as React.CSSProperties} aria-hidden>
+        {index === current && <CheckIcon size={11} strokeWidth={3} />}
+      </span>
+    ),
+    selected: index === current,
+    onSelect: () => {
+      if (index !== current) pick(index);
+    },
+  }));
+}
+
+/** A project's Color submenu for its menus, applied at once; the owner's own projects only. */
+export function projectColorItem(project: string, current: number | undefined, dark: boolean): MenuItem {
+  return { label: "Color", icon: <Palette size={15} />, items: colorItems(current, dark, (color) => void store.setProjectColor(project, color)) };
 }
 
 /** A project's board colour index; none until the board has given it one. */

@@ -13,7 +13,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useDark, useProjectColor } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
@@ -123,7 +123,7 @@ function ProjectLinks({ project }: { project: string }) {
   );
 }
 
-/** A project's actions: open it, pin it, start an agent there, its tasks. */
+/** A project's actions: open it, pin it, start an agent there, its tasks, its colour. */
 function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: string) => void, group?: chat.TreeSection["group"]) {
   const menu = useMenu();
   const shared = useSharedStart(group);
@@ -131,6 +131,8 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
   const personalHub = useApp((s) => s.state.personalHub);
   // Simple mode: no pins and no tasks.
   const simple = useApp((s) => s.simple);
+  const color = useProjectColor(project);
+  const dark = useDark();
   const layer = menu.at && (
     <Menu
       at={menu.at}
@@ -140,6 +142,8 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
         ...(simple ? [] : [{ label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(project, !pinned) }]),
         ...(start ? [{ label: "New agent here", icon: <Plus size={15} />, onSelect: start }] : []),
         ...(personalHub && !simple ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project }) }] : []),
+        // Another person's project keeps their colour.
+        ...(group?.sharedBy ? [] : [projectColorItem(project, color, dark)]),
       ]}
     />
   );

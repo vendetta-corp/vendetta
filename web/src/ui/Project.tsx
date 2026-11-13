@@ -1,6 +1,6 @@
 // One project with all of its agents: live chats, exited chats, and exited
 // conversations to resume, plus its tasks, schedules, and pin.
-import { CalendarClock, ChevronDown, ListChecks, Pin, PinOff, Plus, Search } from "lucide-react";
+import { CalendarClock, ChevronDown, ListChecks, Palette, Pin, PinOff, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import type { Topic } from "../kit/models";
@@ -10,7 +10,7 @@ import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf, placeDeclared } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Empty, ProjectTile, SkeletonRows } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useDark, useMenu, useProjectColor } from "./common";
 import { HistoryRow } from "./HistoryRow";
 import { NewAgentDialog } from "./NewAgentDialog";
 import { LaunchRow, TopicRow, teamProps } from "./TopicRow";
@@ -123,6 +123,7 @@ export function Project({ project }: { project: string }) {
         <h1>{project}</h1>
         <span className="screen__spacer" />
         <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
+        {!sharedBy && <ProjectColorButton project={project} />}
         {!simple && (
           <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
             {pinned ? "Unpin project" : "Pin project"}
@@ -221,5 +222,20 @@ export function Project({ project }: { project: string }) {
       {newAgent && <NewAgentDialog project={project} onClose={() => setNewAgent(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
+  );
+}
+
+/** The project's Color: its 12 colours as named swatches, the current one ticked, applied at once. */
+function ProjectColorButton({ project }: { project: string }) {
+  const menu = useMenu();
+  const color = useProjectColor(project);
+  const dark = useDark();
+  return (
+    <>
+      <Button variant="ghost" icon={<Palette size={16} />} onClick={menu.fromButton}>
+        Color
+      </Button>
+      {menu.at && <Menu at={menu.at} onClose={menu.close} items={colorItems(color, dark, (index) => void store.setProjectColor(project, index))} />}
+    </>
   );
 }

@@ -340,6 +340,8 @@ export function canvas(args?: J): J {
     // A frame holds its notes too.
     frames: projects.map((p) => ({ ...frameOf(p, items.filter((w) => w.project === p)), color: colors[p], ...(p !== MASTER_PROJECT && { parent: MASTER_PROJECT }) })),
     notes: items.filter((w) => w.note).map(({ key, kind, id, title, detail, project, x, y, w, h }) => ({ key, kind, id, title, detail, project, x, y, w, h })),
+    // Every kept colour, live or not.
+    colors: Object.entries(colors).map(([project, color]) => ({ project, color })),
   };
 }
 

@@ -3,7 +3,7 @@
 // a tree under the Master's, lines from each agent to those it launched, and
 // the overview's lists beside it. The owner pans, zooms, drags windows and
 // frames (saved on the server), and prompts the selected window.
-import { CalendarClock, Check, CircleX, Clock, History, Maximize, MessageSquareText, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, Undo2, WandSparkles } from "lucide-react";
+import { CalendarClock, CircleX, Clock, History, Maximize, MessageSquareText, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CELL_H,
@@ -16,7 +16,6 @@ import {
   type MapScale,
   type Moves,
   NO_MOVES,
-  PROJECT_COLOR_NAMES,
   type Point,
   type Rect,
   type Size,
@@ -70,7 +69,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, ProviderIcon, Spinner, TeamTags, cx, mod, useMenu } from "./common";
+import { Avatar, Button, colorItems, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, ProviderIcon, Spinner, TeamTags, cx, mod, useDark, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -197,18 +196,6 @@ function useSize(ref: React.RefObject<HTMLElement | null>): Size {
   return size;
 }
 
-/** Whether the theme shows dark, following the system unless Settings pick one. */
-function useDark(): boolean {
-  const appearance = useApp((s) => s.appearance);
-  const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
-  useEffect(() => {
-    const query = matchMedia("(prefers-color-scheme: dark)");
-    const change = () => setSystem(query.matches);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, []);
-  return appearance === "system" ? system : appearance === "dark";
-}
 
 /** A monospace character's width per pixel of font size, measured once the font has loaded. */
 function useAdvance(): number {
@@ -1153,22 +1140,12 @@ const Notes = memo(function Notes({
 
 /** The 12 project colors as swatches, the project's own chosen; picking one gives it that color. */
 function ColorMenu({ frame, at, dark, onClose }: { frame?: CanvasFrame; at: Point; dark: boolean; onClose: () => void }) {
-  const color = frame?.color;
-  const items: MenuItem[] = PROJECT_COLOR_NAMES.map((name, index) => ({
-    label: name,
-    icon: (
-      <span className="swatch-dot" style={{ "--swatch": projectColor(index, dark) } as React.CSSProperties} aria-hidden>
-        {index === color && <Check size={11} strokeWidth={3} />}
-      </span>
-    ),
-    selected: index === color,
-    onSelect: () => {
-      if (!frame || index === color) return;
-      // A shared project's frame is named with its person; the worker takes its own name and the person.
-      const target = colorTarget(frame);
-      void store.setProjectColor(target.project, index, target.person);
-    },
-  }));
+  const items = colorItems(frame?.color, dark, (index) => {
+    if (!frame) return;
+    // A shared project's frame is named with its person; the worker takes its own name and the person.
+    const target = colorTarget(frame);
+    void store.setProjectColor(target.project, index, target.person);
+  });
   return <Menu items={items} at={at} onClose={onClose} />;
 }
 

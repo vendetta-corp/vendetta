@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MANAGER_COLORS, boardColors, fnv1a32, managerColor, managerIndex } from "./colors";
+import { MANAGER_COLORS, boardColors, fnv1a32, managerColor, managerIndex, recolored } from "./colors";
 import { parseCanvas } from "./canvas";
 
 // COLOR-DECISIONS.md's test vectors, which iOS checks too.
@@ -37,5 +37,25 @@ describe("what the lists colour from", () => {
   test("each project's frame colour, by name", () => {
     expect(boardColors(canvas)).toEqual(new Map([["atlas", 7]]));
     expect(boardColors(undefined).size).toBe(0);
+  });
+  test("every kept colour, a project with no live agent's too; a shared one's only by its frame", () => {
+    const kept = parseCanvas({
+      windows: [],
+      frames: [{ project: "atlas", state: "ready", color: 7, x: 0, y: 0, w: 14, h: 9 }],
+      colors: [{ project: "atlas", color: 7 }, { project: "ended", color: 2 }, { project: "theirs", person: "ana", color: 9 }, { project: "bad", color: 12 }, { project: "half", color: 1.5 }],
+    });
+    expect(boardColors(kept)).toEqual(new Map([["atlas", 7], ["ended", 2]]));
+  });
+  test("a recolour shows at once in the frame and the lists, and the manager moves off it", () => {
+    const red = recolored(canvas!, "atlas", 4);
+    expect(red.frames[0].color).toBe(4);
+    expect(boardColors(red).get("atlas")).toBe(4);
+    expect(boardColors(recolored(red, "ended", 11)).get("ended")).toBe(11);
+    // Whichever colour the project takes, its manager keeps another.
+    for (let color = 0; color < 12; color++) expect(managerColor("t-manager", boardColors(recolored(canvas!, "atlas", color)).get("atlas"))).not.toBe(color);
+    // A shared frame of the same name keeps its own colour.
+    const shared = parseCanvas({ windows: [], frames: [{ project: "atlas", person: "ana", shared_by: "Ana", state: "ready", color: 1, x: 0, y: 0, w: 14, h: 9 }] })!;
+    expect(recolored(shared, "atlas", 5).frames[0].color).toBe(1);
+    expect(recolored(shared, "atlas", 5, "ana").frames[0].color).toBe(5);
   });
 });
