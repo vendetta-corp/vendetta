@@ -320,13 +320,6 @@ test("an audio file played once plays again from its kept copy", async ({ page }
   expect(await asks(id)).toBe(asked);
 });
 
-  const tile = window.locator(".glance .video-tile");
-  await expect(tile.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
-  await expect(tile.locator(".video-tile__pill")).toHaveText("0:04");
-  // The glance is a picture of the chat: nothing in it plays.
-  await expect(tile.locator("video")).toHaveCount(0);
-});
-
 test("an HEVC video this browser can't decode says so in the viewer, with Save", async ({ page }) => {
   const chat = await videoChat(page);
   const hevc = await page.evaluate(() => MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L60.90"'));

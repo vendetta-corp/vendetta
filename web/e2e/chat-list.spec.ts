@@ -127,7 +127,7 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
 
 test("starts a new agent in a project without agents", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   await startNewChat(page, { provider: "Codex", project: "dot" });
   await expect(page.locator(".toast")).toContainText("Started an agent in dot");
   await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible();
@@ -135,7 +135,7 @@ test("starts a new agent in a project without agents", async ({ page }) => {
 
 test("shows a new agent starting in its project until its chat appears", async ({ page }) => {
   await open(page, "#/", {}, { launch: 2500 });
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   await startNewChat(page, { provider: "Codex", project: "dot" });
   // It may close while the agent starts.
   await newChatScreen(page).getByRole("button", { name: "Close" }).click();
@@ -153,7 +153,7 @@ test("shows a new agent starting in its project until its chat appears", async (
 
 test("opens a new agent's chat once it appears", async ({ page }) => {
   await open(page, "#/topic/t4");
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   await startNewChat(page, { provider: "Codex", project: "dot" });
   await expect(page.getByRole("main", { name: "New codex" })).toBeVisible({ timeout: 8000 });
   expect(new URL(page.url()).hash).toMatch(/^#\/topic\/t\d+$/);
@@ -161,7 +161,7 @@ test("opens a new agent's chat once it appears", async ({ page }) => {
 
 test("leaves the owner where they are when they opened another chat while it started", async ({ page }) => {
   await open(page, "#/topic/t4", {}, { launch: 2500 });
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   await startNewChat(page, { provider: "Codex", project: "dot" });
   await newChatScreen(page).getByRole("button", { name: "Close" }).click();
   await row(page, "Product photos").click();

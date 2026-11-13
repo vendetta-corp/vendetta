@@ -159,9 +159,8 @@ test("shows a conversation resumed from the overview as starting until it runs",
   await page.getByRole("menuitem", { name: "Resume" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(coach.locator(".state-dot.is-starting")).toBeVisible();
-  await coach.getByRole("button", { name: "Actions for Personal coach" }).click();
-  await expect(page.getByRole("menuitem", { name: "Resume" })).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  // Starting, it offers no Resume again.
+  await expect(coach.getByRole("button", { name: "Actions for Personal coach" })).toHaveCount(0);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".row--history", { hasText: "Personal coach" }).locator(".row__state")).toHaveText("Starting…");
   // Once it runs, it is no longer an ended conversation, and it has its chat.

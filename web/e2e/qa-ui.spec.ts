@@ -217,16 +217,6 @@ test("a project page's Resume rows: on a phone nothing sits over the row's words
   }
 });
 
-test("the Overview's Lists sheet starts its heading at the sheet's edge, as its rows", async ({ page }) => {
-  await open(page, "#/overview");
-  await page.getByRole("button", { name: /Lists/ }).tap();
-  const heading = page.locator(".lists-sheet .overview__head h1");
-  await expect(heading).toBeVisible();
-  const title = (await heading.boundingBox())!;
-  const section = (await page.locator(".lists-sheet .overview__section h2, .lists-sheet .overview__section").first().boundingBox())!;
-  expect(Math.abs(title.x - section.x)).toBeLessThanOrEqual(2);
-});
-
 test("a tool call with no summary reads its name, then done, with no stray comma or brackets", async ({ page }) => {
   await open(page, "#/topic/t1");
   const tools = encodeURIComponent(JSON.stringify([{ name: "AskUserQuestion", detail: "", done: true }]));

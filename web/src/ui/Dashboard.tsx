@@ -3,15 +3,16 @@
 // questions and approvals answered on their cards; what runs next, today's
 // tasks, and usage along the bottom. Cards keep their key across lanes, so a
 // card that changes lane travels there.
-import { ChevronDown, ListFilter, MessageSquareText, MoreHorizontal, Plus, RotateCcw, Search, SquareTerminal, StopCircle, X } from "lucide-react";
+import { ChevronDown, ListFilter, MessageSquareText, UsersRound, MoreHorizontal, Plus, RotateCcw, Search, SquareTerminal, StopCircle, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Dashboard as Lanes, type Filter, type LaneId, LANES, NO_FILTER, cardAgent, dashboardLanes, laneTitle, lastReply, openingLane, teamBadge, todoShare, verdict } from "../kit/dashboard";
+import { type Dashboard as Lanes, type Filter, type LaneId, LANES, NO_FILTER, cardAgent, dashboardLanes, filtering as narrowed, keptFilter, laneTitle, lastReply, openingLane, teamBadge, todoShare, verdict } from "../kit/dashboard";
 import { type AgentState, type Choice, type Message, type Topic, toolText } from "../kit/models";
 import { type Overview, type OverviewAgent, taskDue, when } from "../kit/overview";
 import { isResolvedMenu, questionCard } from "../kit/question";
 import { isManager, managersOf, teamSize } from "../kit/teams";
 import { type AgentInfo, shortLimit } from "../kit/usage";
+import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { resumeConfirmation, stopConfirmation } from "./chatActions";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, ProviderIcon, SkeletonRows, StateGlyph, age, colorStyle, colored, cx, providerName, useMenu, useProjectColor } from "./common";
@@ -304,11 +305,12 @@ interface CardProps {
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
+  onShowTeam: (manager: string) => void;
 }
 
-const sameCard = (a: CardProps, b: CardProps) => a.sig === b.sig && a.cardKey === b.cardKey && a.lane === b.lane && a.focused === b.focused && a.onFocus === b.onFocus && a.onConfirm === b.onConfirm && a.onAnswered === b.onAnswered;
+const sameCard = (a: CardProps, b: CardProps) => a.sig === b.sig && a.cardKey === b.cardKey && a.lane === b.lane && a.focused === b.focused && a.onFocus === b.onFocus && a.onConfirm === b.onConfirm && a.onAnswered === b.onAnswered && a.onShowTeam === b.onShowTeam;
 
-const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFocus, onConfirm, onAnswered }: CardProps) {
+const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFocus, onConfirm, onAnswered, onShowTeam }: CardProps) {
   const ref = useRef<HTMLDivElement>(null);
   const topic = useApp((s) => (agent.topic ? s.state.topics[agent.topic] : undefined));
   const resuming = useApp((s) => agent.state === "exited" && s.resuming.has(cardKey));
@@ -324,6 +326,7 @@ const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFoc
   const ended = lane === "ended";
   const live: Topic | undefined = topic && topic.state !== "exited" ? topic : undefined;
   const tool = state === "running" && !!live?.tools?.some((t) => !t.done);
+  const manages = !!topic && isManager(topic);
   useEffect(() => {
     if (focused && ref.current && !ref.current.contains(document.activeElement)) {
       ref.current.focus({ preventScroll: true });
@@ -346,6 +349,7 @@ const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFoc
   const items: MenuItem[] = [
     ...(agent.topic ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: () => openChat(agent.topic) }] : []),
     ...(live ? [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", live.id) }] : []),
+    ...(manages && topic ? [{ label: "Show team", icon: <UsersRound size={15} />, onSelect: () => onShowTeam(topic.id) }] : []),
     ...(ended && agent.id && !resuming ? [{ label: "Resume", icon: <RotateCcw size={15} />, onSelect: resume }] : []),
     ...(live && !live.shared && !live.master ? [{ label: live.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(live)) }] : []),
   ];
@@ -436,6 +440,11 @@ const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFoc
                 <SquareTerminal size={14} />
               </button>
             )}
+            {manages && topic && (
+              <button type="button" className="icon-button" onClick={() => onShowTeam(topic.id)} aria-label={`Show the team of ${agent.title}`} title="Show team">
+                <UsersRound size={14} />
+              </button>
+            )}
             {live && !live.shared && !live.master && (
               <button type="button" className="icon-button" onClick={() => onConfirm(stopConfirmation(live))} aria-label={`Stop ${agent.title}`} title="Stop">
                 <StopCircle size={14} />
@@ -461,15 +470,16 @@ interface LaneProps {
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
+  onShowTeam: (manager: string) => void;
 }
 
-function Cards({ id, keys, agents, focused, onFocus, onConfirm, onAnswered }: Omit<LaneProps, "overview">) {
+function Cards({ id, keys, agents, focused, onFocus, onConfirm, onAnswered, onShowTeam }: Omit<LaneProps, "overview">) {
   if (!keys.length) return <p className="dash-lane__empty">{EMPTY[id]}</p>;
   return (
     <>
       {keys.map((key) => {
         const held = agents.get(key);
-        return held ? <AgentCard key={key} agent={held.agent} sig={held.sig} cardKey={key} lane={id} focused={focused === key} onFocus={onFocus} onConfirm={onConfirm} onAnswered={onAnswered} /> : null;
+        return held ? <AgentCard key={key} agent={held.agent} sig={held.sig} cardKey={key} lane={id} focused={focused === key} onFocus={onFocus} onConfirm={onConfirm} onAnswered={onAnswered} onShowTeam={onShowTeam} /> : null;
       })}
     </>
   );
@@ -522,18 +532,83 @@ function SearchField({ query, onChange, field }: { query: string; onChange: (q: 
 
 function ProviderMenu({ providers, chosen, onChange }: { providers: string[]; chosen: string[]; onChange: (providers: string[]) => void }) {
   const menu = useMenu();
+  const button = useRef<HTMLButtonElement>(null);
   const items: MenuItem[] = [
     { label: "Any provider", selected: !chosen.length, onSelect: () => onChange([]) },
     ...providers.map((p) => ({ label: providerName(p), icon: <ProviderIcon provider={p} size={13} />, selected: chosen.includes(p), onSelect: () => onChange(chosen.includes(p) ? chosen.filter((c) => c !== p) : [...chosen, p]) })),
   ];
   return (
     <>
-      <button type="button" className={cx("dash-chip", chosen.length > 0 && "is-on")} onClick={menu.fromButton} aria-haspopup="menu">
+      <button ref={button} type="button" className={cx("dash-chip", chosen.length > 0 && "is-on")} onClick={menu.fromButton} aria-haspopup="menu">
         {chosen.length ? chosen.map(providerName).join(", ") : "Any provider"}
         <ChevronDown size={13} aria-hidden />
       </button>
-      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} within={button.current?.closest("dialog")} />}
     </>
+  );
+}
+
+/** A manager's name, as the chat list gives it. */
+const useChatName = (id: string) => useApp((s) => (s.state.topics[id] ? chat.displayName(s.state, id) : id));
+
+function TeamMenu({ managers, chosen, onChange }: { managers: string[]; chosen: string[]; onChange: (managers: string[]) => void }) {
+  const menu = useMenu();
+  const button = useRef<HTMLButtonElement>(null);
+  const names = useApp((s) => [...new Set([...managers, ...chosen])].map((m) => `${m}\t${s.state.topics[m] ? chat.displayName(s.state, m) : m}`).join("\n"));
+  const listed = names ? names.split("\n").map((line) => line.split("\t") as [string, string]) : [];
+  const name = (m: string) => listed.find(([id]) => id === m)?.[1] ?? m;
+  const items: MenuItem[] = [
+    { label: "Any team", selected: !chosen.length, onSelect: () => onChange([]) },
+    ...listed.map(([id, title]) => ({ label: title, icon: <UsersRound size={13} />, selected: chosen.includes(id), onSelect: () => onChange(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]) })),
+  ];
+  return (
+    <>
+      <button ref={button} type="button" className={cx("dash-chip", chosen.length > 0 && "is-on")} onClick={menu.fromButton} aria-haspopup="menu" disabled={!listed.length}>
+        <UsersRound size={13} aria-hidden />
+        {chosen.length ? chosen.map(name).join(", ") : "Any team"}
+        <ChevronDown size={13} aria-hidden />
+      </button>
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} within={button.current?.closest("dialog")} />}
+    </>
+  );
+}
+
+function TeamChip({ manager, onRemove }: { manager: string; onRemove: () => void }) {
+  const name = useChatName(manager);
+  return <FilterChip label={`Team: ${name}`} onRemove={onRemove} />;
+}
+
+function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="dash-chip is-on dash-active">
+      {label}
+      <button type="button" className="dash-active__remove" onClick={onRemove} aria-label={`Remove ${label}`}>
+        <X size={12} aria-hidden />
+      </button>
+    </span>
+  );
+}
+
+/** Every filter that narrows the dashboard as a chip that removes it, and Clear. */
+function ActiveFilters({ filter, onChange, sheet = false }: { filter: Filter; onChange: (f: Filter) => void; sheet?: boolean }) {
+  if (!narrowed(filter)) return null;
+  const without = (key: "projects" | "providers" | "managers", value: string) => onChange({ ...filter, [key]: filter[key].filter((v) => v !== value) });
+  return (
+    <div className={cx("dash-filters dash-actives", sheet && "is-sheet")} role="group" aria-label="Active filters">
+      {filter.projects.map((p) => (
+        <FilterChip key={`p-${p}`} label={`Project: ${p}`} onRemove={() => without("projects", p)} />
+      ))}
+      {filter.providers.map((p) => (
+        <FilterChip key={`v-${p}`} label={`Provider: ${providerName(p)}`} onRemove={() => without("providers", p)} />
+      ))}
+      {filter.managers.map((m) => (
+        <TeamChip key={`t-${m}`} manager={m} onRemove={() => without("managers", m)} />
+      ))}
+      {filter.query.trim() && <FilterChip label={`Search: ${filter.query.trim()}`} onRemove={() => onChange({ ...filter, query: "" })} />}
+      <button type="button" className="dash-clear" onClick={() => onChange(NO_FILTER)}>
+        Clear
+      </button>
+    </div>
   );
 }
 
@@ -698,7 +773,16 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
   const overview = useApp((s) => s.overview);
   const json = useApp((s) => s.overviewJson);
   const error = useApp((s) => s.overviewError);
-  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  // Each device keeps its own filter.
+  const [filter, setFilter] = useState<Filter>(() => keptFilter(readLocal<unknown>("dashboardFilter", null)));
+  useEffect(() => writeLocal("dashboardFilter", narrowed(filter) ? filter : null), [filter]);
+  // Every chat's managers, which the team filter follows to any depth.
+  const topics = useApp((s) => s.state.topics);
+  const teams = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const t of Object.values(topics)) if (t.managers?.length) map[t.id] = t.managers;
+    return map;
+  }, [topics]);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [newAgent, setNewAgent] = useState(false);
   const [filtering, setFiltering] = useState(false);
@@ -709,7 +793,7 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
   const root = useRef<HTMLElement>(null);
   const layer = useRef<HTMLDivElement>(null);
 
-  const dashboard: Lanes | undefined = useMemo(() => (json ? dashboardLanes(json, filter) : undefined), [json, filter]);
+  const dashboard: Lanes | undefined = useMemo(() => (json ? dashboardLanes(json, filter, teams) : undefined), [json, filter, teams]);
   // Each agent by its card's key, with what it was sent as, so a card draws again only when it changed.
   const agents = useMemo(() => {
     const map = new Map<string, { agent: OverviewAgent; sig: string }>();
@@ -744,6 +828,7 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
   const onAnswered = useCallback((key: string) => setAnswered((held) => new Map(held).set(key, Date.now())), []);
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
+  const onShowTeam = useCallback((manager: string) => setFilter((f) => ({ ...f, managers: [manager] })), []);
 
   const order = dashboard ? `${narrow}|${lanes.map((l) => `${l.id}:${l.keys.join(",")}`).join("|")}` : "";
   useFlip(root, layer, order);
@@ -816,7 +901,7 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
       {overview && !narrow && <p className="dash-verdict">{verdict(overview)}</p>}
       <SearchField query={filter.query} onChange={setQuery} field={search} />
       {narrow ? (
-        <Button size="sm" variant="ghost" icon={<ListFilter size={16} />} label="Filter" pressed={filter.projects.length + filter.providers.length > 0} onClick={() => setFiltering(true)} />
+        <Button size="sm" variant="ghost" icon={<ListFilter size={16} />} label="Filter" pressed={filter.projects.length + filter.providers.length + filter.managers.length > 0} onClick={() => setFiltering(true)} />
       ) : (
         <Button size="sm" variant="primary" icon={<Plus size={15} />} onClick={() => setNewAgent(true)}>
           New agent
@@ -835,18 +920,20 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
       </div>
     );
   } else if (narrow) {
-    body = <Pager overview={overview} lanes={lanes} opening={openingLane(dashboard)} agents={agents} focused={focused} onFocus={onFocus} onConfirm={onConfirm} onAnswered={onAnswered} />;
+    body = <Pager overview={overview} lanes={lanes} opening={openingLane(dashboard)} agents={agents} focused={focused} onFocus={onFocus} onConfirm={onConfirm} onAnswered={onAnswered} onShowTeam={onShowTeam} />;
   } else {
     body = (
       <>
         <div className="dash-filters" role="toolbar" aria-label="Filters">
           <ProjectChips projects={dashboard.projects} chosen={filter.projects} onChange={(projects) => setFilter((f) => ({ ...f, projects }))} />
           <ProviderMenu providers={dashboard.providers} chosen={filter.providers} onChange={(providers) => setFilter((f) => ({ ...f, providers }))} />
+          <TeamMenu managers={dashboard.managers} chosen={filter.managers} onChange={(managers) => setFilter((f) => ({ ...f, managers }))} />
         </div>
+        <ActiveFilters filter={filter} onChange={setFilter} />
         <Notices overview={overview} />
         <div className="dash-lanes">
           {lanes.map((lane) => (
-            <LaneColumn key={lane.id} overview={overview} id={lane.id} keys={lane.keys} agents={agents} focused={focused} onFocus={onFocus} onConfirm={onConfirm} onAnswered={onAnswered} />
+            <LaneColumn key={lane.id} overview={overview} id={lane.id} keys={lane.keys} agents={agents} focused={focused} onFocus={onFocus} onConfirm={onConfirm} onAnswered={onAnswered} onShowTeam={onShowTeam} />
           ))}
         </div>
         <Strip overview={overview} />
@@ -866,7 +953,9 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
           </div>
           <div className="dash-filters is-sheet">
             <ProviderMenu providers={dashboard.providers} chosen={filter.providers} onChange={(providers) => setFilter((f) => ({ ...f, providers }))} />
+            <TeamMenu managers={dashboard.managers} chosen={filter.managers} onChange={(managers) => setFilter((f) => ({ ...f, managers }))} />
           </div>
+          <ActiveFilters filter={filter} onChange={setFilter} sheet />
         </Dialog>
       )}
       {newAgent && <NewChat onClose={() => setNewAgent(false)} />}
@@ -876,7 +965,7 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
 }
 
 /** A phone's lanes as pages to swipe between, under tabs whose underline follows the swipe. */
-function Pager({ overview, lanes, opening, ...rest }: { overview: Overview; lanes: { id: LaneId; keys: string[] }[]; opening: LaneId; agents: LaneProps["agents"]; focused?: string; onFocus: (key: string) => void; onConfirm: (c: Confirmation) => void; onAnswered: (key: string) => void }) {
+function Pager({ overview, lanes, opening, ...rest }: { overview: Overview; lanes: { id: LaneId; keys: string[] }[]; opening: LaneId; agents: LaneProps["agents"]; focused?: string; onFocus: (key: string) => void; onConfirm: (c: Confirmation) => void; onAnswered: (key: string) => void; onShowTeam: (manager: string) => void }) {
   const pager = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const [page, setPage] = useState(() => LANES.indexOf(opening));

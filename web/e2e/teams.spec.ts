@@ -395,7 +395,7 @@ test("selects a range with Shift, and Escape stops selecting", async ({ page }) 
 
 test("chooses an agent or a manager in the new-agent flow, a manager starting only when asked", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
   await expect(screen.getByRole("button", { name: "Type: Agent" })).toBeVisible();
   await expect(screen.getByRole("textbox", { name: "Request" })).toHaveCount(0);
@@ -449,7 +449,7 @@ async function pickProject(page: Page, name: string) {
 
 test("starts an agent on a model and effort of its provider's, sending only what was chosen", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
   // The server's default provider, Claude, suggests its models.
   let dialog = await choices(page);
@@ -497,7 +497,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await expect.poll(launched).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "claude-opus-4-1", effort: "xhigh", prompt: "Sort the dotfiles" }]);
   await expect(screen).toHaveCount(0);
   // Left on its defaults, it sends neither.
-  await page.getByRole("button", { name: "New agent", exact: true }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent", exact: true }).click();
   dialog = await choices(page);
   expect((await segments(dialog, "Model")).on).toBe("Default");
   await closeChoices(page);
@@ -512,7 +512,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
 
 test("starts a manager on a model and effort, and its team's, sending only the team parts set", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
   let dialog = await choices(page);
   await expect(dialog.getByRole("radiogroup", { name: "Team model" })).toHaveCount(0);
@@ -556,7 +556,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   expect((await segments(team, "Claude effort")).on).toBe("Default (high)");
   await team.getByRole("button", { name: "Close" }).click();
   // Left on the config's, it sends no team.
-  await page.getByRole("button", { name: "New agent", exact: true }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent", exact: true }).click();
   await screen.getByRole("button", { name: "Type: Agent" }).click();
   await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
   await pickProvider(page, "Codex");
@@ -573,7 +573,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
 
 test("finds a project by name or folder from the keyboard, most recently used first", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
   const button = screen.getByRole("button", { name: /^Project: / });
   await button.click();

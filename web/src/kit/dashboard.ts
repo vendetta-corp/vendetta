@@ -17,29 +17,46 @@ export interface Lane {
   cards: DashboardCard[];
 }
 
-/** The lanes, and the projects and providers the filters offer. */
+/** The lanes, and the projects, providers, and managers' chats the filters offer. */
 export interface Dashboard {
   lanes: Lane[];
   projects: string[];
   providers: string[];
+  /** The chats of the managers on the dashboard, by title. */
+  managers: string[];
 }
 
-/** What the owner narrowed the dashboard to; empty lists keep everything. */
+/** What the owner narrowed the dashboard to; empty lists keep everything. `managers` are chats: each with its whole team. */
 export interface Filter {
   projects: string[];
   providers: string[];
+  managers: string[];
   query: string;
 }
 
-export const NO_FILTER: Filter = { projects: [], providers: [], query: "" };
+export const NO_FILTER: Filter = { projects: [], providers: [], managers: [], query: "" };
+
+/** Whether a filter narrows anything. */
+export const filtering = (f: Filter) => f.projects.length + f.providers.length + f.managers.length > 0 || !!f.query.trim();
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** A filter as this device kept it; anything it cannot read is no filter. */
+export function keptFilter(value: unknown): Filter {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return { projects: strings(v.projects), providers: strings(v.providers), managers: strings(v.managers), query: typeof v.query === "string" ? v.query : "" };
+}
 
 export const LANES: readonly LaneId[] = ["needs", "working", "ready", "ended"];
 
 export const laneTitle: Record<LaneId, string> = { needs: "Needs you", working: "Working", ready: "Ready", ended: "Ended today" };
 
-/** The lanes for the overview as the server sent it, narrowed by the filter. */
-export function dashboardLanes(overviewJson: string, filter: Filter): Dashboard {
-  return JSON.parse(kit.dashboardLanes(overviewJson, JSON.stringify(filter))) as Dashboard;
+/**
+ * The lanes for the overview as the server sent it, narrowed by the filter;
+ * `teams` is every chat's managers, as the chats say, which the team filter follows.
+ */
+export function dashboardLanes(overviewJson: string, filter: Filter, teams: Record<string, string[]> = {}): Dashboard {
+  return JSON.parse(kit.dashboardLanes(overviewJson, JSON.stringify({ ...filter, teams }))) as Dashboard;
 }
 
 /** The agent a card shows. */
