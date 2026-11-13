@@ -11,7 +11,7 @@ final class VideoPlanTests: XCTestCase {
     let mb = 1024 * 1024
     let hevc = VideoPreparation.code("hvc1")
     let h264 = VideoPreparation.code("avc1")
-    let aac = kAudioFormatMPEG4AAC
+    let aac = VideoPreparation.code("aac ")
 
     func testAnIPhoneVideoGoesAsItIs() {
         XCTAssertEqual(
@@ -28,7 +28,7 @@ final class VideoPlanTests: XCTestCase {
         // ProRes, and H.264 with PCM audio as some cameras record it.
         for facts in [
             Facts(type: .quickTimeMovie, video: [VideoPreparation.code("apcn")], audio: [aac], bytes: 80 * mb),
-            Facts(type: .quickTimeMovie, video: [h264], audio: [kAudioFormatLinearPCM], bytes: 10 * mb),
+            Facts(type: .quickTimeMovie, video: [h264], audio: [VideoPreparation.code("lpcm")], bytes: 10 * mb),
             Facts(type: .mpeg4Movie, video: [VideoPreparation.code("dvh1")], audio: [aac], bytes: 10 * mb),
         ] {
             XCTAssertEqual(VideoPreparation.plan(facts), .convert([.hevc, .h264, .hevc1080, .h264720, .h264540]))
@@ -48,6 +48,20 @@ final class VideoPlanTests: XCTestCase {
         XCTAssertEqual(
             VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [VideoPreparation.code("apcn")], audio: [], bytes: 900 * mb)),
             .convert([.hevc1080, .h264720, .h264540]))
+    }
+
+    func testOneTooLargeMakesOnlySmallerVersionsThatWouldFitAndOneTooLongIsRefused() {
+        // Twenty minutes: only 540p fits at its usual rate.
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: 900 * mb, seconds: 1_200)),
+            .convert([.h264540]))
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: 2_000 * mb, seconds: 3_600)),
+            .refuse(VideoPreparation.tooLong))
+        // Within the limit, a long one converts at any size: what it makes is measured.
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [VideoPreparation.code("apcn")], audio: [], bytes: 200 * mb, seconds: 3_600)),
+            .convert([.hevc, .h264]))
     }
 
     func testOneThisDeviceCantReadGoesAsAFile() {

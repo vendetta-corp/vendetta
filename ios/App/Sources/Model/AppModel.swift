@@ -182,7 +182,7 @@ struct OutgoingAttachment: Equatable {
 
     var size: Int {
         guard let file else { return data.count }
-        return ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0
+        return Int(((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0)
     }
 
     /// A file sent in pieces: a video, or a document too large to go inline.

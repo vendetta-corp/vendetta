@@ -109,7 +109,8 @@ enum FilePreparation {
 enum VideoPreparation {
     static let maxBytes = FilePreparation.maxBytes
     static let videoCodecs: Set<FourCharCode> = [code("avc1"), code("avc3"), code("hvc1"), code("hev1")]
-    static let audioCodecs: Set<FourCharCode> = [kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2]
+    /// AAC: low complexity, HE, and HE v2.
+    static let audioCodecs: Set<FourCharCode> = [code("aac "), code("aach"), code("aacp")]
 
     static func code(_ text: String) -> FourCharCode { text.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
 
@@ -120,6 +121,8 @@ enum VideoPreparation {
         var video: [FourCharCode]
         var audio: [FourCharCode]
         var bytes: Int
+        /// Its length in seconds.
+        var seconds: Double = 0
     }
 
     /// A conversion to MP4, as AVFoundation's presets make it.
@@ -135,6 +138,16 @@ enum VideoPreparation {
             case .h264540: AVAssetExportPreset960x540
             }
         }
+
+        /// About how many bytes a second it makes, where its size is bounded.
+        var bytesPerSecond: Double? {
+            switch self {
+            case .hevc, .h264: nil
+            case .hevc1080: 5_000_000 / 8
+            case .h264720: 4_000_000 / 8
+            case .h264540: 2_000_000 / 8
+            }
+        }
     }
 
     enum Plan: Equatable {
@@ -144,7 +157,10 @@ enum VideoPreparation {
         case convert([Conversion])
         /// Not a video this device can read: it goes as a file.
         case document
+        case refuse(String)
     }
+
+    static let tooLong = "This video is too long to send: videos can be up to 256 MB, about 15 minutes made smaller."
 
     static func mime(_ type: UTType?) -> String? {
         guard let type else { return nil }
@@ -158,15 +174,21 @@ enum VideoPreparation {
         let mime = mime(facts.type)
         let codecs = facts.video.allSatisfy(videoCodecs.contains) && facts.audio.allSatisfy(audioCodecs.contains)
         if let mime, codecs, facts.bytes <= maxBytes { return .keep(mime: mime) }
-        let smaller: [Conversion] = [.hevc1080, .h264720, .h264540]
-        // HEVC first, H.264 where this device can't make HEVC; too large, smaller ones only.
-        return .convert(facts.bytes > maxBytes ? smaller : [.hevc, .h264] + smaller)
+        // Smaller ones only where they would fit, by their usual rate.
+        let smaller = [Conversion.hevc1080, .h264720, .h264540].filter { conversion in
+            facts.seconds <= 0 || (conversion.bytesPerSecond ?? 0) * facts.seconds <= Double(maxBytes)
+        }
+        guard facts.bytes <= maxBytes else { return smaller.isEmpty ? .refuse(tooLong) : .convert(smaller) }
+        // HEVC first, H.264 where this device can't make HEVC.
+        return .convert([.hevc, .h264] + smaller)
     }
 
     static func attachment(at url: URL, type: UTType, owned: Bool) async throws -> OutgoingAttachment {
         let asset = AVURLAsset(url: url)
         let facts = await facts(asset, type: type, url: url)
         switch plan(facts) {
+        case .refuse(let reason):
+            throw MediaError.reason(reason)
         case .document:
             return try FilePreparation.document(at: url, type: type, owned: owned)
         case .keep(let mime):
@@ -189,8 +211,10 @@ enum VideoPreparation {
         let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         var facts = Facts(type: type, video: [], audio: [], bytes: bytes)
         guard let tracks = try? await asset.load(.tracks) else { return facts }
+        facts.seconds = (try? await asset.load(.duration))?.seconds ?? 0
         for track in tracks where track.mediaType == .video || track.mediaType == .audio {
-            let codecs = ((try? await track.load(.formatDescriptions)) ?? []).map(CMFormatDescriptionGetMediaSubType)
+            // As one list, read at once: the async form isn't on every SDK this builds with.
+            let codecs = (track.formatDescriptions as? [CMFormatDescription] ?? []).map(CMFormatDescriptionGetMediaSubType)
             if track.mediaType == .video { facts.video += codecs } else { facts.audio += codecs }
         }
         return facts
@@ -199,11 +223,10 @@ enum VideoPreparation {
     /// The first conversion this device can make whose file fits, in a staged folder.
     static func convert(_ asset: AVURLAsset, name: String, _ conversions: [Conversion]) async -> URL? {
         for conversion in conversions {
-            guard await AVAssetExportSession.compatibility(ofExportPreset: conversion.preset, with: asset, outputFileType: .mp4),
-                let session = AVAssetExportSession(asset: asset, presetName: conversion.preset)
+            // HEVC where this device can't make it isn't tried.
+            guard let session = AVAssetExportSession(asset: asset, presetName: conversion.preset),
+                session.supportedFileTypes.contains(.mp4)
             else { continue }
-            // One estimated well over the limit isn't made.
-            if let estimate = try? await session.estimatedOutputFileLengthInBytes, estimate > Int64(maxBytes) * 5 / 4 { continue }
             guard let folder = try? Staging.folder() else { return nil }
             let target = folder.appendingPathComponent((name.isEmpty ? "Video" : name) + ".mp4")
             session.shouldOptimizeForNetworkUse = true
@@ -218,13 +241,11 @@ enum VideoPreparation {
     }
 
     private static func export(_ session: AVAssetExportSession, to target: URL) async -> Bool {
-        if #available(iOS 18, *) {
-            return (try? await session.export(to: target, as: .mp4)) != nil
-        }
         session.outputURL = target
         session.outputFileType = .mp4
-        await session.export()
-        return session.status == .completed
+        return await withCheckedContinuation { continuation in
+            session.exportAsynchronously { continuation.resume(returning: session.status == .completed) }
+        }
     }
 
     /// A staged video as an attachment, with its displayed size and length.
