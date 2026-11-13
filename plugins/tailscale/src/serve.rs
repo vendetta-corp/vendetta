@@ -16,6 +16,8 @@ use std::{
 
 /// A command that does not end in this long is killed and fails.
 const LIMIT: Duration = Duration::from_secs(20);
+/// At most this much of a command's output is kept.
+const OUTPUT: u64 = 16 * 1024 * 1024;
 /// A name that answered reads as lost only after this many misses in a row.
 const MISSES: u32 = 3;
 
@@ -103,6 +105,8 @@ pub(crate) fn service_name(prefix: &str, name: &str) -> Option<String> {
 }
 
 /// A command's output, bounded in time; its first line of stderr on failure.
+/// Both pipes are read while it runs, so output past a pipe's buffer never
+/// blocks it.
 fn output(argv: &[String]) -> Result<String> {
     let (program, args) = argv.split_first().context("No program")?;
     let mut child = Command::new(program)
@@ -112,6 +116,30 @@ fn output(argv: &[String]) -> Result<String> {
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("Run {program}"))?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.by_ref().take(OUTPUT).read_to_end(&mut bytes);
+                let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+            }
+            let _ = sender.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        receiver
+    };
+    let stdout = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
     let deadline = Instant::now() + LIMIT;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -124,16 +152,14 @@ fn output(argv: &[String]) -> Result<String> {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    child
-        .stdout
-        .take()
-        .map(|mut out| out.read_to_string(&mut stdout));
-    child
-        .stderr
-        .take()
-        .map(|mut err| err.read_to_string(&mut stderr));
+    // The pipes close with the child, unless it left a process holding them.
+    let rest = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(1));
+    let stdout = stdout.recv_timeout(rest).unwrap_or_default();
+    let stderr = stderr
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap_or_default();
     if !status.success() {
         let said = stderr
             .lines()
@@ -155,8 +181,8 @@ struct Seen {
 }
 
 pub(crate) struct Server {
-    admin: String,
-    prefix: String,
+    admin: Option<String>,
+    prefix: Option<String>,
     tailscale: Vec<String>,
     curl: String,
     owned_path: PathBuf,
@@ -220,32 +246,47 @@ impl Server {
         })
     }
 
-    fn service_for(&self, target: &Target) -> Option<String> {
+    /// A target's Service name on the node `host`: the configured names, or
+    /// by default ones after the node, so two machines on a tailnet differ.
+    fn service_for(&self, target: &Target, host: &str) -> Option<String> {
+        let node = host
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         match &target.instance {
-            None => service_name("", &self.admin),
-            Some(_) if self.prefix.is_empty() => None,
-            Some(name) => service_name(&self.prefix, name),
+            None => match &self.admin {
+                Some(admin) => service_name("", admin),
+                None => service_name("muxscope-", &node),
+            },
+            Some(name) => match &self.prefix {
+                Some(prefix) if prefix.is_empty() => None,
+                Some(prefix) => service_name(prefix, name),
+                None => service_name(&format!("muxscope-{node}-"), name),
+            },
         }
     }
 
     /// One pass; `beat` after each command, which may each take seconds.
     pub(crate) fn pass(&mut self, targets: &[Target], beat: &dyn Fn()) -> Value {
-        let node = self.tailscale(&["status", "--json"]).and_then(|raw| {
-            let value: Value = serde_json::from_str(&raw).context("Parse tailscale status")?;
-            let host = value["Self"]["DNSName"]
-                .as_str()
-                .unwrap_or_default()
-                .trim_end_matches('.')
-                .to_owned();
-            ensure!(!host.is_empty(), "this machine has no tailnet name");
-            let tags: Vec<String> = value["Self"]["Tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|tag| tag.as_str().map(str::to_owned))
-                .collect();
-            Ok((host, tags))
-        });
+        let node = self
+            .tailscale(&["status", "--json", "--peers=false"])
+            .and_then(|raw| {
+                let value: Value = serde_json::from_str(&raw).context("Parse tailscale status")?;
+                let host = value["Self"]["DNSName"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_end_matches('.')
+                    .to_owned();
+                ensure!(!host.is_empty(), "this machine has no tailnet name");
+                let tags: Vec<String> = value["Self"]["Tags"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|tag| tag.as_str().map(str::to_owned))
+                    .collect();
+                Ok((host, tags))
+            });
         beat();
         let status = self
             .tailscale(&["serve", "status", "--json"])
@@ -306,7 +347,7 @@ impl Server {
                     beat();
                 }
             }
-            let Some(service) = self.service_for(target) else {
+            let Some(service) = self.service_for(target, &host) else {
                 entry["state"] = json!("off");
                 reported.push(entry);
                 continue;
@@ -472,6 +513,49 @@ mod tests {
         assert_eq!(service_name("muxscope-", "ana-"), None);
         assert_eq!(service_name("", "Ana"), None);
         assert_eq!(service_name("x", &"a".repeat(63)), None);
+    }
+
+    #[test]
+    fn default_names_follow_the_node() {
+        let mut settings = Settings::default();
+        let admin = Target {
+            id: "admin".into(),
+            instance: None,
+            port: 8743,
+        };
+        let ana = Target {
+            id: "instance:ana".into(),
+            instance: Some("ana".into()),
+            port: 8744,
+        };
+        let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
+        assert_eq!(
+            server.service_for(&admin, "arch.t.ts.net").as_deref(),
+            Some("svc:muxscope-arch")
+        );
+        assert_eq!(
+            server.service_for(&ana, "arch.t.ts.net").as_deref(),
+            Some("svc:muxscope-arch-ana")
+        );
+        settings.admin = Some("muxscope".into());
+        settings.prefix = Some(String::new());
+        let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
+        assert_eq!(
+            server.service_for(&admin, "arch.t.ts.net").as_deref(),
+            Some("svc:muxscope")
+        );
+        assert_eq!(server.service_for(&ana, "arch.t.ts.net"), None);
+    }
+
+    #[test]
+    fn output_past_a_pipe_buffer_never_blocks() {
+        let big = output(&[
+            "sh".into(),
+            "-c".into(),
+            "head -c 300000 /dev/zero | tr '\\0' a; echo said >&2".into(),
+        ])
+        .unwrap();
+        assert_eq!(big.len(), 300_000);
     }
 
     #[test]

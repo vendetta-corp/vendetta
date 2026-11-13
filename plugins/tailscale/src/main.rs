@@ -48,11 +48,13 @@ pub(crate) struct Settings {
     _enabled: Option<bool>,
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
-    /// The admin's own name (`svc:muxscope`); empty serves the admin by port only.
-    pub(crate) admin: String,
-    /// Each instance's name is this and theirs (`svc:muxscope-ana`); empty
-    /// serves instances by port only.
-    pub(crate) prefix: String,
+    /// The admin's own name; empty serves the admin by port only. By default
+    /// `muxscope-HOST`, HOST this machine's tailnet name, since a Service
+    /// name is the whole tailnet's.
+    pub(crate) admin: Option<String>,
+    /// Each instance's name is this and theirs; empty serves instances by port
+    /// only. By default `muxscope-HOST-` (`svc:muxscope-arch-ana`).
+    pub(crate) prefix: Option<String>,
     /// What runs `tailscale`: the admin is its operator
     /// (`sudo tailscale set --operator=$USER`, once), so no sudo.
     pub(crate) tailscale: Vec<String>,
@@ -65,8 +67,8 @@ impl Default for Settings {
         Settings {
             _enabled: None,
             _command: None,
-            admin: "muxscope".into(),
-            prefix: "muxscope-".into(),
+            admin: None,
+            prefix: None,
             tailscale: vec!["tailscale".into()],
             curl: "curl".into(),
         }

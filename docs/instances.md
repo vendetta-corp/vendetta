@@ -47,7 +47,7 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
   other table you add (their `[plugins.ntfy]`, say) stays.
 - Their Master: an agent in their `master` container project.
 - Their tailnet port (`tailscale serve --bg --https=PORT http://127.0.0.1:PORT`), and a
-  pairing code. With the Tailscale plugin, their own name (`muxscope-ana.TAILNET`) beside
+  pairing code. With the Tailscale plugin, their own name (`muxscope-HOST-ana.TAILNET`) beside
   it, which becomes their address once a tailnet admin defines its Service and approves
   this machine as its host; `list` shows what it waits for.
 
