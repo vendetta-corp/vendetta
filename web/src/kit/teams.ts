@@ -1,11 +1,11 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
-import { type ChatState, type TreeRow, tree } from "./chatState";
+import { type ChatState, type TreeRow, rowManager, tree } from "./chatState";
 import { type AgentState, type Topic, needsAttention } from "./models";
 
 /** How many chats a manager's team has, wherever they are listed. */
 export function teamSize(state: Pick<ChatState, "topics">, manager: string): number {
   let size = 0;
-  for (const topic of Object.values(state.topics)) if (topic.managedBy === manager && topic.id !== manager) size++;
+  for (const topic of Object.values(state.topics)) if (topic.id !== manager && topic.managers?.includes(manager)) size++;
   return size;
 }
 
@@ -14,25 +14,35 @@ export function selectable(topic: Topic | undefined): topic is Topic {
   return !!topic && !topic.master;
 }
 
-/** The deepest chain of managers `above` follows before it gives up, as a loop the worker never makes. */
-const DEEPEST_CHAIN = 64;
+/** A chat's managers known here, without itself: its own, oldest first. */
+export function managersOf(state: Pick<ChatState, "topics">, id: string): string[] {
+  return (state.topics[id]?.managers ?? []).filter((m) => m !== id && !!state.topics[m]);
+}
 
-/** A chat's managers, nearest first, as far as chats here know them; never past a loop. */
+/** A chat's managers at any depth, nearest first, as far as chats here know them; each once, never past a loop. */
 export function above(state: Pick<ChatState, "topics">, id: string): string[] {
-  const chain: string[] = [];
-  for (let at = state.topics[id]?.managedBy; at && at !== id && !chain.includes(at) && chain.length < DEEPEST_CHAIN; at = state.topics[at]?.managedBy) chain.push(at);
-  return chain;
+  const found: string[] = [];
+  let level = [id];
+  while (level.length) {
+    const next: string[] = [];
+    for (const at of level) for (const m of state.topics[at]?.managers ?? []) if (m !== id && !found.includes(m)) found.push(m), next.push(m);
+    level = next;
+  }
+  return found;
 }
 
 /**
  * Agents that can take the chosen chats into their team, in list order, managers
- * first: neither the Master, one of the chosen, nor one in a chosen chat's team at
- * any depth, which would make a loop.
+ * first: neither the Master, one of the chosen, one already managing every one
+ * of them, nor one in a chosen chat's team at any depth, which would make a loop.
  */
 export function managerChoices(state: ChatState, chosen: Iterable<string>): Topic[] {
   const taken = new Set(chosen);
-  const listed = tree(state).sections.flatMap((section) => section.topics);
-  const choices = listed.filter((topic) => selectable(topic) && !taken.has(topic.id) && !above(state, topic.id).some((id) => taken.has(id)));
+  const seen = new Set<string>();
+  // A member of several managers is listed beneath each: once here.
+  const listed = tree(state).sections.flatMap((section) => section.topics).filter((t) => !seen.has(t.id) && !!seen.add(t.id));
+  const managesAll = (id: string) => [...taken].every((member) => state.topics[member]?.managers?.includes(id));
+  const choices = listed.filter((topic) => selectable(topic) && !taken.has(topic.id) && !managesAll(topic.id) && !above(state, topic.id).some((id) => taken.has(id)));
   return [...choices.filter((t) => t.manager), ...choices.filter((t) => !t.manager)];
 }
 
@@ -43,7 +53,7 @@ export function managerChoices(state: ChatState, chosen: Iterable<string>): Topi
  */
 export function inTeams(state: Pick<ChatState, "topics">, chosen: Iterable<string>): { members: Topic[]; managers: Topic[] } {
   const topics = [...chosen].map((id) => state.topics[id]).filter(selectable);
-  const inTeam = (t: Topic) => !!t.managedBy && !!state.topics[t.managedBy];
+  const inTeam = (t: Topic) => managersOf(state, t.id).length > 0;
   return { members: topics.filter(inTeam), managers: topics.filter((t) => t.manager && !inTeam(t)) };
 }
 
@@ -123,21 +133,32 @@ export function clip(name: string, length = MEMBER_TAG_LENGTH): string {
   return chars.length > length ? `${chars.slice(0, length - 1).join("").trimEnd()}…` : chars.join("");
 }
 
-/**
- * The manager's name a member's tag shows, wherever the member is not drawn
- * beneath its manager: its current title, clipped. None when the chat is in no
- * team, or its manager is not known here; never a guess.
- */
-export function memberTag(state: Pick<ChatState, "topics">, topic: string | undefined): string | undefined {
-  const member = topic ? state.topics[topic] : undefined;
-  if (!member || member.master || !member.managedBy || member.managedBy === member.id) return undefined;
-  const manager = state.topics[member.managedBy];
-  if (!manager || manager.master) return undefined;
-  const name = clip(manager.title);
-  return name || undefined;
+/** A manager a member's tag names: its chat and its current title, clipped. */
+export interface MemberTagOf {
+  id: string;
+  name: string;
 }
 
-/** A list row's member tag: none beneath its manager, which already says whose it is. */
-export function rowMemberTag(state: Pick<ChatState, "topics">, row: TreeRow): string | undefined {
-  return row.depth > 0 ? undefined : memberTag(state, row.topic.id);
+/**
+ * The managers a member's tags name, oldest first, wherever the member is not
+ * drawn beneath them: every one but `under`, the manager its row is listed
+ * beneath. Only managers known here, never the Master; never a guess.
+ */
+export function memberTags(state: Pick<ChatState, "topics">, topic: string | undefined, under?: string): MemberTagOf[] {
+  const member = topic ? state.topics[topic] : undefined;
+  if (!member || member.master) return [];
+  return managersOf(state, member.id)
+    .filter((id) => id !== under && !state.topics[id].master)
+    .map((id) => ({ id, name: clip(state.topics[id].title) }))
+    .filter((tag) => !!tag.name);
+}
+
+/** The first of a member's tags, where only one shows; none when it is in no team. */
+export function memberTag(state: Pick<ChatState, "topics">, topic: string | undefined): string | undefined {
+  return memberTags(state, topic)[0]?.name;
+}
+
+/** A list row's member tags: every manager but the one it is listed beneath, which already says whose it is. */
+export function rowMemberTags(state: Pick<ChatState, "topics">, row: TreeRow): MemberTagOf[] {
+  return memberTags(state, row.topic.id, rowManager(row));
 }

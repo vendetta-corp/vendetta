@@ -41,9 +41,9 @@ export function later(fn: () => void, ms: number) {
   setTimeout(() => started === generation && fn(), ms);
 }
 
-/** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managed_by` only while that manager has a chat, `deletes_ms` while auto-delete would remove it. */
+/** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managers` with those that have a chat, while any does, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managed_by, offBoard: _offBoard, peerMachine: _peerMachine, ...rest } = t;
+  const { managers, offBoard: _offBoard, peerMachine: _peerMachine, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const project = groups.find((g) => g.id === t.group)?.name ?? "";
   return {
@@ -54,7 +54,7 @@ function wireTopic(t: J): J {
     ephemeral: ephemeral.has(key),
     reload_pending: t.reload_pending === true,
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
-    ...(managed_by && topics[managed_by] ? { managed_by } : {}),
+    ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
     ...machineOf(t.id),
     ...sharing.topicFields(t),
   };

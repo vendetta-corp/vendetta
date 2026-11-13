@@ -51,16 +51,7 @@ export function teamProps(fold: TeamFold | undefined, foldable: boolean): TeamPr
  * A team's rails, in its managers' colours: on a member, one for each manager it is listed
  * beneath, down the gutter its fold sits in; on an open manager, the start of its own.
  */
-function TeamRails({ topic, depth, open }: { topic: string; depth: number; open: boolean }) {
-  const chain = useApp((s) => {
-    const ids: string[] = [];
-    let id = s.state.topics[topic]?.managedBy;
-    for (let i = 0; i < depth && id; i++) {
-      ids.unshift(id);
-      id = s.state.topics[id]?.managedBy;
-    }
-    return ids.join("\n");
-  });
+function TeamRails({ topic, chain, open }: { topic: string; chain: string; open: boolean }) {
   return (
     <>
       {chain
@@ -125,7 +116,10 @@ export const TopicRow = memo(function TopicRow({
   attention = 0,
   foldable = true,
   onOpen,
+  above = "",
 }: TeamProps & {
+  /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
+  above?: string;
   /** What a tap does instead of opening the chat. */
   onOpen?: () => void;
   topic: Topic;
@@ -148,7 +142,8 @@ export const TopicRow = memo(function TopicRow({
   const busy = useApp((s) => (s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
   const checked = useApp((s) => !!s.selection?.includes(topic.id));
-  const actions = useChatActions(topic, title, onConfirm);
+  const under = depth > 0 ? above.split("\n").filter(Boolean).at(-1) : undefined;
+  const actions = useChatActions(topic, title, onConfirm, { under });
   const swipe = useSwipeActions(selecting ? {} : actions.swipes);
   // Simple mode: no teams, keeping, pins, or declared agents' marks.
   const simple = useApp((s) => s.simple);
@@ -186,7 +181,7 @@ export const TopicRow = memo(function TopicRow({
         </span>
         <span className="row__bottom">
           {/* The name keeps the first line: its team tag leads the second. */}
-          {!simple && <TeamTags topic={topic.id} nested={depth > 0} className="line-tag" />}
+          {!simple && <TeamTags topic={topic.id} under={under} className="line-tag" />}
           {needsAttention(topic.state) ? (
             // The mark's corner carries the glyph; the words take the colour.
             <TintedStatus state={topic.state} glyph={false} className="row__status">
@@ -227,7 +222,7 @@ export const TopicRow = memo(function TopicRow({
       }}
     >
       {swipe.layer}
-      {(depth > 0 || (team !== undefined && !folded)) && <TeamRails topic={topic.id} depth={depth} open={team !== undefined && !folded} />}
+      {(depth > 0 || (team !== undefined && !folded)) && <TeamRails topic={topic.id} chain={above} open={team !== undefined && !folded} />}
       {team !== undefined && (
         <button
           type="button"

@@ -408,9 +408,11 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
               {!hidden &&
                 rowsOf(section)
                   .slice(0, limit)
-                  .map(({ topic, depth }) => (
+                  .map((r) => ({ ...r, key: chat.rowKey(r) }))
+                  .map(({ topic, depth, above, key }) => (
                     <TopicRow
-                      key={topic.id}
+                      key={key}
+                      above={above?.join("\n")}
                       topic={topic}
                       title={topic.title}
                       pinned={s.pins.chats.includes(topic.id)}
@@ -519,9 +521,10 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
   const resumable = (s.history ?? []).filter((e) => e.exited && e.project === summary.name && !(e.topic && s.state.topics[e.topic]) && matches(e.title)).map((e) => shownEntry(e, s.resuming, s.state.topics));
   const row =
     (teams: typeof live.teams) =>
-    ({ topic, depth }: chat.TreeRow) => (
+    ({ topic, depth, above }: chat.TreeRow) => (
       <TopicRow
-        key={topic.id}
+        key={chat.rowKey({ topic, depth, above })}
+        above={above?.join("\n")}
         topic={topic}
         title={topic.title}
         pinned={s.pins.chats.includes(topic.id)}

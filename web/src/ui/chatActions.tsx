@@ -7,12 +7,13 @@ import { resumeNote } from "../kit/launch";
 import { type Topic, startable } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type DeletionPlan, type HistoryEntry, deletionTargets } from "../kit/support";
-import { count, inTeams, teamSize } from "../kit/teams";
+import { count, inTeams, managersOf, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
+import { ManagersDialog } from "./ManagersDialog";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { type SwipeAction } from "./touch";
 import { UsageDialog } from "./Usage";
@@ -109,7 +110,9 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
     title: managers.length === 1 ? `Dissolve ${name(managers[0].id)}’s team?` : `Dissolve ${managers.length} teams?`,
     items: [
       ...managers.map((m) => `${name(m.id)}: ${count(teamSize(store.state, m.id), "agent")}`),
-      ...members.filter((m) => !managers.some((x) => x.id === m.managedBy)).map((m) => `${name(m.id)} leaves ${name(m.managedBy ?? "")}${m.manager ? " and keeps its own team" : ""}`),
+      ...members
+        .filter((m) => !managersOf(store.state, m.id).every((id) => managers.some((x) => x.id === id)))
+        .map((m) => `${name(m.id)} leaves ${managersOf(store.state, m.id).map(name).join(", ")}${m.manager ? " and keeps its own team" : ""}`),
     ],
     message: "Their agents keep running on their own. Each manager is told.",
     confirm: "Remove from Manager",
@@ -142,7 +145,7 @@ export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionP
  * A chat's actions menu and what it opens. With `open`, it is its window's on
  * the board: Open chat and a voice note first, then Interrupt and the rest.
  */
-export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false, open }: { interrupt?: boolean; open?: () => void } = {}) {
+export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false, open, under }: { interrupt?: boolean; open?: () => void; under?: string } = {}) {
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
@@ -166,6 +169,14 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Changing what a manager's agents run on. */
   const [teamChoices, setTeamChoices] = useState(false);
   const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
+  /** Changing the agent's managers. */
+  const [editingManagers, setEditingManagers] = useState(false);
+  const closeManagers = useCallback(() => setEditingManagers(false), []);
+  const managers = useApp((s) => managersOf(s.state, topic.id).join("\n"));
+  const managerCount = managers ? managers.split("\n").length : 0;
+  // Beneath one of its managers, a row leaves that one; elsewhere, every one.
+  const leaving = under && managers.split("\n").includes(under) ? under : undefined;
+  const leavingName = useApp((s) => (leaving ? chat.displayName(s.state, leaving) : ""));
   const item = (action: ChatAction): MenuItem => {
     switch (action) {
       case "open":
@@ -198,8 +209,14 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) };
       case "picture":
         return { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) };
+      case "managers":
+        return { label: "Managers…", icon: <UsersRound size={15} />, onSelect: () => setEditingManagers(true) };
       case "removeFromManager":
-        return { label: "Remove from Manager", icon: <UserRoundMinus size={15} />, onSelect: () => void store.releaseAgents([topic.id]) };
+        return {
+          label: leaving && managerCount > 1 ? `Remove from ${leavingName}` : managerCount > 1 ? "Remove from All Managers" : "Remove from Manager",
+          icon: <UserRoundMinus size={15} />,
+          onSelect: () => void store.releaseAgents([topic.id], managerCount > 1 ? leaving : undefined),
+        };
       case "teamChoices":
         return { label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) };
       case "stopManaging":
@@ -224,7 +241,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: managerCount > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
   return {
     swipes,
     onContextMenu: menu.fromContext,
@@ -250,6 +267,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
         {usage && <UsageDialog topic={topic.id} onClose={closeUsage} />}
         {teamChoices && <TeamChoicesDialog topic={topic.id} onClose={closeTeamChoices} />}
+        {editingManagers && <ManagersDialog topic={topic.id} onClose={closeManagers} />}
       </>
     ),
   };

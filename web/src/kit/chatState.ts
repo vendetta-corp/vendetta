@@ -534,6 +534,32 @@ export interface TreeRow {
   topic: Topic;
   /** 0 at the top level; beneath its manager, one more than the manager's row: the nearest row above it one level up. */
   depth: number;
+  /**
+   * The managers it is listed beneath, outermost first, one per level: the last is
+   * the manager of this row. A member of several managers has a row beneath each.
+   */
+  above?: string[];
+}
+
+/** The rows with each one's `above` read from where it is listed: the rows above it, one level up each. */
+export function placed(rows: readonly TreeRow[]): TreeRow[] {
+  const chain: string[] = [];
+  return rows.map((row) => {
+    chain.length = Math.min(chain.length, row.depth);
+    const above = chain.slice(0, row.depth);
+    chain[row.depth] = row.topic.id;
+    return { ...row, above };
+  });
+}
+
+/** A key for a row, unique in its list though a member is listed beneath each of its managers. */
+export function rowKey(row: TreeRow): string {
+  return [...(row.above ?? []), row.topic.id].join("/");
+}
+
+/** The manager a row is listed beneath, if any. */
+export function rowManager(row: TreeRow): string | undefined {
+  return row.depth > 0 ? row.above?.at(-1) : undefined;
 }
 
 export interface TreeSection {
@@ -627,16 +653,21 @@ export function teams(rows: TreeRow[]): TreeRow[][] {
 
 /** Only these rows, a member whose manager is left out listed at the top level with its own members beneath it. */
 export function keepRows(rows: TreeRow[], keep: (topic: Topic) => boolean): TreeRow[] {
-  const depths = new Map<string, number>();
+  /** By level, the row last met there: whether it was kept, and at what depth. */
+  const stack: ({ depth: number } | undefined)[] = [];
   const kept: TreeRow[] = [];
   for (const row of rows) {
-    if (!keep(row.topic)) continue;
-    const above = row.depth > 0 ? depths.get(row.topic.managedBy ?? "") : undefined;
-    const depth = above === undefined ? 0 : above + 1;
-    depths.set(row.topic.id, depth);
+    stack.length = row.depth;
+    if (!keep(row.topic)) {
+      stack[row.depth] = undefined;
+      continue;
+    }
+    const parent = row.depth > 0 ? stack[row.depth - 1] : undefined;
+    const depth = parent ? parent.depth + 1 : 0;
+    stack[row.depth] = { depth };
     kept.push(depth === row.depth ? row : { ...row, depth });
   }
-  return kept;
+  return placed(kept);
 }
 
 
@@ -655,7 +686,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
   const built = JSON.parse(
     kit.treeBuild(
       JSON.stringify({
-        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managedBy: t.managedBy, activity: activity(state, t), declared: !!t.declared })),
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared })),
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         filter,
         exited,
@@ -667,7 +698,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
   const sections = built.sections.map((section) =>
     withRows(
       { id: section.id, title: section.title, rows: [], topics: [], ...(state.groups[section.id] ? { group: state.groups[section.id] } : {}) },
-      section.rows.map(([topic, depth]) => ({ topic: shown[topic], depth })),
+      placed(section.rows.map(([topic, depth]) => ({ topic: shown[topic], depth }))),
     ),
   );
   return { master: built.master === null ? undefined : shown[built.master], sections };
@@ -684,11 +715,11 @@ export function kitRows(rows: readonly TreeRow[]): { flat: Uint32Array; topics: 
 }
 
 function fromKitRows(pairs: ArrayLike<number> | [number, number][], topics: Topic[]): TreeRow[] {
-  if (Array.isArray(pairs) && Array.isArray(pairs[0])) return (pairs as [number, number][]).map(([topic, depth]) => ({ topic: topics[topic], depth }));
+  if (Array.isArray(pairs) && Array.isArray(pairs[0])) return placed((pairs as [number, number][]).map(([topic, depth]) => ({ topic: topics[topic], depth })));
   const flat = pairs as ArrayLike<number>;
   const rows: TreeRow[] = [];
   for (let i = 0; i + 1 < flat.length; i += 2) rows.push({ topic: topics[flat[i]], depth: flat[i + 1] });
-  return rows;
+  return placed(rows);
 }
 
 /** The rows whose names hold the query, as a project's page searches them: a manager that matches keeps its team, one that does not stays above its members that match. */

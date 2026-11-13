@@ -209,7 +209,7 @@ describe("the shared kit's cases", () => {
       const state = chat.emptyState();
       for (const g of groups) state.groups[g.id] = { id: g.id, name: g.name };
       for (const t of topics)
-        state.topics[t.id] = { id: t.id, title: t.title, state: t.state, group: t.group, master: !!t.master, manager: false, ...(t.managedBy ? { managedBy: t.managedBy } : {}), read: 0, createdMs: t.created, muted: false, kept: false, ephemeral: false, reloadPending: false, ...(t.declared ? { declared: { folder: "/f", id: t.id, paused: false } } : {}) };
+        state.topics[t.id] = { id: t.id, title: t.title, state: t.state, group: t.group, master: !!t.master, manager: false, ...(t.managers?.length ? { managers: t.managers } : {}), read: 0, createdMs: t.created, muted: false, kept: false, ephemeral: false, reloadPending: false, ...(t.declared ? { declared: { folder: "/f", id: t.id, paused: false } } : {}) };
       const flat = (rows: chat.TreeRow[]) => rows.map((r) => ({ id: r.topic.id, depth: r.depth }));
       const sections = (tree: chat.Tree) => tree.sections.map((s) => ({ id: s.id, title: s.title, rows: flat(s.rows) }));
       for (const result of results) {

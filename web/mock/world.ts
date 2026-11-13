@@ -26,7 +26,7 @@ export const groups = [
 export const topics: Record<string, J> = {
   master: { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute },
   // Running, with a tool call in flight: live state that never shows in its messages.
-  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
+  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
   // A manager: Web client parity and Resumed audit are its team.
   t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, manager: true, read: "0", created_ms: now - 200 * minute },
   // Waiting on approval, its session reloads for new tools the admin shared once it is idle.
@@ -35,7 +35,7 @@ export const topics: Record<string, J> = {
   t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
   // A long conversation being resumed: its provider has reported nothing yet.
   // Its manager started it, so it is muted: its manager relays its news.
-  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 1 * minute, muted: true },
+  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 1 * minute, muted: true },
   // Two pages pinned, the training log last; its fixtures follow the others'.
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
   // Ended, after starting Release notes: on the canvas so that chain is whole.
@@ -47,16 +47,16 @@ export const topics: Record<string, J> = {
   // Both stay off the board, whose fixtures lay out the agents above.
   t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute, offBoard: true },
   // Muted, as agents a manager starts are: its unread messages never join a total.
-  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managed_by: "t11", read: "0", created_ms: now - 19 * 60 * minute, offBoard: true, muted: true },
+  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managers: ["t11"], read: "0", created_ms: now - 19 * 60 * minute, offBoard: true, muted: true },
   // A sub-manager in Docs lead's team, with a team of its own: three levels, as teams nest.
-  t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managed_by: "t11", read: "0", created_ms: now - 14 * 60 * minute, offBoard: true, muted: true },
-  t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managed_by: "t13", read: "0", created_ms: now - 13 * 60 * minute, offBoard: true, muted: true },
+  t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managers: ["t11"], read: "0", created_ms: now - 14 * 60 * minute, offBoard: true, muted: true },
+  t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 13 * 60 * minute, offBoard: true, muted: true },
   // billing's muxscope.toml declares a team: its lead runs, one member is paused, one failed in a crash loop,
   // and a fourth, added after the folder was trusted, waits for approval with no chat yet.
   t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, offBoard: true, declared: { folder: "/home/demo/billing", id: "lead", paused: false } },
-  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managed_by: "t16", read: "0", created_ms: now - 29 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true } },
-  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managed_by: "t16", read: "0", created_ms: now - 28 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, failed: "crash_loop" } },
-  t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managed_by: "t13", read: "0", created_ms: now - 12 * 60 * minute, offBoard: true, muted: true },
+  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 29 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true } },
+  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 28 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, failed: "crash_loop" } },
+  t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, offBoard: true, muted: true },
 };
 
 /** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
@@ -544,6 +544,10 @@ export const INITIAL_TEAM_CHOICES: Record<string, Record<string, J>> = { t2: { c
 export const teamChoices: Record<string, Record<string, J>> = structuredClone(INITIAL_TEAM_CHOICES);
 /** The `set_team_choice` requests the mock took, in order, as `/team-choices` lists them. */
 export const teamChoiceSets: J[] = [];
+/** Each `managers` request's arguments, in order. */
+export const managerSets: J[] = [];
+/** Links only the server knows, by member: a manager without a chat here, which the cycle check still follows. */
+export const hiddenManagers: Record<string, string[]> = {};
 
 /** The `create` requests the mock took, in order, as `/launches` lists them. */
 export const launches: J[] = [];
@@ -703,8 +707,8 @@ export function demoWorld() {
   // A manager with its team: rate limiting and the PR review answer to it.
   agent("t8", "API release lead", "running", "g-api", [{ name: "Bash", detail: "muxscope agent team" }]);
   topics.t8.manager = true;
-  topics.t2.managed_by = "t8";
-  topics.t4.managed_by = "t8";
+  topics.t2.managers = ["t8"];
+  topics.t4.managers = ["t8"];
   Object.assign(providers, { master: "claude", t1: "claude", t2: "omp", t4: "codex", t3: "claude", t5: "codex", t6: "omp", t7: "claude", t8: "claude" });
   for (const k of Object.keys(parents)) delete parents[k];
   Object.assign(parents, { "k-t1": "k-master", "k-t3": "k-master", "k-t6": "k-master", "k-t8": "k-master", "k-t2": "k-t1", "k-t4": "k-t1", "k-t5": "k-t3", "k-t7": "note:nightly-audit:infra" });

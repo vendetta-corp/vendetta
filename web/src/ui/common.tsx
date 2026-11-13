@@ -7,7 +7,7 @@ import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
-import { clip, isManager, memberTag, teamSize } from "../kit/teams";
+import { clip, isManager, memberTags, teamSize } from "../kit/teams";
 import { boardColors, managerColor } from "../kit/colors";
 import { PROJECT_COLOR_NAMES, projectColor } from "../kit/canvas";
 import { groupTitle } from "../kit/sharing";
@@ -189,23 +189,26 @@ export function ManagerTag({ className, title = "Manager: it has a team", color 
 const MEMBER_REFERENCE = 18;
 
 /** A member's reference after its name, away from its manager: the team glyph in the manager's colour and its name, read as "Managed by". */
-export function MemberTag({ name, manager, className, color }: { name: string; manager?: string; className?: string; color?: number }) {
+export function MemberTag({ name, manager, className, color, also = false }: { name: string; manager?: string; className?: string; color?: number; also?: boolean }) {
+  const says = also ? "Also under" : "Managed by";
   const content = (
     <>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
       <span className="team-tag__name" aria-hidden>
         {clip(name, MEMBER_REFERENCE)}
       </span>
-      <span className="visually-hidden">Managed by {name}</span>
+      <span className="visually-hidden">
+        {says} {name}
+      </span>
     </>
   );
   const classes = cx("team-tag", "team-tag--member", className, ...colored(color));
   return manager ? (
-    <a className={classes} style={colorStyle(color)} href={`#/topic/${encodeURIComponent(manager)}`} title={`Managed by ${name}. Open its chat`}>
+    <a className={classes} style={colorStyle(color)} href={`#/topic/${encodeURIComponent(manager)}`} title={`${says} ${name}. Open its chat`}>
       {content}
     </a>
   ) : (
-    <span className={classes} style={colorStyle(color)} title={`Managed by ${name}`}>
+    <span className={classes} style={colorStyle(color)} title={`${says} ${name}`}>
       {content}
     </span>
   );
@@ -213,32 +216,54 @@ export function MemberTag({ name, manager, className, color }: { name: string; m
 
 /**
  * A chat's team tags after its name: Manager on a manager; on a member, a
- * sub-manager too, its manager's name, unless it is drawn `nested` beneath that manager. `link`
- * makes the member tag open the manager's chat, where nothing around it is a link.
- * `part` draws only one of them, for a row that puts the member tag on its own line.
+ * sub-manager too, its managers' names, each but `under`, the manager its row is
+ * drawn beneath, where those read "also under". `link` makes each name open that
+ * manager's chat, where nothing around it is a link. `part` draws only one of
+ * them, for a row that puts the member tags on their own line.
  */
-export function TeamTags({ topic, nested = false, link = false, part, className }: { topic?: string; nested?: boolean; link?: boolean; part?: "manager" | "member"; className?: string }) {
+export function TeamTags({ topic, under, link = false, part, className }: { topic?: string; under?: string; link?: boolean; part?: "manager" | "member"; className?: string }) {
   const simple = useApp((s) => s.simple);
   const manager = useApp((s) => isManager(topic ? s.state.topics[topic] : undefined));
   const size = useApp((s) => (manager && topic ? teamSize(s.state, topic) : 0));
-  const lead = useApp((s) => (nested ? undefined : memberTag(s.state, topic)));
-  const leadId = useApp((s) => (link && lead && topic ? s.state.topics[topic]?.managedBy : undefined));
+  // As one string, so the selector's value stays the same between renders.
+  const leads = useApp((s) => memberTags(s.state, topic, under).map((t) => `${t.id}\t${t.name}`).join("\n"));
   const own = useManagerColor(manager ? topic : undefined);
-  const leadTopic = useApp((s) => (topic ? s.state.topics[topic]?.managedBy : undefined));
-  const leads = useManagerColor(lead ? leadTopic : undefined);
   // Simple mode has no teams to show.
   if (simple) return null;
   const managerTag = manager && part !== "member" ? <ManagerTag className={className} color={own} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
-  // A sub-manager wears both: Manager, and its own manager's name where it is not beneath it.
-  const memberChip = lead && part !== "manager" ? <MemberTag name={lead} manager={leadId} className={className} color={leads} /> : null;
-  return managerTag && memberChip ? (
+  const tags = leads ? leads.split("\n").map((line) => line.split("\t") as [string, string]) : [];
+  // A sub-manager wears both: Manager, and its managers' names where it is not beneath them.
+  const memberChips =
+    tags.length && part !== "manager" ? (
+      <MemberTags tags={tags} also={!!under} link={link} className={className} />
+    ) : null;
+  return managerTag && memberChips ? (
     <>
       {managerTag}
-      {memberChip}
+      {memberChips}
     </>
   ) : (
-    managerTag ?? memberChip
+    managerTag ?? memberChips
   );
+}
+
+/** A member's managers' names; beneath one of them, after "also under". */
+function MemberTags({ tags, also, link, className }: { tags: [string, string][]; also: boolean; link: boolean; className?: string }) {
+  const chips = tags.map(([id, name]) => <MemberTagOfManager key={id} id={id} name={name} link={link} className={className} also={also} />);
+  if (!also) return <>{chips}</>;
+  return (
+    <span className={cx("team-also", className)} title={`Also under ${tags.map(([, name]) => name).join(", ")}`}>
+      <span className="team-also__label" aria-hidden>
+        also
+      </span>
+      {chips}
+    </span>
+  );
+}
+
+function MemberTagOfManager({ id, name, link, className, also }: { id: string; name: string; link: boolean; className?: string; also: boolean }) {
+  const color = useManagerColor(id);
+  return <MemberTag name={name} manager={link ? id : undefined} className={also ? undefined : className} color={color} also={also} />;
 }
 
 const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {

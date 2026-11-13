@@ -7,7 +7,7 @@ import { groupTitle } from "../kit/sharing";
 import { type Route, useApp } from "../model/store";
 import { useBoardColors } from "./common";
 
-type Topics = Readonly<Record<string, Pick<Topic, "manager" | "managedBy" | "group">>>;
+type Topics = Readonly<Record<string, Pick<Topic, "manager" | "managers" | "group">>>;
 
 /** The board colour `route` takes the accent from: a chat's team, else its project; a project's own pages, that project. */
 export function accentIndex(route: Route, topics: Topics, projectOf: (topic: string) => string | undefined, colors: Map<string, number>): number | undefined {
@@ -16,7 +16,7 @@ export function accentIndex(route: Route, topics: Topics, projectOf: (topic: str
     case "topic": {
       const topic = route.topic ? topics[route.topic] : undefined;
       if (!route.topic || !topic) return undefined;
-      const team = topic.manager ? route.topic : topic.managedBy;
+      const team = topic.manager ? route.topic : topic.managers?.[0];
       if (team) return managerColor(team, color(projectOf(team)));
       return color(projectOf(route.topic));
     }
