@@ -1661,6 +1661,21 @@ impl State {
         }
     }
 
+    /// The todo list of the chat's newest turn: the newest message with a
+    /// plan since the owner's last message.
+    pub(crate) fn todo(&self, topic: &str) -> Option<wire::TodoProgress> {
+        self.messages
+            .get(&Some(topic.to_owned()))?
+            .iter()
+            .rev()
+            .take_while(|message| message.from != Sender::Owner)
+            .find_map(|message| message.plan.as_ref())
+            .map(|plan| wire::TodoProgress {
+                done: plan.done,
+                total: plan.total,
+            })
+    }
+
     pub(crate) fn message(&self, topic: &Option<String>, id: &str) -> Option<&wire::Message> {
         self.messages
             .get(topic)?

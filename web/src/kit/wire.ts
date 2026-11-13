@@ -1194,6 +1194,12 @@ export interface OverviewMessage {
 	ts_ms: number;
 }
 
+/** How far an agent is through its current turn's todo list. */
+export interface TodoProgress {
+	done: number;
+	total: number;
+}
+
 export interface OverviewAgent {
 	/** An ended conversation's history handle, which `resume` takes. */
 	id: string;
@@ -1227,6 +1233,10 @@ export interface OverviewAgent {
 	 * first, when it has a transcript.
 	 */
 	peek?: OverviewMessage[];
+	/** A live agent's todo list of its current or last turn, in its chat. */
+	todo?: TodoProgress;
+	/** The schedule that started this live agent. */
+	schedule?: string;
 }
 
 export interface OverviewProject {
@@ -1291,6 +1301,15 @@ export interface OverviewTasks {
 	items: OverviewTask[];
 }
 
+/** A project's own colour, as `canvas_color` set it or the server gave it. */
+export interface ProjectColor {
+	project: string;
+	/** Another person's shared project: their name, which `canvas_color` takes. */
+	person?: string;
+	/** 0 to 11: hue `45 + 30 × color` degrees. */
+	color: number;
+}
+
 /**
  * The dashboard: agents by what they need, conversations that ended in the
  * last day, the next scheduled runs, and today's personal tasks.
@@ -1310,174 +1329,11 @@ export interface Overview {
 	tasks: OverviewTasks;
 	/** Project files waiting for trust or invalid. */
 	project_files?: ProjectFile[];
-}
-
-export interface CanvasWindow {
 	/**
-	 * What `canvas_move` takes: the conversation, or the process before
-	 * its provider names one.
+	 * Every project colour the server keeps, each live project's among
+	 * them, so lists colour projects with no live agent.
 	 */
-	key: string;
-	title: string;
-	provider: string;
-	project: string;
-	state: TopicState;
-	detail: string;
-	updated_ms: number;
-	/** Its app chat, when it has one. */
-	topic?: string;
-	conversation_key: string;
-	/**
-	 * The `key` of the window whose agent launched this one, or of the
-	 * note for the schedule that did.
-	 */
-	parent?: string;
-	x: number;
-	y: number;
-	w: number;
-	h: number;
-	/**
-	 * It runs in a terminal whose screen `screens` sends; otherwise show
-	 * its `peek`.
-	 */
-	terminal: boolean;
-	/**
-	 * An ended conversation: one that started a live window, or any, when
-	 * the client asked for them.
-	 */
-	exited?: boolean;
-	/** The owner keeps the conversation: auto-delete never removes it. */
-	kept: boolean;
-	/**
-	 * It goes once idle for the server's `ephemeral_after_ms`; its
-	 * `deletes_ms`, live or stopped, is when, while it stays idle.
-	 */
-	ephemeral: boolean;
-	/** When auto-delete will remove this stopped conversation. */
-	deletes_ms?: number;
-	/** The project machine the agent runs in; absent for the computer's own. */
-	machine?: AgentMachine;
-	peek?: OverviewMessage[];
-	/** Another person shares this agent; its frame is their project's. */
-	shared?: SharedFrom;
-}
-
-/** What a project's frame shows: its most urgent window. */
-export type FrameState = "attention" | "running" | "ready" | "unknown";
-
-/** A project's frame: its windows' bounds, with room for its header. */
-export interface CanvasFrame {
-	project: string;
-	state: FrameState;
-	/** The project's own color, 0 to 11: hue `45 + 30 × color` degrees. */
-	color: number;
-	/** The project of the frame above it in the board's tree. */
-	parent?: string;
-	x: number;
-	y: number;
-	w: number;
-	h: number;
-	/**
-	 * Another person's project shared with the owner: their name, which
-	 * `canvas_color` takes with the project, apart from a same-named one.
-	 */
-	person?: string;
-	/** That person's display name. */
-	shared_by?: string;
-}
-
-export type NoteKind = "schedule";
-
-/**
- * A note on the board for what started agents: a schedule. It sits in the
- * frame of the agents it started, above them; their `parent` is its `key`.
- */
-export interface CanvasNote {
-	key: string;
-	kind: NoteKind;
-	/** The schedule's id, which the schedule screens open. */
-	id: string;
-	title: string;
-	detail: string;
-	project: string;
-	x: number;
-	y: number;
-	w: number;
-	h: number;
-}
-
-/** A project's own colour, as `canvas_color` set it or the board gave it. */
-export interface CanvasColor {
-	project: string;
-	/** Another person's shared project: their name, as on its frame. */
-	person?: string;
-	/** 0 to 11: hue `45 + 30 × color` degrees. */
-	color: number;
-}
-
-/**
- * The canvas: every live agent as a window on a board, in one frame per
- * project. Positions and sizes are in terminal cells.
- */
-export interface Canvas {
-	as_of_ms: number;
-	windows: CanvasWindow[];
-	frames: CanvasFrame[];
-	/** What started windows besides the owner and other agents. */
-	notes?: CanvasNote[];
-	/**
-	 * Every project colour the server keeps, frame or not, so lists colour
-	 * projects with no live agent.
-	 */
-	colors?: CanvasColor[];
-}
-
-export interface CanvasMove {
-	key: string;
-	x: number;
-	y: number;
-}
-
-/**
- * A window's height on this client's board, in rows: in Chat view, its
- * title bar and its whole latest exchange at 80 columns.
- */
-export interface CanvasSize {
-	key: string;
-	h: number;
-}
-
-/**
- * Text in one style. A color is `"0"` to `"15"`, the client's terminal
- * palette, or `"#rrggbb"`.
- */
-export interface ScreenRun {
-	t: string;
-	fg?: string;
-	bg?: string;
-	/** Bold. */
-	b?: boolean;
-	/** Dim. */
-	d?: boolean;
-	/** Italic. */
-	i?: boolean;
-	/** Underlined. */
-	u?: boolean;
-	/** Inverse: foreground and background swapped. */
-	v?: boolean;
-}
-
-/** A chat's terminal screen, as `screens` sends it. */
-export interface Screen {
-	topic: string;
-	/** Changes whenever the screen does. */
-	hash?: string;
-	cols?: number;
-	rows?: number;
-	/** Absent when `hash` is the one the client sent. */
-	lines?: ScreenRun[][];
-	/** `no_terminal`, `not_live`, or `error`, when there is no screen. */
-	unavailable?: string;
+	colors?: ProjectColor[];
 }
 
 /**

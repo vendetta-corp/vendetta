@@ -1900,6 +1900,17 @@ public struct WireOverviewMessage: Codable, Equatable, Sendable {
 	}
 }
 
+/// How far an agent is through its current turn's todo list.
+public struct WireTodoProgress: Codable, Equatable, Sendable {
+	public let done: UInt32
+	public let total: UInt32
+
+	public init(done: UInt32, total: UInt32) {
+		self.done = done
+		self.total = total
+	}
+}
+
 public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// An ended conversation's history handle, which `resume` takes.
 	public let id: String
@@ -1929,8 +1940,12 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// A live agent's newest prompts, replies, and in-between text, oldest
 	/// first, when it has a transcript.
 	public let peek: [WireOverviewMessage]?
+	/// A live agent's todo list of its current or last turn, in its chat.
+	public let todo: WireTodoProgress?
+	/// The schedule that started this live agent.
+	public let schedule: String?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?, todo: WireTodoProgress?, schedule: String?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -1947,6 +1962,8 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.declared = declared
 		self.shared = shared
 		self.peek = peek
+		self.todo = todo
+		self.schedule = schedule
 	}
 }
 
@@ -2060,6 +2077,21 @@ public struct WireOverviewTasks: Codable, Equatable, Sendable {
 	}
 }
 
+/// A project's own colour, as `canvas_color` set it or the server gave it.
+public struct WireProjectColor: Codable, Equatable, Sendable {
+	public let project: String
+	/// Another person's shared project: their name, which `canvas_color` takes.
+	public let person: String?
+	/// 0 to 11: hue `45 + 30 × color` degrees.
+	public let color: UInt32
+
+	public init(project: String, person: String?, color: UInt32) {
+		self.project = project
+		self.person = person
+		self.color = color
+	}
+}
+
 /// The dashboard: agents by what they need, conversations that ended in the
 /// last day, the next scheduled runs, and today's personal tasks.
 public struct WireOverview: Codable, Equatable, Sendable {
@@ -2077,8 +2109,11 @@ public struct WireOverview: Codable, Equatable, Sendable {
 	public let tasks: WireOverviewTasks
 	/// Project files waiting for trust or invalid.
 	public let project_files: [WireProjectFile]?
+	/// Every project colour the server keeps, each live project's among
+	/// them, so lists colour projects with no live agent.
+	public let colors: [WireProjectColor]?
 
-	public init(as_of_ms: Int64, attention: [WireOverviewAgent], running: [WireOverviewAgent], ready: [WireOverviewAgent], ended: [WireOverviewAgent], projects: [WireOverviewProject], schedules: WireOverviewSchedules, tasks: WireOverviewTasks, project_files: [WireProjectFile]?) {
+	public init(as_of_ms: Int64, attention: [WireOverviewAgent], running: [WireOverviewAgent], ready: [WireOverviewAgent], ended: [WireOverviewAgent], projects: [WireOverviewProject], schedules: WireOverviewSchedules, tasks: WireOverviewTasks, project_files: [WireProjectFile]?, colors: [WireProjectColor]?) {
 		self.as_of_ms = as_of_ms
 		self.attention = attention
 		self.running = running
@@ -2088,256 +2123,7 @@ public struct WireOverview: Codable, Equatable, Sendable {
 		self.schedules = schedules
 		self.tasks = tasks
 		self.project_files = project_files
-	}
-}
-
-public struct WireCanvasWindow: Codable, Equatable, Sendable {
-	/// What `canvas_move` takes: the conversation, or the process before
-	/// its provider names one.
-	public let key: String
-	public let title: String
-	public let provider: String
-	public let project: String
-	public let state: WireTopicState
-	public let detail: String
-	public let updated_ms: Int64
-	/// Its app chat, when it has one.
-	public let topic: String?
-	public let conversation_key: String
-	/// The `key` of the window whose agent launched this one, or of the
-	/// note for the schedule that did.
-	public let parent: String?
-	public let x: Int32
-	public let y: Int32
-	public let w: UInt32
-	public let h: UInt32
-	/// It runs in a terminal whose screen `screens` sends; otherwise show
-	/// its `peek`.
-	public let terminal: Bool
-	/// An ended conversation: one that started a live window, or any, when
-	/// the client asked for them.
-	public let exited: Bool?
-	/// The owner keeps the conversation: auto-delete never removes it.
-	public let kept: Bool
-	/// It goes once idle for the server's `ephemeral_after_ms`; its
-	/// `deletes_ms`, live or stopped, is when, while it stays idle.
-	public let ephemeral: Bool
-	/// When auto-delete will remove this stopped conversation.
-	public let deletes_ms: Int64?
-	/// The project machine the agent runs in; absent for the computer's own.
-	public let machine: WireAgentMachine?
-	public let peek: [WireOverviewMessage]?
-	/// Another person shares this agent; its frame is their project's.
-	public let shared: WireSharedFrom?
-
-	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?, shared: WireSharedFrom?) {
-		self.key = key
-		self.title = title
-		self.provider = provider
-		self.project = project
-		self.state = state
-		self.detail = detail
-		self.updated_ms = updated_ms
-		self.topic = topic
-		self.conversation_key = conversation_key
-		self.parent = parent
-		self.x = x
-		self.y = y
-		self.w = w
-		self.h = h
-		self.terminal = terminal
-		self.exited = exited
-		self.kept = kept
-		self.ephemeral = ephemeral
-		self.deletes_ms = deletes_ms
-		self.machine = machine
-		self.peek = peek
-		self.shared = shared
-	}
-}
-
-/// What a project's frame shows: its most urgent window.
-public enum WireFrameState: String, Codable, Equatable, Sendable {
-	/// A question or an approval.
-	case attention
-	case running
-	case ready
-	case unknown
-}
-
-/// A project's frame: its windows' bounds, with room for its header.
-public struct WireCanvasFrame: Codable, Equatable, Sendable {
-	public let project: String
-	public let state: WireFrameState
-	/// The project's own color, 0 to 11: hue `45 + 30 × color` degrees.
-	public let color: UInt32
-	/// The project of the frame above it in the board's tree.
-	public let parent: String?
-	public let x: Int32
-	public let y: Int32
-	public let w: UInt32
-	public let h: UInt32
-	/// Another person's project shared with the owner: their name, which
-	/// `canvas_color` takes with the project, apart from a same-named one.
-	public let person: String?
-	/// That person's display name.
-	public let shared_by: String?
-
-	public init(project: String, state: WireFrameState, color: UInt32, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, person: String?, shared_by: String?) {
-		self.project = project
-		self.state = state
-		self.color = color
-		self.parent = parent
-		self.x = x
-		self.y = y
-		self.w = w
-		self.h = h
-		self.person = person
-		self.shared_by = shared_by
-	}
-}
-
-public enum WireNoteKind: String, Codable, Equatable, Sendable {
-	case schedule
-}
-
-/// A note on the board for what started agents: a schedule. It sits in the
-/// frame of the agents it started, above them; their `parent` is its `key`.
-public struct WireCanvasNote: Codable, Equatable, Sendable {
-	public let key: String
-	public let kind: WireNoteKind
-	/// The schedule's id, which the schedule screens open.
-	public let id: String
-	public let title: String
-	public let detail: String
-	public let project: String
-	public let x: Int32
-	public let y: Int32
-	public let w: UInt32
-	public let h: UInt32
-
-	public init(key: String, kind: WireNoteKind, id: String, title: String, detail: String, project: String, x: Int32, y: Int32, w: UInt32, h: UInt32) {
-		self.key = key
-		self.kind = kind
-		self.id = id
-		self.title = title
-		self.detail = detail
-		self.project = project
-		self.x = x
-		self.y = y
-		self.w = w
-		self.h = h
-	}
-}
-
-/// A project's own colour, as `canvas_color` set it or the board gave it.
-public struct WireCanvasColor: Codable, Equatable, Sendable {
-	public let project: String
-	/// Another person's shared project: their name, as on its frame.
-	public let person: String?
-	/// 0 to 11: hue `45 + 30 × color` degrees.
-	public let color: UInt32
-
-	public init(project: String, person: String?, color: UInt32) {
-		self.project = project
-		self.person = person
-		self.color = color
-	}
-}
-
-/// The canvas: every live agent as a window on a board, in one frame per
-/// project. Positions and sizes are in terminal cells.
-public struct WireCanvas: Codable, Equatable, Sendable {
-	public let as_of_ms: Int64
-	public let windows: [WireCanvasWindow]
-	public let frames: [WireCanvasFrame]
-	/// What started windows besides the owner and other agents.
-	public let notes: [WireCanvasNote]?
-	/// Every project colour the server keeps, frame or not, so lists colour
-	/// projects with no live agent.
-	public let colors: [WireCanvasColor]?
-
-	public init(as_of_ms: Int64, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote]?, colors: [WireCanvasColor]?) {
-		self.as_of_ms = as_of_ms
-		self.windows = windows
-		self.frames = frames
-		self.notes = notes
 		self.colors = colors
-	}
-}
-
-public struct WireCanvasMove: Codable, Equatable, Sendable {
-	public let key: String
-	public let x: Int32
-	public let y: Int32
-
-	public init(key: String, x: Int32, y: Int32) {
-		self.key = key
-		self.x = x
-		self.y = y
-	}
-}
-
-/// A window's height on this client's board, in rows: in Chat view, its
-/// title bar and its whole latest exchange at 80 columns.
-public struct WireCanvasSize: Codable, Equatable, Sendable {
-	public let key: String
-	public let h: UInt32
-
-	public init(key: String, h: UInt32) {
-		self.key = key
-		self.h = h
-	}
-}
-
-/// Text in one style. A color is `"0"` to `"15"`, the client's terminal
-/// palette, or `"#rrggbb"`.
-public struct WireScreenRun: Codable, Equatable, Sendable {
-	public let t: String
-	public let fg: String?
-	public let bg: String?
-	/// Bold.
-	public let b: Bool?
-	/// Dim.
-	public let d: Bool?
-	/// Italic.
-	public let i: Bool?
-	/// Underlined.
-	public let u: Bool?
-	/// Inverse: foreground and background swapped.
-	public let v: Bool?
-
-	public init(t: String, fg: String?, bg: String?, b: Bool?, d: Bool?, i: Bool?, u: Bool?, v: Bool?) {
-		self.t = t
-		self.fg = fg
-		self.bg = bg
-		self.b = b
-		self.d = d
-		self.i = i
-		self.u = u
-		self.v = v
-	}
-}
-
-/// A chat's terminal screen, as `screens` sends it.
-public struct WireScreen: Codable, Equatable, Sendable {
-	public let topic: String
-	/// Changes whenever the screen does.
-	public let hash: String?
-	public let cols: UInt32?
-	public let rows: UInt32?
-	/// Absent when `hash` is the one the client sent.
-	public let lines: [[WireScreenRun]]?
-	/// `no_terminal`, `not_live`, or `error`, when there is no screen.
-	public let unavailable: String?
-
-	public init(topic: String, hash: String?, cols: UInt32?, rows: UInt32?, lines: [[WireScreenRun]]?, unavailable: String?) {
-		self.topic = topic
-		self.hash = hash
-		self.cols = cols
-		self.rows = rows
-		self.lines = lines
-		self.unavailable = unavailable
 	}
 }
 

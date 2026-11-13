@@ -56,8 +56,50 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         .filter(|(key, _)| matches!(key.as_str(), "attention" | "running" | "ready"))
         .map(|(_, list)| list);
     control.peek(lists);
+    scheduled_by(&mut overview, &agents);
+    // Each live project's colour, the Master's first as on the board.
+    let mut projects: Vec<String> = Vec::new();
+    if !master.is_empty() {
+        projects.push(master.clone());
+    }
+    for project in overview["projects"].as_array().into_iter().flatten() {
+        if let Some(name) = project["name"].as_str()
+            && !projects.iter().any(|known| known == name)
+        {
+            projects.push(name.to_owned());
+        }
+    }
+    overview["colors"] =
+        json!(crate::canvas::colors(&projects, now.timestamp_millis()).unwrap_or_default());
     overview["project_files"] = json!(crate::project_file::overview());
     Ok(overview)
+}
+
+/// Marks each live agent a schedule started with that schedule's id.
+fn scheduled_by(overview: &mut Value, agents: &Value) {
+    let servers: std::collections::HashMap<&str, &str> = agents["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            Some((
+                entry["process_key"].as_str()?,
+                entry["server_key"].as_str().unwrap_or_default(),
+            ))
+        })
+        .collect();
+    for key in ["attention", "running", "ready"] {
+        for agent in overview[key].as_array_mut().into_iter().flatten() {
+            let process_key = agent["process_key"].as_str().unwrap_or_default();
+            let Some((_, _, pid, start)) = muxscope_protocol::process_identity(process_key) else {
+                continue;
+            };
+            let server = servers.get(process_key).copied().unwrap_or_default();
+            if let Some(schedule) = crate::launch::origin(server, pid, start).schedule {
+                agent["schedule"] = json!(schedule);
+            }
+        }
+    }
 }
 
 /// The board the desktop clients draw: every live agent as a

@@ -750,18 +750,7 @@ pub(crate) fn build(
             Some(value)
         })
         .collect();
-    let colors: Vec<Value> = saved
-        .projects
-        .iter()
-        .map(|(project, saved)| {
-            let (name, person) = split_shared(project);
-            let mut value = json!({"project": name, "color": saved.color});
-            if let Some(person) = person {
-                value["person"] = json!(person);
-            }
-            value
-        })
-        .collect();
+    let colors = color_list(&saved);
     Ok(
         json!({"as_of_ms": now_ms, "windows": agents, "frames": frames, "notes": notes,
         "colors": colors}),
@@ -916,6 +905,28 @@ fn set_color(saved: &mut Saved, project: &str, color: u32, now_ms: i64) -> bool 
             true
         }
     }
+}
+
+/// Every kept project colour, after giving each of `projects` without one
+/// its own, as the overview sends them.
+pub(crate) fn colors(projects: &[String], now_ms: i64) -> Result<Vec<Value>> {
+    let saved = update(|saved| color(saved, projects, now_ms))?;
+    Ok(color_list(&saved))
+}
+
+fn color_list(saved: &Saved) -> Vec<Value> {
+    saved
+        .projects
+        .iter()
+        .map(|(project, saved)| {
+            let (name, person) = split_shared(project);
+            let mut value = json!({"project": name, "color": saved.color});
+            if let Some(person) = person {
+                value["person"] = json!(person);
+            }
+            value
+        })
+        .collect()
 }
 
 /// Reads the saved offsets and colors under their lock, lets `change` edit

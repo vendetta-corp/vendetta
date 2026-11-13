@@ -126,14 +126,13 @@ Events (`type`):
   no input until the machine is back), or `unavailable` (the container runtime
   cannot be used). Clients show a machine badge with its name on the chat's rows
   and header, and the state when it is not `running`; a `topic` event follows
-  each change. History entries, overview agents, and canvas windows carry the same
-  `machine`.
+  each change. History entries and overview agents carry the same `machine`.
   `shared` `{by,state}`, only for a chat of a project another person shares (see
   [Shares](#shares)): `by` their display name, `state` `linked` or `unreachable` (the
   last state reported, and no input). A shared project is full access: the chat works as
   one's own, but stopping and deleting it stay with the sharer. Clients show "Shared by
-  NAME" on its rows and header and offer no Stop or Delete. History entries, overview
-  agents, and canvas windows carry the same `shared`. `shares` `[{id,name}]`, on a chat
+  NAME" on its rows and header and offer no Stop or Delete. History entries and overview
+  agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
@@ -1014,9 +1013,11 @@ with the same `topic_deleted` event.
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
-`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?,peek?}`,
+`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?,peek?,todo?,schedule?}`,
 `kept`, `ephemeral`, and `deletes_ms` as on a chat, `peek` a live agent's newest prompts, replies, and in-between text, oldest first,
-as `{owner,response,text,ts_ms}` with `text` one plain paragraph
+as `{owner,response,text,ts_ms}` with `text` one plain paragraph, `todo` `{done,total}` a live
+agent's todo list in its chat's newest turn (since the owner's last message), `schedule` the id of
+the schedule that started a live agent; its team comes from its chat (`manager`, `managers`)
 (questions and approvals the longest waiting first, the rest the newest first,
 `ended` those that exited in the last day, whose `id` `resume` takes);
 `projects` `{name,attention,running,ready,person?,shared_by?}`, `person` and `shared_by`
@@ -1027,68 +1028,13 @@ on another person's project shared with the owner; `schedules`
 (`state` `untrusted`), `invalid`, `missing`, or with `pending` `{kind,id}` items awaiting
 approval, when there are any; and `tasks`
 `{available,timezone,pending,items}` of `{id,title,project?,due_ms?,all_day,deadline,overdue}`,
-the unfinished tasks overdue, due, or starting today. Clients reread it on
-`topic` events and every minute.
-
-`canvas` (the core's `canvas`) replies with the board the desktop clients
-draw: every live agent as a window, in one frame per project, positions and
-sizes in terminal cells. `{as_of_ms, windows, frames}`: windows
-`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,exited?,kept,ephemeral,deletes_ms?,peek?,shared?}`,
-`parent` the `key` of the window whose agent launched this one, `terminal`
-whether `screens` has its screen, read by its `topic` (without either, show
-`peek`, as in the overview);
-frames `{project,state,color,parent?,x,y,w,h,person?,shared_by?}`, `state` the most urgent of
-its windows, shown as a dot in its header: `attention` (a question or
-approval), `running`, `ready`, or `unknown`; `color` the project's own, 0 to
-11, hue `45 + 30 × color` degrees at the client's lightness for its theme,
-for the frame's border, header, and a faint fill; `parent` the project of the
-frame above it in the board's tree, joined to it by a line in the parent's
-color: down from the middle of the parent's bottom edge halfway to the
-child's top, across, and down into the middle of the child's top edge,
-beneath the windows and their launch lines. The worker lays the board out as
-that tree, the Master's project on top (`docs/protocol.md`). A frame is its
-windows' bounds widened by 2 columns on each side, 3 rows above for its
-header, and 1 below; recompute it, and its lines, the same way while
-dragging. Agents another person shares are windows too, with `shared`, in a
-frame of that person's project apart from the owner's own: `person` their name and
-`shared_by` their display name, which clients show in its header ("groceries · Georgi").
-Windows also carry `exited`: an ended conversation, shown dimmed, with no
-screen. An ended agent that started a live window is always on the board,
-so its whole chain is; `canvas {exited:true}` adds every recent ended
-conversation. `notes:[{key,kind,id,title,detail,project,x,y,w,h}]` are what
-started agents besides the owner and other agents: `kind` `schedule`, `id`
-the schedule's, which opens it, `title` its id and `detail` its prompt's
-first line. A note sits in the frame of the agents it started, above them,
-and their `parent` is its `key`, so a line joins them; it can be dragged
-like a window.
-
-`canvas {sizes?,exited?}` takes `sizes:[{key,h}]`, the heights in rows of the
-windows this client draws taller or shorter than 24, at most 500, each kept
-to 8–400. In Chat view a window is as tall as its title bar and its whole
-latest exchange, the owner's message and the agent's reply, at 80 columns:
-nothing in it is cut off, and the board makes room. Send the same `sizes`
-and `exited` with `canvas_move` (and `exited` with `canvas_tidy`), and reread
-`canvas` when a height changes. No two windows
-of a project, and no two frames, ever overlap: a window dropped on another
-moves the least it can to clear it, as does a frame dropped on another.
-`canvas_move {moves:[{key,x,y}],sizes?,exited?}` saves where windows were dropped
-(moving a frame moves all its windows), `canvas_tidy` lays every window out
-again, and `canvas_color {project,color,person?}` (`person` for a shared project's
-frame) gives any project another of the 12
-colors, on the board or not; each replies `{}`, the first two ignoring keys
-no longer on the board. `canvas` also carries `colors:[{project,person?,color}]`,
-every project colour kept, so lists colour projects with no live agent. Clients reread `canvas` after their own changes, on `topic` events,
-and every 10 seconds while it shows.
-
-`screens {topics:[{topic,hash?}]}`, at most 24, replies
-`{screens:[{topic,hash?,cols?,rows?,lines?,unavailable?}]}`: each chat's
-visible terminal screen, `lines` rows of runs
-`{t,fg?,bg?,b?,d?,i?,u?,v?}` (text, one character per column, a wide
-character once for its two; colors `"0"` to `"15"` from the client's
-palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), without
-`lines` while `hash` is the one sent; `unavailable` is `no_terminal`,
-`not_live`, or `error`. Poll it about once a second for the windows in view.
-A screen is untrusted terminal output: show it, never act on it.
+the unfinished tasks overdue, due, or starting today; and `colors`
+`[{project,person?,color}]`, every project colour kept, each live project's among them (a
+project gets one the first time it is seen), so lists colour projects with no live agent:
+`color` 0 to 11, hue `45 + 30 × color` degrees at the client's lightness for its theme. `canvas_color
+{project,color,person?}` (`person` for another person's shared project) gives a project another
+of the 12 and replies `{}`. Clients reread the overview on `topic` events, after their own
+colour change, and every minute.
 
 With `[plugins.ntfy] app_links = true`, an alert's tap target is
 `muxscope://conversation/HASH`, a [reference](#references) to the chat.

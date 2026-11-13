@@ -1744,7 +1744,8 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
         "overview" => Some(Ok(json!({
             "as_of_ms": 5,
             "attention": [{"id":"agent-1","title":"✳ Review","provider":"claude","project":"coach",
-                "state":"question","detail":"Which file?","updated_ms":4,"conversation_key":"conv-coach"}],
+                "state":"question","detail":"Which file?","updated_ms":4,"conversation_key":"conv-coach",
+                "schedule":"daily"}],
             "running": [], "ready": [],
             "ended": [{"id":"history-2","title":"","provider":"codex","project":"site","state":"exited",
                 "updated_ms":3,"conversation_key":"conv-old","kept":false,"ephemeral":true,"deletes_ms":99}],
@@ -1753,7 +1754,9 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
                 "next":[{"id":"daily","provider":"codex","project":"site","prompt":"Report","reminder":false,"next_ms":9}],
                 "problems":[{"id":"broken","provider":"codex","project":"site","prompt":"Fix","reminder":false,"status":"uncertain","at_ms":2}]},
             "tasks": {"available":true,"timezone":"Europe/Athens","pending":1,"message":null,
-                "items":[{"id":"t1","title":"Pay","project":null,"due_ms":1,"all_day":true,"deadline":true,"overdue":true}]}
+                "items":[{"id":"t1","title":"Pay","project":null,"due_ms":1,"all_day":true,"deadline":true,"overdue":true}]},
+            "colors": [{"project": "coach", "color": 5}, {"project": "theirs", "person": "ana", "color": 2},
+                       {"project": "bad", "color": 12}, {"color": 1}]
         }))),
         _ => None,
     });
@@ -1771,6 +1774,26 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
             .to_string(),
     )
     .unwrap();
+    // The turn's todo list: the newest plan since the owner's last message.
+    let todo = |id: &str, done: u32| {
+        let mut message = wire::Message::new(
+            id.into(),
+            Some(thread.clone()),
+            wire::Sender::Agent,
+            1_700_000_000_000,
+            wire::Kind::Text,
+            String::new(),
+        );
+        message.plan = Some(wire::Plan {
+            title: "Todo".into(),
+            done,
+            total: 3,
+            phases: Vec::new(),
+        });
+        message
+    };
+    fixture.hub.lock().push_message(todo("90", 1));
+    fixture.hub.lock().push_message(todo("91", 2));
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
@@ -1802,137 +1825,39 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
     assert_eq!(overview.tasks.items[0].project, None);
     assert!(overview.tasks.items[0].overdue);
     assert_eq!(overview.projects[0].attention, 1);
-}
-
-#[test]
-fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
-    let directory = tempfile::tempdir().unwrap();
-    let socket_path = directory.path().join("control.sock");
-    let calls = fake_control(socket_path.clone(), |method, params| match method {
-        "canvas" => Some(Ok(json!({
-            "as_of_ms": 5,
-            "windows": [
-                {"key":"conv-lead","id":"agent-1","title":"✳ Lead","provider":"claude","project":"coach",
-                 "state":"running","detail":"","updated_ms":4,"conversation_key":"conv-lead",
-                 "pane":"%3","pid":7,"process_key":"p1","x":2,"y":3,"w":80,"h":24,"kept":true},
-                {"key":"conv-out","id":"agent-2","title":"","provider":"omp","project":"coach",
-                 "state":"idle","detail":"","updated_ms":3,"conversation_key":"conv-out","parent":"conv-lead",
-                 "pane":"","pid":8,"process_key":"p2","x":86,"y":3,"w":80,"h":24,
-                 "peek":[{"owner":true,"response":false,"text":"Go","ts_ms":1}]}
-            ],
-            "frames": [{"project":"coach","state":"running","x":0,"y":0,"w":168,"h":28}]
-        }))),
-        "canvas_move" | "canvas_tidy" => Some(Ok(json!({}))),
-        "list_agents" => Some(Ok(json!({"agents": [
-            {"id":"agent-1","conversation_key":"conv-lead","pane":"%3"},
-            {"id":"agent-2","conversation_key":"conv-out","pane":""}
-        ]}))),
-        "screen" => {
-            assert_eq!(params["id"], "agent-1");
-            Some(Ok(json!({"id":"agent-1","cols":100,"rows":30,"hash":"h2",
-                "lines":[[{"t":"$ ls","fg":"2","b":true}],[]]})))
-        }
-        _ => None,
-    });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
-    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("coach").unwrap();
-    let mut chat = |name: &str| app.create(name, Some(&group)).unwrap().thread.unwrap();
-    let (lead, out, gone) = (
-        chat("▶ coach / Lead"),
-        chat("✓ coach / Out"),
-        chat("■ coach / Gone"),
+    assert_eq!(
+        overview.attention[0].todo,
+        Some(wire::TodoProgress { done: 2, total: 3 })
     );
-    std::fs::write(
-        fixture.directory.join("messaging-app-native-owner.json"),
-        json!({"topics":[
-            {"conversation_key":"conv-lead","destination":{"channel":"app","thread":lead}},
-            {"conversation_key":"conv-out","destination":{"channel":"app","thread":out}},
-            {"conversation_key":"conv-gone","destination":{"channel":"app","thread":gone}}
-        ]})
-        .to_string(),
-    )
-    .unwrap();
-    let (mut socket, _, _) = pair(&fixture);
+    assert_eq!(overview.attention[0].schedule.as_deref(), Some("daily"));
+    // The owner's next prompt starts a turn without one yet.
+    let mut prompt = todo("92", 0);
+    prompt.from = wire::Sender::Owner;
+    prompt.plan = None;
+    fixture.hub.lock().push_message(prompt);
     write(
         &mut socket,
-        json!({"type":"agents","request":"c","action":"canvas"}),
+        json!({"type":"agents","request":"o2","action":"overview"}),
     );
     let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(reply["ok"], true, "{reply}");
-    let canvas: wire::Canvas = serde_json::from_value(reply["value"].clone()).unwrap();
-    assert_eq!(canvas.windows[0].title, "Lead");
-    assert!(canvas.windows[0].kept);
-    assert!(!canvas.windows[1].kept);
-    assert_eq!(canvas.windows[0].topic.as_deref(), Some(lead.as_str()));
-    assert!(canvas.windows[0].terminal);
-    assert_eq!(canvas.windows[1].title, "Omp");
-    assert_eq!(canvas.windows[1].parent.as_deref(), Some("conv-lead"));
-    assert!(!canvas.windows[1].terminal);
-    assert_eq!(canvas.windows[1].peek[0].text, "Go");
-    assert_eq!(canvas.frames[0].state, wire::FrameState::Running);
-    for field in ["pane", "pid", "process_key", "id"] {
-        assert!(
-            reply["value"]["windows"][0].get(field).is_none(),
-            "{field} leaked"
-        );
-    }
-
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"m","action":"canvas_move",
-               "args":{"moves":[{"key":"conv-lead","x":-40,"y":12,"extra":1}],
-                       "sizes":[{"key":"conv-lead","h":40}]}}),
-    );
-    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"t","action":"canvas_tidy"}),
-    );
-    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
-
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"s1","action":"screens","args":{"topics":[
-            {"topic":lead},{"topic":out},{"topic":gone},{"topic":"unknown"}]}}),
-    );
-    let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(reply["ok"], true, "{reply}");
+    let again: wire::Overview = serde_json::from_value(reply["value"].clone()).unwrap();
+    assert_eq!(again.attention[0].todo, None);
+    assert_eq!(overview.ended[0].todo, None);
     assert_eq!(
-        reply["value"]["screens"],
-        json!([
-            {"topic":lead,"hash":"h2","cols":100,"rows":30,"lines":[[{"t":"$ ls","fg":"2","b":true}],[]]},
-            {"topic":out,"unavailable":"no_terminal"},
-            {"topic":gone,"unavailable":"not_live"},
-            {"topic":"unknown","unavailable":"not_live"}
-        ])
+        overview.colors,
+        [
+            wire::ProjectColor {
+                project: "coach".into(),
+                person: None,
+                color: 5
+            },
+            wire::ProjectColor {
+                project: "theirs".into(),
+                person: Some("ana".into()),
+                color: 2
+            },
+        ]
     );
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"s2","action":"screens","args":{"topics":[{"topic":lead,"hash":"h2"}]}}),
-    );
-    let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(
-        reply["value"]["screens"],
-        json!([{"topic":lead,"hash":"h2"}])
-    );
-    let too_many: Vec<Value> = (0..25).map(|_| json!({"topic": lead})).collect();
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"s3","action":"screens","args":{"topics":too_many}}),
-    );
-    assert_eq!(next_of(&mut socket, "error")["id"], "s3");
-
-    let calls = calls.lock().unwrap();
-    let moved = calls
-        .iter()
-        .find(|(method, _)| method == "canvas_move")
-        .unwrap();
-    assert_eq!(
-        moved.1,
-        json!({"moves":[{"key":"conv-lead","x":-40,"y":12}],"sizes":[{"key":"conv-lead","h":40}],"exited":false})
-    );
-    assert!(calls.iter().any(|(method, _)| method == "canvas_tidy"));
 }
 
 #[test]
@@ -2047,7 +1972,7 @@ fn machine_entry(state: &str) -> Value {
 }
 
 #[test]
-fn machine_agents_carry_their_machine_and_their_screen() {
+fn machine_agents_carry_their_machine() {
     let entries = history_entries(&json!([machine_entry("stopped"), {
         "id": "h2", "provider": "omp", "title": "Local", "project": "muxscope",
         "state": "idle", "updated_ms": 4, "conversation_key": "local", "pane": "%1",
@@ -2063,12 +1988,6 @@ fn machine_agents_carry_their_machine_and_their_screen() {
     let value = serde_json::to_value(&entries[1]).unwrap();
     assert!(value.get("machine").is_none(), "absent for local agents");
 
-    // A running machine's agent has a screen though its host pane is empty;
-    // a stopped or unreachable one has none.
-    assert!(has_terminal(&machine_entry("running")));
-    assert!(!has_terminal(&machine_entry("unreachable")));
-    assert!(!has_terminal(&json!({"pane": ""})));
-    assert!(has_terminal(&json!({"pane": "%1"})));
     // A name no machine can have is not a machine.
     let mut bad = machine_entry("running");
     bad["machine"]["name"] = json!("Not A Name");
@@ -2081,29 +2000,6 @@ fn machine_agents_carry_their_machine_and_their_screen() {
         wire::MachineState::Unreachable
     );
 
-    let canvas = canvas(&json!({"windows": [machine_entry("running")],
-        "colors": [{"project": "ended", "color": 5}, {"project": "theirs", "person": "ana", "color": 2},
-                   {"project": "bad", "color": 12}, {"color": 1}]}));
-    assert_eq!(
-        canvas.colors,
-        [
-            wire::CanvasColor {
-                project: "ended".into(),
-                person: None,
-                color: 5
-            },
-            wire::CanvasColor {
-                project: "theirs".into(),
-                person: Some("ana".into()),
-                color: 2
-            },
-        ]
-    );
-    assert!(canvas.windows[0].terminal);
-    assert_eq!(
-        canvas.windows[0].machine.as_ref().unwrap().name,
-        "groceries"
-    );
     let overview = overview(&json!({"ended": [machine_entry("stopped")]}));
     assert_eq!(
         overview.ended[0].machine.as_ref().unwrap().state,
