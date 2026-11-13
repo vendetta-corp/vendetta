@@ -173,12 +173,11 @@ impl Deletion {
         panes: &[Pane],
         entries: Vec<crate::history::Entry>,
     ) -> Result<Self> {
-        let directory = crate::lifecycle::directory();
         let mut places = Vec::new();
         let entries = entries
             .into_iter()
             .map(|entry| {
-                let bound = crate::lifecycle::bound(&directory, &entry)?;
+                let bound = crate::lifecycle::bound(&entry)?;
                 let topics = bound.iter().map(|(topic, _)| topic.clone()).collect();
                 places.extend(bound);
                 Ok((entry, topics))

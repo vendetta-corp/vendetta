@@ -1,0 +1,290 @@
+//! The `messaging` service: what the worker asks of this plugin by method
+//! name (docs/protocol.md, "Methods the worker asks for"): the app endpoint it
+//! runs (`endpoint`) and the chats bound to a conversation (`bound_topics`),
+//! read from its own checkpoints, so the core never reads them.
+
+use anyhow::{Context, Result, ensure};
+use muxscope_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint};
+use muxscope_protocol::{Client, Destination, Event, Heartbeat, ServiceCall, Topic};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs::{self, OpenOptions},
+    io::Read,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
+
+/// This plugin's service name.
+pub(crate) const SERVICE: &str = "messaging";
+/// The platforms whose checkpoints bind conversations to chats.
+const PLATFORMS: [&str; 3] = ["telegram", "discord", "app"];
+/// The largest checkpoint read; the router keeps its own under this.
+const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
+
+fn declaration() -> Value {
+    json!([{"name": SERVICE, "methods": [
+        {"name": ENDPOINT, "deadline_ms": 2000, "max_calls": 4},
+        // The owner's chooser plans a deletion with them; the worker checks them again.
+        {"name": BOUND_TOPICS, "callers": ["owner"], "deadline_ms": 5000, "max_calls": 4},
+    ]}])
+}
+
+/// Declares the service, then answers its calls on a thread of its own until
+/// the worker's connection ends. Declared before it returns, so the worker
+/// can ask for the endpoint at once.
+pub fn start(control: &Path, endpoint: Option<Endpoint>, directory: PathBuf) -> Result<()> {
+    let client = Client::connect(control, "messaging")?;
+    client.subscribe(&[Topic::ServiceCalls])?;
+    client.call("set_services", json!({"services": declaration()}))?;
+    thread::Builder::new()
+        .name("messaging-service".into())
+        .spawn(move || {
+            let heartbeat = Heartbeat::new("Messaging service", Duration::from_secs(120));
+            while !client.closed() {
+                heartbeat.beat();
+                match client.next_event(Duration::from_secs(1)) {
+                    Ok(Some(Event::ServiceCall { call, service })) if service == SERVICE => {
+                        serve(&client, call, endpoint.as_ref(), &directory);
+                    }
+                    Ok(_) => {}
+                    // The main loop sees the worker go and ends the plugin.
+                    Err(_) => break,
+                }
+            }
+        })?;
+    Ok(())
+}
+
+/// The address devices use for this worker's app endpoint, where the worker
+/// moved it (`app_address`); `None` without a worker or an answer, and then
+/// the configured `public_url` is.
+pub fn address_in_use(control: &Path) -> Option<String> {
+    let client = Client::connect(control, "messaging").ok()?;
+    let answer = client
+        .call_timeout("app_address", json!({}), Duration::from_secs(3))
+        .ok()?;
+    client.close();
+    answer["url"]
+        .as_str()
+        .filter(|url| url.starts_with("wss://"))
+        .map(str::to_owned)
+}
+
+/// Reads one call and answers it, once.
+fn serve(client: &Client, call: u64, endpoint: Option<&Endpoint>, directory: &Path) {
+    let Ok(taken) = client
+        .call("service_take", json!({"call": call}))
+        .and_then(|taken| Ok(serde_json::from_value::<ServiceCall>(taken)?))
+    else {
+        // Cancelled before it was read.
+        return;
+    };
+    let answer = match taken.method.as_str() {
+        ENDPOINT => Ok(serde_json::to_value(endpoint).unwrap_or(Value::Null)),
+        BOUND_TOPICS => (|| {
+            let key = |name: &str| {
+                taken.args[name]
+                    .as_str()
+                    .filter(|key| !key.is_empty())
+                    .with_context(|| format!("bound_topics needs {name}"))
+            };
+            let topics = bound(directory, key("conversation_key")?, key("process_key")?)?;
+            Ok(json!({"topics": topics}))
+        })(),
+        other => Err(anyhow::anyhow!("No method {other}")),
+    };
+    let reply = match answer {
+        Ok(result) => json!({"call": call, "result": result}),
+        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+    };
+    // A late or lost answer is the caller's to report; never sent again.
+    let _ = client.call("service_reply", reply);
+}
+
+/// What a checkpoint says of its bindings; the rest is the router's.
+#[derive(Deserialize)]
+struct Checkpoint {
+    platform: String,
+    account: String,
+    owner: String,
+    topics: Vec<Binding>,
+}
+
+#[derive(Deserialize)]
+struct Binding {
+    conversation_key: String,
+    process_key: String,
+    destination: Option<Destination>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    deleted: bool,
+}
+
+/// Every topic, Discord channel, and app chat bound to this exact
+/// conversation and process, in a stable order. Reads metadata only: never
+/// credentials, and never a messaging service.
+pub(crate) fn bound(
+    directory: &Path,
+    conversation: &str,
+    process: &str,
+) -> Result<Vec<BoundTopic>> {
+    let files = match fs::read_dir(directory) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut topics = Vec::new();
+    for file in files {
+        let file = file?;
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        let Some(platform) = PLATFORMS.into_iter().find(|platform| {
+            name.strip_prefix("messaging-")
+                .and_then(|rest| rest.strip_prefix(platform))
+                .is_some_and(|rest| rest.starts_with('-'))
+        }) else {
+            continue;
+        };
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let checkpoint: Checkpoint = read(&file.path())?;
+        if checkpoint.platform != platform {
+            continue;
+        }
+        for binding in checkpoint.topics {
+            // A resumed conversation with another process is not this one.
+            if binding.deleted
+                || binding.conversation_key != conversation
+                || binding.process_key != process
+            {
+                continue;
+            }
+            let Some(destination) = binding.destination else {
+                continue;
+            };
+            ensure!(
+                destination.thread.is_some(),
+                "Refusing a root-chat deletion target"
+            );
+            let name = binding
+                .name
+                .split_once(' ')
+                .filter(|(symbol, _)| matches!(*symbol, "▶" | "✓" | "?" | "⚠" | "◌" | "○" | "■"))
+                .map_or(binding.name.as_str(), |(_, body)| body)
+                .to_owned();
+            topics.push(BoundTopic {
+                account: checkpoint.account.clone(),
+                owner: checkpoint.owner.clone(),
+                destination,
+                platform: platform.into(),
+                name,
+            });
+        }
+    }
+    let key = |topic: &BoundTopic| {
+        (
+            topic.account.clone(),
+            topic.owner.clone(),
+            topic.destination.channel.clone(),
+            topic.destination.thread.clone(),
+        )
+    };
+    topics.sort_by_key(key);
+    topics.dedup_by(|left, right| key(left) == key(right));
+    Ok(topics)
+}
+
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file()
+            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.mode() & 0o077 == 0
+            && metadata.len() <= MAX_CHECKPOINT,
+        "Unsafe messaging checkpoint {}",
+        path.display()
+    );
+    let mut bytes = Vec::new();
+    file.take(MAX_CHECKPOINT + 1).read_to_end(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write(directory: &Path, name: &str, value: Value) {
+        let path = directory.join(name);
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[test]
+    fn bound_topics_are_the_exact_conversations_and_processes() {
+        let directory = tempfile::tempdir().unwrap();
+        let topic = |conversation: &str, process: &str, thread: &str, name: &str, deleted: bool| {
+            json!({"conversation_key": conversation, "process_key": process,
+                "destination": {"channel": "200", "thread": thread},
+                "name": name, "deleted": deleted})
+        };
+        write(
+            directory.path(),
+            "messaging-telegram-100-200.json",
+            json!({"platform": "telegram", "account": "100", "owner": "200", "topics": [
+                topic("c", "p", "7", "✓ Owned", false),
+                topic("c", "other", "8", "Resumed", false),
+                topic("c", "p", "9", "Gone", true),
+            ]}),
+        );
+        write(
+            directory.path(),
+            "messaging-app-1-2.json",
+            json!({"platform": "app", "account": "1", "owner": "2", "topics": [
+                topic("c", "p", "a", "Chat title", false),
+            ]}),
+        );
+        // Not a checkpoint of a platform that binds chats.
+        write(directory.path(), "messaging-other-1-2.json", json!({}));
+        let found = bound(directory.path(), "c", "p").unwrap();
+        assert_eq!(
+            found
+                .iter()
+                .map(|topic| (topic.platform.as_str(), topic.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("app", "Chat title"), ("telegram", "Owned")]
+        );
+        assert_eq!(found[1].destination.thread.as_deref(), Some("7"));
+        assert!(bound(directory.path(), "x", "p").unwrap().is_empty());
+        assert!(
+            bound(&directory.path().join("missing"), "c", "p")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_root_chat_or_shared_checkpoint_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        write(
+            directory.path(),
+            "messaging-discord-1-2.json",
+            json!({"platform": "discord", "account": "1", "owner": "2", "topics": [
+                {"conversation_key": "c", "process_key": "p",
+                 "destination": {"channel": "200", "thread": null}, "name": "x"}]}),
+        );
+        assert!(bound(directory.path(), "c", "p").is_err());
+        let path = directory.path().join("messaging-discord-1-2.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(bound(directory.path(), "c", "p").is_err());
+    }
+}

@@ -24,6 +24,7 @@ mod questions;
 mod references;
 mod replies;
 pub mod router;
+pub mod service;
 mod speech;
 mod telegram;
 mod web_push;

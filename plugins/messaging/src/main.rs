@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use muxscope_messaging::{Options, Runtime, app_pairing, config, router::recovery};
-use muxscope_protocol::{Client, SOCKET_ENV};
+use muxscope_messaging::{Options, Runtime, app_pairing, config, router::recovery, service};
+use muxscope_protocol::{Client, SOCKET_ENV, services::Endpoint};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -132,10 +132,16 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
     match command {
         AppCommand::Pair { json } => {
             let loaded = config::load(config)?;
-            let app = loaded
+            let mut app = loaded
                 .settings
                 .app
                 .context("Configure [plugins.messaging.app] before pairing a device")?;
+            if let Some(url) = muxscope_protocol::socket_path()
+                .ok()
+                .and_then(|control| service::address_in_use(&control))
+            {
+                app.public_url = url;
+            }
             let code = app_pairing::begin(&directory)?;
             let link = format!(
                 "muxscope://pair?url={}&code={code}",
@@ -222,7 +228,7 @@ fn qr(link: &str) -> bool {
 
 /// Run until the supervising worker closes our stdin, or we are terminated.
 fn serve(config: Option<PathBuf>) -> Result<()> {
-    let loaded = config::load(config)?;
+    let mut loaded = config::load(config)?;
     let control = std::env::var_os(SOCKET_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -246,6 +252,17 @@ fn serve(config: Option<PathBuf>) -> Result<()> {
     health.call("report_health", serde_json::json!({"state":"starting"}))?;
     let directory = muxscope_protocol::notifications_directory();
     muxscope_protocol::private_state_directory(&directory)?;
+    let endpoint = loaded.settings.app.as_ref().map(|app| Endpoint {
+        listen: app.listen.to_string(),
+        public_url: app.public_url.clone(),
+    });
+    service::start(&control, endpoint, directory.clone())?;
+    // Devices, links, and pages use the address the worker moved it to.
+    if let Some(app) = loaded.settings.app.as_mut()
+        && let Some(url) = service::address_in_use(&control)
+    {
+        app.public_url = url;
+    }
     let runtime = Runtime::start(Options {
         settings: loaded.settings,
         master: loaded.master,
