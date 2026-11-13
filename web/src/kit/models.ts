@@ -703,6 +703,44 @@ export function foldingResponses(messages: Message[]): ChatRow[] {
   return rows;
 }
 
+/**
+ * Where a chat's window starts so it draws `rows` rows: counted as the chat draws
+ * them, so a message that shows nothing (a status, hidden thinking or tool calls)
+ * takes no room, and with `fold` a run of in-between responses is one row however
+ * long. 0 when the whole chat fits, so "Show earlier" shows only when an older
+ * row really exists.
+ */
+export function windowStart(list: readonly Message[], rows: number, show: (message: Message) => Message[], fold: boolean): number {
+  let counted = 0;
+  // Counting back from the newest: whether the row last counted is a run of in-between responses.
+  let inRun = false;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const shown = show(list[i]).filter((m) => !isStatus(m));
+    for (let j = shown.length - 1; j >= 0; j--) {
+      const between = fold && isInBetween(shown[j]);
+      if (!between || !inRun) counted++;
+      inRun = between;
+    }
+    if (counted > rows) return i + 1;
+  }
+  return 0;
+}
+
+/** How many rows `list` draws from `from` on, counted as `windowStart` counts them. */
+export function rowsFrom(list: readonly Message[], from: number, show: (message: Message) => Message[], fold: boolean): number {
+  let counted = 0;
+  let inRun = false;
+  for (let i = list.length - 1; i >= from; i--) {
+    const shown = show(list[i]).filter((m) => !isStatus(m));
+    for (let j = shown.length - 1; j >= 0; j--) {
+      const between = fold && isInBetween(shown[j]);
+      if (!between || !inRun) counted++;
+      inRun = between;
+    }
+  }
+  return counted;
+}
+
 /** The messages a row shows, oldest first. */
 export function rowMessages(row: ChatRow): Message[] {
   return "responses" in row ? row.responses : [row.message];
