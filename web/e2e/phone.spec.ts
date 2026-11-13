@@ -58,12 +58,19 @@ test("on a fresh Muxscope, New agent offers to make a project, then starts an ag
   await open(page, "empty");
   await expect(page.getByText("No agents yet")).toBeVisible();
   await page.getByRole("button", { name: "New agent" }).first().tap();
-  let sheet = await expectSheet(page);
-  await expect(sheet.getByRole("heading", { name: "New agent" })).toBeVisible();
-  // Nothing to pick: the sheet says so and offers a project, never a dead end.
-  await expect(sheet.getByText("No projects yet")).toBeVisible();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen).toBeVisible();
+  // The whole page.
+  const box = (await screen.boundingBox())!;
+  expect(box).toMatchObject({ x: 0, width: 390 });
+  expect(Math.round(box.y + box.height)).toBe(844);
+  // Nothing to pick: its project menu says so and offers a project, never a dead end.
+  const project = screen.getByRole("button", { name: /^Project: / });
+  await expect(project).toContainText("No projects yet");
+  await project.tap();
+  await expect(screen.getByText(/^No projects yet\. An agent starts in a project/)).toBeVisible();
   await noSidewaysScroll(page);
-  await sheet.getByRole("button", { name: "New project" }).tap();
+  await screen.getByRole("button", { name: "New project…" }).tap();
   const made = await expectSheet(page);
   await expect(made.getByRole("heading", { name: "New project" })).toBeVisible();
   // Safari zooms into a field under 16px when it takes the caret.
@@ -80,10 +87,10 @@ test("on a fresh Muxscope, New agent offers to make a project, then starts an ag
   await expect(made.getByText("Ready")).toBeVisible();
   await expect(made.getByRole("button", { name: "Done" })).toBeVisible({ timeout: 10_000 });
   await made.getByRole("button", { name: "Done" }).tap();
-  // Back on New agent, the new project is one to start in.
-  sheet = await expectSheet(page);
-  await expect(sheet.getByRole("heading", { name: "New agent" })).toBeVisible();
-  await sheet.getByRole("option", { name: /test626-groceries/ }).tap();
+  // Back on the new chat, the new project is where it starts.
+  await expect(project).toHaveAccessibleName("Project: test626-groceries");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Plan the shopping");
+  await screen.getByRole("button", { name: "Start in test626-groceries" }).tap();
   await expect.poll(() => creates.find((f) => f.action === "create")?.args).toMatchObject({ project: "test626-groceries", cwd: "/home/georgi/projects/test626-groceries" });
 });
 
@@ -102,13 +109,15 @@ test("New container project from the menu opens as a sheet a phone can fill in",
   await expect(page.locator("dialog[open]")).toHaveCount(0);
 });
 
-test("New agent on a phone with projects: a sheet listing them, the search waiting for a tap", async ({ page }) => {
+test("New agent on a phone with projects: the whole page, its project search in a size Safari keeps", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "New agent" }).first().tap();
-  const sheet = await expectSheet(page);
-  await expect(sheet.getByRole("option", { name: /muxscope/ })).toBeVisible();
-  const find = sheet.getByRole("combobox", { name: "Find a project" });
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await screen.getByRole("button", { name: /^Project: / }).tap();
+  await expect(screen.getByRole("option", { name: /muxscope/ })).toBeVisible();
+  const find = screen.getByRole("textbox", { name: "Find a project" });
   expect(parseFloat(await find.evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
+  expect(parseFloat(await screen.getByRole("textbox", { name: "First message" }).evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
   await noSidewaysScroll(page);
 });
 

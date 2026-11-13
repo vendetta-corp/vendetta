@@ -13,7 +13,8 @@ import { parseOverview } from "../../kit/overview";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
-import type { AppStore, Outgoing, RequestOutcome, ChatCommands } from "../store";
+import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
+import type { VoiceNote } from "../recorder";
 
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
 export const MANAGER_TIMEOUT = 210;
@@ -136,7 +137,6 @@ export class AgentsSlice {
   settleStarting(this: AppStore, reported: { key: string; state: Wire.TopicState }[] = []): boolean {
     const resuming = stillResuming(this.resuming, this.state.topics, reported);
     const { pending: launches, claims } = claimLaunches(this.launches, this.state);
-    sendFirst(this, claims);
     if (resuming === this.resuming && launches === this.launches) return false;
     this.resuming = resuming;
     this.launches = launches;
@@ -152,7 +152,7 @@ export class AgentsSlice {
    * owner's request; Muxscope answers once it has its brief, which can take
    * minutes, so its row shows starting from the start.
    */
-  async createAgent(this: AppStore, args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[] }): Promise<RequestOutcome> {
+  async createAgent(this: AppStore, args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
     if (args.manager) return createManager(this, args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     // Deleted once idle for the server's time, as the owner asked for this chat.
@@ -164,16 +164,18 @@ export class AgentsSlice {
     if (args.effort) payload.effort = args.effort;
     // Its first message: the worker sends it once the agent takes input, and answers after.
     const prompt = args.prompt?.trim();
-    // Photos are no part of a first message the worker sends: text and photos go together in its chat once it takes input.
-    const later = args.attachments?.length ? { text: prompt ?? "", attachments: args.attachments } : undefined;
-    if (prompt && !later) return createPrompted(this, { ...args, prompt }, payload);
+    // Photos and files, or a voice note alone, go with the first message: Muxscope sends them in its chat once it takes input.
+    // A voice note goes alone.
+    const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
+    if (files.length) payload.attachments = await uploads(files);
+    const caption = args.voice ? undefined : prompt;
+    if (caption || files.length) return createPrompted(this, { ...args, prompt: caption }, payload);
     const known = Object.keys(this.state.topics);
     const from = this.openChat;
     const outcome = await this.call("agents", "create", payload, 60);
     if (outcome.kind === "done") {
       // Its row shows starting until its chat appears.
       const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since: Date.now(), known, from };
-      if (later) this.firstSends.set(launch.id, { ...later, since: launch.since });
       this.launches = [...this.launches, ...launchesSeeing([launch], this.openChat)];
       this.settleStarting();
       setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
@@ -494,31 +496,12 @@ async function fileAction(store: AppStore, key: string, action: string, args: Re
 }
 
 /** An agent with its first message: it shows as starting at once, since the worker answers once the message went in, up to about half a minute later. */
-/** Sends each new chat's first message with photos once its chat is there and past starting; one not there in two minutes goes unsent. */
-function sendFirst(store: AppStore, claims: { launch: Launch; topic: string }[]) {
-  if (!store.firstSends.size) return;
-  for (const claim of claims) {
-    const first = store.firstSends.get(claim.launch.id);
-    if (first) first.topic = claim.topic;
-  }
-  for (const [id, first] of store.firstSends) {
-    const topic = first.topic ? store.state.topics[first.topic] : undefined;
-    if (topic && topic.state !== "starting" && topic.state !== "unknown") {
-      store.firstSends.delete(id);
-      store.send(first.text, first.topic, undefined, first.attachments);
-    } else if (Date.now() - first.since > 2 * 60_000) {
-      store.firstSends.delete(id);
-      store.showToast("The new chat did not open in time; its first message was not sent.", true);
-    }
-  }
-}
-
-async function createPrompted(store: AppStore, args: { project: string; provider?: string; prompt: string }, payload: Record<string, unknown>): Promise<RequestOutcome> {
+async function createPrompted(store: AppStore, args: { project: string; provider?: string; prompt?: string }, payload: Record<string, unknown>): Promise<RequestOutcome> {
   const since = Date.now();
   const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(store.state.topics), until: since + MANAGER_TIMEOUT * 1000, from: store.openChat };
   store.launches = [...store.launches, launch];
   store.changed();
-  const outcome = await store.call("agents", "create", { ...payload, prompt: args.prompt }, MANAGER_TIMEOUT);
+  const outcome = await store.call("agents", "create", args.prompt ? { ...payload, prompt: args.prompt } : payload, MANAGER_TIMEOUT);
   // Refused: nothing started. Otherwise its row waits a while longer for its chat.
   const until = Date.now() + LAUNCH_WAIT;
   store.launches = outcome.kind === "failed" ? store.launches.filter((l) => l.id !== launch.id) : store.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));

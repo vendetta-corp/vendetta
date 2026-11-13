@@ -21,6 +21,7 @@ import { groupTitle } from "../kit/sharing";
 import { AddToManagerDialog } from "./AddToManagerDialog";
 import { HistoryRow, HistoryList } from "./HistoryRow";
 import { NewAgentDialog } from "./NewAgentDialog";
+import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { highlight, teamProps, TopicRow, LaunchRow } from "./TopicRow";
 import { removeFromManager, resumeConfirmation } from "./chatActions";
@@ -983,7 +984,13 @@ export function Sidebar() {
       </div>
       {phone && !selecting && <Dock personalHub={!!personalHub} openTasks={openTasks} onNewAgent={() => setNewAgent({})} simple={simple} />}
       {selecting && <SelectionBar chosen={selection} onNewManager={(members) => setNewAgent({ members, manager: true })} onAddTo={setAddingTo} onConfirm={setConfirm} />}
-      {newAgent && <NewAgentDialog project={newAgent.project} members={newAgent.members} manager={newAgent.manager} onClose={() => setNewAgent(null)} />}
+      {/* A manager of chosen chats keeps its dialog, with its team; every other new chat is the new chat screen. */}
+      {newAgent &&
+        (newAgent.members?.length || newAgent.manager ? (
+          <NewAgentDialog project={newAgent.project} members={newAgent.members} manager={newAgent.manager} onClose={() => setNewAgent(null)} />
+        ) : (
+          <NewChat project={newAgent.project} onClose={() => setNewAgent(null)} />
+        ))}
       {newContainer && <ContainerDialog onClose={() => setNewContainer(false)} />}
       {addingTo && <AddToManagerDialog members={addingTo} onClose={() => setAddingTo(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}

@@ -41,7 +41,7 @@ for (const size of [
       const screen = page.getByRole("main", { name: "groceries" });
       await expect(screen.getByText("No agents")).toBeVisible();
       await press(screen.getByRole("button", { name: "New agent" }).first());
-      await expect(page.locator("dialog[open]").getByRole("heading", { name: "New agent" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "New chat" }).getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: groceries");
     });
   });
 }

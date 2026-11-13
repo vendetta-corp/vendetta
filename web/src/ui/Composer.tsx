@@ -55,7 +55,7 @@ export async function prepareFiles(files: File[], have: number): Promise<Outgoin
   return out;
 }
 
-function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; onRemove: (index: number) => void }) {
+export function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; onRemove: (index: number) => void }) {
   const [urls, setUrls] = useState<string[]>([]);
   useEffect(() => {
     const made = attachments.map((a) => (a.kind === "photo" ? URL.createObjectURL(a.data) : ""));
@@ -97,7 +97,7 @@ export function ComposerModes({ topic, compact }: { topic?: string; compact?: bo
 }
 
 /** Hold to record and release to send; slide left to cancel, or up to lock and keep recording hands-free. */
-function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder: Recorder; onNote: (note: VoiceNote) => void; cancelling: boolean; setCancelling: (v: boolean) => void }) {
+export function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder: Recorder; onNote: (note: VoiceNote) => void; cancelling: boolean; setCancelling: (v: boolean) => void }) {
   const press = useRef<{ began: number; x: number; y: number; sendsLocked: boolean; settled: boolean } | null>(null);
   const [lift, setLift] = useState(0);
   const [holding, setHolding] = useState(false);
@@ -274,7 +274,7 @@ function TimeLeft({ recorder }: { recorder: Recorder }) {
   );
 }
 
-function RecordingBar({ recorder, cancelling }: { recorder: Recorder; cancelling: boolean }) {
+export function RecordingBar({ recorder, cancelling }: { recorder: Recorder; cancelling: boolean }) {
   const elapsed = useApp(() => recorder.elapsed);
   const levels = useApp(() => recorder.levels);
   const locked = useApp(() => recorder.locked);

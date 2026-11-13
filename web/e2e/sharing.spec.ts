@@ -184,9 +184,13 @@ test.describe("a project shared before any agent ran in it", () => {
     await open(page);
     await expect(row(page, "qa-hello").or(page.locator(".sidebar").getByText("qa-hello")).first()).toBeVisible();
     await page.getByRole("button", { name: "New agent" }).first().click();
-    const option = dialog(page).getByRole("option", { name: /qa-hello/ });
+    const screen = page.getByRole("dialog", { name: "New chat" });
+    await screen.getByRole("button", { name: /^Project: / }).click();
+    const option = screen.getByRole("option", { name: /qa-hello/ });
     await expect(option).toContainText("Shared by Ana");
     await option.click();
+    await screen.getByRole("textbox", { name: "First message" }).fill("Say hello");
+    await screen.getByRole("button", { name: /^Start in qa-hello/ }).click();
     await expect.poll(() => creates[0]).toMatchObject({ project: "qa-hello", group: "g-peer-ana-qa-hello" });
   });
 });
@@ -405,7 +409,7 @@ test.describe("shares", () => {
     await expect(head.getByText("Shared by Ana")).toBeVisible();
     await expect(head.getByText(/Collaborator|Viewer/)).toHaveCount(0);
     await expect(page.locator(".chat__column .bubble--origin").first()).toContainText("Ana");
-    await expect(page.getByPlaceholder("Message")).toBeVisible();
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
     // Stopping, deleting, and renaming stay the sharer's.
     await head.getByRole("button", { name: "More" }).click();
     await expect(page.getByRole("menuitem", { name: "Stop agent" })).toHaveCount(0);
@@ -421,9 +425,9 @@ test.describe("shares", () => {
   test("an unreachable sharer's chats take no input and say why", async ({ page }) => {
     await open(page, "#/topic/ts1", ["/sharing/peer?name=ana&state=unreachable"]);
     await expect(page.getByText("Ana's Muxscope is not reachable. What shows is the last it sent.")).toBeVisible();
-    await expect(page.getByPlaceholder("Message")).toHaveCount(0);
+    await expect(page.getByLabel("Message", { exact: true })).toHaveCount(0);
     await fetch(`${MOCK}/sharing/peer?name=ana&state=linked`);
-    await expect(page.getByPlaceholder("Message")).toBeVisible();
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   });
 
   test("New agent and + on a shared project start at the sharer's, and are gone while they are out of reach", async ({ page }) => {

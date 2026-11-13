@@ -183,3 +183,25 @@ export function launchNote(place: LaunchPlace, manager: boolean): string {
 export function resumeNote(place: LaunchPlace, project: string): string {
   return place === "terminal" ? `Restores the conversation in a new pane of ${project || "its project"}'s Agents window.` : `Resumes the conversation in ${project || "its project"}.`;
 }
+
+/** The project new chats go to unless the owner picks another: ~/projects/conversations. */
+export const CONVERSATIONS = "conversations";
+/** The project a new chat starts in: the one it was opened from, else conversations, else the first. */
+export function defaultProject(projects: readonly LaunchProject[], from?: string): LaunchProject | undefined {
+  const own = projects.filter((p) => !p.by);
+  return (
+    (from !== undefined ? projects.find((p) => p.name === from) : undefined) ??
+    own.find((p) => p.name === CONVERSATIONS || /\/conversations\/?$/.test(p.cwd)) ??
+    own[0] ??
+    projects[0]
+  );
+}
+
+/** "30 min", "2 h", "1 d": how long an ephemeral chat may stay idle. */
+export function idleWords(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${Math.max(1, minutes)} min`;
+  const hours = minutes / 60;
+  if (hours < 24) return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
+  return `${Math.round(hours / 24)} d`;
+}

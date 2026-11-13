@@ -157,6 +157,18 @@ export interface Outgoing {
   duration?: number;
 }
 
+/** Attachments as `send` and `agents create` carry them. */
+export function uploads(attachments: Outgoing[]): Promise<Wire.Upload[]> {
+  return Promise.all(
+    attachments.map(async (a) => {
+      const value: Wire.Upload = { kind: a.kind, mime: a.mime, data: await blobToBase64(a.data) };
+      if (a.fileName) value.file_name = a.fileName;
+      if (a.duration !== undefined) value.duration = a.duration;
+      return value;
+    }),
+  );
+}
+
 /** The page a message is sent from: its blob, and its title for the chat. */
 export interface PageOrigin {
   blob: string;
@@ -303,8 +315,6 @@ export class AppStore {
   resuming: ReadonlyMap<string, Resuming> = new Map();
   /** Agents started here whose chats have not appeared yet. */
   launches: Launch[] = [];
-  /** A new chat's first message with photos, by launch, sent once its chat appears and takes input. */
-  firstSends = new Map<string, { topic?: string; text: string; attachments: Outgoing[]; since: number }>();
   /** Chats being made ephemeral or no longer, until Muxscope answers. */
   ephemeraling: ReadonlySet<string> = new Set();
   /** The agents chosen on the chat list while selecting, in the order chosen; none while not selecting. */
@@ -1066,14 +1076,7 @@ export class AppStore {
       if (replyTo) frame.reply_to = replyTo;
       if (page) frame.page = page.blob;
       if (attachments.length) {
-        frame.attachments = await Promise.all(
-          attachments.map(async (a) => {
-            const value: Record<string, unknown> = { kind: a.kind, mime: a.mime, data: await blobToBase64(a.data) };
-            if (a.fileName) value.file_name = a.fileName;
-            if (a.duration !== undefined) value.duration = a.duration;
-            return value;
-          }),
-        );
+        frame.attachments = await uploads(attachments);
       }
       await this.sendOwned(frame, clientId);
     })();

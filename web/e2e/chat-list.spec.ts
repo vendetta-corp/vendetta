@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the queue, search, history, new agents, pins, renames, and usage.
 import { expect, test } from "@playwright/test";
-import { MOCK, open, row, selectionBar } from "./helpers";
+import { MOCK, newChatScreen, open, row, selectionBar, startNewChat } from "./helpers";
 
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
   await open(page, "#/topic/t1");
@@ -10,7 +10,7 @@ test("queues messages for after the turn, edits and reorders them", async ({ pag
   await field.fill("first queued");
   await page.getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Queue for after this turn" }).click();
-  await expect(field).toHaveValue("");
+  await expect(field).toHaveText("");
   await field.fill("second queued");
   await page.keyboard.press("Control+Enter");
   // While the turn runs, the working line counts the queue, as on iOS: no separate bar.
@@ -101,21 +101,17 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
 test("starts a new agent in a project without agents", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "New agent" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Codex" }).click();
-  await expect(dialog.locator(".project-option", { hasText: "muxscope" })).toContainText("4 live");
-  await dialog.getByLabel("Find a project").fill("dot");
-  await dialog.locator(".project-option", { hasText: "dot" }).click();
-  await expect(page.locator(".toast")).toContainText("Starting an agent in dot");
+  await startNewChat(page, { provider: "Codex", project: "dot" });
+  await expect(page.locator(".toast")).toContainText("Started an agent in dot");
   await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible();
 });
 
 test("shows a new agent starting in its project until its chat appears", async ({ page }) => {
   await open(page, "#/", {}, { launch: 2500 });
   await page.getByRole("button", { name: "New agent" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Codex" }).click();
-  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await startNewChat(page, { provider: "Codex", project: "dot" });
+  // It may close while the agent starts.
+  await newChatScreen(page).getByRole("button", { name: "Close" }).click();
   const dot = page.locator(".sidebar").getByRole("region", { name: "dot", exact: true });
   const placeholder = dot.locator(".row--launch");
   await expect(placeholder.locator(".row__title")).toHaveText("New Codex");
@@ -131,9 +127,7 @@ test("shows a new agent starting in its project until its chat appears", async (
 test("opens a new agent's chat once it appears", async ({ page }) => {
   await open(page, "#/topic/t4");
   await page.getByRole("button", { name: "New agent" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Codex" }).click();
-  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await startNewChat(page, { provider: "Codex", project: "dot" });
   await expect(page.getByRole("main", { name: "New codex" })).toBeVisible({ timeout: 8000 });
   expect(new URL(page.url()).hash).toMatch(/^#\/topic\/t\d+$/);
 });
@@ -141,9 +135,8 @@ test("opens a new agent's chat once it appears", async ({ page }) => {
 test("leaves the owner where they are when they opened another chat while it started", async ({ page }) => {
   await open(page, "#/topic/t4", {}, { launch: 2500 });
   await page.getByRole("button", { name: "New agent" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Codex" }).click();
-  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await startNewChat(page, { provider: "Codex", project: "dot" });
+  await newChatScreen(page).getByRole("button", { name: "Close" }).click();
   await row(page, "Product photos").click();
   await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible({ timeout: 8000 });
   await page.waitForTimeout(500);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
+import { defaultProject, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
 
 const options = parseLaunchOptions({
   default_provider: "claude",
@@ -162,5 +162,23 @@ describe("where an agent starts, as said", () => {
       expect(resumeNote(place, "soup")).toBe("Resumes the conversation in soup.");
     }
     expect(launchNote("terminal", false)).toContain("Agents window");
+  });
+});
+
+describe("the new chat screen", () => {
+  const p = (name: string, cwd = `/home/me/projects/${name}`, by?: string) => ({ name, cwd, ...(by ? { by } : {}) });
+  it("starts where it was opened, else in conversations, else the first own project", () => {
+    const list = [p("shared", "/x", "Ana"), p("muxscope"), p("conversations")];
+    expect(defaultProject(list)?.name).toBe("conversations");
+    expect(defaultProject(list, "muxscope")?.name).toBe("muxscope");
+    expect(defaultProject([p("shared", "/x", "Ana"), p("dot")])?.name).toBe("dot");
+    expect(defaultProject([p("talk", "/home/me/projects/conversations")])?.name).toBe("talk");
+    expect(defaultProject([])).toBeUndefined();
+  });
+  it("says how long an ephemeral chat may stay idle", () => {
+    expect(idleWords(30 * 60_000)).toBe("30 min");
+    expect(idleWords(2 * 3_600_000)).toBe("2 h");
+    expect(idleWords(90 * 60_000)).toBe("1.5 h");
+    expect(idleWords(2 * 86_400_000)).toBe("2 d");
   });
 });

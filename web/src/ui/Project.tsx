@@ -12,7 +12,7 @@ import { filesOf, placeDeclared } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useDark, useMenu, useProjectColor } from "./common";
 import { HistoryRow } from "./HistoryRow";
-import { NewAgentDialog } from "./NewAgentDialog";
+import { NewChat } from "./NewChat";
 import { LaunchRow, TopicRow, teamProps } from "./TopicRow";
 import { resumeConfirmation } from "./chatActions";
 import { DeclaredRow, ProjectFileCard } from "./ProjectFiles";
@@ -219,7 +219,7 @@ export function Project({ project }: { project: string }) {
           )}
         </div>
       </div>
-      {newAgent && <NewAgentDialog project={project} onClose={() => setNewAgent(false)} />}
+      {newAgent && <NewChat project={project} onClose={() => setNewAgent(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );

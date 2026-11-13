@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { add, blobs, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics } from "./world";
+import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics } from "./world";
 import { timing } from "./schedules";
 import { canvas, colors, move, screens, tidy } from "./canvas";
 import { drainQueue, turns } from "./chat";
@@ -554,6 +554,11 @@ export function handleAgents(ws: any, frame: J) {
       const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
       if (managing && prompt !== undefined) return fail("A manager's first message is its request (task)");
       if (prompt !== undefined && !prompt.trim()) return fail("A first message is 1 to 32768 bytes of text");
+      // As the server: photos and documents, or one voice note alone, with the first message; never a manager's, and checked before anything starts.
+      const atts: J[] = Array.isArray(args.attachments) ? args.attachments : [];
+      if (atts.length && managing) return fail("A manager's first message is its request (task), without attachments");
+      if (atts.some((a) => !["photo", "voice", "document"].includes(a.kind) || typeof a.data !== "string" || typeof a.mime !== "string")) return fail("An attachment is not a photo, voice note, or document");
+      if (atts.some((a) => a.kind === "voice") && (atts.length > 1 || prompt !== undefined)) return fail("A voice note goes alone");
       // As the worker checks a launch's model and effort, and its team's.
       const refusedChoice = choiceRefusal(args.provider, { model: args.model, effort: args.effort });
       if (refusedChoice) return fail(refusedChoice);
@@ -583,12 +588,14 @@ export function handleAgents(ws: any, frame: J) {
         if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
         if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
         emit({ type: "topic", topic: topics[topicId] });
-        if (!managing && prompt !== undefined)
+        if (!managing && (prompt !== undefined || atts.length))
           return later(() => {
             if (!topics[topicId]) return;
             setState(topicId, "idle");
-            emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: prompt, format: "plain", outcome: "accepted" }) });
-            ok({ ...receipt, prompted: true });
+            const sent = atts.map((a) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration }));
+            for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: prompt ?? "" });
+            emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: prompt ?? "", format: "plain", outcome: "accepted", ...(sent.length ? { blobs: sent } : {}) }) });
+            ok({ ...receipt, topic: topicId, prompted: true });
             later(() => topics[topicId] && emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now(), text: "On it." }) }), 600);
           }, 1500);
         if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
