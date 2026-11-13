@@ -568,7 +568,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             let result = reload(&watched, &mut current, &mut dispatcher, supervisor.as_mut());
             match &result {
                 Ok(outcome) => {
-                    eprintln!("{}", outcome.summary());
+                    if asked.is_some() || !outcome.sections.is_empty() {
+                        eprintln!("{}", outcome.summary());
+                    }
                     reported = None;
                     state.desktop = current.config.notifications.desktop;
                     if restart.is_none() {

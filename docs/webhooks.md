@@ -42,10 +42,9 @@ this machine reaches it until you expose it yourself, as with
    once a minute, while it cannot be read or a request does not match it, so a rotated
    secret works without a restart.
 
-3. Restart the worker and check that the plugin runs:
+3. Save the config, and check that the plugin runs:
 
    ```sh
-   muxscope notify stop; muxscope notify start
    muxscope notify status   # plugins: webhooks=running
    ```
 

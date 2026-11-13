@@ -2,10 +2,21 @@
 
 ## Configuration
 
-`~/.config/muxscope/config.toml` is read each time the chooser opens; workers read
-it when they start. Missing fields use defaults. [config.example.toml](../config.example.toml)
+`~/.config/muxscope/config.toml` is read each time the chooser opens. Missing fields use defaults. [config.example.toml](../config.example.toml)
 lists the settings. Use `--config PATH`, before any subcommand, for another file.
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state directories.
+
+The worker applies the file about a second after you save it. A plugin turned on or
+off starts or stops; a plugin whose table changed restarts, and a change to `[master]`
+or `icons` restarts every plugin. Everything else applies without a restart, except a
+new `[plugins.host-tmux] socket` or `[person]`: the worker then restarts itself and
+says so in its log. A file with an error changes nothing: the worker keeps the last
+good config, logs the error, and sends you an alert.
+
+```sh
+muxscope config check    # parse and validate the file without applying it
+muxscope config reload   # apply it now and print what changed
+```
 
 ```toml
 view = "agents"        # all, agents, codex, omp, claude, opencode, gemini, aider
