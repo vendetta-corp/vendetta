@@ -34,7 +34,9 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   const online = useApp((s) => s.link.kind === "online");
   const simple = useApp((s) => s.simple);
   const voiceOn = useApp((s) => s.state.transcription);
-  const master = useApp((s) => Object.values(s.state.topics).find((t) => t.master)?.id);
+  // The Master's chat as the list shows it: the most recently active of them, as an
+  // owner with older, exited Master chats has several.
+  const master = useApp((s) => s.masterTopic);
 
   const [text, setText] = useState(() => readLocal(DRAFT, ""));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
@@ -234,7 +236,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
         {busy === "start" && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
         {/* Where it starts, as New agent always said; Simple leaves it out. */}
         {!simple && <p className="muted small new-chat__place">{launchNote(place, managing)}</p>}
-        {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text alone: send attachments To Master, or remove them.</p>}
+        {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text alone: remove the attachments, or start an Agent.</p>}
         {error && (
           <p className="new-chat__error" role="alert">
             {error}
@@ -259,7 +261,8 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
             </div>
           )}
           <span className="new-chat__spacer" />
-          {master && (
+          {/* Always there for an agent, beside the mic while empty, waiting for something to send. */}
+          {master && !managing && (
             <Button variant="secondary" icon={<Crown size={15} />} onClick={() => toMaster()} disabled={!filled || busy !== null || recording} title="Send this to the Master’s chat instead">
               To Master
             </Button>
