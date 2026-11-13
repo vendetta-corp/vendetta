@@ -65,13 +65,14 @@ export const stopConfirmation = (topic: Topic): Confirmation =>
         onConfirm: () => void store.stopAgent(topic.id),
       };
 
-/** What a deletion takes, as iOS says it. */
+/** What a deletion takes, as iOS says it; for several chats, in the plural. */
 export const DELETE_MESSAGE = "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay.";
+export const DELETE_SEVERAL_MESSAGE = "This deletes the chats and their history in Muxscope, with their Telegram topics and Discord channels. Files on disk stay.";
 
 /** Asks once, where Delete was chosen, then deletes: no chat opens, nothing is sent into one. */
 export const deleteConfirmation = (targets: DeleteTarget[]): Confirmation => ({
   title: targets.length === 1 ? `Delete ${targets[0].title}?` : `Delete ${targets.length} Chats?`,
-  message: DELETE_MESSAGE,
+  message: targets.length === 1 ? DELETE_MESSAGE : DELETE_SEVERAL_MESSAGE,
   confirm: "Delete",
   danger: true,
   onConfirm: () => void store.deleteAgents(targets),
