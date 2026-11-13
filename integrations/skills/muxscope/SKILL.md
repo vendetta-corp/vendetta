@@ -354,7 +354,11 @@ level, as nobody's.
    each adopted one, so its news reaches you, not the owner.
 4. An agent that will start agents of its own, such as a lead over helpers, is a
    sub-manager: start it with `create --manager --task …`, so its agents nest under it.
-5. Delete each member with `muxscope agent delete KEY` once its task is done.
+5. Delete each member with `muxscope agent delete KEY` once its task is done, and check
+   the reply says `deleted: true`. If it is refused as working while the member is idle
+   or Unknown, `muxscope agent close KEY`, then delete again. Remove a member's worktree
+   or folder only after the delete succeeded: a live agent whose folder is gone loses its
+   integration, shows Unknown, and can't be deleted until closed.
 
 Never adopt agents you didn't start unless the owner asks.
 
