@@ -16,12 +16,14 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
   `src/scheduling.rs`'s `plugin_upsert`/`plugin_remove`.
 - `plugins/ntfy`: the `muxscope-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `muxscope-credentials`, and reports each delivery (`notification_delivered`) so `muxscope notify test` fails with it.
-- `plugins/personal-hub`: the `muxscope-personal-hub` plugin: the Personal Hub as the `personal-hub` service
+- `plugins/personal-hub`: the `muxscope-personal-hub` plugin: the Personal Hub as the `tasks` service (the
+  hub's snapshot normalized to `muxscope-protocol`'s `tasks` contract) and the `personal-hub` service
   (`adapter.rs` runs the hub's executable; `mutation.rs` checks an owner's task edit), its reminders and
-  captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement),
-  and `tasks` raised when the vault changes; `gate.rs` skips a pass, and reuses the projection, while what the hub
+  captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement,
+  and `run_status`/`run_receipt` by schedule id), and `tasks` raised when the vault changes; `gate.rs` skips a pass, and reuses the projection, while what the hub
   reads is unchanged, for at most a minute, since each adapter call starts the hub's program. The core's part is
-  `src/schedule_dispatch.rs`'s `master`/`guard`.
+  `src/schedule_dispatch.rs`'s `master`/`guard` and its `[muxscope-schedule ID]` run marker. The core and clients
+  name no task plugin: they find the `tasks` service in `services {}`.
 - `install.sh`: local binary, initial config, and integration installation.
 
 ## Validation
