@@ -681,6 +681,47 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         return rows
     }
 
+    /// Where a chat showing its newest `rows` rows starts among `messages`:
+    /// rows as the chat draws them, each run of in-between responses one row
+    /// when `folding`, and what shows nothing (statuses, hidden thinking or
+    /// tool calls) none. A run reaching past the start comes whole, and the
+    /// start is 0 when nothing earlier would show.
+    public static func windowStart(
+        _ messages: [Message], rows: Int, showThinking: Bool, showToolCalls: Bool, folding: Bool
+    ) -> Int {
+        var counter = RowCounter(folding: folding)
+        for index in messages.indices.reversed() {
+            let shown = CollectionOfOne(messages[index]).displayed(showThinking: showThinking, showToolCalls: showToolCalls)
+            for message in shown.reversed() { counter.add(message) }
+            if counter.rows > rows { return index + 1 }
+        }
+        return 0
+    }
+
+    /// How many rows `messages` from `index` on draw, as `windowStart` counts them.
+    public static func rowCount(
+        _ messages: [Message], from index: Int, showThinking: Bool, showToolCalls: Bool, folding: Bool
+    ) -> Int {
+        var counter = RowCounter(folding: folding)
+        for message in messages[min(max(0, index), messages.count)...]
+            .displayed(showThinking: showThinking, showToolCalls: showToolCalls) { counter.add(message) }
+        return counter.rows
+    }
+
+    /// Counts the rows shown messages draw, in either direction.
+    private struct RowCounter {
+        let folding: Bool
+        var rows = 0
+        var inRun = false
+
+        mutating func add(_ message: Message) {
+            if message.isStatus { return }
+            let joins = folding && message.isInBetween
+            if !(joins && inRun) { rows += 1 }
+            inRun = joins
+        }
+    }
+
     /// The status and plan that remain of progress once its responses are shown.
     public var isStatus: Bool { format == .progress && text.isEmpty }
 
