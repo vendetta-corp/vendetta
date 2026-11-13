@@ -161,9 +161,17 @@ test("with the keyboard up, a sheet and a chat's composer stay above it and the 
   await expect(page.locator(".dock")).toBeHidden();
 });
 
-test("home is the iOS app's: a large title, the screens in a dock, and pushed screens with a round back button", async ({ page }) => {
+test("home is the iOS app's: the counts where a title would be, the screens in a dock, and pushed screens with a round back button", async ({ page }) => {
   await open(page);
-  await expect(page.getByRole("heading", { name: "Muxscope", level: 1 })).toBeVisible();
+  // The name is for screen readers; the header shows the counts, level with its buttons.
+  const name = page.getByRole("heading", { name: "Muxscope", level: 1 });
+  await expect(name).toBeAttached();
+  expect((await name.boundingBox())!.width).toBeLessThanOrEqual(1);
+  const head = (await page.locator(".sidebar__head").boundingBox())!;
+  const counts = (await page.locator(".sidebar__summary").boundingBox())!;
+  const more = (await page.getByRole("button", { name: "More" }).boundingBox())!;
+  expect(head.height).toBeLessThanOrEqual(46);
+  expect(Math.abs(counts.y + counts.height / 2 - (more.y + more.height / 2))).toBeLessThanOrEqual(2);
   // The desktop's list of screens gives its room to the chats.
   await expect(page.locator(".sidebar__nav")).toBeHidden();
   const dock = page.getByRole("navigation", { name: "Screens" });

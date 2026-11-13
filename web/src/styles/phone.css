@@ -103,7 +103,6 @@
 
 /* MARK: Phone screens */
 
-.sidebar__title,
 .dock {
   display: none;
 }
@@ -113,27 +112,14 @@
   .sidebar {
     position: relative;
   }
+  /* As short as the 44 px buttons allow, the counts level with them. */
   .sidebar__head {
-    min-height: 52px;
-    padding: 0 var(--space-xs);
-  }
-  .sidebar__head .wordmark {
-    display: none;
+    min-height: 44px;
+    padding: 0 var(--space-xs) 0 var(--space-md);
   }
   .sidebar__head .btn {
     min-width: 44px;
     min-height: 44px;
-  }
-  .sidebar__title {
-    display: block;
-    padding: 0 var(--space-md) var(--space-xs);
-    font-size: 1.875rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    line-height: 1.15;
-  }
-  .sidebar__summary {
-    margin-top: 0;
   }
   .sidebar__nav {
     display: none;

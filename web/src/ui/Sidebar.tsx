@@ -13,7 +13,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Logo, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
@@ -600,7 +600,11 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
 }
 
 /** One of the screens beside the chats, named as well as drawn. */
-/** What needs the owner and what is at work, in one line under the name: display only, never a filter. */
+/**
+ * What needs the owner and what is at work, in the header where a title would be: display only, never a filter,
+ * and nothing when all are none. Narrow, the states that need the owner stay; the others go first, then the
+ * words, leaving each state's mark and count, as on iOS.
+ */
 function StatusSummary() {
   const key = useApp((s) => {
     const n = { question: 0, approval: 0, running: 0 };
@@ -611,13 +615,41 @@ function StatusSummary() {
     return `${n.question} ${n.approval} ${n.running} ${late}`;
   });
   const [question, approval, running, late] = key.split(" ").map(Number);
-  if (!question && !approval && !running && !late) return null;
+  const none = !question && !approval && !running && !late;
+  const line = useRef<HTMLParagraphElement>(null);
+  // 0: every count in words; 1: without the overdue tasks; 2: marks and counts; 3: marks of what needs the owner.
+  const [level, setLevel] = useState(0);
+  useLayoutEffect(() => setLevel(0), [key]);
+  useLayoutEffect(() => {
+    const el = line.current;
+    if (el && level < 3 && el.scrollWidth > el.clientWidth + 1) setLevel(level + 1);
+  });
+  useEffect(() => {
+    const el = line.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      setLevel(0);
+    });
+    observer.observe(el.parentElement ?? el);
+    return () => observer.disconnect();
+  }, [none]);
+  if (none) return null;
+  const words = level < 2;
+  const spoken = [
+    question > 0 && `${question} asking`,
+    approval > 0 && `${approval} ${approval === 1 ? "approval" : "approvals"}`,
+    running > 0 && `${running} running`,
+    late > 0 && `${late} overdue`,
+  ].filter(Boolean).join(", ");
   return (
-    <p className="sidebar__summary" aria-label="Summary">
-      {question > 0 && <TintedStatus state="question">{question} asking</TintedStatus>}
-      {approval > 0 && <TintedStatus state="approval">{approval} {approval === 1 ? "approval" : "approvals"}</TintedStatus>}
-      {running > 0 && <TintedStatus state="running">{running} running</TintedStatus>}
-      {late > 0 && <span className="sidebar__late">{late} overdue</span>}
+    <p ref={line} className={cx("sidebar__summary", !words && "is-marks")} role="status" aria-label={spoken}>
+      {question > 0 && <TintedStatus state="question">{words ? `${question} asking` : question}</TintedStatus>}
+      {approval > 0 && <TintedStatus state="approval">{words ? `${approval} ${approval === 1 ? "approval" : "approvals"}` : approval}</TintedStatus>}
+      {running > 0 && level < 3 && <TintedStatus state="running">{words ? `${running} running` : running}</TintedStatus>}
+      {late > 0 && level === 0 && <span className="sidebar__late">{late} overdue</span>}
     </p>
   );
 }
@@ -764,11 +796,10 @@ export function Sidebar() {
   return (
     <nav className="sidebar" aria-label="Chats">
       <header className="sidebar__head">
-        <a className="wordmark" href="#/" aria-label="Muxscope home">
-          <Logo />
-          muxscope
-        </a>
+        {/* No title shows: the counts take its place; the name stays for screen readers. */}
+        <h1 className="visually-hidden">Muxscope</h1>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
+        <StatusSummary />
         <div className="sidebar__actions">
           {voiceOn && !simple && <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />}
           {/* On a phone the dock starts agents and the menu selects them, as on iOS. */}
@@ -832,8 +863,6 @@ export function Sidebar() {
           />
         )}
       </header>
-      {phone && <h1 className="sidebar__title">Muxscope</h1>}
-      <StatusSummary />
       {!simple && (
       <div className="sidebar__nav">
         <NavItem label="Overview" icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
