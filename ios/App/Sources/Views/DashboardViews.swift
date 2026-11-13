@@ -38,6 +38,11 @@ struct DashboardScreen: View {
             .navigationTitle(wide ? "" : "Overview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if wide, let wire = model.overview?.wire {
+                    // The title, verdict, search, and New agent sit in the bar, beside the sidebar's toggle.
+                    ToolbarItem(placement: .topBarLeading) { WideTitle(verdict: wire.verdict) }
+                    ToolbarItem(placement: .topBarTrailing) { WideActions(filter: filter, create: { creating = true }) }
+                }
                 if !wide {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -165,17 +170,14 @@ struct WideDashboard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            topBar
-                .padding(.horizontal, Quiet.Metrics.gutter)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
             FilterRow(filter: $filter, dashboard: dashboard, colors: wire.projectColors)
+                .padding(.top, 8)
                 .padding(.bottom, 10)
             ActiveFilters(filter: filter, colors: wire.projectColors)
                 .padding(.horizontal, Quiet.Metrics.gutter)
                 .padding(.bottom, 10)
-            Notices(wire: wire)
-                .padding(.horizontal, Quiet.Metrics.gutter)
+            Notices(wire: wire, inset: Quiet.Metrics.gutter)
+                .padding(.bottom, 8)
             Hairline()
             HStack(alignment: .top, spacing: 16) {
                 ForEach(DashboardLane.allCases) { lane in
@@ -191,18 +193,32 @@ struct WideDashboard: View {
                 .padding(.horizontal, Quiet.Metrics.gutter)
         }
     }
+}
 
-    private var topBar: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Overview").font(Quiet.Fonts.title).foregroundStyle(Quiet.ink)
-                Text(wire.verdict.prefix(1).uppercased() + wire.verdict.dropFirst())
-                    .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
-                    .contentTransition(.numericText())
-                    .animation(.dashboardMove, value: wire.verdict)
-                    .accessibilityIdentifier("dashboard-verdict")
-            }
-            Spacer(minLength: 16)
+/// The wide dashboard's title and verdict, in the navigation bar.
+struct WideTitle: View {
+    var verdict: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("Overview").font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
+            Text(verdict.prefix(1).uppercased() + verdict.dropFirst())
+                .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
+                .contentTransition(.numericText())
+                .animation(.dashboardMove, value: verdict)
+                .accessibilityIdentifier("dashboard-verdict")
+        }
+        .fixedSize()
+    }
+}
+
+/// The wide dashboard's search and New agent, in the navigation bar.
+struct WideActions: View {
+    @Binding var filter: DashboardFilter
+    var create: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Quiet.muted)
                 TextField("Search agents", text: $filter.query)
@@ -218,7 +234,7 @@ struct WideDashboard: View {
             }
             .font(Quiet.Fonts.rowSecondary)
             .padding(.horizontal, 10)
-            .frame(width: 260, height: 32)
+            .frame(width: 240, height: 32)
             .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(Quiet.rule2))
             Button("New agent", action: create)
                 .buttonStyle(.borderedProminent)
@@ -391,7 +407,7 @@ struct LanePage: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
-                if lane == .needs { Notices(wire: wire) }
+                if lane == .needs { Notices(wire: wire, inset: 16).padding(.horizontal, -16) }
                 ForEach(cards) { card in
                     if let agent = wire.agent(card) {
                         DashboardCardView(agent: agent, lane: lane, now: now, actions: actions)
@@ -992,46 +1008,54 @@ struct FilterSheet: View {
 struct Notices: View {
     @Environment(AppModel.self) private var model
     var wire: WireOverview
+    /// Room before the first item and after the last, where the row meets the screen's edge.
+    var inset: CGFloat = 0
 
     var body: some View {
         let files = wire.project_files ?? []
         let problems = wire.schedules.problems
-        if !files.isEmpty || !problems.isEmpty || (wire.schedules.available && !wire.schedules.worker_running) {
-            VStack(alignment: .leading, spacing: 0) {
-                if wire.schedules.available && !wire.schedules.worker_running {
-                    Label("The schedule worker is stopped", systemImage: "exclamationmark.triangle")
-                        .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ask)
-                        .padding(.vertical, 6)
-                }
-                ForEach(Array(problems.enumerated()), id: \.offset) { _, schedule in
-                    notice(
-                        title: schedule.prompt.isEmpty ? schedule.id : schedule.prompt, detail: schedule.project,
-                        state: schedule.problem.map(Overview.label) ?? "", alarm: true
-                    ) { model.push(.schedule(schedule.id)) }
-                }
-                ForEach(files, id: \.folder) { file in
-                    notice(title: file.project, detail: file.folder, state: Self.fileState(file), alarm: file.state == .invalid) {
-                        model.push(.project(file.project))
+        let stopped = wire.schedules.available && !wire.schedules.worker_running
+        if !files.isEmpty || !problems.isEmpty || stopped {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    if stopped {
+                        notice(label: "Stopped", text: "Schedule worker", tone: Quiet.ask) { model.push(.schedules) }
+                    }
+                    ForEach(Array(problems.enumerated()), id: \.offset) { _, schedule in
+                        notice(label: schedule.problem.map(Overview.label) ?? "", text: ScheduleName.short(schedule.id), tone: Quiet.alarm) {
+                            model.push(.schedule(schedule.id))
+                        }
+                    }
+                    ForEach(files, id: \.folder) { file in
+                        notice(label: Self.fileState(file), text: file.project, tone: file.state == .invalid ? Quiet.alarm : Quiet.ask) {
+                            model.push(.project(file.project))
+                        }
                     }
                 }
+                .padding(.horizontal, inset)
             }
-            .padding(.bottom, 8)
+            .scrollIndicators(.hidden)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("dashboard-notices")
         }
     }
 
-    private func notice(title: String, detail: String, state: String, alarm: Bool, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(Quiet.Fonts.rowSecondary.weight(.medium)).foregroundStyle(Quiet.ink).lineLimit(1)
-                Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1).truncationMode(.head)
-                Spacer(minLength: 8)
-                Text(state).font(Quiet.Fonts.meta.weight(.medium)).foregroundStyle(alarm ? Quiet.alarm : Quiet.muted)
+    /// One small item: what is wrong in its tone, then what it is about.
+    private func notice(label: String, text: String, tone: Color, open: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+        return Button(action: open) {
+            HStack(spacing: 5) {
+                Text(label).font(Quiet.Fonts.meta.weight(.semibold)).foregroundStyle(tone)
+                Text(text).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2)
             }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 26)
+            .overlay(shape.strokeBorder(Quiet.rule2, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .fixedSize()
     }
 
     /// A project file's state in the overview: what it waits for.
