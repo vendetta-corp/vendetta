@@ -16,6 +16,7 @@ mod config;
 mod connections;
 mod control_server;
 mod deletion;
+mod desktop;
 mod dialog;
 mod file_wake;
 mod graphics;

@@ -40,6 +40,10 @@ final class ShortcutsProtocolTests: XCTestCase {
     )
     XCTAssertEqual(
       try ShortcutsMessage.decode(line: Data(#"{"type":"keys","keys":[]}"#.utf8)), .keys([]))
+    XCTAssertEqual(
+      try ShortcutsMessage.decode(line: Data(#"{"type":"activate","pids":[42,7]}"#.utf8)),
+      .activate([42, 7])
+    )
     XCTAssertThrowsError(try ShortcutsMessage.decode(line: Data(#"{"type":"run"}"#.utf8)))
     let press = try ShortcutsPress(id: 0, pid: 4242).line()
     XCTAssertEqual(press.last, 0x0a)

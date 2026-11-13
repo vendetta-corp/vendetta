@@ -22,8 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Bring the desktop window of a pane forward where its host cannot; on
-/// Wayland a terminal may not raise itself. Best effort: focus moved inside it.
 /// A process and its ancestors, as far as `descendant` would look.
 fn ancestry(mut pid: u32) -> std::collections::HashSet<u32> {
     let mut chain = std::collections::HashSet::new();
@@ -40,8 +38,11 @@ fn ancestry(mut pid: u32) -> std::collections::HashSet<u32> {
     chain
 }
 
+/// Bring the desktop window of a pane forward where its host cannot, through
+/// the worker's `focus_window`; on Wayland a terminal may not raise itself.
+/// Best effort: focus moved inside it.
 fn raise(backend: &dyn Backend, location: &TerminalRef) {
-    if backend.persistent() || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+    if backend.persistent() {
         return;
     }
     let pid = backend
@@ -52,7 +53,7 @@ fn raise(backend: &dyn Backend, location: &TerminalRef) {
         .find(|pane| Some(pane.id.as_str()) == location.pane())
         .map(|pane| pane.pid);
     if let Some(pid) = pid {
-        let _ = crate::ui::focus_desktop(pid);
+        let _ = crate::desktop::focus_window(pid);
     }
 }
 

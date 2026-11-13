@@ -65,9 +65,6 @@ pub enum Output<'a> {
         /// Where the column was dragged to; the top-right corner otherwise.
         position: Option<Position>,
     },
-    /// Bring forward the first of these processes that is an app: the
-    /// terminal that now shows the agent clicked.
-    Activate { pids: Vec<u32> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -254,11 +251,8 @@ fn cards(
 }
 
 /// Serve the HUD to renderers until the plugin is told to stop. An agent's
-/// click opens it with `agent`, which names the processes to bring forward.
-pub fn serve(
-    loaded: config::Loaded,
-    agent: impl Fn(&str) -> Result<Vec<u32>> + Send + 'static,
-) -> Result<()> {
+/// click opens it through the worker, which brings its window forward.
+pub fn serve(loaded: config::Loaded) -> Result<()> {
     watch_termination()?;
     let icons = IconSet::detect(loaded.icons);
     let mut sources = Vec::new();
@@ -271,14 +265,7 @@ pub fn serve(
         ids.push(configured.id().to_owned());
     }
     let mut server = Server::bind(socket()?)?;
-    let (activate, activations) = std::sync::mpsc::channel();
-    let (clicks, failed): (Clicks, Receiver<(usize, String)>) = open::clicks(move |pane| {
-        let pids = agent(pane)?;
-        if !pids.is_empty() {
-            let _ = activate.send(pids);
-        }
-        Ok(())
-    })?;
+    let (clicks, failed): (Clicks, Receiver<(usize, String)>) = open::clicks()?;
     let settings = Output::Settings {
         width_px: loaded.hud.width_px,
         font_size: loaded.hud.font_size,
@@ -314,7 +301,7 @@ pub fn serve(
                         continue;
                     };
                     let click = match (&row.agent, row.command.is_empty()) {
-                        (Some(pane), _) => Click::Agent(pane.clone()),
+                        (Some(key), _) => Click::Agent(key.clone()),
                         (None, false) => Click::Command(row.command.clone()),
                         (None, true) => continue,
                     };
@@ -327,9 +314,6 @@ pub fn serve(
                 Input::Place { position } => cards::set_position(&stack, position)?,
                 _ => {}
             }
-        }
-        while let Ok(pids) = activations.try_recv() {
-            server.send(&Output::Activate { pids }, None);
         }
         let current = (
             cards(&loaded.hud, &ids, &sections, &notices),

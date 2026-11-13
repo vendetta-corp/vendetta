@@ -602,6 +602,12 @@ fn serve(
         .sharing_scans(scans);
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+    // A chooser registers before it connects; its connections opening and
+    // ending tell desktop panels to look again.
+    let chooser = chooser_registered(peer_pid, tmux_socket);
+    if chooser {
+        hub.lock().unwrap().publish(&Event::Choosers);
+    }
     let mut proxy_reported = false;
     let mut shares_reported = false;
     let mut declared_providers = false;
@@ -982,6 +988,9 @@ fn serve(
         hub.publish(&Event::Tailnet);
     }
     hub.shown.holders.remove(&connection);
+    if chooser {
+        hub.publish(&Event::Choosers);
+    }
     if declared_services && crate::services::forget(connection) {
         hub.publish(&Event::Services);
     }
@@ -1069,7 +1078,8 @@ fn service_caller(
     Err(why)
 }
 
-fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
+/// Whether `pid` is a running chooser's, by its registration.
+fn chooser_registered(pid: u32, tmux_socket: &Path) -> bool {
     let start = crate::codex::process_start(pid);
     if start.is_empty() {
         return false;
@@ -1077,10 +1087,13 @@ fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
     let Ok(directory) = crate::visibility::runtime_file(tmux_socket, "display.choosers") else {
         return false;
     };
-    if !muxscope_ui_common::visibility::live_records(&directory)
+    muxscope_ui_common::visibility::live_records(&directory)
         .iter()
         .any(|record| record.pid == pid && record.start == start)
-    {
+}
+
+fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
+    if !chooser_registered(pid, tmux_socket) {
         return false;
     }
     let processes = crate::codex::processes();

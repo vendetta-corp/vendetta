@@ -15,7 +15,7 @@ plugin can ask but never decide.
 | `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope-hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
 | `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
-| `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
+| `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
 | `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |

@@ -1,10 +1,12 @@
 """A stand-in for Hyprland's request socket, for the shortcuts plugin's binds.
 
 It never reaches the owner's desktop: it serves `RUNTIME/hypr/SIGNATURE/.socket.sock`
-under a runtime directory the test owns, records every `eval`, and answers the
-keepalive the way Hyprland does, failing it once the binds are gone.
+under a runtime directory the test owns, records every `eval` and `dispatch`, answers
+the keepalive the way Hyprland does, failing it once the binds are gone, and answers
+`j/clients` and `j/activewindow` from `windows`, the focused one first.
 """
 import contextlib
+import json
 import os
 from pathlib import Path
 import socket as sockets
@@ -26,6 +28,8 @@ class Hyprland:
         self.alives = 0
         self.stops = 0
         self.armed = False
+        self.dispatches = []
+        self.windows = []
         self.lock = threading.Lock()
         self.server = sockets.socket(sockets.AF_UNIX)
         self.server.bind(str(self.path))
@@ -61,6 +65,14 @@ class Hyprland:
                     connection.sendall(self.answer(request.decode()))
 
     def answer(self, request):
+        with self.lock:
+            if request == 'j/clients':
+                return json.dumps(self.windows).encode()
+            if request == 'j/activewindow':
+                return json.dumps(self.windows[0] if self.windows else {}).encode()
+            if request.startswith('dispatch '):
+                self.dispatches.append(request[len('dispatch '):])
+                return b'ok'
         if not request.startswith('eval '):
             return b'ok'
         code = request[len('eval '):]

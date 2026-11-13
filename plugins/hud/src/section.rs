@@ -64,8 +64,8 @@ pub struct Row {
     pub tooltip: String,
     /// What a click runs: an argv, never a shell line.
     pub command: Vec<String>,
-    /// The tmux pane whose agent a click opens; built-in sections only, so a
-    /// program never sets it.
+    /// The process key of the agent a click opens; built-in sections only,
+    /// so a program never sets it.
     #[serde(skip_deserializing)]
     pub agent: Option<String>,
     /// Shown whole under the row's line, wrapped, in its own lines.

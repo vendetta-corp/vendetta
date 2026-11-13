@@ -105,6 +105,8 @@ pub enum Event {
     /// A one-line note for an agent's chat, such as a reload to pick up new
     /// tools; read them through `agent_notes`.
     Notes,
+    /// A full chooser opened or closed; reread `window_viewports`.
+    Choosers,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -138,6 +140,7 @@ impl Event {
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
+            Self::Choosers => Topic::Choosers,
             Self::Resync => Topic::Resync,
         }
     }
@@ -172,6 +175,7 @@ pub enum Topic {
     Services,
     ServiceCalls,
     Notes,
+    Choosers,
     Resync,
 }
 

@@ -1,14 +1,10 @@
-//! The plugin reads the shared `config.toml`: the chooser's `icons`, the
-//! shared `[master]` socket, and its own `[plugins.hud]` table with its
+//! The plugin reads the shared `config.toml`: the chooser's `icons` and its
+//! own `[plugins.hud]` table with its
 //! sections, top to bottom. The same table serves every desktop.
 use anyhow::{Result, ensure};
-use muxscope_protocol::HostTmux;
 use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashSet, path::Path};
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -231,15 +227,12 @@ struct File {
 struct Plugins {
     #[serde(rename = "hud")]
     hud: Hud,
-    #[serde(rename = "host-tmux")]
-    tmux: HostTmux,
     #[serde(flatten)]
     _others: toml::Table,
 }
 
 pub struct Loaded {
     pub icons: Icons,
-    pub socket: PathBuf,
     pub hud: Hud,
 }
 
@@ -331,11 +324,8 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
             section.id()
         );
     }
-    file.plugins.tmux.validate()?;
-    let socket = file.plugins.tmux.tmux_socket();
     Ok(Loaded {
         icons: file.icons.unwrap_or(Icons::Auto),
-        socket,
         hud,
     })
 }

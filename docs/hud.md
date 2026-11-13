@@ -46,9 +46,9 @@ set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-
 set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-kitty" start' }
 ```
 
-It works only with tmux running inside Kitty on a local Hyprland desktop: it places
-itself over the focused Kitty window that shows a client of the worker's tmux server, and
-shows nothing for Kitty alone, other terminals, or other desktops. It needs `kitten panel`.
+It works only on a local Hyprland desktop: it places itself over the focused window
+when a terminal of Muxscope's hosts (tmux or Kitty) shows in it, and shows nothing over
+other windows or on other desktops. It needs `kitten panel`.
 Enabling the plugin is not enough: run `muxscope-hud-kitty start` (or the hooks above)
 to show the panel. If you run several desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick
 one. Settings reload while it runs.
@@ -73,8 +73,9 @@ card above them all, or where `sections` places it, and a failed one says it was
 to send again; a card that appears pushes the
 ones below it down. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
-an agent in tmux to open it in the most recently focused terminal showing Muxscope's
-tmux.
+an agent to open it: in the focused terminal, else in the one used last, which comes
+forward; an agent outside tmux and Kitty brings its own terminal forward. Bringing a
+window forward needs the [shortcuts plugin](terminals.md#anywhere-on-the-desktop).
 **−** minimizes a card to its header. With `collapse = "hover"`, cards show only
 their headers, a card shows its rows while the pointer is over it, and **+** keeps
 it open. Drag any header to move the whole column; it stays there across restarts,
@@ -83,9 +84,8 @@ and a double click on a header returns it to the corner.
 On macOS, [the Muxscope app](../plugins/dictation-macos/README.md) draws the cards
 from the same settings: `muxscope-hud` serves them on a private socket, and the
 app's dictation is the first card while it records, unless `sections` places it. An
-agent click opens it in
-the tmux client used most recently and brings its terminal forward; an agent no tmux
-client shows, as in Kitty, opens through its own host.
+agent click opens it in the terminal used most recently, which the app brings forward
+for the shortcuts plugin.
 
 ```toml
 [plugins.hud]

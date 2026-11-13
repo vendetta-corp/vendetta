@@ -3263,6 +3263,7 @@ mod agents;
 mod canvas;
 mod conversation;
 mod deletions;
+mod desktop;
 mod launch;
 mod schedules;
 mod teams;
@@ -3276,6 +3277,7 @@ const METHODS: &[&[Method]] = &[
     canvas::METHODS,
     conversation::METHODS,
     deletions::METHODS,
+    desktop::METHODS,
     launch::METHODS,
     schedules::METHODS,
     teams::METHODS,

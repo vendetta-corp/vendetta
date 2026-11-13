@@ -7,7 +7,6 @@ use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use config::Loaded;
 use muxscope_protocol::AgentInfo;
-use muxscope_tmux::Tmux;
 use muxscope_ui_common::{
     desktop::{self as hyprland, Connection},
     plugin::{Feed, terminating, watch_termination},
@@ -89,20 +88,20 @@ struct Active {
 
 impl Active {
     /// `None` while another monitor holds the server's lock or tmux is away.
-    fn open(tmux: &Tmux) -> Option<Self> {
+    fn open(socket: &Path) -> Option<Self> {
         let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(runtime_file(&tmux.socket, "lock").ok()?)
+            .open(runtime_file(socket, "lock").ok()?)
             .ok()?;
         lock.try_lock().ok()?;
-        let data = runtime_file(&tmux.socket, "display.json").ok()?;
+        let data = runtime_file(socket, "display.json").ok()?;
         Some(Self {
             _lock: lock,
             panel: desktop::Panel::new(&data),
-            record: hyprland::record_path(&tmux.socket).ok()?,
+            record: hyprland::record_path(socket).ok()?,
             data,
             connection: None,
             connection_read: Instant::now() - CONTROL,
@@ -130,7 +129,7 @@ impl Active {
         Ok(connection)
     }
 
-    fn tick(&mut self, tmux: &Tmux, loaded: &Loaded, feed: &mut Feed) -> Result<()> {
+    fn tick(&mut self, loaded: &Loaded, feed: &mut Feed) -> Result<()> {
         if feed.dirty() {
             match feed.agents() {
                 Ok(agents) => self.agents = agents,
@@ -154,9 +153,15 @@ impl Active {
             fs::rename(temporary, &self.data)?;
             self.published = Some((display.rows, display.icons));
         }
+        let choosers = feed.take_extra();
         let outcome = self.connection().and_then(|connection| {
-            self.panel
-                .update(tmux, &connection, &loaded.hud, self.displayed)
+            self.panel.update(
+                feed.client(),
+                &connection,
+                &loaded.hud,
+                self.displayed,
+                choosers,
+            )
         });
         match outcome {
             Ok(_) => self.last_error.clear(),
@@ -176,8 +181,8 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     muxscope_protocol::exit_on_panic();
     watch_termination()?;
     let mut loaded = config::load(explicit)?;
-    let tmux = Tmux::exact(&loaded.socket);
-    let mut feed = Feed::connect("hud-kitty")?;
+    let socket = loaded.socket.clone();
+    let mut feed = Feed::connect_with("hud-kitty", &[muxscope_protocol::Topic::Choosers])?;
     feed.client().call(
         "set_actions",
         serde_json::json!({ "actions": toggle::actions(&program()?) }),
@@ -196,12 +201,12 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
                 );
                 loaded = next;
             }
-            let wanted = loaded.hud.enabled && toggle::enabled(&tmux.socket);
+            let wanted = loaded.hud.enabled && toggle::enabled(&socket);
             match (wanted, active.is_some()) {
                 (true, false) => {
                     // A panel opened again lists the agents afresh.
                     feed.refresh();
-                    active = Active::open(&tmux);
+                    active = Active::open(&socket);
                 }
                 (false, true) => active = None,
                 _ => {}
@@ -210,7 +215,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
         feed.wait(TICK)?;
         ensure!(!feed.closed(), "Control connection closed");
         if let Some(current) = active.as_mut() {
-            current.tick(&tmux, &loaded, &mut feed)?;
+            current.tick(&loaded, &mut feed)?;
         }
     }
     Ok(())

@@ -114,6 +114,31 @@ def hyprland():
                 desktop.reload()
                 wait_for(lambda: len(desktop.arms) > arms and desktop.armed, 'Binds Hyprland dropped did not come back')
                 print('PASS a key set twice keeps the binds, and binds Hyprland dropped come back')
+
+                # The worker brings windows forward through the plugin's desktop service.
+                me = os.getpid()
+                with desktop.lock:
+                    desktop.windows = [
+                        {'address': '0x2b', 'pid': 1, 'focusHistoryID': 0},
+                        {'address': '0x1a', 'pid': os.getppid(), 'focusHistoryID': 2},
+                        {'address': '0x3c', 'pid': os.getppid(), 'focusHistoryID': 1},
+                    ]
+                control = owned_worker.Control(env)
+                listed = control.call('services')['services']
+                desktop_service = next(service for service in listed if service['name'] == 'desktop')
+                assert desktop_service['plugin'] == 'shortcuts', desktop_service
+                assert all(method['callers'] == [] for method in desktop_service['methods']), desktop_service
+                control.call('focus_window', {'pid': me})
+                assert desktop.dispatches[-1] == 'hl.dsp.focus({ window = "address:0x3c" })', desktop.dispatches
+                refused = control.call('service_call', {'service': 'desktop', 'method': 'focus_window',
+                                                        'args': {'pid': me}}, error=True)
+                assert 'service_refused' in refused, refused
+                with desktop.lock:
+                    desktop.windows = [{'address': '0x2b', 'pid': 7, 'focusHistoryID': 0}]
+                failed = control.call('focus_window', {'pid': me}, error=True)
+                assert 'No desktop window holds that process' in failed, failed
+                control.close()
+                print('PASS the worker brings forward the window most recently focused that holds a process')
             assert desktop.stops >= 1, 'The plugin did not remove its binds as it ended'
             print('PASS the plugin removes its binds as it ends')
         except BaseException:
@@ -208,6 +233,12 @@ def macos():
                 wait_for(lambda: ran.exists() and ran.read_text() == '4242 alt+p\n',
                          'A press did not run the action, told the app in front')
                 print('PASS the Mac app gets the keys, and a press runs its action told the app in front')
+                control = owned_worker.Control(env)
+                control.call('focus_window', {'pid': os.getpid()})
+                activate = json.loads(lines.readline())
+                assert activate['type'] == 'activate' and activate['pids'][:2] == [os.getpid(), os.getppid()], activate
+                control.close()
+                print('PASS the worker asks the Mac app to bring forward the app holding a process')
                 write('alt+o')
                 keys(lambda found: 'alt+o' in found and 'alt+p' not in found)
                 print('PASS a changed key reaches the Mac app within a second')

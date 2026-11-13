@@ -1,8 +1,8 @@
 //! The keys as Hyprland binds, in its Lua state. The binds live while this
 //! process says so: should it end without removing them, Hyprland drops them
 //! on its own within seconds, as the dictation cancel key did.
-use anyhow::{Result, bail, ensure};
-use muxscope_ui_common::hyprland;
+use anyhow::{Context, Result, bail, ensure};
+use muxscope_ui_common::{desktop::descendant, hyprland};
 
 /// How often Hyprland checks that this process still holds the binds; it drops
 /// them after two checks pass without word.
@@ -20,6 +20,32 @@ struct Bind {
     key: String,
     command: String,
     description: String,
+}
+
+/// Bring forward the window that holds process `pid`, its own or an
+/// ancestor's; of several, the one focused most recently.
+pub fn focus(pid: u32) -> Result<()> {
+    let mut windows: Vec<hyprland::Window> = hyprland::query("clients")?;
+    windows.retain(|window| window.pid > 1);
+    windows.sort_by_key(|window| (window.focus_history < 0, window.focus_history));
+    let window = windows
+        .iter()
+        .find(|window| u32::try_from(window.pid).is_ok_and(|window| descendant(pid, window)))
+        .context("No desktop window holds that process")?;
+    ensure!(
+        hyprland::valid_address(&window.address),
+        "Hyprland named an invalid window"
+    );
+    hyprland::dispatch(&format!(
+        "hl.dsp.focus({{ window = \"address:{}\" }})",
+        window.address
+    ))
+}
+
+/// The process of the focused window; 0 with none.
+pub fn focused() -> Result<u32> {
+    let window: hyprland::Window = hyprland::query("activewindow")?;
+    Ok(u32::try_from(window.pid).unwrap_or(0))
 }
 
 /// The binds as Lua that binds them, for [`load`].

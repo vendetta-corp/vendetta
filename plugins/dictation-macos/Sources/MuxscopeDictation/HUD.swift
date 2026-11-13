@@ -227,13 +227,6 @@
           column = position
         }
         update(cards)
-      case .activate(let pids):
-        for pid in pids {
-          if let application = NSRunningApplication(processIdentifier: pid) {
-            _ = application.activate(options: [.activateAllWindows])
-            break
-          }
-        }
       }
     }
 

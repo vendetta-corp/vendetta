@@ -33,7 +33,13 @@ pub fn socket() -> Result<PathBuf> {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Output<'a> {
-    Keys { keys: Vec<Key<'a>> },
+    Keys {
+        keys: Vec<Key<'a>>,
+    },
+    /// Bring forward the first of these processes that is an app.
+    Activate {
+        pids: &'a [u32],
+    },
 }
 
 #[derive(Serialize)]
@@ -199,6 +205,24 @@ impl Hotkeys {
         })
     }
 
+    /// Bring forward the app that runs `pid`: the app activates the first of
+    /// it and its ancestors that is one.
+    pub fn activate(&mut self, pid: u32) -> Result<()> {
+        let mut pids = vec![pid];
+        while let Some((parent, _)) = muxscope_protocol::process::info(pids[pids.len() - 1])
+            && parent > 1
+            && pids.len() < 64
+        {
+            pids.push(parent);
+        }
+        let mut line = serde_json::to_vec(&Output::Activate { pids: &pids })?;
+        line.push(b'\n');
+        self.apps
+            .retain_mut(|app| app.writer.write_all(&line).is_ok());
+        ensure!(!self.apps.is_empty(), "The Muxscope app is not running");
+        Ok(())
+    }
+
     /// Apps drop every key.
     pub fn stop(&mut self) {
         self.binds.clear();
@@ -279,6 +303,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(fs::read_to_string(&ran).unwrap(), "4242\n");
+        hotkeys.activate(std::process::id()).unwrap();
+        let mut line = String::new();
+        BufReader::new(app.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let activate: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(activate["type"], "activate");
+        assert_eq!(activate["pids"][0], std::process::id());
         // An app that says anything else is let go.
         app.write_all(b"{\"type\":\"run\",\"argv\":[\"x\"]}\n")
             .unwrap();

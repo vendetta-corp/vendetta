@@ -259,6 +259,26 @@ while True:
         wait_for(panels, 'the toggle action did not show the panel again')
         print('PASS hud-kitty actions offered for desktop keys toggle the panel')
 
+        # A HUD click: the worker opens the agent where the owner is, by its
+        # process key, or by handle in a named viewport.
+        control = owned_worker.Control(ENV)
+        listed = {agent['pane']: agent for agent in control.call('list_agents')['agents']}
+        shown = lambda: tmux('display-message', '-p', '-c', client_name, '#{pane_id}')
+        opened = control.call('focus_agent', {'process_key': listed[second]['process_key']})
+        wait_for(lambda: shown() == second, 'focus_agent did not open the agent in the terminal used last')
+        # No plugin says which window has focus, nor brings one forward.
+        assert opened == {'viewport': client_name, 'raised': False}, opened
+        control.call('focus_agent', {'id': listed[third]['id'], 'viewport': client_name})
+        wait_for(lambda: shown() == third, 'focus_agent did not open the agent in the named viewport')
+        refused = control.call('focus_agent', {'process_key': 'gone'}, error=True)
+        assert 'refresh list_agents' in refused, refused
+        unavailable = control.call('focus_window', {'pid': os.getpid()}, error=True)
+        assert 'focus_unavailable' in unavailable, unavailable
+        control.close()
+        tmux('switch-client', '-c', client_name, '-t', first)
+        wait_for(lambda: shown() == first, 'the client did not return to the first agent')
+        print('PASS focus_agent opens an agent where the owner is, through the worker')
+
         # Replacing the installed binary must not break a long-lived worker's
         # next panel launch. Exercise the exact executable passed to Kitty.
         plugin = plugin_pid()

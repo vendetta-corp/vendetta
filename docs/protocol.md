@@ -76,6 +76,7 @@ connections always scan afresh.
 | `tailscale` | The [Tailscale](#tailscale) plugin's targets changed; it rereads `tailscale_targets`. |
 | `tailnet` | The Tailscale plugin reported; reread `tailnet`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
+| `choosers` | A full chooser opened or closed; reread [`window_viewports`](#desktop). |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
@@ -104,6 +105,21 @@ of process `pid` shows, in the pane its terminal's innermost host shows or runni
 outside every host, else `null`; several candidates are `null` too. With no terminal or
 agent in that window, `in_window` is false and the agent is the one in the most recently
 used viewport. Dictation uses it to pick its recipient on any host.
+
+### Desktop
+
+Clients open agents and move desktop focus through the worker, never by asking a host
+or the desktop themselves. The worker shows panes through its hosts and moves focus
+through the plugin that serves `focus_window` (the shortcuts plugin, on Hyprland and
+macOS); without one, they fail with `focus_unavailable`. The owner's chooser, supervised
+plugins, and callers no agent runs may call `focus_agent` and `focus_window`; an agent is
+refused.
+
+| Method | Result |
+|---|---|
+| `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a host's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every host by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `muxscope open` use it. |
+| `focus_window {pid}` | Brings forward the desktop window holding process `pid`: its own, or an ancestor's, the one focused most recently. `{}`. |
+| `window_viewports {pid}` | For the owner's chooser and supervised plugins: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
 
 `list_history {limit?, conversation_key?}` lists the newest conversations; with
 `conversation_key`, only that conversation, found in every record of the history's
@@ -825,6 +841,8 @@ it calls them as itself.
 |---|---|
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. |
 | `bound_topics {conversation_key, process_key}` | `{topics: [{account, owner, destination, platform, name}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan. A deletion plan asks every plugin that serves it and lists them all; the owner's chooser asks too (declare `callers: ["owner"]`), and the worker asks again before carrying the plan out. A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. Messaging serves both, from its checkpoints. |
+| `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
+| `focused_window {}` | `{pid}`, the focused desktop window's process, 0 with none. The shortcuts plugin serves it on Hyprland. |
 
 ### Speech
 
