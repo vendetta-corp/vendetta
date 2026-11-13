@@ -185,31 +185,47 @@ export function ManagerTag({ className, title = "Manager: it has a team", color 
   );
 }
 
-/** How long a member's reference names its manager. */
+/** How long a member's reference names its manager; shorter when it names two. */
 const MEMBER_REFERENCE = 18;
+const MEMBER_REFERENCE_OF_TWO = 14;
+/** How many managers a member's reference names before "+N". */
+const MEMBER_NAMED = 2;
 
-/** A member's reference after its name, away from its manager: the team glyph in the manager's colour and its name, read as "Managed by". */
-export function MemberTag({ name, manager, className, color, also = false }: { name: string; manager?: string; className?: string; color?: number; also?: boolean }) {
-  const says = also ? "Also under" : "Managed by";
-  const content = (
-    <>
+/** "A", "A and B", "A, B and C". */
+const spokenList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/**
+ * A member's reference after its name, away from its managers, as on iOS: the
+ * team glyph in the first one's colour, "also" beneath another of them, the
+ * first two names and how many more; read as "Managed by" or "Also managed by"
+ * with every name. `link` makes each name open that manager's chat.
+ */
+export function MemberTag({ tags, also = false, link = false, className, color }: { tags: [string, string][]; also?: boolean; link?: boolean; className?: string; color?: number }) {
+  const names = tags.map(([, name]) => name);
+  const says = `${also ? "Also managed by" : "Managed by"} ${spokenList(names)}`;
+  const limit = tags.length > 1 ? MEMBER_REFERENCE_OF_TWO : MEMBER_REFERENCE;
+  const shown = tags.slice(0, MEMBER_NAMED);
+  const more = tags.length - shown.length;
+  return (
+    <span className={cx("team-tag", "team-tag--member", also && "team-also", className, ...colored(color))} style={colorStyle(color)} title={link ? `${says}. Open a manager's chat` : says}>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
-      <span className="team-tag__name" aria-hidden>
-        {clip(name, MEMBER_REFERENCE)}
+      <span className="team-tag__names" aria-hidden={!link}>
+        {also && "also "}
+        {shown.map(([id, name], i) => (
+          <span key={id}>
+            {i > 0 && ", "}
+            {link ? (
+              <a className="team-tag__name" href={`#/topic/${encodeURIComponent(id)}`} aria-label={`Open ${name}’s chat`}>
+                {clip(name, limit)}
+              </a>
+            ) : (
+              <span className="team-tag__name">{clip(name, limit)}</span>
+            )}
+          </span>
+        ))}
+        {more > 0 && ` +${more}`}
       </span>
-      <span className="visually-hidden">
-        {says} {name}
-      </span>
-    </>
-  );
-  const classes = cx("team-tag", "team-tag--member", className, ...colored(color));
-  return manager ? (
-    <a className={classes} style={colorStyle(color)} href={`#/topic/${encodeURIComponent(manager)}`} title={`${says} ${name}. Open its chat`}>
-      {content}
-    </a>
-  ) : (
-    <span className={classes} style={colorStyle(color)} title={`${says} ${name}`}>
-      {content}
+      <span className="visually-hidden">{says}</span>
     </span>
   );
 }
@@ -233,37 +249,20 @@ export function TeamTags({ topic, under, link = false, part, className }: { topi
   const managerTag = manager && part !== "member" ? <ManagerTag className={className} color={own} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
   const tags = leads ? leads.split("\n").map((line) => line.split("\t") as [string, string]) : [];
   // A sub-manager wears both: Manager, and its managers' names where it is not beneath them.
-  const memberChips =
-    tags.length && part !== "manager" ? (
-      <MemberTags tags={tags} also={!!under} link={link} className={className} />
-    ) : null;
-  return managerTag && memberChips ? (
+  const memberChip = tags.length && part !== "manager" ? <MemberTagOf tags={tags} also={!!under} link={link} className={className} /> : null;
+  return managerTag && memberChip ? (
     <>
       {managerTag}
-      {memberChips}
+      {memberChip}
     </>
   ) : (
-    managerTag ?? memberChips
+    managerTag ?? memberChip
   );
 }
 
-/** A member's managers' names; beneath one of them, after "also under". */
-function MemberTags({ tags, also, link, className }: { tags: [string, string][]; also: boolean; link: boolean; className?: string }) {
-  const chips = tags.map(([id, name]) => <MemberTagOfManager key={id} id={id} name={name} link={link} className={className} also={also} />);
-  if (!also) return <>{chips}</>;
-  return (
-    <span className={cx("team-also", className)} title={`Also under ${tags.map(([, name]) => name).join(", ")}`}>
-      <span className="team-also__label" aria-hidden>
-        also
-      </span>
-      {chips}
-    </span>
-  );
-}
-
-function MemberTagOfManager({ id, name, link, className, also }: { id: string; name: string; link: boolean; className?: string; also: boolean }) {
-  const color = useManagerColor(id);
-  return <MemberTag name={name} manager={link ? id : undefined} className={also ? undefined : className} color={color} also={also} />;
+function MemberTagOf(props: { tags: [string, string][]; also: boolean; link: boolean; className?: string }) {
+  const color = useManagerColor(props.tags[0][0]);
+  return <MemberTag {...props} color={color} />;
 }
 
 const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {

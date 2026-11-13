@@ -1,91 +1,102 @@
-// An agent's managers: each one it is under, to remove, and the agents that can be added.
-import { Search, X } from "lucide-react";
+// A chat's managers, as iOS chooses them: those it has, checked, then the agents that could be.
+import { Check, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import { count, managerChoices, managersOf, teamSize } from "../kit/teams";
+import type { Topic } from "../kit/models";
+import { above, managersOf, selectable } from "../kit/teams";
 import { store, useApp } from "../model/store";
-import { Avatar, Dialog, Spinner, TeamTags } from "./common";
+import { Avatar, Button, Dialog, Spinner, TeamTags, cx } from "./common";
 import { finePointer } from "./viewport";
 
 /**
- * Sets an agent's managers, one change at a time: each manager removed or added
- * is told. A manager that would make the agent its own manager is refused by
- * the server, changing nothing, and the dialog says why.
+ * Chooses a chat's managers: those it has, checked, oldest first, then any other
+ * agent but the Master and those in its own team at any depth, which would make
+ * a cycle. Save sets exactly the ones checked (`managers`), those it had first;
+ * the server's refusal, such as a cycle only it knows, shows here and changes nothing.
  */
 export function ManagersDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const state = useApp((s) => s.state);
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string[] | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const current = managersOf(state, topic);
-  const chosen = useMemo(() => [topic], [topic]);
-  const choices = useMemo(() => managerChoices(state, chosen), [state, chosen]);
-  const q = query.trim().toLowerCase();
-  const shown = choices.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.group && state.groups[t.group]?.name.toLowerCase().includes(q)));
-  const name = chat.displayName(state, topic);
-  const change = async (id: string, managers: string[]) => {
-    setBusy(id);
+  const picked = chosen ?? current;
+  const theirs = current.map((id) => state.topics[id]);
+  const others = useMemo(() => {
+    const seen = new Set<string>();
+    // A member of several managers is listed beneath each: once here.
+    return chat
+      .tree(state, query)
+      .sections.flatMap((section) => section.topics)
+      .filter((t) => !seen.has(t.id) && !!seen.add(t.id))
+      .filter((t) => selectable(t) && t.id !== topic && !current.includes(t.id) && !above(state, t.id).includes(topic));
+  }, [state, query, topic, current]);
+  const changed = picked.length !== current.length || picked.some((id, i) => id !== current[i]);
+  const toggle = (id: string) => setChosen(picked.includes(id) ? picked.filter((m) => m !== id) : [...picked, id]);
+  const save = async () => {
+    setSaving(true);
     setError(null);
-    const outcome = await store.setManagers(topic, managers);
-    setBusy(null);
-    if (outcome.kind === "failed") setError(outcome.message);
+    const outcome = await store.setManagers(topic, picked);
+    setSaving(false);
+    if (outcome.kind === "done") onClose();
+    else setError(outcome.message);
   };
-  const where = (id: string) => {
-    const group = state.topics[id]?.group;
-    return (group && state.groups[group]?.name) || "Other";
+  const row = (t: Topic) => {
+    const on = picked.includes(t.id);
+    const group = t.group ? state.groups[t.group]?.name : undefined;
+    return (
+      <button type="button" role="checkbox" aria-checked={on} key={t.id} className={cx("project-option", "managers-option", on && "is-on")} disabled={saving} onClick={() => toggle(t.id)}>
+        <span className={cx("check", on && "is-on")} aria-hidden>
+          {on && <Check size={12} strokeWidth={2.5} />}
+        </span>
+        <Avatar name={t.title} state={t.state} avatar={t.avatar} size={28} />
+        <span className="project-option__text">
+          <span className="project-option__title">{chat.displayName(state, t.id)}</span>
+          <span className="mono muted">
+            <TeamTags topic={t.id} className="line-tag" />
+            {group ?? "Other"}
+          </span>
+        </span>
+      </button>
+    );
   };
   return (
-    <Dialog title={`${name}’s managers`} onClose={onClose}>
-      <p className="muted small">Every manager hears its turns, questions, and approvals, and it shows beneath each of them. Muxscope tells each one added or removed.</p>
-      <div className="project-picker managers-dialog__current" role="list" aria-label="Managers">
-        {!current.length && <p className="muted">In no team.</p>}
-        {current.map((id) => {
-          const manager = state.topics[id];
-          return (
-            <div role="listitem" key={id} className="project-option managers-dialog__row">
-              <Avatar name={manager.title} state={manager.state} avatar={manager.avatar} size={28} />
-              <span className="project-option__text">
-                <span className="project-option__title">{chat.displayName(state, id)}</span>
-                <span className="mono muted">{where(id)}</span>
-              </span>
-              {busy === id ? (
-                <Spinner label={`Removing ${manager.title}`} />
-              ) : (
-                <button type="button" className="icon-button" aria-label={`Remove ${chat.displayName(state, id)}`} title="Remove this manager" disabled={busy !== null} onClick={() => void change(id, current.filter((m) => m !== id))}>
-                  <X size={15} aria-hidden />
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
+    <Dialog
+      title="Managers"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!changed || saving} onClick={() => void save()}>
+            {saving ? <Spinner size={14} label="Saving" /> : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <span className="search">
+        <Search size={15} aria-hidden />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Agents" aria-label="Find an agent" autoFocus={finePointer()} />
+      </span>
       {error && (
         <p className="field__help is-error" role="alert">
           {error}
         </p>
       )}
-      <h3 className="managers-dialog__add">Add a manager</h3>
-      <span className="search">
-        <Search size={15} aria-hidden />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus={finePointer()} />
-      </span>
-      <div className="project-picker" role="list" aria-label="Agents">
-        {!shown.length && <p className="muted">{choices.length ? "No agent matches." : "No agent can manage it: an agent never joins a team beneath it."}</p>}
-        {shown.map((t) => (
-          <button type="button" role="listitem" key={t.id} className="project-option" disabled={busy !== null} onClick={() => void change(t.id, [...current, t.id])}>
-            <Avatar name={t.title} state={t.state} avatar={t.avatar} size={28} />
-            <span className="project-option__text">
-              <span className="project-option__title">{t.title}</span>
-              <span className="mono muted">
-                <TeamTags topic={t.id} className="line-tag" />
-                {where(t.id)}
-                {t.manager && ` · manages ${count(teamSize(state, t.id), "agent")}`}
-              </span>
-            </span>
-            {busy === t.id ? <Spinner label={`Adding ${t.title}`} /> : null}
-          </button>
-        ))}
+      {theirs.length > 0 && (
+        <div className="project-picker" role="group" aria-label="Its Managers">
+          <h3 className="managers-dialog__head">Its Managers</h3>
+          {theirs.map(row)}
+        </div>
+      )}
+      <div className="project-picker" role="group" aria-label="Agents">
+        <h3 className="managers-dialog__head">Agents</h3>
+        {others.map(row)}
+        {!others.length && <p className="muted">{query.trim() ? "No agent matches." : "No other agent can manage it."}</p>}
       </div>
+      <p className="muted small">It shows beneath each of its managers, and each hears what it does. Muxscope tells the managers added and removed.</p>
     </Dialog>
   );
 }

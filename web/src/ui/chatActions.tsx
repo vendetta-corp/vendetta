@@ -7,7 +7,7 @@ import { resumeNote } from "../kit/launch";
 import { type Topic, startable } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type DeletionPlan, type HistoryEntry, deletionTargets } from "../kit/support";
-import { count, inTeams, managersOf, teamSize } from "../kit/teams";
+import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -169,10 +169,10 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const [teamChoices, setTeamChoices] = useState(false);
   const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
   const managers = useApp((s) => managersOf(s.state, topic.id).join("\n"));
-  const managerCount = managers ? managers.split("\n").length : 0;
-  // Beneath one of its managers, a row leaves that one; elsewhere, every one.
-  const leaving = under && managers.split("\n").includes(under) ? under : undefined;
-  const leavingName = useApp((s) => (leaving ? chat.displayName(s.state, leaving) : ""));
+  const managerList = managers ? managers.split("\n") : [];
+  // Beneath one of its managers, a row leaves that one; with one manager, that one; elsewhere, every team.
+  const leaving = under && managerList.includes(under) ? under : managerList.length === 1 ? managerList[0] : undefined;
+  const leavingName = useApp((s) => (leaving ? s.state.topics[leaving]?.title ?? "" : ""));
   const item = (action: ChatAction): MenuItem => {
     switch (action) {
       case "open":
@@ -209,9 +209,9 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Managers…", icon: <UsersRound size={15} />, onSelect: () => store.editManagers(topic.id) };
       case "removeFromManager":
         return {
-          label: leaving && managerCount > 1 ? `Remove from ${leavingName}` : managerCount > 1 ? "Remove from All Managers" : "Remove from Manager",
+          label: !leaving ? "Remove from Every Team" : leavingName ? `Remove from ${clip(leavingName, MEMBER_TAG_LENGTH)}’s Team` : "Remove from Manager",
           icon: <UserRoundMinus size={15} />,
-          onSelect: () => void store.releaseAgents([topic.id], managerCount > 1 ? leaving : undefined),
+          onSelect: () => void store.releaseAgents([topic.id], leaving),
         };
       case "teamChoices":
         return { label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) };
@@ -237,7 +237,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: managerCount > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
   return {
     swipes,
     onContextMenu: menu.fromContext,

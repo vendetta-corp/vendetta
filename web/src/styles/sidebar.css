@@ -588,31 +588,19 @@ span.row__delete {
   line-height: 1.2;
   text-decoration: none;
 }
-/* A member of several managers: each one's name, side by side. */
-.team-tag--member + .team-tag--member {
-  margin-left: 6px;
-}
-/* Beneath one of its managers: "also" and the others' names, quieter than the line. */
-.team-also {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 1 auto;
-  max-width: 60%;
+/* A member's managers' names: the first two, then how many more; the line clips them. */
+.team-tag__names {
   min-width: 0;
   overflow: hidden;
-  font: 400 var(--text-2xs) / 1.2 var(--font-sans);
-  color: var(--color-muted);
+  text-overflow: ellipsis;
 }
-.team-also .team-tag--member {
-  max-width: none;
-  flex: 0 1 auto;
+a.team-tag__name {
+  color: inherit;
+  text-decoration: none;
 }
-.team-also .team-tag--member + .team-tag--member {
-  margin-left: 0;
-}
-.team-also__label {
-  flex: none;
+a.team-tag__name:hover {
+  color: var(--color-ink-2);
+  text-decoration: underline;
 }
 a.team-tag--member:hover {
   color: var(--color-ink-2);
@@ -914,7 +902,7 @@ a.team-tag--member:hover {
 }
 
 /* A chat's managers: those it is under, then the agents to add. */
-.managers-dialog__add {
+.managers-dialog__head {
   margin: var(--space-md) 0 var(--space-xs);
   font-size: var(--text-sm);
 }

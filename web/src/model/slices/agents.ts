@@ -248,12 +248,10 @@ export class AgentsSlice {
    */
   async setManagers(this: AppStore, topic: string, managers: string[]): Promise<RequestOutcome> {
     const outcome = await this.call("agents", "managers", { topic, managers }, 60);
-    const name = displayName(this.state, topic);
     if (outcome.kind === "done") {
       const value = obj(outcome.value);
-      const done = managers.length ? `${name} has ${count(managers.length, "manager")}` : `${name} is in no team`;
-      if (value.notified === false) this.showWarning(`${done}, but a manager was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
-      else this.showToast(done);
+      if (value.notified === false) this.showWarning(`Managers changed, but a manager was not told: ${str(value.notice_error) ?? "it did not take the message"}`);
+      else this.showToast(managers.length === 0 ? "No managers" : managers.length === 1 ? `Managed by ${displayName(this.state, managers[0])}` : `${managers.length} managers`);
     } else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} Its managers may have changed; check before trying again.`, true);
     return outcome;
   }

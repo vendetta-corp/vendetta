@@ -13,17 +13,21 @@ async function shot(page: Page, name: string) {
 }
 
 const managerSets = async () => (await fetch(`${MOCK}/managers`)).json() as Promise<Record<string, unknown>[]>;
-const dialog = (page: Page) => page.getByRole("dialog", { name: "Web client parity’s managers" });
+const dialog = (page: Page) => page.getByRole("dialog", { name: "Managers" });
+const its = (page: Page) => dialog(page).getByRole("group", { name: "Its Managers" }).getByRole("checkbox");
 
 /** "Web client parity" (in Fix the HUD resize's team) gets Release notes as a second manager from Managers…. */
 async function addSecond(page: Page) {
   const mux = projectGroup(page, "muxscope");
   await titled(mux, "Web client parity").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Managers…" }).click();
-  await expect(dialog(page).getByRole("list", { name: "Managers" }).getByRole("listitem")).toHaveText([/Fix the HUD resize/]);
+  await expect(its(page)).toHaveText([/Fix the HUD resize/]);
+  await expect(its(page)).toHaveAttribute("aria-checked", "true");
   await dialog(page).getByRole("textbox", { name: "Find an agent" }).fill("release");
-  await dialog(page).getByRole("listitem").filter({ hasText: "Release notes" }).click();
-  await expect(dialog(page).getByRole("list", { name: "Managers" }).getByRole("listitem")).toHaveText([/Fix the HUD resize/, /Release notes/]);
+  await dialog(page).getByRole("group", { name: "Agents" }).getByRole("checkbox", { name: /Release notes/ }).click();
+  await shot(page, `managers-dialog-${page.viewportSize()!.width < 600 ? "phone" : "desktop"}`);
+  await dialog(page).getByRole("button", { name: "Save" }).click();
+  await expect(dialog(page)).toHaveCount(0);
   await expect.poll(managerSets).toEqual([{ topic: "t1", managers: ["t2", "t3"] }]);
 }
 
@@ -37,8 +41,6 @@ for (const size of [
     test(`a member of two managers shows beneath each, naming the other there, and both in its chat (${size.name})`, async ({ page }) => {
       await open(page);
       await addSecond(page);
-      await shot(page, `managers-dialog-${size.name}`);
-      await dialog(page).getByRole("button", { name: "Close" }).click();
       const mux = projectGroup(page, "muxscope");
       const rows = titled(mux, "Web client parity");
       await expect(rows).toHaveCount(2);
@@ -56,13 +58,14 @@ for (const size of [
         );
       expect(await beneath("Fix the HUD resize")).toMatchObject({ depth: 1, also: "Release notes" });
       expect(await beneath("Release notes")).toMatchObject({ depth: 1, also: "Fix the HUD resize" });
-      await expect(rows.first().locator(".team-also")).toHaveAttribute("title", /^Also under /);
+      await expect(rows.first().locator(".team-also")).toHaveAttribute("title", "Also managed by Release notes");
       await shot(page, `managers-tree-${size.name}`);
       // Its chat names both, each opening that manager's chat.
       await rows.first().locator(".row__title").click();
       const head = page.getByRole("main", { name: "Web client parity" }).locator(".chat__head");
-      await expect(head.locator("a.team-tag--member")).toHaveCount(2);
-      await expect(head.locator("a.team-tag--member").nth(1)).toHaveAttribute("href", "#/topic/t3");
+      await expect(head.locator(".team-tag--member")).toHaveAttribute("title", "Managed by Fix the HUD resize and Release notes. Open a manager's chat");
+      await expect(head.locator("a.team-tag__name")).toHaveCount(2);
+      await expect(head.getByRole("link", { name: "Open Release notes’s chat" })).toHaveAttribute("href", "#/topic/t3");
       await shot(page, `managers-chat-${size.name}`);
     });
   });
@@ -71,25 +74,25 @@ for (const size of [
 test("Remove from a manager beneath it leaves that team alone; removing in Managers… too", async ({ page }) => {
   await open(page);
   await addSecond(page);
-  await dialog(page).getByRole("button", { name: "Close" }).click();
   const mux = projectGroup(page, "muxscope");
   // The row beneath Release notes: its menu leaves Release notes.
   const underRelease = mux.locator(".row", { has: page.locator(".team-also", { hasText: "Fix the HUD resize" }) });
   await underRelease.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Remove from Release notes" }).click();
+  await page.getByRole("menuitem", { name: "Remove from Release notes’s Team" }).click();
   await expect(titled(mux, "Web client parity")).toHaveCount(1);
   await expect(titled(mux, "Web client parity").locator(".team-also")).toHaveCount(0);
   // Still in Fix the HUD resize's team; Managers… removes that one too.
   await titled(mux, "Web client parity").click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "Remove from Manager" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Remove from Fix the HUD resize’s Team" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Managers…" }).click();
-  await dialog(page).getByRole("button", { name: "Remove Fix the HUD resize" }).click();
-  await expect(dialog(page).getByText("In no team.")).toBeVisible();
+  await its(page).click();
+  await expect(its(page)).toHaveAttribute("aria-checked", "false");
+  await dialog(page).getByRole("button", { name: "Save" }).click();
+  await expect(dialog(page)).toHaveCount(0);
   await expect.poll(managerSets).toEqual([
     { topic: "t1", managers: ["t2", "t3"] },
     { topic: "t1", managers: [] },
   ]);
-  await dialog(page).getByRole("button", { name: "Close" }).click();
   await expect(titled(mux, "Web client parity")).not.toHaveClass(/row--member/);
 });
 
@@ -100,8 +103,10 @@ test("a manager that would make the agent its own manager is refused, its reason
   const mux = projectGroup(page, "muxscope");
   await titled(mux, "Web client parity").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Managers…" }).click();
-  await dialog(page).getByRole("listitem").filter({ hasText: "Release notes" }).click();
+  await dialog(page).getByRole("group", { name: "Agents" }).getByRole("checkbox", { name: /Release notes/ }).click();
+  await dialog(page).getByRole("button", { name: "Save" }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText("An agent cannot join the team of a manager in its own team, at any depth");
-  await expect(dialog(page).getByRole("list", { name: "Managers" }).getByRole("listitem")).toHaveText([/Fix the HUD resize/]);
+  // Nothing changed: still beneath Fix the HUD resize alone.
+  await expect(titled(projectGroup(page, "muxscope"), "Web client parity")).toHaveCount(1);
   await shot(page, "managers-cycle");
 });
