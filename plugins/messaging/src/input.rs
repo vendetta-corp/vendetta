@@ -764,17 +764,19 @@ impl Router {
                 self.input_preflight(update, inspection)?.question.is_some()
             };
             if question {
-                return done(self.rejected_input(
+                self.rejected_input(
                     update,
                     "Resolve the current native question before sending a slash command. Nothing was sent.",
-                ));
+                )?;
+                return done(self.reshow_question(index, &current, &update.destination));
             }
         }
         if initial.is_some() {
             let inspection = self.question_state(&current);
             let inspection = self.input_preflight(update, inspection)?;
             if current.question_pending || inspection.question.is_some() {
-                return done(self.rejected_input(update, "A provider question is active. The first message was not submitted; resolve it in the terminal."));
+                self.rejected_input(update, "A provider question is active. The first message was not submitted; resolve it in the terminal.")?;
+                return done(self.reshow_question(index, &current, &update.destination));
             }
         } else if !slash && self.question_update(index, &current, update)? {
             return Ok(None);

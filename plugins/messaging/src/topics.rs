@@ -46,6 +46,36 @@ impl Router {
             .collect()
     }
 
+    /// Chats whose agent's listed state differs from what the chat last
+    /// showed, or that list a question the chat has not shown, and chats
+    /// whose open question another step saw first. A question the bridge
+    /// shows before the listing does keeps its chat out. An unknown state passes on its own grace, and a
+    /// chat waiting on a fence syncs once it settles.
+    pub(super) fn changed_topics(
+        &self,
+        agents: &[Agent],
+        order: &[usize],
+        fresh: &[usize],
+    ) -> Vec<usize> {
+        order
+            .iter()
+            .copied()
+            .filter(|index| !fresh.contains(index))
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                topic.pending.is_none()
+                    && (self.unannounced.contains(&topic.conversation_key)
+                        || agents.iter().any(|agent| {
+                            agent.conversation_key == topic.conversation_key
+                                && ((agent.question_pending && !topic.question_pending)
+                                    || (agent.state != AgentState::Unknown
+                                        && topic.state != Some(agent.state)))
+                        }))
+            })
+            .take(TOPICS_PER_TICK)
+            .collect()
+    }
+
     pub(super) fn project_group(&mut self, project: &str) -> Result<Option<String>> {
         if !self.transport.groups_projects() {
             return Ok(None);
@@ -704,7 +734,9 @@ impl Router {
             self.save()?;
         }
         // Unresolved topics keep reading so their failures stay visible.
-        let due = self.read_due(&agent.process_key) || self.state.topics[index].pending.is_some();
+        let due = self.read_due(&agent.process_key)
+            || self.state.topics[index].pending.is_some()
+            || self.unannounced.contains(&agent.conversation_key);
         if due {
             self.begin_reads(&agent.process_key);
         }

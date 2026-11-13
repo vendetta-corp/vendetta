@@ -81,6 +81,7 @@ impl Router {
             .get(key)
             .context("Question is no longer active")?;
         let (text, markup) = draft.render()?;
+        self.unannounced.remove(key);
         let card = if self.transport.question_cards() {
             Some(serde_json::to_value(draft.card()?)?)
         } else {
@@ -93,6 +94,21 @@ impl Router {
             last.payload["question"] = card;
         }
         self.notice_parts(destination, &parts)
+    }
+
+    /// After input refused because a question is open, its card again, so
+    /// the owner can answer from the chat; none when the bridge cannot reach it.
+    pub(super) fn reshow_question(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        destination: &Destination,
+    ) -> Result<()> {
+        self.sync_question(index, agent, false)?;
+        if self.questions.contains_key(&agent.conversation_key) {
+            self.show_question(&agent.conversation_key, destination)?;
+        }
+        Ok(())
     }
 
     /// Shows a question's current page in the menu that was pressed, when it
@@ -167,16 +183,27 @@ impl Router {
             self.state.topics[index].question_id = id;
             self.state.topics[index].question_pending = pending;
             self.save()?;
-            if announce && pending && !resolved {
-                let destination = self.state.topics[index]
-                    .destination
-                    .clone()
-                    .context("Unbound question topic")?;
-                if self.questions.contains_key(key) {
-                    self.show_question(key, &destination)?;
-                } else {
-                    self.status_notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
-                }
+        }
+        if !pending || resolved {
+            self.unannounced.remove(key);
+        } else if (changed || pending_changed) && !announce {
+            // Seen first by owner input or a control: the chat's own sync
+            // still shows it.
+            self.unannounced.insert(key.clone());
+        }
+        let announce = announce
+            && pending
+            && !resolved
+            && (changed || pending_changed || self.unannounced.remove(key));
+        if announce {
+            let destination = self.state.topics[index]
+                .destination
+                .clone()
+                .context("Unbound question topic")?;
+            if self.questions.contains_key(key) {
+                self.show_question(key, &destination)?;
+            } else {
+                self.status_notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
             }
         }
         Ok(pending)
@@ -400,6 +427,7 @@ impl Router {
             || update.reply_document.is_some()
         {
             self.rejected_input(update, "Attachments are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
+            self.show_question(key, &update.destination)?;
             return Ok(true);
         }
         let nonce = draft.nonce().to_owned();

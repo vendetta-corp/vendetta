@@ -2610,3 +2610,161 @@ fn an_exited_chat_shows_its_history_after_a_restart() {
         .collect();
     assert_eq!(texts, [json!("Plan the week"), json!("Here is the plan")]);
 }
+
+/// An app router with 31 chats under an event inbox, ticked until each has
+/// synced, and the chat its rotation reaches last.
+fn many_app_chats() -> (
+    TempDir,
+    Arc<Mutex<Harness>>,
+    Arc<crate::app::Hub>,
+    Router,
+    Arc<crate::inbox::Inbox>,
+    usize,
+) {
+    let (directory, harness, hub, mut router) = app_fixture("running");
+    {
+        let mut harness = harness.lock();
+        for n in 0..30 {
+            let mut extra = agent("idle");
+            extra["id"] = json!(format!("live-{n}"));
+            extra["conversation_key"] = json!(format!("conversation-{n}"));
+            extra["process_key"] = json!(format!("process-{n}"));
+            extra["session_id"] = json!(format!("session-{n}"));
+            extra["pane"] = json!(format!("%{}", n + 10));
+            harness.agents.push(extra);
+        }
+    }
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..20 {
+        router.tick().unwrap();
+    }
+    let count = router.state.topics.len();
+    assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
+    let far = (router.next_topic + count - 1) % count;
+    (directory, harness, hub, router, inbox, far)
+}
+
+/// The far chat's agent opens a two-question menu, as Claude's AskUserQuestion
+/// does: its listing reads input with a question, and nothing more is written
+/// to its transcript.
+fn open_two_questions(harness: &Arc<Mutex<Harness>>, router: &Router, far: usize) -> (String, String) {
+    let key = router.state.topics[far].conversation_key.clone();
+    let mut harness = harness.lock();
+    let agent = harness
+        .agents
+        .iter_mut()
+        .find(|agent| agent["conversation_key"] == key.as_str())
+        .unwrap();
+    agent["state"] = json!("input");
+    agent["question_pending"] = json!(true);
+    let id = agent["id"].as_str().unwrap().to_owned();
+    harness.questions.insert(id.clone(), json!({
+        "id": "0123456789abcdef0123456789abcdef",
+        "questions": [
+            {"id": "0", "header": "Events", "question": "Who hears about it?",
+                "options": [{"label": "Every manager (Recommended)", "description": "Each gets it."},
+                            {"label": "One lead manager", "description": "The first one gets it."}],
+                "custom": true},
+            {"id": "1", "header": "Display", "question": "Where is it shown?",
+                "options": [{"label": "Under each manager", "description": "In every team."},
+                            {"label": "Under one", "description": "Listed once."}],
+                "custom": true},
+        ],
+    }));
+    let topic = match &router.state.topics[far].destination {
+        Some(destination) => destination.thread.clone().unwrap(),
+        None => panic!("unbound chat"),
+    };
+    (id, topic)
+}
+
+fn question_cards(hub: &crate::app::Hub, topic: &str) -> Vec<Value> {
+    app_messages(hub)
+        .into_iter()
+        .filter(|message| message["topic"] == topic && message.get("question").is_some())
+        .collect()
+}
+
+#[test]
+fn a_question_shows_at_the_next_tick_however_many_chats_there_are() {
+    let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
+    let (_, topic) = open_two_questions(&harness, &router, far);
+    inbox.push(muxscope_protocol::Event::Agents);
+    router.tick().unwrap();
+    let cards = question_cards(&hub, &topic);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!((cards[0]["question"]["step"].clone(), cards[0]["question"]["steps"].clone()),
+        (json!(1), json!(2)));
+    let shown: crate::app_wire::Message = serde_json::from_value(cards[0].clone()).unwrap();
+    assert_eq!(shown.question.unwrap().options[0].detail.as_deref(), Some("Each gets it."));
+    assert!(router.state.topics[far].name.starts_with('?'), "{}", router.state.topics[far].name);
+    for _ in 0..8 {
+        router.tick().unwrap();
+    }
+    assert_eq!(question_cards(&hub, &topic).len(), 1, "shown once");
+}
+
+#[test]
+fn a_photo_refused_for_a_question_shows_its_card() {
+    let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
+    let (_, topic) = open_two_questions(&harness, &router, far);
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[255, 0, 0, 255]).unwrap();
+    }
+    let photo = |client: &str| {
+        hub.submit(crate::app::OwnerInput {
+            client_id: client.into(),
+            topic: Some(topic.clone()),
+            text: None,
+            reply_to: None,
+            page: None,
+            attachments: vec![crate::app::Attachment {
+                kind: crate::app::AttachmentKind::Photo,
+                mime: "image/png".into(),
+                bytes: png.clone(),
+                file_name: None,
+                duration: None,
+                marks: Vec::new(),
+            }],
+            marks: Vec::new(),
+        })
+        .unwrap();
+    };
+    // The owner's photo comes before any tick has seen the question: the
+    // refusal shows the card, once.
+    photo("first");
+    router.tick().unwrap();
+    assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+    inbox.push(muxscope_protocol::Event::Agents);
+    for _ in 0..8 {
+        router.tick().unwrap();
+    }
+    assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+    // Refused again, it shows the card again, below the refusal.
+    photo("second");
+    router.tick().unwrap();
+    assert_eq!(question_cards(&hub, &topic).len(), 2, "{:?}", app_messages(&hub));
+    assert!(
+        !harness.lock().calls.iter().any(|(name, _)| name == "send_image" || name == "send_message"),
+        "a photo reached the agent"
+    );
+}
+
+#[test]
+fn a_question_one_step_saw_first_is_still_shown_by_its_chat() {
+    let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
+    let (_, topic) = open_two_questions(&harness, &router, far);
+    // A control's own check sees it before the chat's sync does.
+    let agent = router.target(&router.state.topics[far].conversation_key.clone(), false).unwrap();
+    assert!(router.sync_question(far, &agent, false).unwrap());
+    assert!(question_cards(&hub, &topic).is_empty());
+    inbox.push(muxscope_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+}
