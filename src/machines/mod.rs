@@ -146,6 +146,23 @@ fn valid_image(image: &str) -> bool {
         })
 }
 
+/// An image name whose registry host may name a port (`host:5000/name`).
+fn valid_registry(registry: &str) -> bool {
+    let Some((host, name)) = registry.split_once('/') else {
+        return false;
+    };
+    let host = match host.split_once(':') {
+        Some((host, port)) => {
+            if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            host
+        }
+        None => host,
+    };
+    valid_image(host) && !host.contains('/') && valid_image(name)
+}
+
 /// Names of the host's own files beside machines' folders and clones.
 pub(crate) const RESERVED: [&str; 7] = [
     "inbox",
@@ -167,7 +184,7 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
         "machines.image must be an image name without a tag"
     );
     ensure!(
-        settings.registry.is_empty() || valid_image(&settings.registry),
+        settings.registry.is_empty() || valid_registry(&settings.registry),
         "machines.registry must be an image name without a tag, or empty"
     );
     for (name, memory) in std::iter::once(("machines", &settings.memory)).chain(
@@ -343,9 +360,15 @@ mod tests {
         let good = settings("runtime = \"podman\"\nmemory = \"1g\"\n");
         assert_eq!(good.runtime, Kind::Podman);
         validate(&good, "master").unwrap();
+        for registry in ["", "127.0.0.1:5055/muxscope-machine", "git.example.dev/o/m"] {
+            validate(&settings(&format!("registry = \"{registry}\"")), "master").unwrap();
+        }
         for bad in [
             "prefix = \"Muxscope-\"",
             "image = \"muxscope-machine:1\"",
+            "registry = \"git.example.dev/o/m:latest\"",
+            "registry = \"muxscope-machine\"",
+            "registry = \"host:/m\"",
             "memory = \"lots\"",
             "memory = \"64m\"",
         ] {

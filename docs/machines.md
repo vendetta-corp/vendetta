@@ -96,10 +96,11 @@ project already has it, which the refusal names.
 
 ## The image
 
-CI builds the image from each push to `main` that changes it and publishes one tag,
-`[machines] registry`:latest, labeled with its commit. An install pulls it and uses it
-only when that commit is the install's own (`install.sh` from a clean checkout records
-it). Otherwise it says which commit `:latest` is and stops: wait for CI and run
+CI builds the image from each push to `main` that changes what it is built from and
+publishes one tag, `[machines] registry`:latest, labeled with its commit and a hash of
+those sources (`integrations/machine/sources.sh`). An install pulls it and uses it only
+when the hash is its own, which `install.sh` records from a clean checkout. Otherwise it
+says which commit `:latest` is and stops: wait for CI and run
 `muxscope machine image refresh`, or build it here with `muxscope machine image build
 --local`, which an install of an unpushed commit or uncommitted changes, or a change to
 `integrations/machine/`, needs.

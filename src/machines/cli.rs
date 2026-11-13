@@ -179,14 +179,18 @@ pub enum ImageCommand {
 pub struct Built {
     pub tag: String,
     pub id: String,
-    /// The commit of a pulled image; none for a local build.
+    /// A pulled image's commit and sources hash; none for a local build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<String>,
 }
 
-/// The commit this install was built from: `install.sh` sets it from a clean
-/// checkout, CI from the commit it builds. None for any other build.
+/// The commit this install was built from and the hash of its image's sources
+/// (`integrations/machine/sources.sh`): `install.sh` sets them from a clean
+/// checkout. None for any other build.
 pub const REVISION: Option<&str> = option_env!("MUXSCOPE_REVISION");
+pub const SOURCES: Option<&str> = option_env!("MUXSCOPE_IMAGE_SOURCES");
 
 /// Where this worker's machines' image is recorded: the admin's own in
 /// `machines/image.json`; a person's, the admin's `people/image.json`.
@@ -559,19 +563,19 @@ fn install_hash() -> Result<String> {
 /// Whether the image last built is this install's, as `image build` would
 /// make it now, whether or not the runtime still has it.
 pub fn built_is_current(context: &Machines, built: &Built) -> Result<bool> {
-    built_matches(context, built, &install_hash()?, REVISION)
+    built_matches(context, built, &install_hash()?, SOURCES)
 }
 
-/// A pulled image is current when it is this install's commit and this
+/// A pulled image is current when its sources are this install's and this
 /// install still pulls; a local one when its context's hash is this install's.
 fn built_matches(
     context: &Machines,
     built: &Built,
     hash: &str,
-    revision: Option<&str>,
+    sources: Option<&str>,
 ) -> Result<bool> {
-    if let Some(pulled) = &built.revision {
-        return Ok(Some(pulled.as_str()) == revision && pulls(context, None));
+    if let Some(pulled) = &built.sources {
+        return Ok(Some(pulled.as_str()) == sources && pulls(context, None));
     }
     let expected = tag_prefix(context, hash);
     // The proxy's mode is the tag's last part: an image of the other mode is stale.
@@ -678,13 +682,13 @@ pub fn obtain(context: &Machines, claude: Option<&str>) -> Result<()> {
 }
 
 /// Pulls CI's `:latest` and uses it only when it was built from this
-/// install's commit.
+/// install's image sources: the same commit, or one that changed none of them.
 fn pull(context: &Machines) -> Result<()> {
     if crate::person::is_person() {
         bail!("image_unavailable: the admin gets people's machine image: muxscope instance update");
     }
     let local = "muxscope machine image build --local";
-    let Some(revision) = REVISION else {
+    let (Some(revision), Some(sources)) = (REVISION, SOURCES) else {
         bail!(
             "This install was not built from a commit (uncommitted changes, or not by install.sh), \
              so CI has no image of it: build it here with {local}"
@@ -699,13 +703,19 @@ fn pull(context: &Machines) -> Result<()> {
         status.success(),
         "Pulling {latest} failed: build it here with {local}"
     );
-    let found = context.runtime.image_revision(&latest)?;
     let short = |commit: &str| commit.chars().take(12).collect::<String>();
+    let found = context
+        .runtime
+        .image_label(&latest, "org.opencontainers.image.revision")?;
+    let found_sources = context
+        .runtime
+        .image_label(&latest, "dev.muxscope.sources")?;
     ensure!(
-        found == revision,
-        "{latest} is commit {}, this install is {}: CI publishes an image after a push to main \
-         changes it, so this commit is unpushed or CI is still building it. Run \
-         muxscope machine image refresh once CI is done, or build it here with {local}",
+        found_sources == sources,
+        "{latest} is commit {}, built from other sources than this install's commit {}: \
+         CI builds after each push to main that changes them, so this commit is unpushed or \
+         CI is still building it. Run muxscope machine image refresh once CI is done, or \
+         build it here with {local}",
         if found.is_empty() {
             "(none)".into()
         } else {
@@ -713,13 +723,13 @@ fn pull(context: &Machines) -> Result<()> {
         },
         short(revision)
     );
-    let tag = format!("{}:{}", context.settings.image, short(revision));
+    let tag = format!("{}:{}", context.settings.image, short(sources));
     context
         .runtime
         .checked(&strings(&["tag", &latest, &tag]), "Tagging the image")?;
     verify(context, &tag, None)?;
-    record(context, &tag, Some(revision.to_owned()))?;
-    println!("Pulled {latest} (commit {}) as {tag}", short(revision));
+    record(context, &tag, Some((found.clone(), sources.to_owned())))?;
+    println!("Pulled {latest} (commit {}) as {tag}", short(&found));
     Ok(())
 }
 
@@ -845,15 +855,17 @@ fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
 }
 
 /// Records the image new and recreated machines run.
-fn record(context: &Machines, tag: &str, revision: Option<String>) -> Result<()> {
+fn record(context: &Machines, tag: &str, pulled: Option<(String, String)>) -> Result<()> {
     let id = context
         .runtime
         .image_id(tag)?
         .context("The image is missing")?;
+    let (revision, sources) = pulled.unzip();
     let built = Built {
         tag: tag.to_owned(),
         id,
         revision,
+        sources,
     };
     write_private(&context.built_path(), &serde_json::to_vec_pretty(&built)?)?;
     Ok(())
@@ -1501,6 +1513,7 @@ mod tests {
             tag,
             id: "sha256:1".into(),
             revision: None,
+            sources: None,
         };
         assert!(built_matches(&context, &built(prefix.clone()), "abc123", None).unwrap());
         assert!(
@@ -1529,7 +1542,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pulled_image_is_current_only_for_its_own_commit() {
+    fn a_pulled_image_is_current_only_for_its_own_sources() {
         let mut context = Machines {
             settings: Settings::default(),
             runtime: Runtime {
@@ -1543,12 +1556,13 @@ mod tests {
         let pulled = Built {
             tag: "muxscope-machine:aaaa".into(),
             id: "sha256:1".into(),
-            revision: Some("aaaa".into()),
+            revision: Some("c1".into()),
+            sources: Some("aaaa".into()),
         };
         let current = |context: &Machines, own| built_matches(context, &pulled, "x", own).unwrap();
         assert!(current(&context, Some("aaaa")));
         assert!(!current(&context, Some("bbbb")));
-        // An install not built from a commit never takes a pulled image.
+        // An install not built from a clean commit never takes a pulled image.
         assert!(!current(&context, None));
         // Nor one that no longer pulls: token mode builds its own.
         context.settings.claude_proxy = super::super::ProxyMode::Token;
@@ -1556,6 +1570,32 @@ mod tests {
         context.settings.claude_proxy = super::super::ProxyMode::Socket;
         context.settings.registry.clear();
         assert!(!current(&context, Some("aaaa")));
+    }
+
+    #[test]
+    fn ci_builds_the_image_when_its_sources_change() {
+        let script = include_str!("../../integrations/machine/sources.sh");
+        let workflow = include_str!("../../.forgejo/workflows/machine-image.yml");
+        let list = script
+            .split("for path in ")
+            .nth(1)
+            .and_then(|rest| rest.split("; do").next())
+            .unwrap();
+        let paths: Vec<&str> = list
+            .split_whitespace()
+            .filter(|word| *word != "\\")
+            .collect();
+        assert!(
+            paths.contains(&"src") && paths.contains(&"Cargo.lock"),
+            "{paths:?}"
+        );
+        for path in paths {
+            assert!(
+                workflow.contains(&format!("      - {path}\n"))
+                    || workflow.contains(&format!("      - {path}/**\n")),
+                "the workflow's paths miss {path}"
+            );
+        }
     }
 
     #[test]

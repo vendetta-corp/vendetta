@@ -300,19 +300,18 @@ impl Runtime {
             .then(|| output.stdout.trim().to_owned()))
     }
 
-    /// The commit an image was built from (its `org.opencontainers.image.revision`
-    /// label), empty for a local build.
-    pub fn image_revision(&self, reference: &str) -> Result<String> {
+    /// An image's label, empty when it has none.
+    pub fn image_label(&self, reference: &str, label: &str) -> Result<String> {
         Ok(self
             .checked(
                 &strings(&[
                     "image",
                     "inspect",
                     "--format",
-                    "{{index .Config.Labels \"org.opencontainers.image.revision\"}}",
+                    &format!("{{{{index .Config.Labels \"{label}\"}}}}"),
                     reference,
                 ]),
-                "Reading the image's revision",
+                "Reading the image's labels",
             )?
             .trim()
             .trim_start_matches("<no value>")
