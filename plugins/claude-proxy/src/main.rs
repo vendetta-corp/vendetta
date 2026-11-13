@@ -74,7 +74,8 @@ struct Settings {
     _command: Option<Vec<String>>,
     /// The admin's Claude credentials file.
     credentials: Option<PathBuf>,
-    /// The admin's Claude, run as `claude auth status` to refresh.
+    /// The admin's Claude, run as `claude auth status` to refresh; by default
+    /// `claude` on `PATH`, else where Claude's installer puts it.
     claude: Option<PathBuf>,
     /// The API: `https://api.anthropic.com`, or `http://` to loopback for tests.
     upstream: Option<String>,
@@ -106,6 +107,21 @@ fn expand(path: &Path, home: &Path) -> PathBuf {
         Ok(rest) => home.join(rest),
         Err(_) => path.to_path_buf(),
     }
+}
+
+/// `claude` on `PATH`, else `~/.local/bin/claude`, where Claude's installer
+/// puts it and a service's `PATH` often leaves out.
+fn default_claude(path: Option<&std::ffi::OsStr>, home: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join("claude"))
+        .find(|candidate| {
+            std::fs::metadata(candidate)
+                .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+        })
+        .unwrap_or_else(|| home.join(".local/bin/claude"))
 }
 
 /// One target as the worker names it.
@@ -415,13 +431,10 @@ fn run() -> Result<()> {
             .unwrap_or(Path::new("~/.claude/.credentials.json")),
         &home,
     );
-    let claude = expand(
-        settings
-            .claude
-            .as_deref()
-            .unwrap_or(Path::new("~/.local/bin/claude")),
-        &home,
-    );
+    let claude = match settings.claude.as_deref() {
+        Some(claude) => expand(claude, &home),
+        None => default_claude(std::env::var_os("PATH").as_deref(), &home),
+    };
     let login = Arc::new(token::Login::new(credentials, claude, Some(&home)));
     let git_hosts = Arc::new(git::hosts(settings.git)?);
     let git_on = !git_hosts.is_empty();
@@ -553,6 +566,27 @@ mod tests {
     use super::*;
     use muxscope_claude_proxy::listen::{admitted, bind};
     use std::{os::unix::net::UnixStream, sync::atomic::AtomicUsize};
+
+    #[test]
+    fn claude_is_found_on_path_else_where_its_installer_puts_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let (empty, bin) = (directory.path().join("empty"), directory.path().join("bin"));
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let claude = bin.join("claude");
+        std::fs::write(&claude, "#!/bin/sh\n").unwrap();
+        let home = Path::new("/home/someone");
+        let path = std::env::join_paths([&empty, &bin]).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            default_claude(Some(&path), home),
+            home.join(".local/bin/claude")
+        );
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(default_claude(Some(&path), home), claude);
+        assert_eq!(default_claude(None, home), home.join(".local/bin/claude"));
+    }
 
     #[test]
     fn no_person_takes_every_connection() {

@@ -391,7 +391,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # each (docs/machines.md#your-claude-login). `muxscope claude-proxy status` shows it.
 # [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
-# claude = "~/.local/bin/claude" # Runs `claude auth status` to refresh near expiry.
+# claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
+# upstream = "https://api.anthropic.com" # The API it forwards to; http:// only to loopback.
 # Your git login for a git host, for machines and people's (docs/plugins.md#claude-proxy).
 # [plugins.claude-proxy.git.hosts."git.example.dev"]
 # username = "you"
