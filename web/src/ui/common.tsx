@@ -200,7 +200,7 @@ const spokenList = (names: string[]) => (names.length < 2 ? names.join("") : `${
  * first two names and how many more; read as "Managed by" or "Also managed by"
  * with every name. `link` makes each name open that manager's chat.
  */
-export function MemberTag({ tags, also = false, opens = false, className, color }: { tags: [string, string][]; also?: boolean; opens?: boolean; className?: string; color?: number }) {
+export function MemberTag({ tags, also = false, opens = false, member, className, color }: { tags: [string, string][]; also?: boolean; opens?: boolean; member?: string; className?: string; color?: number }) {
   const menu = useMenu();
   const names = tags.map(([, name]) => name);
   const says = `${also ? "Also managed by" : "Managed by"} ${spokenList(names)}`;
@@ -213,10 +213,16 @@ export function MemberTag({ tags, also = false, opens = false, className, color 
     event.stopPropagation();
     if (tags.length === 1) store.show({ kind: "topic", topic: tags[0][0] });
     else {
+      // One layer: a confirmation still showing would cover the menu.
+      if (store.toast && !store.toast.error && !store.toast.warning) store.dismissToast();
       const box = event.currentTarget.getBoundingClientRect();
       menu.openAt({ x: box.left, y: box.bottom + 4 });
     }
   };
+  const editable = useApp((s) => {
+    const t = member ? s.state.topics[member] : undefined;
+    return !!t && !t.master && !t.declared && !t.shared && !s.simple;
+  });
   const content = (
     <>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
@@ -240,7 +246,6 @@ export function MemberTag({ tags, also = false, opens = false, className, color 
       <span
         className={classes}
         style={colorStyle(color)}
-        title={`${says}. ${tags.length === 1 ? "Opens its manager’s chat" : "Opens one of its managers’ chats"}`}
         role="button"
         tabIndex={0}
         aria-haspopup={tags.length > 1 ? "menu" : undefined}
@@ -250,7 +255,17 @@ export function MemberTag({ tags, also = false, opens = false, className, color 
       >
         {content}
       </span>
-      {menu.at && <Menu at={menu.at} onClose={menu.close} title="Open a Manager's Chat" items={tags.map(([id, name]) => ({ label: name, onSelect: () => store.show({ kind: "topic", topic: id }) }))} />}
+      {menu.at && (
+        <Menu
+          at={menu.at}
+          onClose={menu.close}
+          title="Open a Manager's Chat"
+          items={[
+            ...tags.map(([id, name]): MenuItem => ({ label: name, onSelect: () => store.show({ kind: "topic", topic: id }) })),
+            ...(editable && member ? [separator, { label: "Managers…", icon: <Users size={15} aria-hidden />, onSelect: () => store.editManagers(member) }] : []),
+          ]}
+        />
+      )}
     </>
   );
 }
@@ -274,7 +289,7 @@ export function TeamTags({ topic, under, opens = false, part, className }: { top
   const managerTag = manager && part !== "member" ? <ManagerTag className={className} color={own} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
   const tags = leads ? leads.split("\n").map((line) => line.split("\t") as [string, string]) : [];
   // A sub-manager wears both: Manager, and its managers' names where it is not beneath them.
-  const memberChip = tags.length && part !== "manager" ? <MemberTagOf tags={tags} also={!!under} opens={opens} className={className} /> : null;
+  const memberChip = tags.length && part !== "manager" ? <MemberTagOf tags={tags} also={!!under} opens={opens} member={topic} className={className} /> : null;
   return managerTag && memberChip ? (
     <>
       {managerTag}
@@ -285,7 +300,7 @@ export function TeamTags({ topic, under, opens = false, part, className }: { top
   );
 }
 
-function MemberTagOf(props: { tags: [string, string][]; also: boolean; opens: boolean; className?: string }) {
+function MemberTagOf(props: { tags: [string, string][]; also: boolean; opens: boolean; member?: string; className?: string }) {
   const color = useManagerColor(props.tags[0][0]);
   return <MemberTag {...props} color={color} />;
 }

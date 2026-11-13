@@ -58,7 +58,7 @@ for (const size of [
         );
       expect(await beneath("Fix the HUD resize")).toMatchObject({ depth: 1, also: "also Release notes" });
       expect(await beneath("Release notes")).toMatchObject({ depth: 1, also: "also Fix the HUD resize" });
-      await expect(rows.first().locator(".team-also")).toHaveAttribute("title", "Also managed by Fix the HUD resize. Opens its manager’s chat");
+      await expect(rows.first().getByRole("button", { name: "Also managed by Fix the HUD resize" })).toBeVisible();
       await shot(page, `managers-tree-${size.name}`);
       // Beneath one manager, the mark names the other: a tap opens that one's chat, not the member's.
       await rows.first().locator(".team-also").click();
@@ -67,12 +67,20 @@ for (const size of [
       await page.evaluate(() => (location.hash = "#/topic/t1"));
       const head = page.getByRole("main", { name: "Web client parity" }).locator(".chat__head");
       const mark = head.locator(".team-tag--member");
-      await expect(mark).toHaveAttribute("title", "Managed by Fix the HUD resize and Release notes. Opens one of its managers’ chats");
+      await expect(mark).toHaveAccessibleName("Managed by Fix the HUD resize and Release notes");
+      // No tooltip of its own to lie over the menu.
+      await expect(mark).not.toHaveAttribute("title");
       await expect(mark.locator(".team-tag__names")).toHaveText("Fix the HUD r…, Release notes");
       await mark.click();
       const choose = page.getByRole("menu", { name: "Open a Manager's Chat" });
-      await expect(choose.getByRole("menuitem")).toHaveText(["Fix the HUD resize", "Release notes"]);
+      // One layer: its managers, then Managers… to change them; Save's toast no longer over it.
+      await expect(choose.getByRole("menuitem")).toHaveText(["Fix the HUD resize", "Release notes", "Managers…"]);
+      await expect(page.locator(".toast")).toHaveCount(0);
       await shot(page, `managers-chat-${size.name}`);
+      await choose.getByRole("menuitem", { name: "Managers…" }).click();
+      await expect(its(page)).toHaveText([/Fix the HUD resize/, /Release notes/]);
+      await dialog(page).getByRole("button", { name: "Cancel" }).click();
+      await mark.click();
       await choose.getByRole("menuitem", { name: "Release notes" }).click();
       await expect(page).toHaveURL(/#\/topic\/t3$/);
     });
