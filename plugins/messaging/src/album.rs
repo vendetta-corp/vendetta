@@ -28,8 +28,8 @@ pub(super) struct Collection {
     size: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
-enum Rejection {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rejection {
     Member,
     Members,
     Photos,
@@ -155,7 +155,7 @@ impl Router {
                 })
             {
                 if self.deferred_inputs.len() >= MAX_PENDING || update.callback.is_some() {
-                    self.rejected_input(update, "Album input is pending and this later control or overflow input could not be retained. Nothing from this update was submitted.")?;
+                    self.rejected_input(update, Refusal::AlbumPending, "Album input is pending and this later control or overflow input could not be retained. Nothing from this update was submitted.")?;
                     return Ok(true);
                 }
                 if self.deferred_inputs.iter().any(|input| {
@@ -189,7 +189,7 @@ impl Router {
                 .iter_mut()
                 .find(|album| album.receipt == receipt)
             else {
-                self.rejected_input(update, "This album is already closed or was interrupted by restart. The late member was not submitted; no album was replayed.")?;
+                self.rejected_input(update, Refusal::AlbumClosed, "This album is already closed or was interrupted by restart. The late member was not submitted; no album was replayed.")?;
                 return Ok(true);
             };
             if album.members.iter().any(|member| {
@@ -216,13 +216,13 @@ impl Router {
                 album.members.push(update.clone());
             } else {
                 // The overflow member is rejected along with all retained siblings.
-                self.input_outcome(update, InputOutcome::Rejected)?;
+                self.refuse_input(update, Refusal::AlbumFull)?;
             }
             return Ok(true);
         }
         if self.state.albums.len() >= MAX_RECEIPTS {
             // Receipts are never evicted: refusing new albums preserves restart safety.
-            self.rejected_input(update, "Album receipt capacity reached. Nothing was submitted; album input remains blocked until its durable receipts are administratively resolved.")?;
+            self.rejected_input(update, Refusal::AlbumReceipts, "Album receipt capacity reached. Nothing was submitted; album input remains blocked until its durable receipts are administratively resolved.")?;
             return Ok(true);
         }
         let target = self.album_binding(&update.destination);
@@ -249,7 +249,7 @@ impl Router {
         // Persist the tombstone before retaining any private contents in memory.
         self.save()?;
         if let Some(reason) = rejection {
-            self.rejected_input(update, reason.message())?;
+            self.rejected_input(update, Refusal::Album(reason), reason.message())?;
             return Ok(true);
         }
         let now = Instant::now();
@@ -364,7 +364,7 @@ impl Router {
                 Ok(_) => {}
             }
             if let Some(reason) = album.rejection {
-                self.rejected_input(&update, reason.message())?;
+                self.rejected_input(&update, Refusal::Album(reason), reason.message())?;
                 continue;
             }
             self.dispatch_collected_input(&update)?;

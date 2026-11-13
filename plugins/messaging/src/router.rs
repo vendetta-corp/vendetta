@@ -64,7 +64,7 @@ mod delivery_diagnostics;
 mod notes;
 #[path = "receipts.rs"]
 mod receipts;
-use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
+use delivery_diagnostics::{Event as DeliveryEvent, Refusal, emit as delivery_event};
 #[path = "asking.rs"]
 mod asking;
 #[path = "delivery_timeout.rs"]

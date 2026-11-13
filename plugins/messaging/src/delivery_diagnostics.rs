@@ -3,6 +3,116 @@ use anyhow::Result;
 use serde::Serialize;
 use std::{fmt, io::Write, panic::Location};
 
+/// Why owner input was refused, as a short code for the delivery log. Never
+/// the notice's text or anything the owner sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    /// The chat was deleted.
+    Deleted,
+    /// An earlier notice to this chat is still uncertain.
+    NoticePending,
+    /// Voice with text, photos, or a question answer.
+    MixedVoice,
+    /// A slash command with media or a reply.
+    MixedCommand,
+    InvalidCommand,
+    /// /queue outside an agent that queues prompts.
+    Queue,
+    /// /new or /clear for Claude, which resets only in its terminal.
+    ClaudeReset,
+    ResetUnconfirmed,
+    /// Retry's agent is no longer the one it was for.
+    RetryAgentGone,
+    /// No Master to send to, or it could not start.
+    NoMaster,
+    /// The chat has no live agent conversation.
+    NotBound,
+    /// The chat is not ready yet.
+    NotReady,
+    Deleting,
+    Quarantined,
+    /// An uncertain operation or a superseded identity blocks the chat.
+    Blocked,
+    /// The agent changed or became unavailable before anything was sent.
+    AgentChanged,
+    ResumeFailed,
+    /// The agent waits for an approval.
+    Approval,
+    /// The agent's state is unknown.
+    UnknownState,
+    /// A provider question is open.
+    QuestionOpen,
+    /// A question is open and no native bridge can answer it here.
+    NoQuestionBridge,
+    /// A reply to a question that is no longer open.
+    StaleQuestionReply,
+    /// A question answer that does not fit the question.
+    InvalidAnswer,
+    /// The worker refused the question answer.
+    AnswerRefused,
+    /// The text is too long or has control characters.
+    InvalidText,
+    /// Too many photos or documents.
+    TooMany,
+    /// A photo or document over its size limit.
+    TooLarge,
+    /// A photo that could not be read as an image.
+    UnreadablePhoto,
+    /// The agent takes no native photos.
+    NoImages,
+    /// Documents for an agent in a project machine.
+    MachineDocuments,
+    /// A reply whose message has no text to quote.
+    EmptyQuote,
+    /// The worker refused it for a project machine.
+    MachineRefused,
+    /// Reading what the input needs failed before anything was sent.
+    Preflight,
+    /// The prompts held for a resuming agent are full.
+    HeldFull,
+    /// The voice waiting for transcription is full.
+    VoiceFull,
+    /// No transcriber is configured.
+    NoTranscriber,
+    /// A voice clip could not be read or transcribed.
+    VoiceFailed,
+    /// The voice is longer than one send transcribes.
+    VoiceTooLong,
+    /// Muxscope restarted while it transcribed.
+    Restarted,
+    /// Album input is pending, and this could not be kept.
+    AlbumPending,
+    AlbumClosed,
+    AlbumFull,
+    AlbumReceipts,
+    Album(super::album::Rejection),
+    /// The worker refused the input, for its reason.
+    Worker(muxscope_protocol::InputBlockReason),
+}
+
+impl Serialize for Refusal {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // The code is the variant's name in snake_case; one carrying another
+        // reason adds that reason's own code.
+        let name = |value: &dyn fmt::Debug| {
+            let mut code = String::new();
+            for ch in format!("{value:?}").chars().take_while(|ch| *ch != '(') {
+                if ch.is_ascii_uppercase() && !code.is_empty() {
+                    code.push('_');
+                }
+                code.push(ch.to_ascii_lowercase());
+            }
+            code
+        };
+        let code = match self {
+            Self::Album(rejection) => format!("album_{}", name(rejection)),
+            Self::Worker(reason) => format!("worker_{}", name(reason)),
+            other => name(other),
+        };
+        serializer.serialize_str(&code)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Event {
@@ -100,6 +210,7 @@ struct Record<'a> {
     source_file: &'static str,
     source_line: u32,
     cause: Option<Cause>,
+    reason: Option<Refusal>,
     control_file: Option<&'static str>,
     control_line: Option<u32>,
 }
@@ -127,8 +238,19 @@ impl<'a> Record<'a> {
             source_file: location.file(),
             source_line: location.line(),
             cause: error.map(Cause::from_error),
+            reason: None,
             control_file: control.map(|control| control.location.file()),
             control_line: control.map(|control| control.location.line()),
+        }
+    }
+}
+
+impl<'a> Record<'a> {
+    #[track_caller]
+    fn refused(update: &'a Incoming, reason: Refusal) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::new(Event::Rejected, update, None)
         }
     }
 }
@@ -147,6 +269,17 @@ pub(super) fn emit(event: Event, update: &Incoming, error: Option<&anyhow::Error
         let _ = write_record(
             &mut std::io::stderr().lock(),
             &Record::new(event, update, error),
+        );
+    }
+}
+
+/// The record of refused input, with why.
+#[track_caller]
+pub(super) fn refused(update: &Incoming, reason: Refusal) {
+    if update.authorized {
+        let _ = write_record(
+            &mut std::io::stderr().lock(),
+            &Record::refused(update, reason),
         );
     }
 }
@@ -204,6 +337,39 @@ mod tests {
         assert_eq!(record["thread"], "789");
         assert_eq!(record["control_file"], file!());
         assert_eq!(record["control_line"], control_line);
+    }
+
+    #[test]
+    fn a_rejection_names_its_reason_as_a_short_code_and_its_line() {
+        let update = incoming();
+        let code = |reason| {
+            let mut bytes = Vec::new();
+            write_record(&mut bytes, &Record::refused(&update, reason)).unwrap();
+            let output = String::from_utf8(bytes).unwrap();
+            assert!(!output.contains("PRIVATE_"));
+            let record: serde_json::Value =
+                serde_json::from_str(output.strip_prefix("messaging_delivery ").unwrap()).unwrap();
+            assert_eq!(record["event"], "rejected");
+            assert_eq!(record["source_file"], file!());
+            record["reason"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(code(Refusal::QuestionOpen), "question_open");
+        assert_eq!(code(Refusal::UnknownState), "unknown_state");
+        assert_eq!(code(Refusal::Deleted), "deleted");
+        assert_eq!(
+            code(Refusal::Worker(
+                muxscope_protocol::InputBlockReason::QuestionPending
+            )),
+            "worker_question_pending"
+        );
+        assert_eq!(
+            code(Refusal::Album(
+                crate::router::album::Rejection::BindingChanged
+            )),
+            "album_binding_changed"
+        );
+        let record = Record::new(Event::Received, &update, None);
+        assert!(serde_json::to_value(&record).unwrap()["reason"].is_null());
     }
 
     #[test]

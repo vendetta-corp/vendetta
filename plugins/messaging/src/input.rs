@@ -98,11 +98,11 @@ impl Router {
             .iter()
             .any(|topic| topic.deleted && topic.destination.as_ref() == Some(&update.destination))
         {
-            self.input_outcome(update, InputOutcome::Rejected)?;
+            self.refuse_input(update, Refusal::Deleted)?;
             return Ok(None);
         }
         if self.notice_pending(&update.destination) {
-            self.input_outcome(update, InputOutcome::Rejected)?;
+            self.refuse_input(update, Refusal::NoticePending)?;
         }
         ensure!(
             !self.notice_pending(&update.destination),
@@ -114,7 +114,7 @@ impl Router {
                 || update.callback.is_some()
                 || update.text.is_some())
         {
-            return done(self.rejected_input(update, "Send voice notes separately from text, photos, and question answers. Nothing was submitted."));
+            return done(self.rejected_input(update, Refusal::MixedVoice, "Send voice notes separately from text, photos, and question answers. Nothing was submitted."));
         }
         let raw_text = update.text.as_deref().unwrap_or_default();
         let parsed = if initial.is_some() {
@@ -126,7 +126,7 @@ impl Router {
             commands::Parsed::Plain => (None, std::borrow::Cow::Borrowed(raw_text), "", false),
             commands::Parsed::OtherBot => return Ok(None),
             commands::Parsed::Invalid(message) => {
-                return done(self.rejected_input(update, &message));
+                return done(self.rejected_input(update, Refusal::InvalidCommand, &message));
             }
             commands::Parsed::Slash {
                 local,
@@ -148,6 +148,7 @@ impl Router {
         {
             return done(self.rejected_input(
                 update,
+                Refusal::MixedCommand,
                 "Send slash commands separately from media and replies. Nothing was sent.",
             ));
         }
@@ -172,6 +173,7 @@ impl Router {
         if queue && update.destination.thread.is_none() {
             return done(self.rejected_input(
                 update,
+                Refusal::Queue,
                 "Use /queue <prompt> inside a live OMP agent topic. Nothing was sent.",
             ));
         }
@@ -322,7 +324,7 @@ impl Router {
                 if project == &self.master_project)
             })
         {
-            return done(self.rejected_input(update, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated."));
+            return done(self.rejected_input(update, Refusal::ResetUnconfirmed, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated."));
         }
         // A Retry is bound to one live process: before any target is chosen,
         // so nothing is resumed or started for it.
@@ -347,7 +349,11 @@ impl Router {
                 })
             };
             if !live || !bound {
-                return done(self.rejected_input(update, RETRY_AGENT_GONE));
+                return done(self.rejected_input(
+                    update,
+                    Refusal::RetryAgentGone,
+                    RETRY_AGENT_GONE,
+                ));
             }
         }
         let key = if let Some(expected) = initial {
@@ -417,13 +423,14 @@ impl Router {
                     Ok(master) => master.conversation_key,
                     Err(error) => return done(self.rejected_input(
                         update,
+                        Refusal::NoMaster,
                         &format!(
                             "Nothing was submitted and this prompt will not be replayed. {error}"
                         ),
                     )),
                 }
             } else {
-                return done(self.rejected_input(update, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help())));
+                return done(self.rejected_input(update, Refusal::NoMaster, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help())));
             }
         } else if let Some(topic) = self
             .state
@@ -433,7 +440,7 @@ impl Router {
         {
             topic.conversation_key.clone()
         } else {
-            return done(self.rejected_input(update, "This topic is not bound to a live agent conversation. Use /agents or /help; no text was sent."));
+            return done(self.rejected_input(update, Refusal::NotBound, "This topic is not bound to a live agent conversation. Use /agents or /help; no text was sent."));
         };
         let Some(index) = self
             .state
@@ -441,13 +448,13 @@ impl Router {
             .iter()
             .position(|topic| topic.conversation_key == key)
         else {
-            return done(self.rejected_input(update, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears."));
+            return done(self.rejected_input(update, Refusal::NotReady, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears."));
         };
         if self.local_deletions.contains(&key) {
-            return done(self.rejected_input(update, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt."));
+            return done(self.rejected_input(update, Refusal::Deleting, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt."));
         }
         if recovery::quarantined_create(&self.state.topics[index]) {
-            return done(self.rejected_input(update, "This conversation's uncertain topic creation was retired without replay. It is quarantined and cannot be routed or deleted here."));
+            return done(self.rejected_input(update, Refusal::Quarantined, "This conversation's uncertain topic creation was retired without replay. It is quarantined and cannot be routed or deleted here."));
         }
         let ordinary_prompt = initial.is_none()
             && (update.media_group_id.is_none() || update.album_target.is_some())
@@ -471,6 +478,7 @@ impl Router {
         }) {
             return done(self.rejected_input(
                 update,
+                Refusal::AgentChanged,
                 "The agent bound when album collection began has changed. Nothing was submitted.",
             ));
         }
@@ -499,14 +507,14 @@ impl Router {
                 )))
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {
-            return done(self.rejected_input(update, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery."));
+            return done(self.rejected_input(update, Refusal::Blocked, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery."));
         }
         if self.state.topics[index].provider == Provider::Claude
             && matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
         {
             return done(self.rejected_input(
                 update,
-                "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent.",
+                Refusal::ClaudeReset, "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent.",
             ));
         }
         if initial.is_none()
@@ -530,7 +538,7 @@ impl Router {
                     .is_some_and(Provider::resets_from_chat)
             {
                 if text.trim() != "/new" {
-                    self.input_outcome(update, InputOutcome::Rejected)?;
+                    self.refuse_input(update, Refusal::InvalidCommand)?;
                     bail!("Conversation reset requires /new without arguments");
                 }
                 let agent = if targets_master {
@@ -601,6 +609,7 @@ impl Router {
                     }
                     Err(error) => return done(self.rejected_input(
                         update,
+                        Refusal::ResumeFailed,
                         &format!(
                             "Nothing was submitted and this prompt will not be replayed. {error}"
                         ),
@@ -611,6 +620,7 @@ impl Router {
                 if target.is_err() && update.media_group_id.is_some() {
                     return done(self.rejected_input(
                         update,
+                        Refusal::AgentChanged,
                         "The album's bound agent changed or is unavailable. Nothing was submitted.",
                     ));
                 }
@@ -621,6 +631,7 @@ impl Router {
         }) {
             return done(self.rejected_input(
                 update,
+                Refusal::AgentChanged,
                 "The agent bound when album collection began has changed. Nothing was submitted.",
             ));
         }
@@ -635,6 +646,7 @@ impl Router {
         if queue && !agent.provider.queues_prompts() {
             return done(self.rejected_input(
                 update,
+                Refusal::Queue,
                 "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
             ));
         }
@@ -701,6 +713,7 @@ impl Router {
         {
             return done(self.rejected_input(
                 update,
+                Refusal::AgentChanged,
                 "Agent changed while reading. Nothing was sent; inspect /status before retrying.",
             ));
         }
@@ -741,7 +754,12 @@ impl Router {
             return done(self.save());
         }
         if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
-            return done(self.rejected_input(update, status(current.state)));
+            let reason = if current.state == AgentState::Approval {
+                Refusal::Approval
+            } else {
+                Refusal::UnknownState
+            };
+            return done(self.rejected_input(update, reason, status(current.state)));
         }
         if command == Some("/stop") {
             if current.state != AgentState::Running {
@@ -766,7 +784,7 @@ impl Router {
             if question {
                 self.rejected_input(
                     update,
-                    "Resolve the current native question before sending a slash command. Nothing was sent.",
+                    Refusal::QuestionOpen, "Resolve the current native question before sending a slash command. Nothing was sent.",
                 )?;
                 return done(self.reshow_question(index, &current, &update.destination));
             }
@@ -775,7 +793,7 @@ impl Router {
             let inspection = self.question_state(&current);
             let inspection = self.input_preflight(update, inspection)?;
             if current.question_pending || inspection.question.is_some() {
-                self.rejected_input(update, "A provider question is active. The first message was not submitted; resolve it in the terminal.")?;
+                self.rejected_input(update, Refusal::QuestionOpen, "A provider question is active. The first message was not submitted; resolve it in the terminal.")?;
                 return done(self.reshow_question(index, &current, &update.destination));
             }
         } else if !slash && self.question_update(index, &current, update)? {
@@ -786,7 +804,7 @@ impl Router {
                 .chars()
                 .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
         {
-            return done(self.rejected_input(update, "Your message was not sent: use at most 65536 UTF-8 bytes and no control characters other than tabs/newlines."));
+            return done(self.rejected_input(update, Refusal::InvalidText, "Your message was not sent: use at most 65536 UTF-8 bytes and no control characters other than tabs/newlines."));
         }
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
@@ -833,7 +851,7 @@ impl Router {
                 || current.process_key != expected.1
                 || current.conversation_key != expected.2)
         {
-            return done(self.rejected_input(update, RETRY_AGENT_GONE));
+            return done(self.rejected_input(update, Refusal::RetryAgentGone, RETRY_AGENT_GONE));
         }
         // Voice is transcribed off this thread, with any spoken marks; the
         // input comes back here once it is, for the agent it was meant for.
@@ -880,7 +898,7 @@ impl Router {
                 || current.process_key != heard.agent.1
                 || current.conversation_key != heard.agent.2
             {
-                return self.rejected_input(update, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
+                return self.rejected_input(update, Refusal::AgentChanged, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
             }
             if let Some(said) = &heard.voice {
                 voice_transcript = Some(said.text.clone());
@@ -909,7 +927,7 @@ impl Router {
                 || current.process_key != heard.agent.1
                 || current.conversation_key != heard.agent.2)
         {
-            return self.rejected_input(update, "Agent changed or started a question while transcribing. The marked message was not sent.");
+            return self.rejected_input(update, Refusal::AgentChanged, "Agent changed or started a question while transcribing. The marked message was not sent.");
         }
         let text = voice_transcript.as_deref().unwrap_or(text);
         let text = update
@@ -983,12 +1001,13 @@ impl Router {
             if current.machine.is_some() {
                 return self.rejected_input(
                     update,
-                    "Documents cannot reach an agent in a project machine yet. Nothing was submitted.",
+                    Refusal::MachineDocuments, "Documents cannot reach an agent in a project machine yet. Nothing was submitted.",
                 );
             }
             if documents.len() >= 10 {
                 return self.rejected_input(
                     update,
+                    Refusal::TooMany,
                     "The album and references exceed ten documents. Nothing was submitted.",
                 );
             }
@@ -1001,6 +1020,7 @@ impl Router {
             {
                 return self.rejected_input(
                     update,
+                    Refusal::TooLarge,
                     "Document exceeds the 20 MiB limit. Nothing was submitted.",
                 );
             }
@@ -1011,12 +1031,14 @@ impl Router {
             if document_bytes > 40 * 1024 * 1024 {
                 return self.rejected_input(
                     update,
+                    Refusal::TooLarge,
                     "Documents exceed the combined 40 MiB limit. Nothing was submitted.",
                 );
             }
             if bytes.len() > crate::MAX_DOCUMENT_BYTES {
                 return self.rejected_input(
                     update,
+                    Refusal::TooLarge,
                     "Document exceeds the 20 MiB limit. Nothing was submitted.",
                 );
             }
@@ -1050,7 +1072,7 @@ impl Router {
             })
             .sum::<usize>();
         if photo_count > 10 {
-            return self.rejected_input(update, "The input and references exceed ten photos. Nothing was submitted; no file fallback was used.");
+            return self.rejected_input(update, Refusal::TooMany, "The input and references exceed ten photos. Nothing was submitted; no file fallback was used.");
         }
         for photo in std::iter::once(update)
             .chain(&update.album)
@@ -1067,19 +1089,19 @@ impl Router {
                 .size
                 .is_some_and(|size| size > muxscope_media::MAX_IMAGE_BYTES as u64)
             {
-                return self.rejected_input(update, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
+                return self.rejected_input(update, Refusal::TooLarge, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
             }
             self.beat();
             let image = match self.transport.download(photo) {
                 Ok(image) => image,
                 Err(error) => {
                     delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
-                    return self.rejected_input(update, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
+                    return self.rejected_input(update, Refusal::UnreadablePhoto, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
                 }
             };
             image_bytes = image_bytes.saturating_add(image.bytes().len());
             if image_bytes > 16 * 1024 * 1024 {
-                return self.rejected_input(update, "Photos and references exceed the combined 16 MiB image limit. Nothing was submitted; no file fallback was used.");
+                return self.rejected_input(update, Refusal::TooLarge, "Photos and references exceed the combined 16 MiB image limit. Nothing was submitted; no file fallback was used.");
             }
             let fresh = self.target(&key, root && initial.is_none());
             let fresh = match fresh {
@@ -1087,6 +1109,7 @@ impl Router {
                 Err(_) => {
                     return self.rejected_input(
                         update,
+                        Refusal::AgentChanged,
                         "The photo input's bound agent is unavailable. Nothing was submitted.",
                     );
                 }
@@ -1100,7 +1123,7 @@ impl Router {
                 )
                 || fresh.question_pending
             {
-                return self.rejected_input(update, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
+                return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
             if current.machine.is_some() {
                 // A machine agent's photos go as bytes; its worker writes them
@@ -1111,6 +1134,7 @@ impl Router {
                 if inspection.question.is_some() {
                     return self.rejected_input(
                         update,
+                        Refusal::QuestionOpen,
                         "A question is active. Answer it first; the photo was not submitted.",
                     );
                 }
@@ -1119,7 +1143,12 @@ impl Router {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
-                    return self.rejected_input(update, "Native photo input is unavailable or a question is active. Reload the installed provider integration, then retry; no file-path fallback was used.");
+                    let reason = if inspection.question.is_some() {
+                        Refusal::QuestionOpen
+                    } else {
+                        Refusal::NoImages
+                    };
+                    return self.rejected_input(update, reason, "Native photo input is unavailable or a question is active. Reload the installed provider integration, then retry; no file-path fallback was used.");
                 }
                 images.push(image);
             } else {
@@ -1158,6 +1187,7 @@ impl Router {
             if quote.is_empty() {
                 return self.rejected_input(
                     update,
+                    Refusal::EmptyQuote,
                     "The replied-to message has no text to quote. Nothing was submitted.",
                 );
             }
@@ -1177,6 +1207,7 @@ impl Router {
         if prompt.len() > 65536 {
             return self.rejected_input(
                 update,
+                Refusal::InvalidText,
                 "Your message and reply context exceed 65536 UTF-8 bytes. Nothing was submitted.",
             );
         }
@@ -1209,7 +1240,7 @@ impl Router {
         let receipt = match receipt {
             Err(error) if machines::refused(&error).is_some() => {
                 self.state.topics[index].pending = None;
-                self.input_outcome(update, InputOutcome::Rejected)?;
+                self.refuse_input(update, Refusal::MachineRefused)?;
                 return self.notice(
                     &update.destination,
                     &format!("Nothing was submitted. {error}"),
@@ -1222,11 +1253,11 @@ impl Router {
             && receipt["rejected"] == true
         {
             self.state.topics[index].pending = None;
-            self.input_outcome(update, InputOutcome::Rejected)?;
             let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
                 receipt["reason"].clone(),
             )
             .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+            self.refuse_input(update, Refusal::Worker(reason))?;
             return self.notice(
                 &update.destination,
                 &format!("Nothing was submitted. {}", reason.message()),
@@ -1256,7 +1287,7 @@ impl Router {
             }
         }
         self.state.topics[index].pending = None;
-        self.input_outcome(update, InputOutcome::Accepted)?;
+        self.accept_input(update)?;
         // A photo's batch has no read to follow.
         if images.is_empty()
             && let Some(message) = update.message_id.as_deref()
@@ -1337,15 +1368,21 @@ impl Router {
         Ok(())
     }
 
-    pub(super) fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
-        delivery_event(
-            match outcome {
-                InputOutcome::Accepted => DeliveryEvent::Accepted,
-                InputOutcome::Rejected => DeliveryEvent::Rejected,
-            },
-            update,
-            None,
-        );
+    #[track_caller]
+    pub(super) fn accept_input(&mut self, update: &Incoming) -> Result<()> {
+        delivery_event(DeliveryEvent::Accepted, update, None);
+        self.input_outcome(update, InputOutcome::Accepted)
+    }
+
+    /// Refuses owner input; the delivery log names `reason` and the line
+    /// that refused it.
+    #[track_caller]
+    pub(super) fn refuse_input(&mut self, update: &Incoming, reason: Refusal) -> Result<()> {
+        super::delivery_diagnostics::refused(update, reason);
+        self.input_outcome(update, InputOutcome::Rejected)
+    }
+
+    fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
         self.refused = None;
         if outcome == InputOutcome::Accepted {
             // Retire interruption metadata in the same durable commit as the new
@@ -1434,14 +1471,20 @@ impl Router {
             topic.pending = None;
         }
         if input {
-            self.input_outcome(update, InputOutcome::Rejected)?;
+            self.refuse_input(update, Refusal::MachineRefused)?;
         }
         self.save()?;
         self.notice(&update.destination, &format!("Nothing was sent. {error}"))
     }
 
-    pub(super) fn rejected_input(&mut self, update: &Incoming, message: &str) -> Result<()> {
-        self.input_outcome(update, InputOutcome::Rejected)?;
+    #[track_caller]
+    pub(super) fn rejected_input(
+        &mut self,
+        update: &Incoming,
+        reason: Refusal,
+        message: &str,
+    ) -> Result<()> {
+        self.refuse_input(update, reason)?;
         self.notice(&update.destination, message)
     }
 
@@ -1451,7 +1494,7 @@ impl Router {
     pub(super) fn input_preflight<T>(&mut self, update: &Incoming, result: Result<T>) -> Result<T> {
         if let Err(error) = &result {
             delivery_event(DeliveryEvent::PreflightFailed, update, Some(error));
-            self.input_outcome(update, InputOutcome::Rejected)?;
+            self.refuse_input(update, Refusal::Preflight)?;
         }
         result
     }

@@ -411,11 +411,11 @@ impl Router {
                 return Ok(true);
             }
             if update.reply_to.is_some() {
-                self.rejected_input(update, "This question reply is stale. It was not sent as a new prompt; use the current question's buttons.")?;
+                self.rejected_input(update, Refusal::StaleQuestionReply, "This question reply is stale. It was not sent as a new prompt; use the current question's buttons.")?;
                 return Ok(true);
             }
             if pending {
-                self.rejected_input(update, "Answer this structured question in the provider terminal. A native question bridge is not available; nothing was sent.")?;
+                self.rejected_input(update, Refusal::NoQuestionBridge, "Answer this structured question in the provider terminal. A native question bridge is not available; nothing was sent.")?;
             }
             return Ok(pending);
         };
@@ -426,7 +426,7 @@ impl Router {
             || update.document.is_some()
             || update.reply_document.is_some()
         {
-            self.rejected_input(update, "Attachments are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
+            self.rejected_input(update, Refusal::QuestionOpen, "Attachments are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
             self.show_question(key, &update.destination)?;
             return Ok(true);
         }
@@ -439,14 +439,14 @@ impl Router {
                 update.text.as_deref().unwrap_or_default(),
             )
         } else {
-            self.input_outcome(update, InputOutcome::Rejected)?;
+            self.refuse_input(update, Refusal::QuestionOpen)?;
             self.show_question(key, &update.destination)?;
             return Ok(true);
         };
         let action = match action {
             Ok(action) => action,
             Err(_) => {
-                self.input_outcome(update, InputOutcome::Rejected)?;
+                self.refuse_input(update, Refusal::InvalidAnswer)?;
                 self.callback_notice(
                     update,
                     "Question view changed. Use the latest question buttons.",
@@ -534,7 +534,7 @@ impl Router {
                     );
                     self.state.topics[index].pending = None;
                     if receipt["submitted"] == false {
-                        self.input_outcome(update, InputOutcome::Rejected)?;
+                        self.refuse_input(update, Refusal::AnswerRefused)?;
                     } else {
                         self.save()?;
                     }
@@ -559,7 +559,7 @@ impl Router {
                 self.state.topics[index].question_pending = false;
                 self.questions.remove(key);
                 self.answered.insert(key.clone());
-                self.input_outcome(update, InputOutcome::Accepted)?;
+                self.accept_input(update)?;
                 let cleared = self.clear_question_menus(index)?;
                 self.callback_notice(
                     update,

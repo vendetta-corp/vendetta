@@ -241,4 +241,5 @@ receipts, never credentials, prompts, or replies. Don't delete them to force a
 retry.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs
-and fixed categories, never content. Bot chats are not end-to-end encrypted.
+and fixed categories, never content; a `rejected` line's `reason` says why, such as
+`question_open` or `worker_not_running`. Bot chats are not end-to-end encrypted.

@@ -526,7 +526,7 @@ impl Router {
             .get(key)
             .context("Held prompt queue disappeared")?;
         if held.updates.len() >= MAX_HELD_PROMPTS {
-            return self.rejected_input(update, "The in-memory readiness queue is full (16 prompts). This new prompt was not submitted or queued; wait for the earlier prompts before retrying it.");
+            return self.rejected_input(update, Refusal::HeldFull, "The in-memory readiness queue is full (16 prompts). This new prompt was not submitted or queued; wait for the earlier prompts before retrying it.");
         }
         ensure!(
             held.updates

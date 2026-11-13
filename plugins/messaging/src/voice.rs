@@ -58,7 +58,7 @@ impl Router {
                 "Muxscope is still transcribing {what}, and {} more messages already wait behind it. This one was not sent; send it again once that one went.",
                 crate::spoken::MAX_HELD
             );
-            self.rejected_input(update, &why)?;
+            self.rejected_input(update, Refusal::VoiceFull, &why)?;
             return Ok(true);
         }
         send.held.push_back(update.clone());
@@ -85,6 +85,7 @@ impl Router {
         let Some(transcriber) = self.transcriber.clone() else {
             return self.rejected_input(
                 update,
+                Refusal::NoTranscriber,
                 if marked.is_some() {
                     "Voice marks need [transcription] in the Muxscope config. Nothing was sent."
                 } else {
@@ -131,6 +132,7 @@ impl Router {
                 Err(error) if marked.is_some() => {
                     return self.rejected_input(
                         update,
+                        Refusal::VoiceFailed,
                         &format!("Could not read {label}: {error}. Nothing was sent."),
                     );
                 }
@@ -138,6 +140,7 @@ impl Router {
                     eprintln!("Voice download/validation failed; nothing submitted: {error}");
                     return self.refuse_voice(
                         update,
+                        Refusal::VoiceFailed,
                         &format!("Voice download or audio validation failed: {error}. Nothing was submitted."),
                         (!crate::oversized_voice(&error)).then(|| identity(agent)),
                     );
@@ -167,6 +170,7 @@ impl Router {
             Err(_) => {
                 return self.refuse_voice(
                     update,
+                    Refusal::VoiceFailed,
                     &format!("Could not start transcribing the {subject}'s voice. Nothing was sent; send it again."),
                     marked.is_none().then(|| identity(agent)),
                 );
@@ -276,22 +280,28 @@ impl Router {
                 authorized: true,
                 ..Incoming::new(receipt.destination)
             };
-            self.refuse_settled(&update, "Muxscope restarted while it transcribed your message's voice. It was not sent; send it again.")?;
+            self.refuse_settled(&update, Refusal::Restarted, "Muxscope restarted while it transcribed your message's voice. It was not sent; send it again.")?;
         }
         Ok(())
     }
 
     /// A settled send is refused as handle_input would: a deleted chat or one
     /// with an uncertain notice gets its outcome and no notice.
-    pub(super) fn refuse_settled(&mut self, update: &Incoming, why: &str) -> Result<()> {
+    #[track_caller]
+    pub(super) fn refuse_settled(
+        &mut self,
+        update: &Incoming,
+        reason: Refusal,
+        why: &str,
+    ) -> Result<()> {
         let deleted =
             self.state.topics.iter().any(|topic| {
                 topic.deleted && topic.destination.as_ref() == Some(&update.destination)
             });
         if deleted || self.notice_pending(&update.destination) {
-            return self.input_outcome(update, InputOutcome::Rejected);
+            return self.refuse_input(update, reason);
         }
-        self.rejected_input(update, why)
+        self.rejected_input(update, reason, why)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -309,9 +319,9 @@ impl Router {
         let texts = match outcome {
             crate::spoken::Outcome::Failed(why) => {
                 return if marked {
-                    self.refuse_settled(&update, &why)
+                    self.refuse_settled(&update, Refusal::VoiceFailed, &why)
                 } else {
-                    self.refuse_voice(&update, &why, Some(agent))
+                    self.refuse_voice(&update, Refusal::VoiceFailed, &why, Some(agent))
                 };
             }
             crate::spoken::Outcome::Heard(texts) => texts,
@@ -322,7 +332,7 @@ impl Router {
             .zip(&texts)
             .any(|(kind, said)| matches!(kind, ClipKind::Mark(_)) && said.cut)
         {
-            return self.refuse_settled(&update, "The voice in this marked message is longer than Muxscope transcribes in one send. Nothing was sent: record less, then send it again.");
+            return self.refuse_settled(&update, Refusal::VoiceTooLong, "The voice in this marked message is longer than Muxscope transcribes in one send. Nothing was sent: record less, then send it again.");
         }
         // Checked again as before, once the recordings are heard.
         let fresh = self.target(key, root);
@@ -348,33 +358,38 @@ impl Router {
             });
         if !ready || question {
             if marked {
-                return self.refuse_settled(&update, "Agent changed or started a question while transcribing. The marked message was not sent.");
+                return self.refuse_settled(&update, Refusal::AgentChanged, "Agent changed or started a question while transcribing. The marked message was not sent.");
             }
             // A Retry stays bound to this exact agent, so it is offered only
             // while that agent may still take the note.
-            let (why, retry) = match &fresh {
+            let (reason, why, retry) = match &fresh {
                 Err(_) => (
+                    Refusal::Preflight,
                     "Muxscope could not check the agent once your voice note was transcribed. The voice prompt was not submitted; Retry, or send it again.",
                     true,
                 ),
                 Ok(_) if !identical => (
+                    Refusal::AgentChanged,
                     "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again.",
                     false,
                 ),
                 Ok(fresh) if fresh.state == AgentState::Approval => (
+                    Refusal::Approval,
                     "The agent is waiting on an approval. The voice prompt was not submitted; Retry once it is answered.",
                     true,
                 ),
                 Ok(fresh) if fresh.state == AgentState::Unknown => (
+                    Refusal::UnknownState,
                     "The agent's state could not be read. The voice prompt was not submitted; Retry once it is ready.",
                     true,
                 ),
                 Ok(_) => (
+                    Refusal::QuestionOpen,
                     "The agent started a question while your voice note was transcribed. The voice prompt was not submitted; answer the question first.",
                     true,
                 ),
             };
-            return self.refuse_voice(&update, why, retry.then_some(agent));
+            return self.refuse_voice(&update, reason, why, retry.then_some(agent));
         }
         let mut heard = crate::marks::Heard {
             said: None,
@@ -417,9 +432,11 @@ impl Router {
     /// failed may go another time, so Telegram and Discord offer the owner
     /// Retry, which fetches the voice again; the app has its own Send again.
     /// `retry`: the agent the voice was for, when Retry may fetch it again.
+    #[track_caller]
     pub(super) fn refuse_voice(
         &mut self,
         update: &Incoming,
+        reason: Refusal,
         why: &str,
         retry: Option<(String, String, String)>,
     ) -> Result<()> {
@@ -435,9 +452,9 @@ impl Router {
                 topic.deleted && topic.destination.as_ref() == Some(&update.destination)
             });
         if !retryable || deleted || self.notice_pending(&update.destination) {
-            return self.refuse_settled(update, why);
+            return self.refuse_settled(update, reason, why);
         }
-        self.input_outcome(update, InputOutcome::Rejected)?;
+        self.refuse_input(update, reason)?;
         let token = format!(
             "vr:{:016x}",
             std::hash::BuildHasher::hash_one(
