@@ -158,8 +158,13 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         # provider session files from the test's own data directory.
         ENV["XDG_DATA_HOME"] = str(Path(temp) / "provider-data")
         worker_config = Path(temp) / "worker.toml"
-        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n")
+        # Messaging with no chat platform: it only says which chats its checkpoints bind.
+        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n[plugins.messaging]\n")
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, Path(temp) / "worker.log"))
+        services = owned_worker.Control(ENV, "history-test")
+        wait_for(lambda: any(service["name"] == "messaging"
+                             for service in services.call("services")["services"]),
+                 "messaging never served bound_topics", timeout=30)
         server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
         server_stat = Path("/proc/" + server.rsplit(",", 1)[1] + "/stat").read_text()
