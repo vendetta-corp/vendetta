@@ -82,7 +82,14 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     let Some(links) = super::link::links() else {
         return Ok(None);
     };
-    if links.all().is_empty() && !matches!(name, "list_machines" | "focus_machine_agent") {
+    // A launch naming a project just added is routed though no link exists
+    // yet: `create` polls for it rather than wait for the supervisor's pass.
+    if links.all().is_empty()
+        && !matches!(
+            name,
+            "list_machines" | "focus_machine_agent" | "create_agent"
+        )
+    {
         return Ok(None);
     }
     let routed = match name {
