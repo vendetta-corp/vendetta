@@ -1013,7 +1013,10 @@ struct ComposerField: UIViewRepresentable {
         view.accessibilityIdentifier = "composer"
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        view.isScrollEnabled = false
+        // Always scrollable: a long text scrolls inside the field once it
+        // reaches its height, and the caret stays in view while typing.
+        view.isScrollEnabled = true
+        view.alwaysBounceVertical = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultHigh, for: .vertical)
         view.pastedImages = { context.coordinator.parent.pastedImages($0) }
@@ -1041,12 +1044,14 @@ struct ComposerField: UIViewRepresentable {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? UIScreen.main.bounds.width
         let line = (view.font ?? .preferredFont(forTextStyle: .callout)).lineHeight
         let fitted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let limit = ceil(line * CGFloat(maxLines))
-        let scrolls = fitted > limit
-        if view.isScrollEnabled != scrolls {
-            DispatchQueue.main.async { view.isScrollEnabled = scrolls }
-        }
-        return CGSize(width: width, height: max(ceil(line), min(fitted, limit)))
+        return CGSize(width: width, height: Self.height(fitted: fitted, line: line, maxLines: maxLines, screen: UIScreen.main.bounds.height))
+    }
+
+    /// The field grows with its text to `maxLines` lines, at most 40% of the
+    /// screen, and scrolls inside itself past that.
+    static func height(fitted: CGFloat, line: CGFloat, maxLines: Int, screen: CGFloat) -> CGFloat {
+        let limit = max(ceil(line), min(ceil(line * CGFloat(maxLines)), floor(screen * 0.4)))
+        return max(ceil(line), min(ceil(fitted), limit))
     }
 
     @MainActor
@@ -1058,6 +1063,7 @@ struct ComposerField: UIViewRepresentable {
             (view as? PastingTextView)?.updatePlaceholder()
             if parent.text != view.text { parent.text = view.text }
             view.invalidateIntrinsicContentSize()
+            (view as? PastingTextView)?.followCaretSoon()
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -1096,6 +1102,41 @@ final class PastingTextView: UITextView {
 
     func updatePlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty
+    }
+
+    private var laidOutHeight: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The field grew or shrank under the caret: keep it in view.
+        if bounds.height != laidOutHeight {
+            laidOutHeight = bounds.height
+            if isFirstResponder { followCaret() }
+        }
+    }
+
+    /// After the layout pass the edit starts, so the caret's place is known.
+    func followCaretSoon() {
+        DispatchQueue.main.async { [weak self] in self?.followCaret() }
+    }
+
+    /// Scrolls the caret into view when the text is taller than the field.
+    func followCaret() {
+        guard let end = selectedTextRange?.end else { return }
+        let caret = caretRect(for: end)
+        guard !caret.isNull, !caret.isInfinite, caret.height > 0 else { return }
+        let height = bounds.height
+        let top = contentOffset.y
+        var target = top
+        if caret.maxY + 2 > top + height {
+            target = caret.maxY + 2 - height
+        } else if caret.minY - 2 < top {
+            target = caret.minY - 2
+        }
+        // The laid-out content can lag the text just set: measure it.
+        let content = max(contentSize.height, sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height)
+        target = min(max(0, target), max(0, content - height))
+        if abs(target - top) > 0.5 { setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false) }
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
