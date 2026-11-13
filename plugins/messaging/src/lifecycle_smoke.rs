@@ -56,7 +56,10 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let control = PathBuf::from(get(muxscope_protocol::SOCKET_ENV));
     let worker = muxscope_protocol::Client::connect(&control, "messaging").unwrap();
     let transcription =
-        muxscope_transcription::Worker::offered(&worker, control, "messaging").unwrap();
+        muxscope_transcription::Worker::offered(&worker, control.clone(), "messaging").unwrap();
+    // As the plugin's main does: the worker asks which chats are bound.
+    static SERVICE: std::sync::Once = std::sync::Once::new();
+    SERVICE.call_once(|| crate::service::start(&control, None, directory.clone()).unwrap());
     let mut router = Router::open(
         state_path,
         backend,
