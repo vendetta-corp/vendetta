@@ -723,6 +723,7 @@ export class AppStore {
       known: () => chat.knownKeys(this.state),
       onFrame: (frame, text) => this.handle(frame, text),
       onState: (state) => this.linkChanged(state),
+      onFrameError: (error, frame) => this.frameFailed(error, frame),
     });
     this.session = session;
     session.start();
@@ -874,6 +875,41 @@ export class AppStore {
       }
     }
     this.changed();
+  }
+
+  /** When this client last started over from the server after a frame it could not apply. */
+  private startedOver = 0;
+
+  /**
+   * A frame this client could not apply, most likely onto a state saved by an
+   * older build: that state is dropped, here and in storage, and the server sends
+   * everything again on the same link. Once more soon after, it is said, and
+   * the link stays as it is, never closed and reopened in a loop.
+   */
+  frameFailed(error: unknown, frame?: Record<string, unknown>) {
+    const what = frame?.type ? `a ${String(frame.type)} update` : "an update";
+    const now = Date.now();
+    if (now - this.startedOver < 60_000) {
+      this.showToast(`Couldn’t read ${what} from Muxscope: ${error instanceof Error ? error.message : String(error)}`, true);
+      return;
+    }
+    this.startedOver = now;
+    // A page left open across an update runs the old client against the new server: it loads the new one.
+    void newBuild()
+      .catch(() => false)
+      .then((newer) => {
+        if (newer) location.reload();
+        else this.startOver(error);
+      });
+  }
+
+  /** Drops the state held, here and in storage, and has the server send everything again. */
+  private startOver(error: unknown) {
+    console.warn("Muxscope: starting over from the server's state", error);
+    void persistence.clear();
+    this.state = chat.emptyState();
+    this.changed();
+    this.session?.resync();
   }
 
   private handle(frame: Record<string, unknown>, text?: string) {
@@ -1878,4 +1914,20 @@ export function useApp<T>(select: (store: AppStore) => T): T {
 export function useVersion(): AppStore {
   useSyncExternalStore(store.subscribe, () => store.version);
   return store;
+}
+
+/**
+ * Whether the server now serves another build of this client than the one
+ * running: its page names another script. False when it cannot be told.
+ */
+export async function newBuild(): Promise<boolean> {
+  try {
+    const running = document.querySelector<HTMLScriptElement>("script[type=module][src]")?.getAttribute("src");
+    if (!running) return false;
+    const page = await (await fetch(location.pathname, { cache: "no-store" })).text();
+    const served = /<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(page)?.[1];
+    return !!served && served !== running;
+  } catch {
+    return false;
+  }
 }

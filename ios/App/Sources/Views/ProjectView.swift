@@ -382,11 +382,6 @@ struct DeclaredMark: View {
             Text(label.map { "declared · \($0)" } ?? "declared")
                 .font(Quiet.Fonts.meta.weight(.medium))
                 .foregroundStyle(declared.failed != nil && state ? Quiet.alarm : Quiet.ink2)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .overlay(
-                    RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
-                        .strokeBorder(Quiet.rule2, lineWidth: 1))
                 .lineLimit(1)
                 .fixedSize()
                 .accessibilityLabel("Declared in muxscope.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))

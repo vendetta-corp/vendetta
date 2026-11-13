@@ -2222,23 +2222,20 @@ struct OpensManagers: ViewModifier {
 struct TeamTagLabel: View {
     var tag: TeamTag
     var size: CGFloat? = nil
-    /// The manager's colour: the chip's outline and glyph, the reference's glyph. Text stays grey.
+    /// The manager's colour: Manager's glyph and word, the reference's glyph.
     var color: UInt32? = nil
 
     var body: some View {
         let tint = color.map(Quiet.project)
         switch tag {
         case .manager:
-            let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+            // A plain label, never a chip: it is no button.
             HStack(spacing: 3) {
                 Image(systemName: "person.2.fill").imageScale(.small).foregroundStyle(tint ?? Quiet.muted)
-                Text(tag.text).foregroundStyle(Quiet.ink2)
+                Text(tag.text).foregroundStyle(tint ?? Quiet.ink2)
             }
                 .font(size.map { .system(size: $0, weight: .medium) } ?? Quiet.Fonts.chip)
                 .lineLimit(1)
-                .padding(.horizontal, (size ?? 13) * 0.5)
-                .padding(.vertical, (size ?? 13) * 0.12)
-                .overlay(shape.strokeBorder(tint ?? Quiet.rule2, lineWidth: 1))
                 .fixedSize()
                 .layoutPriority(2)
                 .accessibilityLabel(tag.spoken)
@@ -2447,7 +2444,7 @@ struct PendingAgentRow: View {
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.muted).lineLimit(1)
-                    if agent.manager { Chip("Manager").accessibilityLabel("Manager") }
+                    if agent.manager { TagLabel("Manager").accessibilityLabel("Manager") }
                 }
                 StartingLabel()
             }

@@ -330,8 +330,31 @@ struct MetaLine: View {
     }
 }
 
-/// A small property chip, like Linear's: provider, model, mode. Outlined;
-/// filled only when active (muted, kept).
+/// A property shown, not a button: its icon and words, no outline or fill, so
+/// it never reads as one. Interactive chips use `Chip`.
+struct TagLabel: View {
+    var text: String
+    var symbol: String? = nil
+
+    init(_ text: String, symbol: String? = nil) {
+        self.text = text
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(text).lineLimit(1)
+        }
+        .font(Quiet.Fonts.chip)
+        .foregroundStyle(Quiet.ink2)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A small property chip, like Linear's, on a control: outlined; filled only
+/// when active.
 struct Chip: View {
     var text: String
     var symbol: String? = nil

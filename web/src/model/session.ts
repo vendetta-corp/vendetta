@@ -62,6 +62,8 @@ export interface SessionOptions {
   known?: () => string[];
   onFrame: (frame: Record<string, unknown>, text?: string) => void;
   onState: (state: LinkState) => void;
+  /** A frame this client could not read or apply: said, never a reason to drop the link. */
+  onFrameError?: (error: unknown, frame?: Record<string, unknown>) => void;
 }
 
 /** A deflated frame's JSON text (RFC 1951, no header). */
@@ -288,7 +290,13 @@ export class Session {
         const point = this.fresh ? { epoch: "", seq: 0 } : this.options.resume();
         this.fresh = false;
         first = { type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq) };
-        const known = this.options.known?.() ?? [];
+        let known: string[] = [];
+        try {
+          known = this.options.known?.() ?? [];
+        } catch (error) {
+          // A state that cannot say what it holds asks for everything.
+          console.error("Muxscope: the messages held could not be listed", error);
+        }
         if (known.length) first.known = known;
       }
       socket.send(JSON.stringify(first));
@@ -313,7 +321,9 @@ export class Session {
         receive(typeof data === "string" ? data : await inflate(data as ArrayBuffer)),
       );
       inflating = step;
-      step.catch(() => socket.close()).finally(() => {
+      // A frame that cannot be inflated is said and skipped; the link stays, as closing it
+      // only to be sent the same frame again would loop.
+      step.catch((error) => this.frameError(error)).finally(() => {
         if (inflating === step) inflating = undefined;
       });
     };
@@ -342,7 +352,11 @@ export class Session {
         this.backoff.reset();
         this.set({ kind: "online" });
       }
-      this.options.onFrame(frame, text);
+      try {
+        this.options.onFrame(frame, text);
+      } catch (error) {
+        this.frameError(error, frame);
+      }
     };
     socket.onclose = () => {
       clearInterval(this.pinger);
@@ -352,6 +366,15 @@ export class Session {
       this.retry();
     };
     socket.onerror = () => socket.close();
+  }
+
+  private frameError(error: unknown, frame?: Record<string, unknown>) {
+    console.error("Muxscope: a frame from the server could not be applied", frame?.type, error);
+    try {
+      this.options.onFrameError?.(error, frame);
+    } catch (again) {
+      console.error("Muxscope: handling that failure failed too", again);
+    }
   }
 
   private retry() {

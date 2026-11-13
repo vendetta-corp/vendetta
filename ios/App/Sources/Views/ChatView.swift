@@ -2163,8 +2163,8 @@ struct AgentInfoSheet: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Quiet.ink)
                 HStack(spacing: 6) {
-                    Chip(info.providerName)
-                    if let effort = info.model?.effort { Chip("\(effort) effort") }
+                    TagLabel(info.providerName)
+                    if let effort = info.model?.effort { TagLabel("\(effort) effort") }
                 }
                 if let detail = info.model?.detail {
                     Text(detail).font(.caption).foregroundStyle(Quiet.muted)
