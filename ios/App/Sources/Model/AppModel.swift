@@ -167,6 +167,16 @@ struct OutgoingAttachment: Equatable {
     var duration: Int?
     /// A photo's small copy for the message box, made once when attached.
     var preview: UIImage? = nil
+
+    /// As a send carries it, and a new agent's first message.
+    var wire: JSON {
+        var value: [String: JSON] = [
+            "kind": .string(kind.rawValue), "mime": .string(mime), "data": .string(data.base64EncodedString()),
+        ]
+        if let fileName { value["file_name"] = .string(fileName) }
+        if let duration { value["duration"] = .number(Double(duration)) }
+        return .object(value)
+    }
 }
 
 @MainActor
@@ -982,18 +992,7 @@ final class AppModel {
         if let page { frame["page"] = .string(page.blob) }
         if mentions != [] { frame["mentions"] = mentions }
         if let replyTo { frame["reply_to"] = .string(replyTo) }
-        if !attachments.isEmpty {
-            frame["attachments"] = .array(
-                attachments.map { attachment in
-                    var value: [String: JSON] = [
-                        "kind": .string(attachment.kind.rawValue), "mime": .string(attachment.mime),
-                        "data": .string(attachment.data.base64EncodedString()),
-                    ]
-                    if let name = attachment.fileName { value["file_name"] = .string(name) }
-                    if let duration = attachment.duration { value["duration"] = .number(Double(duration)) }
-                    return .object(value)
-                })
-        }
+        if !attachments.isEmpty { frame["attachments"] = .array(attachments.map(\.wire)) }
         Haptics.send()
         holdAwake(clientId)
         // Offline, nothing went out; a write that failed on a live link may

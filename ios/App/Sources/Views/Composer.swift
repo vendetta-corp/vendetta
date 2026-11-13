@@ -12,10 +12,9 @@ struct Composer: View {
     /// save per keystroke would redraw them all.
     @State private var drafting: Task<Void, Never>?
     @State private var attachments: [OutgoingAttachment] = []
-    @State private var picked: [PhotosPickerItem] = []
-    @State private var showPhotos = false
-    @State private var showCamera = false
-    @State private var showFiles = false
+    /// The text takes more than one line: the expand button shows.
+    @State private var multiline = false
+    @State private var expanded = false
     @State private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
     /// How far the held voice button has slid left; the bar's cancel hint follows it.
@@ -83,28 +82,37 @@ struct Composer: View {
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
-                    Menu {
-                        Button { showPhotos = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
+                    AttachButton(attachments: $attachments)
+                    ComposerField(
+                        text: $text, focused: $focused, placeholder: placeholder,
+                        multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pastedImages: attach
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 12)
+                    .padding(.trailing, multiline ? 24 : 0)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("composer")
+                    .overlay(alignment: .topTrailing) {
+                        // As Telegram's: once the text runs to more than a line, it opens full screen.
+                        if multiline {
+                            Button {
+                                Haptics.select()
+                                expanded = true
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Quiet.muted)
+                                    .frame(width: 32, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Expand")
+                            .accessibilityHint("Writes in full screen")
+                            .accessibilityIdentifier("expand-composer")
+                            .transition(.opacity)
                         }
-                        Button { showFiles = true } label: { Label("File", systemImage: "doc") }
-
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Quiet.ink2)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Attach")
-                    .accessibilityIdentifier("attach")
-                    ComposerField(text: $text, focused: $focused, placeholder: placeholder, pastedImages: attach)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 12)
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("composer")
                 }
                 actionButtons
             }
@@ -125,23 +133,16 @@ struct Composer: View {
         .animation(.quietMotion, value: replyTo?.id)
         .animation(.quietMotion, value: attachments.count)
         .onDisappear { _ = recorder.finish(cancel: true) }
-        .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: 10, matching: .images)
-        .onChange(of: picked) { _, items in load(items) }
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker { image in
-                if let photo = try? PhotoPreparation.jpeg(from: image) { attachments.append(photo) }
-            }
-            .ignoresSafeArea()
-        }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            for url in urls.prefix(10 - attachments.count) {
-                do {
-                    attachments.append(try DocumentPreparation.attachment(at: url))
-                } catch {
-                    model.toast = .init(text: error.localizedDescription, isError: true)
-                }
-            }
+        .fullScreenCover(isPresented: $expanded) {
+            ExpandedComposer(
+                text: $text, attachments: $attachments, placeholder: placeholder,
+                title: topic.map { model.state.displayName($0) } ?? "Muxscope", send: send,
+                voice: model.listing.transcription ? { note in
+                    model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
+                    replyTo = nil
+                } : nil
+            )
+            .environment(model)
         }
         .onChange(of: replyTo?.id) { _, id in if id != nil { focused = true } }
         .onAppear { if text.isEmpty { text = model.draft(topic) } }
@@ -257,32 +258,7 @@ struct Composer: View {
 
     /// Pasted images join the attachments as picked photos do, within the same ten.
     private func attach(_ images: [UIImage]) {
-        let room = max(0, 10 - attachments.count)
-        for image in images.prefix(room) {
-            do {
-                attachments.append(try PhotoPreparation.jpeg(from: image))
-            } catch {
-                model.toast = .init(text: error.localizedDescription, isError: true)
-            }
-        }
-        if images.count > room {
-            model.toast = .init(text: "A message takes at most 10 attachments.", isError: true)
-        }
-    }
-
-    private func load(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        Task {
-            for item in items.prefix(10 - attachments.count) {
-                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-                do {
-                    attachments.append(try PhotoPreparation.jpeg(from: data))
-                } catch {
-                    model.toast = .init(text: error.localizedDescription, isError: true)
-                }
-            }
-            picked = []
-        }
+        AttachButton.attach(images, to: &attachments, model: model)
     }
 }
 

@@ -52,6 +52,8 @@ struct TopicListView: View {
         /// Started from a project: the sheet offers that project alone.
         var here = false
         var id: String { (project ?? "") + "|\(manager)|\(here)|" + members.joined(separator: ",") }
+        /// A manager for chosen chats: the sheet with its team.
+        var forTeam: Bool { manager && !members.isEmpty }
     }
 
     var body: some View {
@@ -124,10 +126,14 @@ struct TopicListView: View {
             // The projects list counts exited conversations history keeps.
             if layout == .projects && model.history.isEmpty { await model.refreshHistory() }
         }
-        .sheet(item: $newAgent) { target in
+        // A manager for the chats chosen keeps its sheet, with its team; every other new chat is the full screen.
+        .sheet(item: Binding(get: { newAgent.flatMap { $0.forTeam ? $0 : nil } }, set: { newAgent = $0 })) { target in
             NewAgentSheet(project: target.project, manager: target.manager, members: target.members, here: target.here) {
-                if target.manager && !target.members.isEmpty { withAnimation(.quietMotion) { selecting = false } }
+                withAnimation(.quietMotion) { selecting = false }
             }
+        }
+        .fullScreenCover(item: Binding(get: { newAgent.flatMap { $0.forTeam ? nil : $0 } }, set: { newAgent = $0 })) { target in
+            NewChatScreen(project: target.project).environment(model)
         }
         .sheet(isPresented: $newContainer) { NewContainerProjectSheet().environment(model) }
         .sheet(isPresented: $choosingManager) {
@@ -1082,8 +1088,8 @@ extension ChatAction {
         case .unmute: "bell"
         case .keep: "bookmark"
         case .unkeep: "bookmark.slash"
-        case .ephemeral: "timer"
-        case .notEphemeral: "timer.slash"
+        case .ephemeral: "flame"
+        case .notEphemeral: "infinity"
         case .status: "info.circle"
         case .terminal: "apple.terminal"
         case .rename: "pencil"
@@ -2206,7 +2212,7 @@ struct KeptMark: View {
 
     var body: some View {
         if ephemeral && !kept {
-            Image(systemName: "timer")
+            Image(systemName: "flame")
                 .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Ephemeral")

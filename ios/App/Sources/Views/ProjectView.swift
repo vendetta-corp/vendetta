@@ -187,7 +187,7 @@ struct ProjectView: View {
                 }
             }
         }
-        .sheet(isPresented: $newAgent) { NewAgentSheet(project: project, here: true) }
+        .fullScreenCover(isPresented: $newAgent) { NewChatScreen(project: project).environment(model) }
         .sheet(isPresented: $sharing) { ShareSheet(project: project).environment(model) }
         .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
         .sheet(isPresented: $containing) {

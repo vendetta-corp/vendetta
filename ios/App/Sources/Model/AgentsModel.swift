@@ -199,6 +199,9 @@ extension AppModel {
         await options
     }
 
+    /// The `create` argument a new agent's photos and voice notes go in, as a send's attachments.
+    static let createAttachmentsKey = "attachments"
+
     /// What a new agent can run with, and what a manager's agents run with
     /// unless it chose.
     func refreshLaunchOptions() async {
@@ -214,11 +217,13 @@ extension AppModel {
     /// A model or effort left out is the provider's own. A manager's `team`
     /// is what the agents it creates of its provider run with; a part left
     /// out is the config's. An agent's `prompt` is its first message, sent
-    /// once it takes input.
+    /// once it takes input, with `attachments`, photos and voice notes. An
+    /// `ephemeral` one goes once idle for the server's `ephemeral_after_ms`.
     @discardableResult
     func startAgent(
         in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
-        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = ""
+        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "",
+        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], created: ((WireCreatedAgent) -> Void)? = nil
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         // A received shared project starts it at its sharer's, by its group.
@@ -233,6 +238,8 @@ extension AppModel {
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !manager && !prompt.isEmpty { args["prompt"] = .string(prompt) }
+        if ephemeral { args["ephemeral"] = true }
+        if !manager && !attachments.isEmpty { args[Self.createAttachmentsKey] = .array(attachments.map(\.wire)) }
         if manager {
             args["manager"] = true
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
@@ -244,7 +251,7 @@ extension AppModel {
         // Its chat opens once it appears; a manager shows as starting at once.
         let pending = launches.start(
             project: project.name, provider: provider, manager: manager, chats: state.topics.keys, opens: chatsOpened,
-            shown: manager || !prompt.isEmpty)
+            shown: manager || !prompt.isEmpty || !attachments.isEmpty)
         // Its chat appears once the agent names its conversation, if ever.
         func expire(after seconds: UInt64) {
             Task { @MainActor [weak self] in
@@ -252,13 +259,15 @@ extension AppModel {
                 self?.launches.remove(pending)
             }
         }
-        switch await request("agents", "create", .object(args), timeout: manager ? 210 : prompt.isEmpty ? 90 : 120) {
+        let first = !prompt.isEmpty || !attachments.isEmpty
+        switch await request("agents", "create", .object(args), timeout: manager ? 210 : first ? 120 : 90) {
         case .done(let value):
             Haptics.success()
+            if let created, let reply = try? value.decode(WireCreatedAgent.self) { created(reply) }
             if manager, value["briefed"].bool == false {
                 let reason = value["brief_error"].string ?? "it did not take input in time"
                 toast = Toast(text: "The manager started in \(project.name) without its brief: \(reason)", isWarning: true)
-            } else if !manager, !prompt.isEmpty, value["prompted"].bool == false {
+            } else if !manager, first, value["prompted"].bool == false {
                 let reason = value["prompt_error"].string ?? "it did not take input in time"
                 toast = Toast(text: "The agent started in \(project.name) without your message: \(reason)", isWarning: true)
             } else {
