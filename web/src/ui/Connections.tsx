@@ -1,7 +1,7 @@
 // Providers on screen (docs/app-protocol.md "Providers"): Settings → Connections,
 // and the project source picker New project opens. Everything shown comes from
 // the provider's own data; nothing here names one.
-import { Box, Cloud, Code, Copy, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound, UsersRound } from "lucide-react";
+import { Box, ChevronRight, Cloud, Code, Copy, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound, UsersRound } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import {
   type ButtonAction,
@@ -150,7 +150,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
         ))}
       </div>
       {flow && <Flow provider={provider} flow={flow} call={call} />}
-      {!!provider.items?.length && <ProviderEntries entries={provider.items} label={provider.name} />}
+      {!!provider.items?.length && <ProviderItemsLink provider={provider} owner="" />}
       {refusal && (
         <p className="small tone-alarm-text provider__refusal" role="alert">
           {refusal}
@@ -158,6 +158,27 @@ function ProviderRow({ provider }: { provider: Provider }) {
       )}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </div>
+  );
+}
+
+/**
+ * A provider with rows, as one row that opens them on their own screen, as iOS
+ * has it: its icon, name, status line, and how many rows of each kind. `owner`
+ * is a person, `OWN_MACHINES`, or "" for this person's own (read-only).
+ */
+export function ProviderItemsLink({ provider, owner }: { provider: Provider; owner: string }) {
+  const counts = entryGroups(provider.items ?? []);
+  const href = `#/items/${encodeURIComponent(provider.id)}${owner ? `/${encodeURIComponent(owner)}` : ""}`;
+  return (
+    <a className="provider-items-link setting" href={href} aria-label={`${provider.name}: ${statusLine(provider)}`}>
+      <ProviderGlyph provider={provider} size={16} />
+      <span className="setting__text">
+        <strong>{provider.name}</strong>
+        <span className={cx("small", statusTone(provider) === "alarm" ? "tone-alarm-text" : "muted")}>{statusLine(provider)}</span>
+        {counts.length > 0 && <span className="small muted">{counts.map((g) => `${g.title || "Other"} ${g.entries.length}`).join(" · ")}</span>}
+      </span>
+      <ChevronRight size={16} aria-hidden className="muted" />
+    </a>
   );
 }
 

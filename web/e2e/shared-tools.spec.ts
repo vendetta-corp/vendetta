@@ -19,7 +19,9 @@ async function open(page: Page, route = "#/people", sharing = true) {
 }
 
 const picks = async () => (await (await fetch(`${MOCK}/sharing/picks`)).json()) as { people: Record<string, string[]>; machines: string[]; everyone: string[]; reloads: { name: string }[] };
-const tools = (page: Page, person: string) => page.getByRole("region", { name: person }).getByRole("group", { name: "Workshop tools" });
+/** A person's Workshop tools, on their own screen (`#/items/toolbox/<person>`), as People's row opens them. */
+const tools = (page: Page, person: string) => page.getByRole("region", { name: `For ${person}` }).getByRole("group", { name: "Workshop tools" });
+const itemsOf = (person: string) => `#/items/toolbox/${person}`;
 const entry = (scope: ReturnType<typeof tools>, title: string) => scope.getByRole("listitem", { name: title, exact: true });
 
 test.afterAll(async () => {
@@ -28,7 +30,7 @@ test.afterAll(async () => {
 
 test.describe("shared tools on People", () => {
   test("each person's rows: grouped, their status and detail, switches only where the row has them, unknown status and actions skipped", async ({ page }) => {
-    await open(page);
+    await open(page, itemsOf("ana"));
     const ana = tools(page, "Ana");
     await expect(ana.getByText("3 shared · 1 running conversation get new tools after a reload")).toBeVisible();
     await expect(ana.getByRole("heading", { name: /MCP server/ })).toContainText("2");
@@ -52,7 +54,7 @@ test.describe("shared tools on People", () => {
   });
 
   test("a skill's switch turns it on at once, as the worker reads it back", async ({ page }) => {
-    await open(page);
+    await open(page, itemsOf("ana"));
     const ana = tools(page, "Ana");
     const origami = entry(ana, "origami").getByRole("switch");
     await expect(origami).not.toBeChecked();
@@ -68,7 +70,7 @@ test.describe("shared tools on People", () => {
   });
 
   test("search narrows the rows by name or description", async ({ page }) => {
-    await open(page);
+    await open(page, itemsOf("ana"));
     const ana = tools(page, "Ana");
     const search = ana.getByRole("textbox", { name: "Search Workshop tools" });
     await search.fill("paper");
@@ -82,7 +84,7 @@ test.describe("shared tools on People", () => {
   });
 
   test("a server turned on asks to reload: Now sends the reload, Later does not", async ({ page }) => {
-    await open(page);
+    await open(page, itemsOf("boris"));
     const boris = tools(page, "Boris");
     await entry(boris, "switchboard").getByRole("switch").click();
     const ask = page.getByRole("dialog");
@@ -106,7 +108,7 @@ test.describe("shared tools on People", () => {
   });
 
   test("Reload their sessions asks, then reloads that person only", async ({ page }) => {
-    await open(page);
+    await open(page, itemsOf("ana"));
     const ana = tools(page, "Ana");
     await ana.getByRole("button", { name: "Reload their sessions" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Now" }).click();
@@ -116,7 +118,7 @@ test.describe("shared tools on People", () => {
   });
 
   test("Share with everyone: on for every person, each row's switch locked on; off again", async ({ page }) => {
-    await open(page);
+    await open(page, itemsOf("ana"));
     const ana = tools(page, "Ana");
     const boris = tools(page, "Boris");
     // Shared with everyone already: on and locked.
@@ -135,18 +137,23 @@ test.describe("shared tools on People", () => {
     await ask.getByRole("button", { name: "Share with everyone" }).click();
     await expect(sundials).toHaveAttribute("aria-pressed", "true");
     await expect(entry(ana, "sundials").getByRole("switch")).toBeDisabled();
+    await page.goto("/" + itemsOf("boris"));
     await expect(entry(boris, "sundials").getByRole("switch")).toBeChecked();
     expect((await picks()).everyone).toContain("skill:sundials");
     await entry(boris, "sundials").getByRole("button", { name: "Share sundials with everyone" }).click();
     await expect(ask.getByRole("heading", { name: "Stop sharing sundials with everyone?" })).toBeVisible();
     await expect(ask.getByText("Each person keeps it only where you turned it on for them.")).toBeVisible();
     await ask.getByRole("button", { name: "Stop sharing with everyone" }).click();
+    await expect(entry(boris, "sundials").getByRole("button", { name: "Share sundials with everyone" })).toHaveAttribute("aria-pressed", "false");
+    await page.goto("/" + itemsOf("ana"));
     await expect(entry(ana, "sundials").getByRole("switch")).not.toBeChecked();
     await expect(entry(ana, "sundials").getByRole("switch")).toBeEnabled();
     expect((await picks()).everyone).not.toContain("skill:sundials");
     // A server for everyone asks only about everyone, never about a reload, as on iOS.
     await entry(ana, "switchboard").getByRole("button", { name: "Share switchboard with everyone" }).click();
     await ask.getByRole("button", { name: "Share with everyone" }).click();
+    await expect(entry(ana, "switchboard").getByRole("switch")).toBeDisabled();
+    await page.goto("/" + itemsOf("boris"));
     await expect(entry(boris, "switchboard").getByRole("switch")).toBeChecked();
     await expect(page.getByText("Everyone’s running conversations get it after a reload. Reload them now?")).toHaveCount(0);
   });
@@ -156,7 +163,10 @@ test.describe("shared tools on People", () => {
     const own = page.getByRole("region", { name: "Your container projects" });
     const regions = page.locator("section.person");
     await expect(regions.first()).toHaveAttribute("aria-label", "Your container projects");
-    const picker = own.getByRole("group", { name: "Workshop tools" });
+    // A row that opens them, with how many of each kind.
+    await own.getByRole("link", { name: /^Workshop tools/ }).click();
+    await expect(page).toHaveURL(/#\/items\/toolbox\/_machines$/);
+    const picker = page.getByRole("region", { name: "For your container projects" }).getByRole("group", { name: "Workshop tools" });
     await expect(entry(picker, "origami").getByRole("switch")).toBeChecked();
     await expect(picker.getByRole("button", { name: /with everyone/ })).toHaveCount(0);
     // Everyone's picks are people's, not the admin's own machines'.
@@ -175,7 +185,10 @@ test.describe("shared tools on People", () => {
 test.describe("shared tools in Connections", () => {
   test("a person's rows are read-only beneath their provider, unknown status shown as its detail", async ({ page }) => {
     await open(page, "#/settings", false);
-    const given = page.getByRole("region", { name: "Connections" }).getByRole("group", { name: "Tools from Georgi", exact: true });
+    // Connections lists it as a row that opens its own screen, as on iOS.
+    await page.getByRole("region", { name: "Connections" }).getByRole("link", { name: /^Tools from Georgi/ }).click();
+    await expect(page).toHaveURL(/#\/items\/given-tools$/);
+    const given = page.getByRole("main", { name: "Tools from Georgi" }).getByRole("group", { name: "Tools from Georgi", exact: true });
     await expect(given.getByText("4 from Georgi")).toBeVisible();
     await expect(given.getByRole("listitem")).toHaveCount(4);
     await expect(given.getByRole("heading", { name: /MCP server/ })).toBeVisible();

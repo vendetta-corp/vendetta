@@ -115,9 +115,12 @@ test.describe("people", () => {
     await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
     await voice.click();
-    await expect(takes.getByLabel("Build the image: running")).toBeVisible();
+    // Its job shows under In progress, saying what it switches, as on iOS.
+    const progress = page.getByRole("region", { name: "In progress" });
+    await expect(progress.getByText("Turning Speech off for Ana")).toBeVisible();
+    await expect(progress.getByLabel("Build the image: running")).toBeVisible();
     await expect(voice).toBeDisabled();
-    await expect(takes.locator(".job")).toHaveCount(0, { timeout: 15_000 });
+    await expect(progress).toHaveCount(0, { timeout: 15_000 });
     await expect(voice).toBeEnabled();
     await expect(voice).not.toBeChecked();
     await expect(takes.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toHaveCount(0);
@@ -221,6 +224,22 @@ test.describe("a container project never finished", () => {
 });
 
 test.describe("container projects", () => {
+  test("the machine panel offers what its state allows, as on iOS: Stop and Update Muxscope inside while running, Start and Fetch branches once stopped", async ({ page }) => {
+    await open(page, "#/project/groceries");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await expect(dialog(page).getByText("Running")).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
+    await expect(dialog(page).getByRole("button", { name: "Fetch branches" })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Update Muxscope inside" })).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await open(page, "#/project/garden");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await expect(dialog(page).getByRole("button", { name: "Start" })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
+    await expect(dialog(page).getByRole("button", { name: "Fetch branches" })).toBeVisible();
+  });
+
   test("a container project's machine panel stops and starts it", async ({ page }) => {
     await open(page, "#/project/groceries");
     await page.getByRole("button", { name: "Machine" }).click();

@@ -70,7 +70,8 @@ export type Route =
   | { kind: "history" }
   | { kind: "settings"; section?: "connections" | "claude-login" }
   | { kind: "people" }
-  | { kind: "sharing" };
+  | { kind: "sharing" }
+  | { kind: "items"; provider: string; owner: string };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
 export function applyAccent(choice: string, custom: string) {
@@ -98,6 +99,8 @@ export function routePath(route: Route): string {
       return route.project ? `schedules/${encodeURIComponent(route.project)}/${encodeURIComponent(route.id)}` : `schedule/${encodeURIComponent(route.id)}`;
     case "settings":
       return route.section ?? "settings";
+    case "items":
+      return `items/${encodeURIComponent(route.provider)}${route.owner ? `/${encodeURIComponent(route.owner)}` : ""}`;
     default:
       return route.kind;
   }
@@ -145,8 +148,8 @@ export function parseRoute(hash: string): Route {
     case "claude-login":
       return { kind: "settings", section: head };
     case "items":
-      // A provider's rows open from Connections (one's own) or People (a person's, the admin's machines).
-      return rest[1] ? { kind: "people" } : { kind: "settings", section: "connections" };
+      // A provider's rows: one's own (from Connections), or a person's or the admin's machines' (from People).
+      return rest[0] ? { kind: "items", provider: decodeURIComponent(rest[0]), owner: rest[1] ? decodeURIComponent(rest[1]) : "" } : { kind: "settings", section: "connections" };
     case "schedule":
       return tail ? { kind: "schedule", id: tail } : { kind: "schedules" };
     default:

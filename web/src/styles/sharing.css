@@ -500,3 +500,27 @@
   gap: var(--space-xs);
   justify-items: start;
 }
+
+/* People's In progress: each job's title over its steps. */
+.people__job {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) 0;
+}
+.people__job + .people__job {
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+/* A provider with rows, as one row that opens them. */
+.provider-items-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-tag);
+}
+.provider-items-link:hover {
+  background: var(--color-paper-2);
+}
+.machine-panel__said {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -156,6 +156,48 @@ export function jobSteps(job: Job): { step: string; label: string; state: StepSt
   });
 }
 
+/**
+ * The machine's error worth showing beside its state, as iOS's `shownError`:
+ * any state's, but none while a start or stop settles, and none for a link
+ * that merely ended ("channel closed"), which "Not reachable" already says.
+ */
+export function machineError(project: Pick<ContainerProject, "error" | "state">, settling: boolean): string | undefined {
+  const error = project.error?.trim();
+  if (!error || settling) return undefined;
+  if (project.state === "unreachable" && /channel closed/i.test(error)) return undefined;
+  return error;
+}
+
+/** What a job does, as its row says: "Adding ana", "Updating everyone", as iOS's `WireJob.title`. */
+export function jobTitle(job: Pick<Job, "kind" | "target">): string {
+  const everyone = !job.target || job.target === "all";
+  switch (job.kind) {
+    case "instance_add":
+      return `Adding ${job.target}`;
+    case "instance_update":
+      return everyone ? "Updating everyone" : `Updating ${job.target}`;
+    case "instance_remove":
+      return `Removing ${job.target}`;
+    case "project_create":
+      return `Creating ${job.target}`;
+    case "project_remove":
+      return `Removing ${job.target}`;
+    case "machine_recreate":
+      return `Recreating ${job.target}`;
+  }
+  return job.target;
+}
+
+/** A provider switch's job row: "Turning Voice off for Ana". */
+export function switchTitle(name: string, on: boolean, person: string): string {
+  return `Turning ${name} ${on ? "on" : "off"} for ${person}`;
+}
+
+/** The People screen's In progress: every person's add, update, or removal still running or failed, from any device, newest first. */
+export function peopleJobs(jobs: readonly Job[] | undefined): Job[] {
+  return (jobs ?? []).filter((j) => (j.kind === "instance_add" || j.kind === "instance_update" || j.kind === "instance_remove") && (j.state === "running" || j.state === "failed")).sort((a, b) => b.started_ms - a.started_ms);
+}
+
 export function parseInstances(value: unknown): Instance[] {
   return arr(obj(value).instances).flatMap((item): Instance[] => {
     const i = obj(item);

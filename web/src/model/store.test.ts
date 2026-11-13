@@ -763,8 +763,9 @@ describe("routes", () => {
     expect(parseRoute("#/sharing")).toEqual({ kind: "sharing" });
     expect(parseRoute("#/connections")).toEqual({ kind: "settings", section: "connections" });
     expect(parseRoute("#/claude-login")).toEqual({ kind: "settings", section: "claude-login" });
-    expect(parseRoute("#/items/github")).toEqual({ kind: "settings", section: "connections" });
-    expect(parseRoute("#/items/github/ana")).toEqual({ kind: "people" });
+    expect(parseRoute("#/items/github")).toEqual({ kind: "items", provider: "github", owner: "" });
+    expect(parseRoute("#/items/github/ana")).toEqual({ kind: "items", provider: "github", owner: "ana" });
+    expect(routePath({ kind: "items", provider: "github", owner: "_machines" })).toBe("items/github/_machines");
     expect(routePath({ kind: "settings", section: "connections" })).toBe("connections");
     expect(routePath({ kind: "settings" })).toBe("settings");
   });
