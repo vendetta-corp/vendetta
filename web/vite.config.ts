@@ -15,7 +15,7 @@ function commit(): string {
 // exactly as it does when the messaging plugin serves the built files.
 const backend = process.env.MUXSCOPE_APP ?? "ws://127.0.0.1:8797";
 
-// Every browser that runs the client reads WOFF2; the WOFF fallbacks would only double the inlined fonts.
+// Every browser that runs the client reads WOFF2; the WOFF fallbacks would only be files never fetched.
 const woff2Only = {
   name: "woff2-only",
   enforce: "pre" as const,
@@ -50,13 +50,15 @@ export default defineConfig({
     // Media streams on the same port as the socket, as the plugin serves it.
     proxy: { "/v1": { target: backend, ws: true }, "/media": { target: backend.replace(/^ws/, "http") } },
   },
-  // Fonts and icons inline, so the plugin serves only the page, one script, one stylesheet, and the
-  // kit's WebAssembly, which the page's policy lets it fetch but not read from a data URL.
+  // Icons inline. Fonts are files the browser fetches only for the scripts and weights a page
+  // shows, cached for good under their hashed names (assets/), and swapped in when they arrive;
+  // the kit's WebAssembly is a file too, which the page's policy lets it fetch but not read from a data URL.
   build: {
     outDir: "dist",
     sourcemap: false,
     chunkSizeWarningLimit: 900,
-    assetsInlineLimit: (file: string, content: Buffer) => !file.endsWith(".wasm") && content.length < 100_000,
+    assetsInlineLimit: (file: string, content: Buffer) =>
+      !file.endsWith(".wasm") && !file.endsWith(".woff2") && content.length < 100_000,
   },
   // The module cache keeps a test's old glob, which would skip new server fixtures.
   test: { include: ["src/**/*.test.ts"], fsModuleCache: false },
