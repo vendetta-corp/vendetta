@@ -232,6 +232,39 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   await expect(page.getByRole("switch", { name: "Show thinking" })).toHaveAttribute("aria-checked", "false");
 });
 
+test("shows the agent's tool calls between its responses, and hides them from Settings for this browser", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  const said = chat.locator(".message", { hasText: "Ported the ranking" });
+  const calls = said.locator(".tool-line");
+  await expect(calls).toHaveCount(2);
+  await expect(calls.nth(0).locator(".tool-line__name")).toHaveText("Bash");
+  await expect(calls.nth(1).locator(".tool-line__detail")).toHaveText("(web/src/ui/Composer.tsx)");
+
+  await page.goto("/#/settings");
+  const toggle = page.getByRole("switch", { name: "Show tool calls" });
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  // The live tool is its own setting, still on.
+  await expect(page.getByRole("switch", { name: "Show live tool" })).toHaveAttribute("aria-checked", "true");
+  await page.goto("/#/topic/t1");
+  await expect(said).toContainText("Now wiring the composer.");
+  await expect(chat.locator(".message .tool-line")).toHaveCount(0);
+  // A response that was only tool calls is gone, and folding counts what shows.
+  await page.goto("/#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  const t4 = page.getByRole("main");
+  await expect(t4.locator(".message--agent", { hasText: "Looking at that now." })).toBeVisible();
+  await expect(t4.locator(".message .tool-line")).toHaveCount(0);
+  // The choice holds after a reload.
+  await page.goto("/#/topic/t1");
+  await page.reload();
+  await expect(said).toContainText("Now wiring the composer.");
+  await expect(chat.locator(".message .tool-line")).toHaveCount(0);
+});
+
 test("shows the running agent's current tool call in its working line as calls start and finish", async ({ page }) => {
   await open(page, "#/topic/t1");
   const chat = page.getByRole("main", { name: "Web client parity" });
@@ -323,7 +356,7 @@ test("dims the turn's last tool call while none is open, without a count", async
 
 test("hides the current tool call from Settings for this browser", async ({ page }) => {
   await open(page, "#/settings");
-  const toggle = page.getByRole("switch", { name: "Show current tools" });
+  const toggle = page.getByRole("switch", { name: "Show live tool" });
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "false");

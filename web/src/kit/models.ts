@@ -4,7 +4,7 @@ import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable } from "./rust";
+import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable, withoutToolCalls } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom, parseShareTo, parseShared } from "./sharing";
 
@@ -630,16 +630,34 @@ export function said(message: Message): string[] {
   return (message.responses ?? []).filter((_, index) => !isThinking(message, index));
 }
 
+/** withoutToolCalls's results by text, as each render asks again; the oldest go first past 2,000. */
+const untooled = new Map<string, string>();
+
+/** A response without its tool-call lines (`⏺ Bash(cargo test)`); empty when it held only those. */
+export function withoutTools(text: string): string {
+  if (!text.includes("\u23FA")) return text;
+  let value = untooled.get(text);
+  if (value === undefined) {
+    value = withoutToolCalls(text);
+    if (untooled.size >= 2000) untooled.delete(untooled.keys().next().value as string);
+    untooled.set(text, value);
+  }
+  return value;
+}
+
 /**
  * How the chat shows a message. Each response of a running turn becomes its
  * own agent message, followed by the status and plan. Thinking is plain text,
- * and left out entirely when it is hidden.
+ * and left out entirely when it is hidden; hidden tool calls leave a response
+ * without its tool lines, or out when it held only those.
  */
-export function displayed(message: Message, showThinking = true): Message[] {
+export function displayed(message: Message, showThinking = true, showToolCalls = true): Message[] {
   if (!message.responses?.length) return [message];
-  const shown: Message[] = message.responses.flatMap((text, index): Message[] => {
+  const shown: Message[] = message.responses.flatMap((said, index): Message[] => {
     const thought = isThinking(message, index);
     if (thought && !showThinking) return [];
+    const text = showToolCalls || thought ? said : withoutTools(said);
+    if (!text) return [];
     return [
       {
         ...message,

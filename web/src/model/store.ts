@@ -380,6 +380,8 @@ export class AppStore {
    * tasks, or schedules. Advanced shows everything.
    */
   simple: boolean = readLocal("simple", true);
+  /** The tool calls agents made show in chats, between their responses; this device's choice. */
+  showToolCalls: boolean = readLocal("showToolCalls", true);
   /** A running agent's tool calls in flight show in its chat's working line; this device's choice. */
   showCurrentTools: boolean = readLocal("showCurrentTools", true);
   /** Chats a project lists before "See all"; 0 lists them all. */
@@ -1422,6 +1424,12 @@ export class AppStore {
   setShowThinking(value: boolean) {
     this.showThinking = value;
     writeLocal("showThinking", value);
+    this.changed();
+  }
+
+  setShowToolCalls(value: boolean) {
+    this.showToolCalls = value;
+    writeLocal("showToolCalls", value);
     this.changed();
   }
 

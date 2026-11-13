@@ -231,8 +231,8 @@ export function ToolLine({ name, detail, more = 0, done, title, className }: { n
 }
 
 function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQuotes?: boolean; onLink?: LinkHandler; index: number }) {
-  // Simple mode shows what the agent says, never its tool calls.
-  const simple = useApp((s) => s.simple);
+  // Simple mode shows what the agent says, never its tool calls; nor does this device with them hidden.
+  const hidesTools = useApp((s) => s.simple || !s.showToolCalls);
   switch (block.type) {
     case "heading": {
       const Tag = (block.level <= 2 ? "h4" : "h5") as "h4";
@@ -287,7 +287,7 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
     case "rule":
       return <hr />;
     case "tool":
-      return simple ? null : <ToolLine name={block.name} detail={block.detail} />;
+      return hidesTools ? null : <ToolLine name={block.name} detail={block.detail} />;
   }
 }
 

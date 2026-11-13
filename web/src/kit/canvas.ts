@@ -480,8 +480,8 @@ export interface Glance {
  * turn on its own, thinking only while it shows), and while running the
  * turn's status.
  */
-export function glance(messages: readonly Message[], showThinking: boolean, running: boolean): Glance {
-  const expanded = messages.flatMap((m) => displayed(m, showThinking));
+export function glance(messages: readonly Message[], showThinking: boolean, running: boolean, showToolCalls = true): Glance {
+  const expanded = messages.flatMap((m) => displayed(m, showThinking, showToolCalls));
   // A resolved question is one message, with the owner's typed replies to it inside.
   const shown = groupingQuestions(groupingImages(expanded.filter((m) => !isStatus(m))));
   const ownerAt = shown.findLastIndex((m) => m.from === "owner");
