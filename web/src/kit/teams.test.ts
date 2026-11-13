@@ -101,15 +101,14 @@ describe("teams in the tree", () => {
     expect(rows(sectionOf(tree, "shop"))).toEqual(["cart", "loop1", "  into-loop", "loop2", "self", "under-master"]);
   });
 
-  it("starts again at the top level past the deepest level, with the rest of the chain beneath", () => {
+  it("lists the rest of a chain past the deepest level at that level, as iOS does", () => {
     const chain = Array.from({ length: chat.MAX_TEAM_DEPTH + 3 }, (_, i) => topic(`d${i}`, "idle", "g1", { manager: true, created_ms: 100 - i, ...(i ? { managed_by: `d${i - 1}` } : {}) }));
     const state = world((topics) => [...topics, ...chain]);
     const section = sectionOf(chat.tree(state), "muxscope")!;
     const depth = (id: string) => section.rows.find((r) => r.topic.id === id)?.depth;
     expect(depth(`d${chat.MAX_TEAM_DEPTH}`)).toBe(chat.MAX_TEAM_DEPTH);
-    expect(depth(`d${chat.MAX_TEAM_DEPTH + 1}`)).toBe(0);
-    expect(depth(`d${chat.MAX_TEAM_DEPTH + 2}`)).toBe(1);
-    expect(rowMemberTag(state, section.rows.find((r) => r.topic.id === `d${chat.MAX_TEAM_DEPTH + 1}`)!)).toBe(`d${chat.MAX_TEAM_DEPTH}`);
+    expect(depth(`d${chat.MAX_TEAM_DEPTH + 1}`)).toBe(chat.MAX_TEAM_DEPTH);
+    expect(depth(`d${chat.MAX_TEAM_DEPTH + 2}`)).toBe(chat.MAX_TEAM_DEPTH);
   });
 
   it("lists a sub-manager whose manager is not shown at the top level, its own team still beneath it", () => {
@@ -118,9 +117,9 @@ describe("teams in the tree", () => {
     expect(rows(sectionOf(chat.tree(state), "muxscope"))).toEqual(["c", "boss", "  lead", "    b", "    a", "    x"]);
   });
 
-  it("keeps a sub-manager's team beneath it when pinning one of its members, and moves the whole tree", () => {
+  it("keeps a sub-manager's team beneath it when pinning one of its members, first among them", () => {
     const tree = chat.tree(nested());
-    expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["a"] }), "muxscope"))).toEqual(["boss", "  lead", "    a", "    b", "    x", "  w", "c"]);
+    expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["a"] }), "muxscope"))).toEqual(["c", "boss", "  lead", "    a", "    b", "    x", "  w"]);
   });
 
   it("keeps only some rows, a sub-manager whose manager is left out at the top level with its team beneath", () => {
@@ -129,9 +128,9 @@ describe("teams in the tree", () => {
     expect(chat.keepRows(section.rows, (t) => t.id !== "lead").map((r) => `${"  ".repeat(r.depth)}${r.topic.id}`)).toEqual(["c", "boss", "b", "a", "x", "  w"]);
   });
 
-  it("moves a team as one when pinning, its pinned members first beneath the manager", () => {
+  it("puts a pinned member first beneath its manager, and a pinned chat first at its level, as iOS does", () => {
     const tree = chat.tree(world());
-    expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["a"] }), "muxscope"))).toEqual(["lead", "  a", "  b", "  x", "c"]);
+    expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["a"] }), "muxscope"))).toEqual(["c", "lead", "  a", "  b", "  x"]);
     expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["c", "x"] }), "muxscope"))).toEqual(["c", "lead", "  x", "  b", "  a"]);
     expect(rows(sectionOf(arrange(tree, { projects: [], chats: [] }), "muxscope"))).toEqual(rows(sectionOf(tree, "muxscope")));
   });

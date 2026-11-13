@@ -43,15 +43,8 @@ public struct SimpleSection: Equatable, Sendable, Identifiable {
     /// The chats shown: every one working or needing the person, then the
     /// newest others up to `limit`, in the list's order, until asked for more.
     public func shown(expanded: Bool, limit: Int = SimpleHome.limit) -> [Topic] {
-        guard !expanded else { return chats }
-        let kept = Set(chats.filter { SimpleState.shown($0.state) != .idle }.map(\.id))
-        var room = max(0, limit - kept.count)
-        return chats.filter { chat in
-            if kept.contains(chat.id) { return true }
-            guard room > 0 else { return false }
-            room -= 1
-            return true
-        }
+        let shown = treeSimpleShown(states: chats.map(\.state.rawValue), expanded: expanded, limit: UInt32(limit))
+        return zip(chats, shown).filter(\.1).map(\.0)
     }
 
     /// How many chats "Show N more" reveals.
@@ -87,10 +80,9 @@ public enum SimpleHome {
     /// shared ones) stay, empty, as `withProjects` adds them.
     public static func sections(_ tree: Tree, activity: (Topic) -> Int64) -> [SimpleSection] {
         tree.sections.map { section in
-            let chats = section.rows.flatMap { [$0.topic] + $0.members }
-            var seen = Set<String>()
-            let unique = chats.filter { seen.insert($0.id).inserted }
-            return SimpleSection(section: section, chats: unique.sorted { activity($0) > activity($1) })
+            let (rows, topics) = section.kit
+            let simple = treeSimple(rows: rows, activity: topics.map(activity), states: topics.map(\.state.rawValue), expanded: true)
+            return SimpleSection(section: section, chats: simple.chats.map { topics[Int($0)] })
         }
     }
 }

@@ -290,7 +290,7 @@ struct PageSendPanel: View {
             }
         case .working(let line):
             agentLine {
-                Text(line ?? "The agent finished without a reply").font(.subheadline)
+                Text(line ?? PageReply.noReply).font(.subheadline)
                     .foregroundStyle(line == nil ? .secondary : .primary).lineLimit(2)
             }
         case .waiting:
@@ -303,14 +303,7 @@ struct PageSendPanel: View {
         }
     }
 
-    private func waiting(_ sent: Message?) -> String {
-        switch sent?.delivery {
-        case .sending: "Sending…"
-        case .failed: "Not sent"
-        case .rejected: sent.map(RefusalSheet.reason) ?? "The agent didn't take it"
-        default: "Waiting for the agent…"
-        }
-    }
+    private func waiting(_ sent: Message?) -> String { PageReply.waiting(sent) }
 
     private func agentLine(@ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 8) { content() }

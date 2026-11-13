@@ -278,7 +278,7 @@ test("reads a Codex agent's limits from the chat list, and says when a provider 
   await page.getByRole("menuitem", { name: "Usage & Context" }).click();
   const omp = page.getByRole("dialog", { name: "Release notes" });
   await expect(omp.getByText("Sonnet 5")).toBeVisible();
-  await expect(omp.getByRole("region", { name: "Model" })).toContainText("Anthropic");
+  await expect(omp.getByRole("region", { name: "Model" })).toContainText("Claude");
   await expect(omp.getByRole("region", { name: "Context" })).toContainText("48.2k tokens in context");
   await expect(omp.getByRole("meter")).toHaveCount(0);
   await expect(omp.getByRole("region", { name: "This session" })).toContainText("Cost$1.23");

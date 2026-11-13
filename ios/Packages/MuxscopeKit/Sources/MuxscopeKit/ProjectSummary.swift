@@ -92,8 +92,7 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
 extension TreeSection {
     /// Whether `title` holds `query`, whatever the case, or there is none.
     public static func matches(_ title: String, _ query: String) -> Bool {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        return query.isEmpty || title.localizedCaseInsensitiveContains(query)
+        treeTitleMatches(title: title, query: query)
     }
 
     /// The agents whose names hold `query`, as a project's screen searches
@@ -101,13 +100,9 @@ extension TreeSection {
     /// with those of its members that do, at any depth.
     public func matching(_ query: String) -> TreeSection {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return self }
-        func kept(_ row: TreeRow) -> TreeRow? {
-            if Self.matches(row.topic.title, query) { return row }
-            let team = row.team.compactMap(kept)
-            return team.isEmpty ? nil : TreeRow(topic: row.topic, team: team)
-        }
+        let (rows, topics) = kit
         var section = self
-        section.rows = rows.compactMap(kept)
+        section.rows = Self.nested(treeMatching(rows: rows, titles: topics.map(\.title), query: query), topics: topics)
         return section
     }
 }

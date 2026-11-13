@@ -4,12 +4,13 @@ import { ArrowUpRight, Download, Maximize2, MoreHorizontal, Pin as PinIcon, PinO
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { type Blob, inFlight, toolText } from "../kit/models";
-import { exchange, pageDocument, pageTitle, pinOf, stateProblem } from "../kit/pages";
+import { NO_REPLY, exchange, pageDocument, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Dots } from "./Bars";
 import { Button, Dialog, Menu, type MenuItem, Spinner, cx, useBlobUrl, useMenu } from "./common";
 import { Markdown, ToolLine } from "./Markdown";
 import { DeliveryMark } from "./MessageRow";
+import { AnsweredCard } from "./QuestionCard";
 
 /** A page by its blob: the one a message carries, or the one a pin names. */
 export interface PageRef {
@@ -163,10 +164,42 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
   const list = useApp((s) => s.state.messages[topic ?? ""]);
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   const agent = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
-  const { sent, working, reply } = useMemo(() => exchange(list ?? [], clientId), [list, clientId]);
+  const { sent, reply } = useMemo(() => exchange(list ?? [], clientId), [list, clientId]);
   const tool = inFlight(info).at(-1);
   const running = info?.state === "running";
   if (!sent) return null;
+  // As iOS words it: the reply, an answered question's card, a question to answer, the work, or how the send went.
+  let answer: React.ReactNode;
+  if (reply.kind === "reply" && reply.message.answered) answer = <AnsweredCard answered={reply.message.answered} />;
+  else if (reply.kind === "reply")
+    answer = (
+      <div className="sent-panel__reply" aria-label="Reply">
+        <Markdown text={reply.message.text} />
+      </div>
+    );
+  else if (reply.kind === "question")
+    answer = (
+      <div className="sent-panel__working" role="status">
+        <span>The agent asked you a question</span>
+        <button type="button" className="sent-panel__link" onClick={onOpenChat}>
+          Answer
+        </button>
+      </div>
+    );
+  else if (reply.kind === "working")
+    answer = (
+      <div className="sent-panel__working" role="status">
+        {running && <Dots />}
+        {running && tool ? <ToolLine name={tool.name} detail={tool.detail} done={tool.done} title={toolText(tool)} /> : <span className={cx(!reply.line && "muted")}>{reply.line ?? (running ? "Working" : NO_REPLY)}</span>}
+      </div>
+    );
+  else
+    answer = (
+      <div className="sent-panel__waiting muted small" role="status">
+        {(running || sent.delivery === "sending") && <Dots />}
+        {waitingText(sent)}
+      </div>
+    );
   return (
     <section className="sent-panel" aria-label="Sent from this page">
       <header className="sent-panel__head">
@@ -183,20 +216,8 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
             <DeliveryMark message={sent} />
           </span>
         </div>
-        {reply ? (
-          <div className="sent-panel__reply" aria-label="Reply">
-            {reply.format === "markdown" ? <Markdown text={reply.text} /> : <p className="plain">{reply.text}</p>}
-          </div>
-        ) : running || working ? (
-          <div className="sent-panel__working" role="status">
-            <Dots />
-            {tool ? <ToolLine name={tool.name} detail={tool.detail} done={tool.done} title={toolText(tool)} /> : <span>{working ?? "Working"}</span>}
-          </div>
-        ) : sent.delivery === "failed" ? null : (
-          <div className="sent-panel__waiting muted small" role="status">
-            {sent.delivery === "sending" ? "Sending" : "Waiting for the agent"}
-          </div>
-        )}
+        {sent.delivery === "failed" && sent.error && <p className="sent-panel__error tone-alarm-text small">{sent.error}</p>}
+        {answer}
       </div>
     </section>
   );

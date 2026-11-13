@@ -1,6 +1,7 @@
 // Agents' interactive pages: which page a blob is, a chat's pins, what a page
 // sent and the agent's answer, and the document a page runs in.
-import { type Message, type Pin, latestLine } from "./models";
+import { type Message, type Pin, isBlank } from "./models";
+import * as kit from "./rust";
 
 /** A page's saved state is at most this many bytes of JSON. */
 export const PAGE_STATE_LIMIT = 256 * 1024;
@@ -82,33 +83,51 @@ export function newestFirst(pins: Pin[]): Pin[] {
   return pins.slice().reverse();
 }
 
+/** What the agent made of a message sent from a page, as iOS's `PageReply`. */
+export type PageReply =
+  /** Nothing yet. */
+  | { kind: "waiting" }
+  /** The turn is running; its newest line, when it has said more than thinking. */
+  | { kind: "working"; line?: string }
+  /** A question waiting for the owner. */
+  | { kind: "question"; message: Message }
+  /** The final reply, or a notice such as a refusal. */
+  | { kind: "reply"; message: Message };
+
 /** What a page sent and the agent's answer so far, from the chat's messages. */
 export interface Exchange {
   /** The message as the chat holds it: sending, then delivered. */
   sent?: Message;
-  /** The newest line of the agent's work since, while it has no reply. */
-  working?: string;
-  /** What the agent said back: its final reply, or a notice. */
-  reply?: Message;
+  reply: PageReply;
 }
 
+/** A question menu that takes no more answers. */
+const resolvedQuestion = (m: Message): boolean => m.format === "question" && !!m.question && (m.question.resolved === true || m.buttons.length === 0);
+
 /**
- * The exchange a page started with the message sent under `clientId`: the
- * agent's messages after it, up to the owner's next one.
+ * The exchange a page started with the message sent under `clientId`: every
+ * agent message after it, oldest first, without transcript copies, read by the
+ * shared kit; alerts, timers, blank messages, and questions that take no more
+ * answers are not the answer.
  */
 export function exchange(list: Message[], clientId: string): Exchange {
-  const index = list.findIndex((m) => m.from === "owner" && m.clientId === clientId);
-  if (index < 0) return {};
-  const after: Message[] = [];
-  for (const message of list.slice(index + 1)) {
-    if (message.from === "owner") break;
-    after.push(message);
-  }
-  const reply = after.findLast((m) => m.format !== "progress" && !!(m.text || m.blobs.length));
-  const progress = after.findLast((m) => m.format === "progress");
-  const working = !reply && progress ? latestLine(progress) || undefined : undefined;
-  return { sent: list[index], working, reply };
+  const index = list.findLastIndex((m) => m.from === "owner" && m.clientId === clientId);
+  if (index < 0) return { reply: { kind: "waiting" } };
+  const replies = list.slice(index + 1).filter((m) => m.from === "agent" && !m.history);
+  const facts = replies.map((m) => ({ skip: !!m.alert || !!m.timer || isBlank(m) || resolvedQuestion(m), format: m.format, responses: m.responses ?? [], thinking: m.thinking ?? [] }));
+  const read = JSON.parse(kit.pageReply(JSON.stringify(facts))) as { kind: PageReply["kind"]; index: number | null; line: string | null };
+  const reply: PageReply =
+    read.kind === "working" ? { kind: "working", ...(read.line !== null ? { line: read.line } : {}) } : (read.kind === "question" || read.kind === "reply") && read.index !== null ? { kind: read.kind, message: replies[read.index] } : { kind: "waiting" };
+  return { sent: list[index], reply };
 }
+
+/** What the panel says while the agent has said nothing: how the send went. */
+export function waitingText(sent: Message | undefined): string {
+  return kit.pageWaitingText(sent?.delivery, sent?.reason);
+}
+
+/** What the panel says of a turn that ended with no reply. */
+export const NO_REPLY = "The agent finished without a reply";
 
 /** Whether a page's value fits as saved state: JSON, and small enough. */
 export function stateProblem(value: unknown): string | undefined {

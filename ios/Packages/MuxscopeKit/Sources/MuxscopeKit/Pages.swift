@@ -83,31 +83,27 @@ public enum PageReply: Equatable, Sendable {
     /// timers are their own thing, and a question that takes no more answers
     /// is over.
     public init(_ replies: [Message]) {
-        guard
-            let last = replies.last(where: {
-                $0.alert == nil && $0.timer == nil && !$0.isBlank && !$0.isResolvedQuestion
+        let read = pageReply(
+            replies: replies.map {
+                KitReplyFacts(
+                    skip: $0.alert != nil || $0.timer != nil || $0.isBlank || $0.isResolvedQuestion, format: $0.format.rawValue,
+                    responses: $0.responses ?? [], thinking: ($0.thinking ?? []).map(UInt32.init))
             })
-        else {
-            self = .waiting
-            return
-        }
-        switch last.format {
-        case .progress:
-            let said = last.spoken(last.responses ?? []).last { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            self = .working(said.map(Self.line))
-        case .question:
-            self = .question(last)
-        default:
-            self = .reply(last)
+        switch (read.kind, read.index.map { replies[Int($0)] }) {
+        case ("working", _): self = .working(read.line)
+        case ("question", let message?): self = .question(message)
+        case ("reply", let message?): self = .reply(message)
+        default: self = .waiting
         }
     }
 
-    /// The newest line of a response, as plain text.
-    static func line(_ text: String) -> String {
-        let lines = text.split(whereSeparator: \.isNewline).map { $0.drop { $0 == ">" || $0 == " " } }
-        return String(lines.last { !$0.isEmpty } ?? "").replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
+    /// What the viewer says while the agent has said nothing: how the send went.
+    public static func waiting(_ sent: Message?) -> String {
+        pageWaitingText(delivery: sent?.delivery?.rawValue, reason: sent?.reason)
     }
+
+    /// What the viewer says of a turn that ended with no reply.
+    public static let noReply = "The agent finished without a reply"
 }
 
 /// A `timer` request: cancelling an agent's running timer. Its `edit`

@@ -16,6 +16,7 @@ pub mod marks;
 pub mod mentions;
 pub mod models;
 pub mod names;
+pub mod pages;
 pub mod providers;
 pub mod schedules;
 pub mod sharing;
@@ -23,6 +24,7 @@ pub mod speakable;
 pub mod subtitles;
 pub mod tasks;
 mod text;
+pub mod tree;
 pub mod words;
 
 #[cfg(feature = "ffi")]

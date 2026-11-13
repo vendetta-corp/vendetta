@@ -1,0 +1,442 @@
+//! The chat list as both apps show it, as the iOS kit built it: chats by
+//! project, each team beneath its manager wherever its members run, a
+//! project's page with its teams together, pinned projects and chats first,
+//! a project's search, and Simple mode's flat lists.
+use crate::models::AgentState;
+use std::collections::{HashMap, HashSet};
+
+/// What the list reads of a chat.
+#[derive(Clone, Debug)]
+pub struct TreeTopic<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub state: AgentState,
+    pub group: Option<&'a str>,
+    pub master: bool,
+    pub managed_by: Option<&'a str>,
+    /// When it was last active, in milliseconds.
+    pub activity: i64,
+    /// A project file declares it: it always runs.
+    pub declared: bool,
+}
+
+/// One row: a chat, by its index in the topics given, and how many managers
+/// above it it is listed beneath.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub topic: usize,
+    pub depth: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// The group's ID, or `ungrouped`.
+    pub id: String,
+    pub title: String,
+    /// Each chat in order, a manager followed by its team at any depth.
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tree {
+    /// The most recently active Master chat shown.
+    pub master: Option<usize>,
+    pub sections: Vec<Section>,
+}
+
+/// How many levels of teams a list nests; deeper members show at the last.
+pub const DEEPEST: u32 = 8;
+
+/// How a state sorts: approvals, questions, work, then the rest.
+pub fn priority(state: AgentState) -> u8 {
+    match state {
+        AgentState::Approval => 0,
+        AgentState::Question => 1,
+        AgentState::Running | AgentState::Starting => 2,
+        AgentState::Idle => 3,
+        AgentState::Unknown => 4,
+        AgentState::Exited => 5,
+    }
+}
+
+/// What the list asks of a tree.
+pub struct Query<'a> {
+    /// Chats whose title or project holds it, ignoring case.
+    pub filter: &'a str,
+    /// Without, chats of exited agents are left out, and projects with only those.
+    pub exited: bool,
+    /// Chats the server still lists as exited that this device is resuming.
+    pub starting: &'a [&'a str],
+    /// One project's chats and their teams, wherever those run.
+    pub project: Option<&'a str>,
+}
+
+/// Each shown chat's shown manager, at any depth. A chat whose managers lead
+/// back to it, which the worker never makes, has none.
+fn managers(
+    topics: &[TreeTopic],
+    shown: &HashSet<usize>,
+    by_id: &HashMap<&str, usize>,
+) -> HashMap<usize, usize> {
+    let mut managers = HashMap::new();
+    for &index in shown {
+        let topic = &topics[index];
+        let Some(above) = topic.managed_by.filter(|id| *id != topic.id) else {
+            continue;
+        };
+        if let Some(&manager) = by_id.get(above).filter(|m| shown.contains(m)) {
+            managers.insert(index, manager);
+        }
+    }
+    let looping: Vec<usize> = managers
+        .keys()
+        .copied()
+        .filter(|&start| {
+            let mut seen = HashSet::new();
+            let mut current = start;
+            while let Some(&above) = managers.get(&current) {
+                if above == start {
+                    return true;
+                }
+                if !seen.insert(above) {
+                    return false;
+                }
+                current = above;
+            }
+            false
+        })
+        .collect();
+    for index in looping {
+        managers.remove(&index);
+    }
+    managers
+}
+
+/// The chats by project, as the list shows them; `groups` are each group's ID and title.
+pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tree {
+    let needle = query.filter.trim_matches([' ', '\t']).to_lowercase();
+    let state = |index: usize| {
+        let topic = &topics[index];
+        if topic.state == AgentState::Exited && query.starting.contains(&topic.id) {
+            AgentState::Starting
+        } else {
+            topic.state
+        }
+    };
+    let group_title = |group: Option<&str>| {
+        group.and_then(|id| {
+            groups
+                .iter()
+                .find(|(g, _)| *g == id)
+                .map(|(_, title)| *title)
+        })
+    };
+    let visible: Vec<usize> = (0..topics.len())
+        .filter(|&i| {
+            let topic = &topics[i];
+            (query.exited || state(i) != AgentState::Exited || topic.master)
+                && (needle.is_empty()
+                    || topic.title.to_lowercase().contains(&needle)
+                    || group_title(topic.group).is_some_and(|t| t.to_lowercase().contains(&needle)))
+        })
+        .collect();
+    let master =
+        visible
+            .iter()
+            .copied()
+            .filter(|&i| topics[i].master)
+            .fold(None::<usize>, |best, i| match best {
+                Some(b) if topics[b].activity >= topics[i].activity => Some(b),
+                _ => Some(i),
+            });
+    let by_id: HashMap<&str, usize> = topics.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut shown: HashSet<usize> = visible
+        .iter()
+        .copied()
+        .filter(|&i| !topics[i].master)
+        .collect();
+    let mut manager_of = managers(topics, &shown, &by_id);
+    if let Some(project) = query.project {
+        // The project's chats, and beneath them their teams at any depth.
+        let all = shown.clone();
+        shown = all
+            .iter()
+            .copied()
+            .filter(|&i| group_title(topics[i].group).unwrap_or("Other") == project)
+            .collect();
+        loop {
+            let added: Vec<usize> = all
+                .iter()
+                .copied()
+                .filter(|i| {
+                    !shown.contains(i) && manager_of.get(i).is_some_and(|m| shown.contains(m))
+                })
+                .collect();
+            if added.is_empty() {
+                break;
+            }
+            shown.extend(added);
+        }
+        manager_of = managers(topics, &shown, &by_id);
+    }
+    let order = |a: &usize, b: &usize| {
+        priority(state(*a))
+            .cmp(&priority(state(*b)))
+            .then(topics[*b].activity.cmp(&topics[*a].activity))
+            .then(topics[*a].id.cmp(topics[*b].id))
+    };
+    let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &index in &shown {
+        if let Some(&manager) = manager_of.get(&index) {
+            members.entry(manager).or_default().push(index);
+        }
+    }
+    fn everyone(members: &HashMap<usize, Vec<usize>>, id: usize, out: &mut Vec<usize>) {
+        for &member in members.get(&id).into_iter().flatten() {
+            out.push(member);
+            everyone(members, member, out);
+        }
+    }
+    // Beneath the deepest level, the rest of a team shows at that level.
+    fn beneath(
+        members: &HashMap<usize, Vec<usize>>,
+        order: &dyn Fn(&usize, &usize) -> std::cmp::Ordering,
+        topic: usize,
+        depth: u32,
+        rows: &mut Vec<Row>,
+    ) {
+        if depth >= DEEPEST {
+            let mut all = Vec::new();
+            everyone(members, topic, &mut all);
+            all.sort_by(order);
+            rows.extend(all.into_iter().map(|t| Row { topic: t, depth }));
+            return;
+        }
+        let mut team = members.get(&topic).cloned().unwrap_or_default();
+        team.sort_by(order);
+        for member in team {
+            rows.push(Row {
+                topic: member,
+                depth,
+            });
+            beneath(members, order, member, depth + 1, rows);
+        }
+    }
+    let mut by_group: Vec<(&str, Vec<usize>)> = Vec::new();
+    for &index in &shown {
+        if manager_of.contains_key(&index) {
+            continue;
+        }
+        let group = topics[index].group.unwrap_or("");
+        match by_group.iter_mut().find(|(g, _)| *g == group) {
+            Some((_, heads)) => heads.push(index),
+            None => by_group.push((group, vec![index])),
+        }
+    }
+    let mut sections: Vec<(i64, Section)> = by_group
+        .into_iter()
+        .map(|(group, mut heads)| {
+            heads.sort_by(order);
+            let mut rows = Vec::new();
+            for head in heads {
+                rows.push(Row {
+                    topic: head,
+                    depth: 0,
+                });
+                beneath(&members, &order, head, 1, &mut rows);
+            }
+            let latest = rows
+                .iter()
+                .map(|r| topics[r.topic].activity)
+                .max()
+                .unwrap_or(0);
+            let section = Section {
+                id: if group.is_empty() {
+                    "ungrouped".to_owned()
+                } else {
+                    group.to_owned()
+                },
+                title: group_title(Some(group).filter(|g| !g.is_empty()))
+                    .unwrap_or("Other")
+                    .to_owned(),
+                rows,
+            };
+            (latest, section)
+        })
+        .collect();
+    sections.sort_by(|(la, a), (lb, b)| lb.cmp(la).then_with(|| a.title.cmp(&b.title)));
+    Tree {
+        master,
+        sections: sections.into_iter().map(|(_, section)| section).collect(),
+    }
+}
+
+/// The blocks of rows: each top-level chat with everyone listed beneath it.
+pub fn blocks(rows: &[Row]) -> Vec<&[Row]> {
+    let mut blocks = Vec::new();
+    let mut start = 0;
+    for (index, row) in rows.iter().enumerate().skip(1) {
+        if row.depth <= rows[start].depth {
+            blocks.push(&rows[start..index]);
+            start = index;
+        }
+    }
+    if !rows.is_empty() {
+        blocks.push(&rows[start..]);
+    }
+    blocks
+}
+
+/// A block's direct members' blocks.
+fn sub_blocks(block: &[Row]) -> Vec<&[Row]> {
+    blocks(&block[1..])
+}
+
+/// Pinned projects first in pin order, then the rest in their own order;
+/// inside each, pinned chats first in pin order, and so in each team at any depth.
+pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&str]) -> Tree {
+    let rank = |id: &str, order: &[&str]| order.iter().position(|p| *p == id);
+    fn arranged(rows: &[Row], topics: &[TreeTopic], chats: &[&str], out: &mut Vec<Row>) {
+        let mut list = blocks(rows);
+        let pinned = |block: &&[Row]| chats.iter().position(|c| *c == topics[block[0].topic].id);
+        let mut first: Vec<&[Row]> = list
+            .iter()
+            .copied()
+            .filter(|b| pinned(b).is_some())
+            .collect();
+        first.sort_by_key(|b| pinned(b));
+        list.retain(|b| pinned(b).is_none());
+        for block in first.into_iter().chain(list) {
+            out.push(block[0]);
+            arranged(&block[1..], topics, chats, out);
+        }
+    }
+    let mut sections: Vec<Section> = tree
+        .sections
+        .iter()
+        .map(|section| {
+            let mut rows = Vec::with_capacity(section.rows.len());
+            arranged(&section.rows, topics, chats, &mut rows);
+            Section {
+                rows,
+                ..section.clone()
+            }
+        })
+        .collect();
+    let mut top: Vec<Section> = Vec::new();
+    sections.retain(|s| {
+        if rank(&s.title, projects).is_some() {
+            top.push(s.clone());
+            false
+        } else {
+            true
+        }
+    });
+    top.sort_by_key(|s| rank(&s.title, projects));
+    top.extend(sections);
+    Tree {
+        master: tree.master,
+        sections: top,
+    }
+}
+
+/// Whether a title holds the query, ignoring case.
+pub fn title_matches(title: &str, query: &str) -> bool {
+    let query = query.trim_matches([' ', '\t']);
+    query.is_empty() || title.to_lowercase().contains(&query.to_lowercase())
+}
+
+/// The rows whose names hold `query`, as a project's page searches them: a
+/// manager that matches keeps its team, one that does not shows with those
+/// of its members that do, at any depth.
+pub fn matching(rows: &[Row], topics: &[TreeTopic], query: &str) -> Vec<Row> {
+    if query.trim_matches([' ', '\t']).is_empty() {
+        return rows.to_vec();
+    }
+    fn kept(block: &[Row], topics: &[TreeTopic], query: &str, out: &mut Vec<Row>) {
+        if title_matches(topics[block[0].topic].title, query) {
+            out.extend_from_slice(block);
+            return;
+        }
+        let mut found = Vec::new();
+        for member in sub_blocks(block) {
+            kept(member, topics, query, &mut found);
+        }
+        if !found.is_empty() {
+            out.push(block[0]);
+            out.extend(found);
+        }
+    }
+    let mut out = Vec::new();
+    for block in blocks(rows) {
+        kept(block, topics, query, &mut out);
+    }
+    out
+}
+
+/// A project page's teams split into those still live, with anyone running
+/// or declared by a file, and those that ended: each block stays whole.
+pub fn live_and_ended(
+    rows: &[Row],
+    topics: &[TreeTopic],
+    starting: &[&str],
+) -> (Vec<Row>, Vec<Row>) {
+    let (mut live, mut ended) = (Vec::new(), Vec::new());
+    for block in blocks(rows) {
+        let alive = block.iter().any(|row| {
+            let topic = &topics[row.topic];
+            topic.state != AgentState::Exited || topic.declared || starting.contains(&topic.id)
+        });
+        if alive { &mut live } else { &mut ended }.extend_from_slice(block);
+    }
+    (live, ended)
+}
+
+/// What Simple mode shows of a state: working, needing the person, or idle.
+pub fn simple_state(state: AgentState) -> AgentState {
+    match state {
+        AgentState::Running | AgentState::Starting => AgentState::Running,
+        AgentState::Question | AgentState::Approval => state,
+        _ => AgentState::Idle,
+    }
+}
+
+/// Chats a project shows in Simple mode before "Show N more", besides those
+/// working or needing the person.
+pub const SIMPLE_LIMIT: usize = 6;
+
+/// A section's chats in Simple mode: flat, each once, newest activity first.
+pub fn simple_chats(rows: &[Row], topics: &[TreeTopic]) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    let mut chats: Vec<usize> = rows
+        .iter()
+        .map(|r| r.topic)
+        .filter(|t| seen.insert(*t))
+        .collect();
+    chats.sort_by(|a, b| topics[*b].activity.cmp(&topics[*a].activity));
+    chats
+}
+
+/// Which of Simple's chats show: every one working or needing the person,
+/// then the newest others up to `limit`, until asked for more.
+pub fn simple_shown(states: &[AgentState], expanded: bool, limit: usize) -> Vec<bool> {
+    if expanded {
+        return vec![true; states.len()];
+    }
+    let kept = states
+        .iter()
+        .filter(|s| simple_state(**s) != AgentState::Idle)
+        .count();
+    let mut room = limit.saturating_sub(kept);
+    states
+        .iter()
+        .map(|state| {
+            if simple_state(*state) != AgentState::Idle {
+                return true;
+            }
+            let fits = room > 0;
+            room = room.saturating_sub(1);
+            fits
+        })
+        .collect()
+}

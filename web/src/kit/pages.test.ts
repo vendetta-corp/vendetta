@@ -123,17 +123,20 @@ describe("a page's exchange with its agent", () => {
   const message = (fields: Partial<Message> & Pick<Message, "id" | "from">): Message => ({ ts: 0, kind: "text", text: "", format: "plain", bold: [], buttons: [], replyPrompt: false, blobs: [], ...fields });
   const sent = message({ id: "50", from: "owner", text: "3 sets of squats", clientId: "c1", page: "Training log", delivery: "delivered" });
 
-  it("shows the agent working, then its reply, and nothing from before or after", () => {
+  it("shows the agent working, then its reply, and nothing from before, as iOS reads it", () => {
     const before = message({ id: "40", from: "agent", text: "Earlier reply", format: "markdown" });
     const progress = message({ id: "51", from: "agent", text: "", format: "progress", responses: ["Reading the log.", "Comparing with last week."] });
-    expect(exchange([before, sent], "c1")).toEqual({ sent, working: undefined, reply: undefined });
-    expect(exchange([before, sent, progress], "c1")).toMatchObject({ sent, working: "Comparing with last week.", reply: undefined });
+    expect(exchange([before, sent], "c1")).toEqual({ sent, reply: { kind: "waiting" } });
+    expect(exchange([before, sent, progress], "c1")).toEqual({ sent, reply: { kind: "working", line: "Comparing with last week." } });
     const reply = message({ id: "52", from: "agent", text: "Great session. **Rest** two days.", format: "markdown" });
-    expect(exchange([before, sent, progress, reply], "c1")).toEqual({ sent, working: undefined, reply });
-    const next = message({ id: "53", from: "owner", text: "Thanks" });
-    const later = message({ id: "54", from: "agent", text: "Any time.", format: "markdown" });
-    expect(exchange([before, sent, progress, reply, next, later], "c1").reply).toBe(reply);
-    expect(exchange([before], "c1")).toEqual({});
+    expect(exchange([before, sent, progress, reply], "c1")).toEqual({ sent, reply: { kind: "reply", message: reply } });
+    // Alerts and timers are their own thing; the reply stays.
+    const alert = message({ id: "53", from: "agent", text: "Stretch", alert: "chime" });
+    expect(exchange([before, sent, progress, reply, alert], "c1").reply).toEqual({ kind: "reply", message: reply });
+    // A question waits for the owner.
+    const question = message({ id: "54", from: "agent", text: "Which day?", format: "question", question: { review: false, prompt: "Which day?", multi: false, freeform: false, options: [], actions: [], extras: [], submits_on_pick: true }, buttons: [[{ text: "Mon", data: "m" }]] });
+    expect(exchange([sent, question], "c1").reply).toEqual({ kind: "question", message: question });
+    expect(exchange([before], "c1")).toEqual({ reply: { kind: "waiting" } });
   });
 
   it("finds the message while it is still the local copy", () => {

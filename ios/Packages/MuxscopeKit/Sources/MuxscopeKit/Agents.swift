@@ -362,26 +362,12 @@ public struct Pins: Codable, Equatable, Sendable {
     /// Pinned projects first in pin order, then the rest in their own order;
     /// inside each, pinned chats first in pin order, and so in each team at any depth.
     public func arrange(_ tree: Tree) -> Tree {
-        func rank(_ id: String, in order: [String]) -> Int { order.firstIndex(of: id) ?? Int.max }
-        func pinnedFirst<Item>(_ items: [Item], _ id: (Item) -> String) -> [Item] {
-            let pinned = items.filter { chats.contains(id($0)) }.sorted { rank(id($0), in: chats) < rank(id($1), in: chats) }
-            return pinned + items.filter { !chats.contains(id($0)) }
-        }
-        var sections = tree.sections.map { section -> TreeSection in
-            var section = section
-            func arranged(_ rows: [TreeRow]) -> [TreeRow] {
-                pinnedFirst(rows, \.id).map { row in
-                    var row = row
-                    row.team = arranged(row.team)
-                    return row
-                }
-            }
-            section.rows = arranged(section.rows)
-            return section
-        }
-        let top = sections.filter { projects.contains($0.title) }.sorted { rank($0.title, in: projects) < rank($1.title, in: projects) }
-        sections = top + sections.filter { !projects.contains($0.title) }
-        return Tree(master: tree.master, sections: sections)
+        let (kit, topics) = tree.kit()
+        var arranged = Tree(kit: treeArrange(tree: kit, ids: topics.map(\.id), projects: projects, chats: chats), topics: topics)
+        // A container project with no agents keeps how its machine is.
+        let status = Dictionary(tree.sections.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
+        for index in arranged.sections.indices { arranged.sections[index].status = status[arranged.sections[index].id] ?? nil }
+        return arranged
     }
 }
 
