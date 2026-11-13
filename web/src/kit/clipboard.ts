@@ -77,7 +77,8 @@ export function readPaste(data: ClipboardLike): Pasted {
 
 /** Whether a paste at `target` belongs to the composer whose field is `field`, rather than to an input, a dialog, or another view. */
 export function pasteReaches(target: EventTarget | null, field: HTMLElement, doc: Document = document): boolean {
-  if (target === field) return true;
+  // The field is rich text: a paste lands on whichever of its nodes holds the caret.
+  if (target === field || (target instanceof Node && field.contains(target))) return true;
   if (doc.querySelector("dialog[open], [aria-modal='true']")) return false;
   const scope = field.closest("main.chat, .canvas-prompt");
   if (!scope) return false;

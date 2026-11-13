@@ -35,7 +35,7 @@ for (const size of [
       expect(await buttons(page)).toEqual(["Attach", "Stop", "Record a voice message"]);
       // The mic's slot (its wrapper), which Send takes.
       const micBox = (await row(page).locator(".voice-button").boundingBox())!;
-      const empty = (await row(page).locator("textarea").boundingBox())!;
+      const empty = (await row(page).locator(".composer__field").boundingBox())!;
       await expect(page.locator(".composer").getByRole("button", { name: "Voice", exact: true })).toHaveCount(0);
       await shot(page, `running-empty-${size.name}`);
 
@@ -45,7 +45,7 @@ for (const size of [
       const send = row(page).getByRole("button", { name: "Send", exact: true });
       // Send takes the mic's place, under the same thumb; the field takes Stop's width and keeps its place.
       expect(await send.boundingBox()).toEqual(micBox);
-      const typed = (await row(page).locator("textarea").boundingBox())!;
+      const typed = (await row(page).locator(".composer__field").boundingBox())!;
       expect(typed.x).toBe(empty.x);
       expect(typed.width).toBeGreaterThan(empty.width);
       await shot(page, `running-typed-${size.name}`);
@@ -56,7 +56,7 @@ for (const size of [
       if (process.env.COMPOSER_SHOTS) await page.waitForTimeout(400);
       await shot(page, `running-menu-${size.name}`);
       await page.getByRole("menuitem", { name: "Queue for after this turn" }).click();
-      await expect(field).toHaveValue("");
+      await expect(field).toHaveText("");
       await expect(page.locator(".working__queue")).toContainText("1 queued");
 
       // Ctrl+Enter still queues.
@@ -73,7 +73,7 @@ for (const size of [
       await page.mouse.up();
       await page.getByRole("menuitem", { name: "Stop" }).click();
       await expect(page.getByRole("status").filter({ hasText: "Interrupted" })).toBeVisible();
-      await expect(field).toHaveValue("not yet");
+      await expect(field).toHaveText("not yet");
       await expect(page.locator(".message--owner", { hasText: "not yet" })).toHaveCount(0);
     });
 

@@ -37,7 +37,7 @@ test("a chat's header buttons, composer buttons, and placeholder are centred", a
   await expectCentred(row.getByRole("button", { name: "Attach" }), "attach");
   await expectCentred(row.getByRole("button", { name: "Record a voice message" }), "mic");
   // The one line of the empty field: its line box in the middle of the field, level with the buttons.
-  const field = row.locator("textarea");
+  const field = row.locator(".composer__field");
   const line = await field.evaluate((el) => {
     const s = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -63,7 +63,7 @@ test("a running chat's Stop and mic, then Send in the mic's place, are centred",
   await expectCentred(mic, "mic");
   // Send takes the place of the mic's wrapper, the slot the mic is centred in.
   const before = (await row.locator(".voice-button").boundingBox())!;
-  await row.locator("textarea").fill("after this");
+  await row.locator(".composer__field").fill("after this");
   const send = row.getByRole("button", { name: "Send", exact: true });
   await expectCentred(send, "send");
   expect(await send.boundingBox(), "Send takes the mic's place exactly").toEqual(before);

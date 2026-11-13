@@ -158,17 +158,151 @@
 .composer__attach {
   flex: none;
 }
+.composer__row {
+  position: relative;
+}
+/* Grows with its text to about 40% of the screen or ten lines, then scrolls inside itself. */
 .composer__field {
   flex: 1;
-  min-height: var(--control) !important;
-  max-height: 220px;
-  padding: 6px 6px !important;
-  border: 0 !important;
-  background: transparent !important;
-  resize: none !important;
-  font-size: var(--text-body) !important;
-  line-height: 1.4 !important;
-  outline: none !important;
+  min-width: 0;
+  min-height: var(--control);
+  max-height: min(40vh, calc(10 * 1.4em + 12px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 6px;
+  font-size: var(--text-body);
+  line-height: 1.4;
+  outline: none;
+}
+.composer__row:has(.composer__expand) .composer__field {
+  padding-right: 30px;
+}
+.composer__expand {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-control);
+  background: var(--q-paper);
+  color: var(--q-muted);
+  cursor: pointer;
+}
+.composer__expand:hover {
+  color: var(--q-ink);
+}
+.composer__format {
+  justify-self: start;
+}
+
+/* MARK: Full screen: the same composer over the chat, its field taking the height. */
+/* Over the whole chat, not only its bottom bar. */
+.chat__bottom:has(> .composer--expanded),
+.canvas-prompt:has(> .composer--expanded) {
+  position: static;
+}
+.composer.composer--expanded {
+  position: absolute;
+  inset: 0;
+  max-width: none;
+  z-index: 30;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+  padding-top: var(--space-sm);
+  background: var(--q-paper);
+}
+.composer--expanded > :not(.composer__top):not(.composer__row) {
+  display: none;
+}
+.composer--expanded .composer__row {
+  align-items: flex-end;
+  min-height: 0;
+}
+.composer--expanded .composer__field {
+  align-self: stretch;
+  max-height: none;
+  height: 100%;
+}
+.composer__top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.composer__collapse {
+  margin-left: auto;
+}
+
+/* MARK: Rich text, styled as written */
+.rich-field {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.rich-field.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.rich-field code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--color-ink) 9%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+.rich-field a {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--color-muted);
+}
+.rich-field blockquote {
+  margin: 2px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--q-rule-2);
+  color: var(--q-ink-2);
+}
+.rich-field ul {
+  margin: 0;
+  padding-left: 1.3em;
+}
+.rich-field pre {
+  margin: 2px 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--color-ink) 7%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  white-space: pre-wrap;
+}
+
+.format-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-control);
+  background: var(--q-paper);
+}
+.format-bar__button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  border-radius: calc(var(--radius-control) - 2px);
+  color: var(--q-ink-2);
+  cursor: pointer;
+}
+.format-bar__button:hover {
+  background: var(--q-paper-3);
+}
+.format-bar__button.is-on {
+  background: var(--q-paper-3);
+  color: var(--color-accent);
 }
 .composer .modes {
   align-self: center;

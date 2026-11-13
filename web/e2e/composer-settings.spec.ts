@@ -14,10 +14,10 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   // The provider shows once history, which carries the conversation key, has loaded.
   await expect(page.getByRole("option")).toContainText(/muxscope(Claude|Codex|Omp)/);
   await field.press("Enter");
-  await expect(field).toHaveValue("Ask @Fix the HUD resize ");
+  await expect(field).toHaveText("Ask @Fix the HUD resize ");
   await field.pressSequentially("about @renew");
   await page.getByRole("option", { name: /Renew the domain/ }).click();
-  await expect(field).toHaveValue("Ask @Fix the HUD resize about @Renew the domain ");
+  await expect(field).toHaveText("Ask @Fix the HUD resize about @Renew the domain ");
   await field.press("Enter");
   const sent = page.locator(".message", { hasText: "Muxscope references:" }).last();
   await expect(sent).toContainText("@Fix the HUD resize: Muxscope agent in project muxscope");
@@ -57,13 +57,13 @@ test("suggests the agent's slash commands while one is typed, picked by arrow an
   await expect(option("review")).toHaveAttribute("aria-selected", "true");
   await expect(field).toHaveAttribute("aria-activedescendant", "command-2");
   await field.press("Enter");
-  await expect(field).toHaveValue("/review ");
+  await expect(field).toHaveText("/review ");
   await expect(field).toBeFocused();
   await expect(list).toHaveCount(0);
   // Tab completes the best match.
   await field.fill("/comp");
   await field.press("Tab");
-  await expect(field).toHaveValue("/compact ");
+  await expect(field).toHaveText("/compact ");
   await expect(field).toBeFocused();
   // Escape hides the list until the text changes.
   await field.fill("/in");
@@ -74,7 +74,7 @@ test("suggests the agent's slash commands while one is typed, picked by arrow an
   await expect(list).toBeVisible();
   // A click picks a command and keeps the focus.
   await option("init").click();
-  await expect(field).toHaveValue("/init ");
+  await expect(field).toHaveText("/init ");
   await expect(field).toBeFocused();
   // Nothing matching hides the list.
   await field.fill("/zzz");
@@ -85,7 +85,7 @@ test("suggests the agent's slash commands while one is typed, picked by arrow an
   await expect(option("context")).toBeVisible();
   await field.press("Enter");
   await expect(page.locator(".message--owner", { hasText: "/context" })).toBeVisible();
-  await expect(field).toHaveValue("");
+  await expect(field).toHaveText("");
   await expect.poll(() => frames.filter((f) => f.type === "send").map((f) => f.text)).toEqual(["/context"]);
   expect(asked()).toEqual([{ topic: "t4" }]);
 });
@@ -117,12 +117,12 @@ test("offers no commands in a reply, and asks each chat once until a new connect
   // Another chat asks for its own agent's commands.
   await row(page, "Fix the HUD resize").click();
   await expect(page.getByRole("main", { name: "Fix the HUD resize" })).toBeVisible();
-  await expect(field).toHaveValue("");
+  await expect(field).toHaveText("");
   await field.fill("/");
   await expect(list.getByRole("option", { name: /^\/diff\b/ })).toBeVisible();
   await row(page, "Checkout copy").click();
   await expect(page.getByRole("main", { name: "Checkout copy" })).toBeVisible();
-  await expect(field).toHaveValue("/");
+  await expect(field).toHaveText("/");
   await expect(list.getByRole("option", { name: /^\/review\b/ })).toBeVisible();
   expect(asked()).toEqual([{ topic: "t4" }, { topic: "t2" }]);
   // A new connection drops the lists: the open chat asks again.
@@ -412,7 +412,7 @@ test("a page's reply from full size sends it, keeps the page open, and leaves th
   await expect(panel).toHaveCount(0);
   await expect(page.locator("dialog[open]")).toHaveCount(1);
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
-  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("old draft");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveText("old draft");
 });
 
 test("opens the chat a notification names by conversation hash", async ({ page }) => {
