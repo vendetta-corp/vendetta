@@ -1214,7 +1214,9 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             title: if matches!(agent.provider, Provider::Omp | Provider::Codex) {
                 String::new()
             } else if let (Provider::Claude, Some(pane)) = (agent.provider, pane) {
-                pane.title.clone()
+                // Until Claude titles its pane, tmux's is the host's name: no
+                // title, so the conversation keeps the one it had.
+                crate::titles::terminal(&pane.title).to_owned()
             } else {
                 agent.title.clone()
             },

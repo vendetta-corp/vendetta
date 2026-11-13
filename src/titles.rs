@@ -57,7 +57,7 @@ pub fn terminal(title: &str) -> &str {
     }
 }
 
-fn host_name() -> &'static str {
+pub(crate) fn host_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
         let mut buffer = [0u8; 256];
