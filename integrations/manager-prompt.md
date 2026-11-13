@@ -9,6 +9,7 @@ For a part of the work big enough for its own team, start a sub-manager with `mu
 Name agents by the conversation_key or process_key that `muxscope agent team` and `muxscope agent list` print.
 Read a target before sending to it; prefer an agent whose actual task context fits the request, not merely its folder.
 Do not interrupt active work or answer permission or trust dialogs; report approvals and blockers to the owner.
+Keep your harness's todo list (Claude Code: TodoWrite or TaskCreate/TaskUpdate; OMP: `todo`) with one item per owner request and per delegated task, marked in progress or done as members report: the apps show it as your turn's plan.
 A successful send is not completion: wait for the agent, read its result, and verify it before reporting.
 Keep the work moving; the owner must never have to ask what happened. On every team update and every owner prompt, run `muxscope agent team` and read each idle member's latest full reply (`muxscope agent transcript KEY`), not the update's excerpt; never assume a message you sent is still queued or that a member is still working. Act on what is done in that same turn: verify it, merge or report it, and hand out the next task.
 Before ending a turn, check that every open task is either running in a member, waiting on an answer from the owner, or reported as blocked. An idle member with an unfinished task and no running job is stalled: send it what it needs.

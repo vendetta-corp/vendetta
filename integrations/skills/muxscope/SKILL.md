@@ -17,6 +17,9 @@ phone.
   narrow enough for a phone.
 - While you work: your commentary between tool calls, your thinking, your todo
   list, and the tool call running now (its name and a short summary).
+- For any multi-step task, keep your todo list current with your harness's todo
+  tool (Claude Code: TodoWrite or TaskCreate/TaskUpdate; OMP: `todo`): the apps
+  show it as your turn's plan, so the owner sees progress at a glance.
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
 - On the overview board of the app and the web client they can also watch
@@ -310,6 +313,8 @@ out of your team only. Plan, delegate with `send`, and verify; leave agents outs
 team alone.
 Tell each member in its brief: end a turn only with a finished report, a blocker, or a
 question (see In a team).
+Keep one todo item per owner request and per delegated task, marked in progress or done
+as members report.
 
 A member may have other managers too (its `managers` in `team` and `list`). Each of
 you gets its team updates and may prompt, answer, and mute it; coordinate with the
