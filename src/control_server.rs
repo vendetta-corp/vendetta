@@ -1708,8 +1708,11 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     }
     // So does muting.
     let mutes = changed(&mut observed.mutes, fingerprint(&crate::mutes::stamp()));
-    // And keeping.
-    let kept = changed(&mut observed.kept, fingerprint(&crate::kept::stamp()));
+    // And keeping, or making ephemeral.
+    let kept = changed(
+        &mut observed.kept,
+        fingerprint(&(crate::kept::stamp(), crate::kept::EPHEMERAL.stamp())),
+    );
     // And a project file's agents.
     let projects = changed(&mut observed.projects, crate::project_file::generation());
     if projects {

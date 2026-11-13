@@ -16,7 +16,8 @@ use muxscope_protocol::rpc::{
     deletions::AutoDeletePlan,
     launch::ResumeAgent,
     teams::{
-        AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
+        AssignAgents, DeleteMember, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
+        SetTeamChoice, Team,
     },
 };
 use muxscope_protocol::{Client, reference};
@@ -221,6 +222,10 @@ pub(crate) enum Command {
         /// create waits for (up to 30 s); "-" reads stdin. A manager's is --task.
         #[arg(long, conflicts_with_all = ["manager", "person"])]
         prompt: Option<String>,
+        /// Delete the conversation once it has been idle for
+        /// [auto_delete] ephemeral_after (default 30m), stopping it first.
+        #[arg(long, conflicts_with = "person")]
+        ephemeral: bool,
     },
     /// The model and effort a manager's agents of one provider run with when
     /// its create names none. Without --manager, the calling agent's team; an
@@ -289,6 +294,16 @@ pub(crate) enum Command {
     Unkeep {
         #[arg(required = true)]
         agents: Vec<String>,
+    },
+    /// Make conversations ephemeral: once idle for [auto_delete]
+    /// ephemeral_after, each is stopped and deleted. Ends keeping them. The
+    /// owner's alone; an agent may not.
+    Ephemeral {
+        #[arg(required = true)]
+        agents: Vec<String>,
+        /// Make them no longer ephemeral.
+        #[arg(long)]
+        off: bool,
     },
     /// What the next auto-delete pass would delete, and why each other
     /// stopped conversation stays. Deletes nothing: the worker's pass does.
@@ -584,6 +599,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             team_effort,
             person: None,
             prompt,
+            ephemeral,
         } => {
             let prompt = match prompt.as_deref() {
                 Some("-") => Some(stdin()?),
@@ -621,6 +637,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("members", json!((!members.is_empty()).then_some(members))),
                     ("task", json!(task)),
                     ("prompt", json!(prompt)),
+                    ("ephemeral", json!(ephemeral.then_some(true))),
                     (
                         "team",
                         json!((team_model.is_some() || team_effort.is_some()).then(|| {
@@ -698,6 +715,10 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Unkeep { agents } => typed(KeepAgents {
             agents,
             kept: false,
+        })?,
+        Command::Ephemeral { agents, off } => typed(EphemeralAgents {
+            agents,
+            ephemeral: !off,
         })?,
         Command::AutoDelete { dry_run: _ } => typed(AutoDeletePlan {})?,
         Command::Delete { agent } => typed(DeleteMember {

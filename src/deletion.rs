@@ -477,12 +477,14 @@ impl Deletion {
             .iter()
             .map(|(entry, _)| crate::lifecycle::process(entry))
             .collect();
-        let _ = crate::kept::update(|kept| {
-            crate::kept::forget(kept, |key| {
-                gone.iter().chain(&processes).any(|deleted| deleted == key)
+        for store in [&crate::kept::KEPT, &crate::kept::EPHEMERAL] {
+            let _ = store.update(|kept| {
+                crate::kept::forget(kept, |key| {
+                    gone.iter().chain(&processes).any(|deleted| deleted == key)
+                });
+                Ok(())
             });
-            Ok(())
-        });
+        }
         // A declared agent whose conversation the owner deleted is paused,
         // and starts fresh when they start it again.
         let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();

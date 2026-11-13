@@ -217,6 +217,7 @@ mod tests {
             launch_token: None,
             server_key: None,
             kept: false,
+            ephemeral: false,
             reload_pending: false,
             deletes_ms: None,
             quiet: false,

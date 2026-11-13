@@ -1,16 +1,17 @@
 //! Auto-delete: the worker deletes stopped conversations from Muxscope once
-//! they have been stopped longer than `[auto_delete] after`, through the same
-//! path as a confirmed manual deletion: the history entry, its app chat,
-//! Telegram topic, and Discord channel. Conversation files stay. Kept
-//! conversations, live ones, those a schedule remembers, the Master, and a
-//! manager with members never go; nor does anything while any of that cannot
-//! be read.
+//! they have been stopped longer than `[auto_delete] after`, and the owner's
+//! ephemeral ones once idle longer than `ephemeral_after`, stopping a live one
+//! first, through the same path as a confirmed manual deletion: the history
+//! entry, its app chat, Telegram topic, and Discord channel. Conversation
+//! files stay. Kept conversations, other live ones, those a schedule
+//! remembers, the Master, and a manager with members never go; nor does
+//! anything while any of that cannot be read.
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -26,6 +27,10 @@ const MIN_AFTER_MS: i64 = MINUTE_MS;
 const MAX_AFTER_MS: i64 = 6 * DAY_MS;
 /// The most conversations one pass deletes; the next pass takes the rest.
 const PER_PASS: usize = 16;
+/// The most ephemeral conversations one check deletes.
+const PER_CHECK: usize = 4;
+/// How often ephemeral conversations are checked.
+const CHECK: Duration = Duration::from_secs(60);
 /// The first pass after the worker starts, then one every `INTERVAL`.
 const FIRST_PASS: Duration = Duration::from_secs(20);
 const INTERVAL: Duration = Duration::from_secs(10 * 60);
@@ -43,6 +48,9 @@ pub struct Settings {
     pub projects: Vec<String>,
     /// Regexes over project names; a match is never auto-deleted.
     pub skip_projects: Vec<String>,
+    /// How long an ephemeral conversation stays idle before it goes, enabled
+    /// or not.
+    pub ephemeral_after: String,
 }
 
 impl Default for Settings {
@@ -52,6 +60,7 @@ impl Default for Settings {
             after: "72h".into(),
             projects: Vec::new(),
             skip_projects: Vec::new(),
+            ephemeral_after: "30m".into(),
         }
     }
 }
@@ -61,6 +70,8 @@ impl Default for Settings {
 pub(crate) struct Policy {
     pub after: String,
     pub after_ms: i64,
+    pub ephemeral_after: String,
+    pub ephemeral_ms: i64,
     projects: Vec<Regex>,
     skip: Vec<Regex>,
 }
@@ -71,6 +82,12 @@ impl Settings {
         ensure!(
             (MIN_AFTER_MS..=MAX_AFTER_MS).contains(&after_ms),
             "auto_delete.after must be from 1m to 6d: the history keeps a stopped conversation seven days"
+        );
+        let ephemeral_ms =
+            duration_ms(&self.ephemeral_after).context("auto_delete.ephemeral_after")?;
+        ensure!(
+            (MIN_AFTER_MS..=MAX_AFTER_MS).contains(&ephemeral_ms),
+            "auto_delete.ephemeral_after must be from 1m to 6d: the history keeps a stopped conversation seven days"
         );
         let compile = |name: &str, patterns: &[String]| {
             patterns
@@ -90,6 +107,8 @@ impl Settings {
         Ok(Policy {
             after: self.after.trim().to_owned(),
             after_ms,
+            ephemeral_after: self.ephemeral_after.trim().to_owned(),
+            ephemeral_ms,
             projects: compile("projects", &self.projects)?,
             skip: compile("skip_projects", &self.skip_projects)?,
         })
@@ -157,10 +176,17 @@ pub(crate) fn stamp() -> Result<(Option<PathBuf>, Stamp), String> {
     Ok((path, stamp))
 }
 
-/// The policy the configuration sets now: `None` while auto-delete is off,
-/// an error when the configuration cannot be read.
-pub(crate) fn current() -> Result<Option<Arc<Policy>>, String> {
-    configured().map(|(enabled, policy)| enabled.then_some(policy))
+/// How long an ephemeral conversation stays idle before it goes, as the
+/// configuration sets it now; the default when it cannot be read.
+pub(crate) fn ephemeral_after_ms() -> i64 {
+    configured().map_or_else(
+        |_| {
+            Settings::default()
+                .policy()
+                .map_or(30 * MINUTE_MS, |policy| policy.ephemeral_ms)
+        },
+        |(_, policy)| policy.ephemeral_ms,
+    )
 }
 
 /// Whether auto-delete is on, and the policy the configuration sets, on or
@@ -213,6 +239,11 @@ pub(crate) enum Reason {
     Requested,
     /// Something auto-delete must read cannot be.
     Unreadable(String),
+    /// Auto-delete is off, and it is not ephemeral.
+    Off,
+    /// An ephemeral one working, asking, waiting on an approval, or with a
+    /// prompt waiting for it.
+    Active,
 }
 
 impl Reason {
@@ -229,6 +260,8 @@ impl Reason {
             Self::Skipped(_) => "skipped",
             Self::Requested => "requested",
             Self::Unreadable(_) => "unreadable",
+            Self::Off => "off",
+            Self::Active => "active",
         }
     }
 
@@ -247,19 +280,32 @@ impl Reason {
                 "A deletion was requested before and did not finish; it is not retried".into()
             }
             Self::Unreadable(why) => format!("Auto-delete cannot check it: {why}"),
+            Self::Off => "Auto-delete is off".into(),
+            Self::Active => "It is working, asking, or waiting on an approval or a prompt".into(),
         }
     }
 }
 
-/// What auto-delete judges one history entry by.
+/// Whether a conversation runs, and if so whether it is idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Activity {
+    Stopped,
+    /// Live, with no turn running, no question or approval open, and no
+    /// prompt waiting.
+    Idle,
+    Busy,
+}
+
+/// What auto-delete judges one history entry or live agent by.
 pub(crate) struct Candidate<'a> {
     pub conversation: &'a str,
     pub process: &'a str,
     pub provider: &'a str,
     pub session_id: &'a str,
     pub project: &'a str,
-    /// Its last recorded activity: when it stopped.
-    pub stopped_ms: i64,
+    /// Its last recorded activity: when it stopped, or last changed.
+    pub since_ms: i64,
+    pub activity: Activity,
 }
 
 impl<'a> Candidate<'a> {
@@ -274,15 +320,39 @@ impl<'a> Candidate<'a> {
             provider: &entry.provider,
             session_id: &entry.session_id,
             project: &entry.project,
-            stopped_ms: entry.updated_ms,
+            since_ms: entry.updated_ms,
+            activity: Activity::Stopped,
         }
     }
+}
+
+/// A listed live agent's activity and when it last changed, from its state
+/// and the prompts sent it.
+fn live_activity(entry: &Value, prompts: &HashMap<String, (i64, bool)>) -> (Activity, i64) {
+    let (prompted_ms, waiting) = entry["conversation_key"]
+        .as_str()
+        .and_then(|key| prompts.get(key))
+        .copied()
+        .unwrap_or_default();
+    let idle = entry["state"] == "idle"
+        && entry["question_pending"] != true
+        && entry["starting"] != true
+        && !waiting;
+    let since = entry["updated_ms"]
+        .as_i64()
+        .unwrap_or(i64::MAX)
+        .max(prompted_ms);
+    (if idle { Activity::Idle } else { Activity::Busy }, since)
 }
 
 /// Everything a verdict needs, read once for a listing or a pass.
 pub(crate) struct Judge {
     pub policy: Arc<Policy>,
+    /// Whether auto-delete deletes conversations that are not ephemeral.
+    enabled: bool,
     kept: Result<Arc<crate::kept::Kept>, String>,
+    /// The ephemeral ones; unreadable, none are.
+    ephemeral: Arc<crate::kept::Kept>,
     declared: Result<crate::project_file::Store, String>,
     teams: Result<Arc<crate::teams::Teams>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
@@ -295,14 +365,31 @@ pub(crate) struct Judge {
 }
 
 impl Judge {
-    /// The judge for the current configuration, or `None` while auto-delete
-    /// is off; an error when the configuration cannot be read.
-    pub(crate) fn now(master: Option<&str>, live: HashSet<String>) -> Result<Option<Self>, String> {
-        Ok(current()?.map(|policy| Self::with(policy, master, live)))
+    /// The judge for the current configuration; an error when it cannot be
+    /// read.
+    pub(crate) fn now(master: Option<&str>, live: HashSet<String>) -> Result<Self, String> {
+        let (enabled, policy) = configured()?;
+        Ok(Self::with(policy, enabled, master, live))
     }
 
-    /// The judge for `policy`, enabled or not.
-    fn with(policy: Arc<Policy>, master: Option<&str>, live: HashSet<String>) -> Self {
+    /// The judge, only while auto-delete is on or a conversation is
+    /// ephemeral: there is nothing to date otherwise.
+    pub(crate) fn wanted(master: Option<&str>, live: HashSet<String>) -> Option<Self> {
+        let (enabled, _) = configured().ok()?;
+        if !enabled && crate::kept::EPHEMERAL.current().is_empty() {
+            return None;
+        }
+        Self::now(master, live).ok()
+    }
+
+    /// The judge for `policy`, deleting conversations that are not
+    /// ephemeral only when `enabled`.
+    fn with(
+        policy: Arc<Policy>,
+        enabled: bool,
+        master: Option<&str>,
+        live: HashSet<String>,
+    ) -> Self {
         let schedules = crate::scheduling::records()
             .map(|records| {
                 records
@@ -319,6 +406,8 @@ impl Judge {
             .map_err(|error| format!("Schedules: {error:#}"));
         Self {
             policy,
+            enabled,
+            ephemeral: crate::kept::EPHEMERAL.current(),
             kept: crate::kept::checked().map_err(|error| format!("Kept conversations: {error}")),
             declared: crate::project_file::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
@@ -337,7 +426,12 @@ impl Judge {
         }
     }
 
-    /// When auto-delete deletes a stopped conversation, or why it never will.
+    /// Whether a conversation is ephemeral.
+    pub(crate) fn is_ephemeral(&self, conversation: &str, process: &str) -> bool {
+        crate::kept::is_kept(&self.ephemeral, conversation, process)
+    }
+
+    /// When auto-delete deletes a conversation, or why it never will.
     pub(crate) fn verdict(&self, candidate: &Candidate) -> Result<i64, Reason> {
         let kept = self
             .kept
@@ -358,7 +452,9 @@ impl Judge {
         if candidate.conversation.is_empty() {
             return Err(Reason::Unreadable("It has no conversation key".into()));
         }
-        if self.live.contains(candidate.conversation) {
+        let ephemeral = self.is_ephemeral(candidate.conversation, candidate.process);
+        let stopped = candidate.activity == Activity::Stopped;
+        if (stopped && self.live.contains(candidate.conversation)) || (!stopped && !ephemeral) {
             return Err(Reason::Live);
         }
         if requested.contains(candidate.conversation) {
@@ -401,20 +497,44 @@ impl Judge {
         {
             return Err(Reason::Schedule(id.clone()));
         }
-        if let Some(reason) = self.policy.excludes(candidate.project) {
-            return Err(reason);
+        if candidate.activity == Activity::Busy {
+            return Err(Reason::Active);
         }
-        Ok(candidate.stopped_ms.saturating_add(self.policy.after_ms))
+        let excluded = self.policy.excludes(candidate.project);
+        let after = (self.enabled && stopped && excluded.is_none())
+            .then(|| candidate.since_ms.saturating_add(self.policy.after_ms));
+        if ephemeral {
+            let idle = candidate.since_ms.saturating_add(self.policy.ephemeral_ms);
+            return Ok(after.map_or(idle, |after| after.min(idle)));
+        }
+        if !self.enabled {
+            return Err(Reason::Off);
+        }
+        after.ok_or_else(|| excluded.unwrap_or(Reason::Live))
     }
 }
 
-/// Sets `deletes_ms` on each exited `list_history` entry auto-delete will
-/// delete; takes it off the rest.
+/// Sets `ephemeral` on each `list_agents` or `list_history` entry, and
+/// `deletes_ms` on each auto-delete will delete: exited ones, and live
+/// ephemeral ones while idle; takes it off the rest.
 pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
+    let ephemeral = crate::kept::EPHEMERAL.current();
+    let mut any = false;
     for entry in entries.iter_mut() {
+        let marked = crate::kept::is_kept(
+            &ephemeral,
+            entry["conversation_key"].as_str().unwrap_or_default(),
+            entry["process_key"].as_str().unwrap_or_default(),
+        );
+        any |= marked;
         if let Some(fields) = entry.as_object_mut() {
             fields.remove("deletes_ms");
+            fields.insert("ephemeral".into(), json!(marked));
         }
+    }
+    let enabled = matches!(configured(), Ok((true, _)));
+    if !any && !(enabled && entries.iter().any(|entry| entry["exited"] == true)) {
+        return;
     }
     let live = entries
         .iter()
@@ -422,10 +542,15 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
         .filter_map(|entry| entry["conversation_key"].as_str())
         .map(str::to_owned)
         .collect();
-    let Ok(Some(judge)) = Judge::now(master, live) else {
+    let Ok(judge) = Judge::now(master, live) else {
         return;
     };
-    for entry in entries.iter_mut().filter(|entry| entry["exited"] == true) {
+    let prompts = crate::prompts::activity();
+    for entry in entries.iter_mut() {
+        let exited = entry["exited"] == true;
+        if !exited && entry["ephemeral"] != true {
+            continue;
+        }
         let text = |name: &str| entry[name].as_str().unwrap_or_default().to_owned();
         let (conversation, process, provider, session_id, project) = (
             text("conversation_key"),
@@ -434,8 +559,13 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
             text("session_id"),
             text("project"),
         );
-        let Some(stopped_ms) = entry["updated_ms"].as_i64() else {
-            continue;
+        let (activity, since_ms) = if exited {
+            let Some(stopped_ms) = entry["updated_ms"].as_i64() else {
+                continue;
+            };
+            (Activity::Stopped, stopped_ms)
+        } else {
+            live_activity(entry, &prompts)
         };
         if let Ok(at) = judge.verdict(&Candidate {
             conversation: &conversation,
@@ -443,7 +573,8 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
             provider: &provider,
             session_id: &session_id,
             project: &project,
-            stopped_ms,
+            since_ms,
+            activity,
         }) {
             entry["deletes_ms"] = json!(at);
         }
@@ -475,7 +606,7 @@ pub(crate) fn plan(
         .map(|entry| keys(entry).0)
         .collect();
     let (enabled, judge) = match configured() {
-        Ok((enabled, policy)) => (enabled, Judge::with(policy, master, live)),
+        Ok((enabled, policy)) => (enabled, Judge::with(policy, true, master, live)),
         Err(error) => {
             return Ok(json!({"enabled": false, "error": error, "delete": [], "stay": []}));
         }
@@ -490,6 +621,7 @@ pub(crate) fn plan(
             "project": entry.project,
             "provider": entry.provider,
             "stopped_ms": entry.updated_ms,
+            "ephemeral": judge.is_ephemeral(&conversation, &process),
         });
         match judge.verdict(&Candidate::of(entry, &conversation, &process)) {
             Ok(at) if at <= now_ms && delete.len() < PER_PASS => {
@@ -501,6 +633,8 @@ pub(crate) fn plan(
                 shown["reason"] = json!(if at <= now_ms { "next_pass" } else { "recent" });
                 shown["detail"] = json!(if at <= now_ms {
                     format!("Due; a pass deletes at most {PER_PASS}")
+                } else if shown["ephemeral"] == true {
+                    format!("Stopped less than {} ago", judge.policy.ephemeral_after)
                 } else {
                     format!("Stopped less than {} ago", judge.policy.after)
                 });
@@ -516,31 +650,85 @@ pub(crate) fn plan(
     Ok(json!({
         "enabled": enabled,
         "after": judge.policy.after,
+        "ephemeral_after": judge.policy.ephemeral_after,
         "delete": delete,
         "stay": stay,
     }))
 }
 
-/// One pass: deletes up to `PER_PASS` due conversations, each judged again
-/// from fresh state right before it goes. Returns the conversation keys it
-/// deleted.
+/// One pass: deletes up to `limit` due conversations, each judged again
+/// from fresh state right before it goes, live ephemeral ones first, each
+/// stopped once idle. With `ephemeral_only`, only ephemeral ones. Returns
+/// the conversation keys it deleted.
 pub(crate) fn pass(
     control: &mut crate::mcp_control::Control,
     heartbeat: &muxscope_protocol::Heartbeat,
+    limit: usize,
+    ephemeral_only: bool,
 ) -> Result<Vec<String>> {
     let mut deleted = Vec::new();
     let mut failed: HashSet<String> = HashSet::new();
-    while deleted.len() < PER_PASS {
+    while deleted.len() < limit {
         heartbeat.beat();
+        // `list_agents` dates each idle ephemeral agent.
+        let agents = control.call("list_agents", json!({}))?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let due_agent = agents["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|agent| {
+                agent["ephemeral"] == true
+                    && agent["deletes_ms"].as_i64().is_some_and(|at| at <= now_ms)
+                    && agent["conversation_key"]
+                        .as_str()
+                        .is_some_and(|key| !key.is_empty() && !failed.contains(key))
+            })
+            .cloned();
+        if let Some(agent) = due_agent {
+            let conversation = agent["conversation_key"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            // A prompt sent since the listing keeps it.
+            let (prompted_ms, waiting) = crate::prompts::activity()
+                .get(&conversation)
+                .copied()
+                .unwrap_or_default();
+            if waiting || prompted_ms.saturating_add(ephemeral_after_ms()) > now_ms {
+                failed.insert(conversation);
+                continue;
+            }
+            let running: Vec<Value> = agents["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|other| other["conversation_key"] == conversation.as_str())
+                .cloned()
+                .collect();
+            match control.stop_and_delete(&conversation, &running) {
+                Ok(Ok(_)) => {
+                    eprintln!("Auto-delete: stopped and deleted ephemeral {conversation}");
+                    deleted.push(conversation);
+                }
+                Ok(Err(why)) => {
+                    eprintln!("Auto-delete: left ephemeral {conversation}: {why}");
+                    failed.insert(conversation);
+                }
+                Err(error) => {
+                    eprintln!("Auto-delete: left ephemeral {conversation}: {error:#}");
+                    failed.insert(conversation);
+                }
+            }
+            continue;
+        }
         let (entries, master, server) = control.auto_delete_view()?;
         let live = entries
             .iter()
             .filter(|entry| !entry.exited)
             .map(crate::lifecycle::conversation)
             .collect();
-        let Some(judge) = Judge::now(master, live).map_err(anyhow::Error::msg)? else {
-            break;
-        };
+        let judge = Judge::now(master, live).map_err(anyhow::Error::msg)?;
         let now_ms = chrono::Utc::now().timestamp_millis();
         let due = entries
             .into_iter()
@@ -554,6 +742,7 @@ pub(crate) fn pass(
                     &entry.process_start,
                 );
                 !failed.contains(&conversation)
+                    && (!ephemeral_only || judge.is_ephemeral(&conversation, &process))
                     && judge
                         .verdict(&Candidate::of(entry, &conversation, &process))
                         .is_ok_and(|at| at <= now_ms)
@@ -579,8 +768,10 @@ pub(crate) fn pass(
     Ok(deleted)
 }
 
-/// Runs a pass soon after the worker starts, soon after `[auto_delete]`
-/// changes, and every ten minutes, on its own watched thread.
+/// Runs a full pass soon after the worker starts, soon after `[auto_delete]`
+/// changes, and every ten minutes while auto-delete is on, and a check of
+/// ephemeral conversations every minute while there are any, on its own
+/// watched thread.
 pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("auto-delete".into())
@@ -589,6 +780,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 muxscope_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
             let mut control: Option<crate::mcp_control::Control> = None;
             let mut next = Instant::now() + FIRST_PASS;
+            let mut next_check = Instant::now() + FIRST_PASS;
             let mut seen = stamp().ok();
             loop {
                 heartbeat.beat();
@@ -597,12 +789,18 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     seen = now;
                     next = next.min(Instant::now() + SETTLE);
                 }
-                if Instant::now() < next {
+                let full = Instant::now() >= next;
+                let check = Instant::now() >= next_check;
+                if !full && !check {
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 }
-                next = Instant::now() + INTERVAL;
-                if !matches!(current(), Ok(Some(_))) {
+                if full {
+                    next = Instant::now() + INTERVAL;
+                }
+                next_check = Instant::now() + CHECK;
+                let enabled = full && matches!(configured(), Ok((true, _)));
+                if !enabled && crate::kept::EPHEMERAL.current().is_empty() {
                     continue;
                 }
                 if control.is_none() {
@@ -613,7 +811,12 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 let Some(control) = control.as_mut() else {
                     continue;
                 };
-                if let Err(error) = pass(control, &heartbeat) {
+                let (limit, ephemeral_only) = if enabled {
+                    (PER_PASS, false)
+                } else {
+                    (PER_CHECK, true)
+                };
+                if let Err(error) = pass(control, &heartbeat, limit, ephemeral_only) {
                     eprintln!("Auto-delete: pass stopped: {error:#}");
                 }
             }
@@ -647,6 +850,7 @@ mod tests {
             after: after.into(),
             projects: projects.iter().map(|value| (*value).to_owned()).collect(),
             skip_projects: skip.iter().map(|value| (*value).to_owned()).collect(),
+            ephemeral_after: "30m".into(),
         };
         assert!(validate(&Settings::default()).is_ok());
         assert_eq!(Settings::default().policy().unwrap().after_ms, 72 * HOUR_MS);
@@ -732,6 +936,12 @@ mod tests {
             .insert("empty-sub".into(), crate::teams::Team::default());
         Judge {
             policy: Arc::new(policy),
+            enabled: true,
+            ephemeral: Arc::new(crate::kept::Kept::from([
+                "fleeting".to_owned(),
+                "fleeting-process".to_owned(),
+                "fleeting-member".to_owned(),
+            ])),
             kept: Ok(Arc::new(crate::kept::Kept::from([
                 "kept".to_owned(),
                 "kept-process".to_owned(),
@@ -756,7 +966,8 @@ mod tests {
             provider: "omp",
             session_id,
             project,
-            stopped_ms: 1_000,
+            since_ms: 1_000,
+            activity: Activity::Stopped,
         }
     }
 
@@ -767,6 +978,7 @@ mod tests {
             after: "1h".into(),
             projects: vec!["^work".into(), "^coach".into()],
             skip_projects: vec!["^coach$".into()],
+            ephemeral_after: "30m".into(),
         }
         .policy()
         .unwrap();
@@ -823,6 +1035,126 @@ mod tests {
             at(candidate("", "work", "s1")),
             Err(Reason::Unreadable(_))
         ));
+    }
+
+    #[test]
+    fn ephemeral_conversations_go_once_idle_enabled_or_not() {
+        let policy = Settings {
+            enabled: true,
+            after: "1h".into(),
+            projects: vec!["^work".into()],
+            skip_projects: Vec::new(),
+            ephemeral_after: "30m".into(),
+        }
+        .policy()
+        .unwrap();
+        let mut judge = judge(policy);
+        let live = |conversation, activity| {
+            let mut candidate = candidate(conversation, "home", "s1");
+            candidate.activity = activity;
+            candidate
+        };
+        let idle = 1_000 + 30 * MINUTE_MS;
+        for enabled in [true, false] {
+            judge.enabled = enabled;
+            // Stopped or idle, in any project, ephemeral ones go once idle long enough.
+            assert_eq!(
+                judge.verdict(&candidate("fleeting", "home", "s1")),
+                Ok(idle)
+            );
+            assert_eq!(judge.verdict(&live("fleeting", Activity::Idle)), Ok(idle));
+            let mut by_process = live("unnamed", Activity::Idle);
+            by_process.process = "fleeting-process";
+            assert_eq!(judge.verdict(&by_process), Ok(idle));
+            assert_eq!(
+                judge.verdict(&live("fleeting", Activity::Busy)),
+                Err(Reason::Active)
+            );
+            // Other live agents never go.
+            assert_eq!(
+                judge.verdict(&live("plain", Activity::Idle)),
+                Err(Reason::Live)
+            );
+            // Exclusions stand: the Master, a manager with members, a
+            // member while its manager runs.
+            let mut master = live("fleeting", Activity::Idle);
+            master.project = "master";
+            assert_eq!(judge.verdict(&master), Err(Reason::Master));
+            let mut member = live("fleeting-member", Activity::Idle);
+            member.process = "led";
+            assert_eq!(judge.verdict(&member), Err(Reason::Team));
+            let mut schedule = live("fleeting", Activity::Idle);
+            schedule.session_id = "remembered";
+            assert_eq!(
+                judge.verdict(&schedule),
+                Err(Reason::Schedule("daily".into()))
+            );
+        }
+        // An ephemeral conversation also due by `after` goes at the earlier.
+        judge.enabled = true;
+        let short = Settings {
+            enabled: true,
+            after: "10m".into(),
+            projects: Vec::new(),
+            skip_projects: Vec::new(),
+            ephemeral_after: "30m".into(),
+        };
+        judge.policy = Arc::new(short.policy().unwrap());
+        assert_eq!(
+            judge.verdict(&candidate("fleeting", "home", "s1")),
+            Ok(1_000 + 10 * MINUTE_MS)
+        );
+        // Off, others stay.
+        judge.enabled = false;
+        assert_eq!(
+            judge.verdict(&candidate("plain", "home", "s1")),
+            Err(Reason::Off)
+        );
+    }
+
+    #[test]
+    fn live_activity_reads_state_questions_and_prompts() {
+        let prompts = HashMap::from([
+            ("waits".to_owned(), (5_000, true)),
+            ("prompted".to_owned(), (9_000, false)),
+        ]);
+        let agent = |key: &str, state: &str, question: bool| {
+            json!({"conversation_key": key, "state": state, "question_pending": question,
+                "updated_ms": 2_000})
+        };
+        assert_eq!(
+            live_activity(&agent("plain", "idle", false), &prompts),
+            (Activity::Idle, 2_000)
+        );
+        assert_eq!(
+            live_activity(&agent("prompted", "idle", false), &prompts),
+            (Activity::Idle, 9_000)
+        );
+        for busy in [
+            agent("waits", "idle", false),
+            agent("plain", "running", false),
+            agent("plain", "input", false),
+            agent("plain", "approval", false),
+            agent("plain", "unknown", false),
+            agent("plain", "idle", true),
+        ] {
+            assert_eq!(live_activity(&busy, &prompts).0, Activity::Busy, "{busy}");
+        }
+    }
+
+    #[test]
+    fn ephemeral_after_is_bounded() {
+        for (after, ok) in [("1m", true), ("6d", true), ("0m", false), ("7d", false)] {
+            let settings = Settings {
+                ephemeral_after: after.into(),
+                ..Settings::default()
+            };
+            assert_eq!(validate(&settings).is_ok(), ok, "{after}");
+        }
+        assert_eq!(
+            Settings::default().policy().unwrap().ephemeral_ms,
+            30 * MINUTE_MS
+        );
     }
 
     #[test]

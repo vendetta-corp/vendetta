@@ -1191,7 +1191,8 @@ impl Control {
                         "manager": teams.is_manager(key),
                         "managed_by": teams.manager_of(key),
                         "muted": crate::mutes::current().contains(key),
-                        "kept": crate::kept::current().contains(key)})
+                        "kept": crate::kept::current().contains(key),
+                        "ephemeral": crate::kept::EPHEMERAL.current().contains(key)})
                 })
         };
         Ok(json!({
@@ -1459,24 +1460,42 @@ impl Control {
         {
             return Ok(rejected("The owner keeps this conversation"));
         }
-        let running: Vec<&Value> = live["agents"]
+        let running: Vec<Value> = live["agents"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|agent| agent["conversation_key"] == conversation.as_str())
+            .cloned()
             .collect();
+        let topics = match self.stop_and_delete(&conversation, &running)? {
+            Ok(topics) => topics,
+            Err(reason) => return Ok(rejected(reason)),
+        };
+        Ok(json!({"agent": conversation, "deleted": true, "topics": topics}))
+    }
+
+    /// Stops a conversation's `running` agents, each with one SIGTERM once
+    /// confirmed idle with no question open, waits for its confirmed exit,
+    /// then deletes the exited conversation, its chats and topics, as the
+    /// owner's deletion does. Its files stay. The number of chats and topics;
+    /// why, when it left the conversation alone.
+    pub(crate) fn stop_and_delete(
+        &mut self,
+        conversation: &str,
+        running: &[Value],
+    ) -> Result<std::result::Result<usize, &'static str>> {
         for agent in running {
             if !matches!(agent["state"].as_str(), Some("idle" | "input"))
                 || agent["question_pending"] == true
             {
-                return Ok(rejected(
+                return Ok(Err(
                     "It is working, asking, or waiting on an approval; wait for it, or interrupt it first",
                 ));
             }
             let id = agent["id"].as_str().context("Invalid agent listing")?;
             let closed = self.close_agent(id, true)?;
             if closed["terminated"] != true {
-                return Ok(rejected(
+                return Ok(Err(
                     "It changed while being stopped and was left running; inspect it before trying again",
                 ));
             }
@@ -1504,15 +1523,61 @@ impl Control {
         let plan = crate::deletion::Deletion::exited(&self.host.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
         crate::deletion::Deletion::carry_out(&plan, &self.host, self.caller())?;
-        Ok(json!({"agent": conversation, "deleted": true, "topics": topics}))
+        Ok(Ok(topics))
     }
 
     /// Keeps or stops keeping conversations named by conversation or process
     /// key, so auto-delete never deletes them. The owner's alone: the chooser,
     /// supervised plugins, and callers no agent runs. Refuses, changing
     /// nothing, a key to keep that no live agent or recorded conversation
-    /// has; one to stop keeping may be any kept key.
+    /// has; one to stop keeping may be any kept key. Keeping one ends its
+    /// being ephemeral.
     fn keep(&mut self, keys: &[String], kept: bool) -> Result<Value> {
+        let conversations = self.mark_owned(
+            &crate::kept::KEPT,
+            &crate::kept::EPHEMERAL,
+            keys,
+            kept,
+            "keeps conversations",
+            false,
+        )?;
+        Ok(serde_json::to_value(muxscope_protocol::rpc::teams::Kept {
+            agents: conversations,
+            kept,
+        })?)
+    }
+
+    /// Makes conversations ephemeral, so they go once idle, or no longer;
+    /// as `keep`, and making one ephemeral stops keeping it. Refuses the Master.
+    fn ephemeral(&mut self, keys: &[String], ephemeral: bool) -> Result<Value> {
+        let conversations = self.mark_owned(
+            &crate::kept::EPHEMERAL,
+            &crate::kept::KEPT,
+            keys,
+            ephemeral,
+            "makes conversations ephemeral",
+            true,
+        )?;
+        Ok(serde_json::to_value(
+            muxscope_protocol::rpc::teams::Ephemeral {
+                agents: conversations,
+                ephemeral,
+            },
+        )?)
+    }
+
+    /// Puts conversations named by conversation or process key in the
+    /// owner's `store`, taking them out of `other`, or takes them out of it;
+    /// their conversation keys.
+    fn mark_owned(
+        &mut self,
+        store: &crate::kept::Store,
+        other: &crate::kept::Store,
+        keys: &[String],
+        on: bool,
+        what: &str,
+        refuse_master: bool,
+    ) -> Result<Vec<String>> {
         ensure!(!keys.is_empty(), "Name at least one agent");
         ensure!(
             keys.len() <= MAX_TEAM_CALL,
@@ -1520,11 +1585,12 @@ impl Control {
         );
         ensure!(
             self.is_owner() || self.launcher().is_none(),
-            "Only the owner keeps conversations; an agent may not"
+            "Only the owner {what}; an agent may not"
         );
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
-        let stored = crate::kept::current();
+        let stored = store.current();
+        let master = self.master_project();
         let mut conversations: Vec<String> = Vec::new();
         for key in keys {
             let conversation = match conversation_of(key, &live["agents"])
@@ -1532,38 +1598,53 @@ impl Control {
                 .transpose()?
             {
                 Some(conversation) => conversation,
-                None if !kept && stored.contains(key) => key.clone(),
+                None if !on && stored.contains(key) => key.clone(),
                 None => bail!("Unknown agent {key}"),
             };
-            if !conversations.contains(&conversation) {
-                conversations.push(conversation);
-            }
-        }
-        crate::kept::update(|store| {
-            crate::kept::set(store, &conversations, kept)?;
-            if !kept {
-                // A process key kept before its provider named the
-                // conversation is the same conversation.
-                let processes: Vec<String> = live["agents"]
+            if on && refuse_master {
+                let is_master = live["agents"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .chain(history["entries"].as_array().into_iter().flatten())
-                    .filter(|value| {
-                        value["conversation_key"]
-                            .as_str()
-                            .is_some_and(|key| conversations.iter().any(|named| named == key))
-                    })
-                    .filter_map(|value| value["process_key"].as_str().map(str::to_owned))
-                    .collect();
-                crate::kept::set(store, &processes, false)?;
+                    .any(|entry| {
+                        entry["conversation_key"] == conversation.as_str()
+                            && master.is_some_and(|master| entry["project"] == master)
+                    });
+                ensure!(!is_master, "The Master is never ephemeral");
+            }
+            if !conversations.contains(&conversation) {
+                conversations.push(conversation);
+            }
+        }
+        // A process key set before its provider named the conversation is
+        // the same conversation.
+        let processes: Vec<String> = live["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(history["entries"].as_array().into_iter().flatten())
+            .filter(|value| {
+                value["conversation_key"]
+                    .as_str()
+                    .is_some_and(|key| conversations.iter().any(|named| named == key))
+            })
+            .filter_map(|value| value["process_key"].as_str().map(str::to_owned))
+            .collect();
+        store.update(|keys| {
+            crate::kept::set(keys, &conversations, on)?;
+            if !on {
+                crate::kept::set(keys, &processes, false)?;
             }
             Ok(())
         })?;
-        Ok(serde_json::to_value(muxscope_protocol::rpc::teams::Kept {
-            agents: conversations,
-            kept,
-        })?)
+        if on {
+            other.update(|keys| {
+                crate::kept::set(keys, &conversations, false)?;
+                crate::kept::set(keys, &processes, false)
+            })?;
+        }
+        Ok(conversations)
     }
 
     /// The history as auto-delete judges it, the Master's project, and the
@@ -2761,16 +2842,14 @@ impl Control {
         // ended ones when asked for.
         let (_, panes) = self.snapshot()?;
         let refreshed = history::refresh(&panes, &self.unplaced, CANVAS_HISTORY);
-        let judge = crate::auto_delete::Judge::now(
+        let judge = crate::auto_delete::Judge::wanted(
             self.master_project(),
             refreshed
                 .iter()
                 .filter(|entry| !entry.exited)
                 .map(crate::lifecycle::conversation)
                 .collect(),
-        )
-        .ok()
-        .flatten();
+        );
         let mut history: Vec<history::Entry> =
             refreshed.into_iter().filter(|entry| entry.exited).collect();
         history.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
@@ -2827,7 +2906,9 @@ impl Control {
                 "detail": "", "updated_ms": entry.updated_ms, "pane": "",
                 "conversation_key": wanted_key, "exited": true,
                 "muted": crate::mutes::current().contains(&wanted_key),
-                "kept": crate::kept::is_kept(&crate::kept::current(), &wanted_key, &process)});
+                "kept": crate::kept::is_kept(&crate::kept::current(), &wanted_key, &process),
+                "ephemeral": crate::kept::is_kept(
+                    &crate::kept::EPHEMERAL.current(), &wanted_key, &process)});
             if let Some(Ok(at)) = judge.as_ref().map(|judge| {
                 judge.verdict(&crate::auto_delete::Candidate::of(
                     entry,

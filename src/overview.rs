@@ -98,7 +98,7 @@ pub(crate) fn build(
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
                 "conversation_key":entry["conversation_key"],"muted":entry["muted"] == true,
-                "kept":entry["kept"] == true});
+                "kept":entry["kept"] == true,"ephemeral":entry["ephemeral"] == true});
             if let Some(at) = entry.get("deletes_ms") {
                 ended["deletes_ms"] = at.clone();
             }
@@ -155,7 +155,11 @@ pub(crate) fn agent(entry: &Value) -> Value {
         "project":entry["project"],"state":state,"detail":detail,
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
         "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
-        "muted":entry["muted"] == true,"kept":entry["kept"] == true});
+        "muted":entry["muted"] == true,"kept":entry["kept"] == true,
+        "ephemeral":entry["ephemeral"] == true});
+    if let Some(at) = entry.get("deletes_ms") {
+        agent["deletes_ms"] = at.clone();
+    }
     if let Some(declared) = entry.get("declared") {
         agent["declared"] = declared.clone();
     }

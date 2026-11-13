@@ -77,6 +77,9 @@ pub struct CreateAgent {
     /// once it takes input, through `send_message`'s guards, never replayed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// The new conversation goes once idle for `[auto_delete] ephemeral_after`.
+    #[serde(default, skip_serializing_if = "off")]
+    pub ephemeral: bool,
 }
 
 impl Request for CreateAgent {

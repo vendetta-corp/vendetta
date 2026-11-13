@@ -1,8 +1,9 @@
-//! Managers and their teams, mutes, and kept conversations.
+//! Managers and their teams, mutes, and kept and ephemeral conversations.
 
 use super::*;
 use muxscope_protocol::rpc::teams::{
-    AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
+    AssignAgents, DeleteMember, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
+    SetTeamChoice, Team,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -14,6 +15,7 @@ pub(super) const METHODS: &[Method] = &[
     ("mute_agents", mute_agents),
     ("delete_member", delete_member),
     ("keep_agents", keep_agents),
+    ("ephemeral_agents", ephemeral_agents),
 ];
 
 fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -99,4 +101,9 @@ fn delete_member(control: &mut Control, _name: &str, arguments: Value) -> Result
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: KeepAgents = serde_json::from_value(arguments)?;
     control.keep(&args.agents, args.kept)
+}
+
+fn ephemeral_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: EphemeralAgents = serde_json::from_value(arguments)?;
+    control.ephemeral(&args.agents, args.ephemeral)
 }

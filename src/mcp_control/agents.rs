@@ -174,6 +174,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         agents.push(described);
     }
     place_in_teams(&mut agents);
+    crate::auto_delete::mark(&mut agents, control.master_project());
     crate::project_file::mark(&mut agents);
     crate::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
     Ok(json!({"agents":agents}))
@@ -488,6 +489,13 @@ fn place_in_teams(agents: &mut [Value]) {
         .any(|(process, _)| crate::kept::current().contains(process))
     {
         let _ = crate::kept::update(|kept| Ok(crate::kept::rename(kept, &named)));
+    }
+    if named
+        .iter()
+        .any(|(process, _)| crate::kept::EPHEMERAL.current().contains(process))
+    {
+        let _ =
+            crate::kept::EPHEMERAL.update(|ephemeral| Ok(crate::kept::rename(ephemeral, &named)));
     }
     let kept = crate::kept::current();
     if !named.is_empty() {

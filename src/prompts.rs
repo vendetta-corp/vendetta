@@ -47,6 +47,19 @@ pub(crate) fn installed() -> Option<std::sync::Arc<std::sync::Mutex<Prompts>>> {
     INSTALLED.get().cloned()
 }
 
+/// The worker's prompt activity by conversation (see [`Prompts::activity`]);
+/// none outside the worker.
+pub(crate) fn activity() -> HashMap<String, (i64, bool)> {
+    installed()
+        .map(|prompts| {
+            prompts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .activity()
+        })
+        .unwrap_or_default()
+}
+
 /// Tells the worker who sent a prompt this process submitted outside it
 /// (the scheduler's runs), by its text's hash. Shown only: never retried.
 pub(crate) fn record_elsewhere(conversation_key: &str, text: &str, origin: &Origin) {
@@ -252,6 +265,18 @@ impl Prompts {
             self.prompts.remove(index);
             count -= 1;
         }
+    }
+
+    /// Each conversation's newest prompt change and whether a prompt still
+    /// waits for it to read.
+    pub(crate) fn activity(&self) -> HashMap<String, (i64, bool)> {
+        let mut activity: HashMap<String, (i64, bool)> = HashMap::new();
+        for prompt in &self.prompts {
+            let seen = activity.entry(prompt.conversation_key.clone()).or_default();
+            seen.0 = seen.0.max(prompt.changed_ms);
+            seen.1 |= prompt.waiting();
+        }
+        activity
     }
 
     /// Every waiting prompt and the newest settled and untracked, the most

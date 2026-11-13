@@ -157,6 +157,29 @@ pub struct Kept {
     pub kept: bool,
 }
 
+/// Makes conversations ephemeral, so they go once idle, or no longer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EphemeralAgents {
+    pub agents: Vec<String>,
+    pub ephemeral: bool,
+}
+
+impl Request for EphemeralAgents {
+    const METHOD: &'static str = "ephemeral_agents";
+    type Reply = Ephemeral;
+}
+
+/// The conversations made ephemeral or no longer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ephemeral {
+    #[serde(deserialize_with = "super::lenient")]
+    pub agents: Vec<String>,
+    #[serde(deserialize_with = "super::lenient")]
+    pub ephemeral: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

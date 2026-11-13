@@ -232,6 +232,10 @@ muxscope agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
 - `send` to an exited conversation (from `history`) resumes it first, then sends.
 - Exit 1 with `rejected: true` means nothing happened. Exit 2 means it may have:
   check before trying again.
+- `create --ephemeral` starts a throwaway agent: once idle for 30 minutes (the
+  owner's `[auto_delete] ephemeral_after`) it is stopped and its chat deleted.
+  Use it for one-off questions the owner will not come back to; never for work
+  whose replies they need later.
 - A muted agent (`list` shows `muted: true`) makes no sound for the owner: no
   alert when it finishes, asks, or needs approval. Its chat still updates.
   `muxscope agent mute KEY` and `unmute KEY` change that.

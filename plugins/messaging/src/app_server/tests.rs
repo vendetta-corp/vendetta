@@ -886,6 +886,70 @@ fn keep_names_a_chats_or_history_entrys_conversation_to_the_worker() {
 }
 
 #[test]
+fn ephemeral_names_a_chats_or_history_entrys_conversation_to_the_worker() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "ephemeral_agents" => Some(Ok(
+            json!({"agents":params["agents"],"ephemeral":params["ephemeral"]}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-omp","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"e","action":"ephemeral","args":{"topic":thread,"ephemeral":true}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        reply["value"],
+        json!({"conversation_key":"conv-omp","ephemeral":true}),
+        "{reply}"
+    );
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"h","action":"ephemeral","args":{"conversation_key":"conv-old","ephemeral":false}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        reply["value"],
+        json!({"conversation_key":"conv-old","ephemeral":false})
+    );
+    for args in [
+        json!({"topic":"t999","ephemeral":true}),
+        json!({"topic":thread}),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":"n","action":"ephemeral","args":args}),
+        );
+        assert_eq!(next_of(&mut socket, "error")["id"], "n");
+    }
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            (
+                "ephemeral_agents".to_owned(),
+                json!({"agents":["conv-omp"],"ephemeral":true})
+            ),
+            (
+                "ephemeral_agents".to_owned(),
+                json!({"agents":["conv-old"],"ephemeral":false})
+            ),
+        ]
+    );
+}
+
+#[test]
 fn a_chats_commands_are_its_agents_and_the_routers_own() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
@@ -1475,7 +1539,7 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
                 "state":"question","detail":"Which file?","updated_ms":4,"conversation_key":"conv-coach"}],
             "running": [], "ready": [],
             "ended": [{"id":"history-2","title":"","provider":"codex","project":"site","state":"exited",
-                "updated_ms":3,"conversation_key":"conv-old","kept":false,"deletes_ms":99}],
+                "updated_ms":3,"conversation_key":"conv-old","kept":false,"ephemeral":true,"deletes_ms":99}],
             "projects": [{"name":"coach","attention":1,"running":0,"ready":0}],
             "schedules": {"available":true,"worker_running":false,"paused":2,
                 "next":[{"id":"daily","provider":"codex","project":"site","prompt":"Report","reminder":false,"next_ms":9}],
@@ -1517,6 +1581,8 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
     assert_eq!(overview.ended[0].state, wire::TopicState::Exited);
     assert_eq!(overview.ended[0].topic, None);
     assert_eq!(overview.ended[0].deletes_ms, Some(99));
+    assert!(overview.ended[0].ephemeral);
+    assert!(!overview.attention[0].ephemeral);
     assert!(!overview.attention[0].kept);
     assert_eq!(overview.attention[0].deletes_ms, None);
     assert_eq!(overview.schedules.next[0].next_ms, Some(9));

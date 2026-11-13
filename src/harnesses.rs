@@ -334,7 +334,8 @@ pub(crate) fn options() -> serde_json::Value {
             }))
         })
         .collect();
-    serde_json::json!({"default_provider": settings.default.as_str(), "providers": providers})
+    serde_json::json!({"default_provider": settings.default.as_str(),
+        "ephemeral_after_ms": crate::auto_delete::ephemeral_after_ms(), "providers": providers})
 }
 
 #[cfg(test)]

@@ -253,6 +253,8 @@ pub(crate) struct State {
     /// The chats whose conversation is kept from auto-delete, as the router
     /// last reported them.
     kept: HashSet<String>,
+    /// The chats whose conversation goes once idle.
+    ephemeral: HashSet<String>,
     /// The chats whose session reloads for the admin's new tools once idle.
     reloading: HashSet<String>,
     /// When auto-delete will remove each chat's stopped conversation, as the
@@ -280,6 +282,7 @@ pub(crate) struct BoundChat {
     pub conversation_key: String,
     pub muted: bool,
     pub kept: bool,
+    pub ephemeral: bool,
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
     pub declared: Option<wire::Declared>,
@@ -368,6 +371,7 @@ impl Hub {
                 chats: HashMap::new(),
                 muted: HashSet::new(),
                 kept: HashSet::new(),
+                ephemeral: HashSet::new(),
                 reloading: HashSet::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
@@ -808,7 +812,7 @@ impl State {
             pins: self.pins(topic),
             muted: self.muted.contains(&topic.id),
             kept: self.kept.contains(&topic.id),
-            ephemeral: false,
+            ephemeral: self.ephemeral.contains(&topic.id),
             reload_pending: self.reloading.contains(&topic.id),
             deletes_ms: self.deletes.get(&topic.id).copied(),
             machine: self.machines.get(&topic.id).cloned(),
@@ -867,6 +871,7 @@ impl State {
         self.chats.clear();
         let mut muted = HashSet::new();
         let mut kept = HashSet::new();
+        let mut ephemeral = HashSet::new();
         let mut reloading = HashSet::new();
         let mut deletes = HashMap::new();
         let mut machines = HashMap::new();
@@ -891,6 +896,9 @@ impl State {
             if chat.kept {
                 kept.insert(chat.topic.clone());
             }
+            if chat.ephemeral {
+                ephemeral.insert(chat.topic.clone());
+            }
             if chat.reload_pending {
                 reloading.insert(chat.topic.clone());
             }
@@ -914,6 +922,7 @@ impl State {
             .muted
             .symmetric_difference(&muted)
             .chain(self.kept.symmetric_difference(&kept))
+            .chain(self.ephemeral.symmetric_difference(&ephemeral))
             .chain(self.reloading.symmetric_difference(&reloading))
             .cloned()
             .collect();
@@ -940,6 +949,7 @@ impl State {
         );
         self.muted = muted;
         self.kept = kept;
+        self.ephemeral = ephemeral;
         self.reloading = reloading;
         self.deletes = deletes;
         changed.extend(
@@ -3088,6 +3098,7 @@ impl Transport for App {
                     conversation_key: chat.conversation_key.clone(),
                     muted: chat.muted,
                     kept: chat.kept,
+                    ephemeral: chat.ephemeral,
                     deletes_ms: chat.deletes_ms,
                     machine: chat.machine.clone(),
                     declared: chat.declared.clone(),

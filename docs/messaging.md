@@ -226,6 +226,8 @@ timeout_seconds = 120
 - With `[auto_delete]` on, a conversation stopped longer than its `after` is
   deleted the same way, topic and app chat included, unless it is kept (`/keep`,
   `muxscope agent keep`, the chooser, or the apps' Keep). Its files stay.
+- An ephemeral conversation is stopped and deleted the same way once idle for
+  `[auto_delete] ephemeral_after` (30 minutes by default), auto-delete on or not.
 - Deleting a topic in Telegram itself does not stop the agent, because the Bot API
   reports no such event.
 

@@ -514,6 +514,9 @@ enabled = false
 after = "72h" # 1m to 6d, as 3d, 72h, 1d12h, or 90m; history keeps seven days
 projects = [] # regexes over project names; empty means every project
 skip_projects = [] # regexes; a match is never auto-deleted, whatever projects says
+# An ephemeral conversation (the apps' timer, `muxscope agent create --ephemeral`)
+# is stopped and deleted once idle this long, even with enabled = false.
+ephemeral_after = "30m" # 1m to 6d
 
 # Project machines (docs/machines.md): a container project runs its agents in a
 # container on a private clone. `muxscope machine project add` and the apps make them.

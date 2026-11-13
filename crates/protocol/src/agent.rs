@@ -135,6 +135,9 @@ pub struct AgentInfo {
     /// The owner keeps its conversation from auto-delete.
     #[serde(default)]
     pub kept: bool,
+    /// Its conversation goes once idle for `[auto_delete] ephemeral_after`.
+    #[serde(default)]
+    pub ephemeral: bool,
     /// It reloads for the admin's new tools once idle.
     #[serde(default)]
     pub reload_pending: bool,
