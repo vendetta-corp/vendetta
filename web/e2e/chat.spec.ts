@@ -50,9 +50,11 @@ test("shares a message's text and the Reader's through the system sheet", async 
   await open(page, "#/topic/t4");
   const message = page.locator(".message--agent", { hasText: "Almost yours" });
   await message.hover();
+  // Read as shown, while hovered: a row left off its hover is laid out again
+  // at the next frame (content-visibility), and innerText reads nothing before it.
+  const text = await message.locator(".bubble").first().innerText();
   await message.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Share" }).click();
-  const text = await message.locator(".bubble").first().innerText();
   expect((await shared(page)) as { text: string }[]).toHaveLength(1);
   expect(((await shared(page)) as { text: string }[])[0].text).toContain("Almost yours");
   await message.hover();
