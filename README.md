@@ -24,7 +24,7 @@
   <a href="#faq"><strong>FAQ</strong></a>
 </p>
 
-![The overview board in the web client: agents in project frames, with lines from each agent to the ones it launched](docs/images/web-board.png)
+![The overview dashboard in the web client: agents in lanes by what they need, with questions and approvals answered on their cards](docs/images/web-dashboard.png)
 
 Muxscope finds the Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions on
 your machine, whether they run in tmux or a plain terminal. It shows which are working
@@ -82,7 +82,8 @@ Below 100 columns it drops to a compact layout that works over SSH from a phone,
 
 Press Alt+w. Every agent is a window showing its live terminal, inside its project's
 frame. A side panel lists what needs you, what is scheduled next, and what ended. Pan,
-zoom, drag windows around, and the layout is shared with the web and iPhone boards.
+zoom, and drag windows around. The web and iPhone apps show the same agents as a
+dashboard of lanes: what needs you, what works, what is ready, and what ended today.
 
 ![The overview in the terminal: project frames with live agent terminals, launch lines, a minimap, and a side panel](docs/images/overview.png)
 
