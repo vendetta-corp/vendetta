@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes this repository's main to its public mirror, filtered.
 #
-#   scripts/publish-public.sh [--dry-run] [--source REPO] [--ref REF] [--remote URL] [--state DIR]
+#   scripts/publish-public.sh [--dry-run] [--rewrite] [--source REPO] [--ref REF] [--remote URL] [--state DIR]
 #
 # Every run clones REF (main) from REPO (this repository) and rewrites its whole history with
 # git filter-repo and the rules in the state directory (default ~/.local/share/muxscope-publish):
@@ -15,11 +15,14 @@
 # The rewrite is deterministic, so commits already published keep their IDs. The script
 # refuses to publish when the public main is not an ancestor of the rewritten main (a rule or
 # history changed), when the new commits' files, paths, or messages match gate.txt, or when
-# gitleaks finds anything in them. It pushes only main, as a fast-forward, never forced.
+# gitleaks finds anything in them. It pushes only main, as a fast-forward. After a rule
+# change, --rewrite checks the whole rewritten history instead and replaces the public main
+# (--force-with-lease on the main it read).
 # Needs git-filter-repo and gitleaks on PATH.
 set -euo pipefail
 
 dry=0
+rewrite=0
 source_repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 ref=main
 remote=https://github.com/gngeorgiev/muxscope.git
@@ -27,11 +30,12 @@ state=${MUXSCOPE_PUBLISH_STATE:-$HOME/.local/share/muxscope-publish}
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) dry=1 ;;
+    --rewrite) rewrite=1 ;;
     --source) source_repo=$2; shift ;;
     --ref) ref=$2; shift ;;
     --remote) remote=$2; shift ;;
     --state) state=$2; shift ;;
-    *) echo "usage: $0 [--dry-run] [--source REPO] [--ref REF] [--remote URL] [--state DIR]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dry-run] [--rewrite] [--source REPO] [--ref REF] [--remote URL] [--state DIR]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -58,13 +62,15 @@ fi
 new=$(git -C "$work" rev-parse main)
 
 published=$(git ls-remote "$remote" refs/heads/main | cut -f1)
-if [ -n "$published" ]; then
-  git -C "$work" cat-file -e "$published^{commit}" 2> /dev/null \
-    && git -C "$work" merge-base --is-ancestor "$published" "$new" \
-    || die "the public main $published is not in the rewritten history: a rule or the private history changed; nothing published"
+replace=0
+if [ -n "$published" ] && git -C "$work" cat-file -e "$published^{commit}" 2> /dev/null \
+  && git -C "$work" merge-base --is-ancestor "$published" "$new"; then
   range="$published..$new"
   not=(--not "$published")
+elif [ -n "$published" ] && [ $rewrite = 0 ]; then
+  die "the public main $published is not in the rewritten history: a rule or the private history changed; nothing published (--rewrite replaces it)"
 else
+  [ -z "$published" ] || replace=1
   range=$new
   not=()
 fi
@@ -77,12 +83,13 @@ fi
 count=$(git -C "$work" rev-list --count "$range")
 echo "private $ref $private -> public $new"
 echo "public main: ${published:-none}; new commits: $count"
+[ $replace = 0 ] || echo "rewrite: the public main is replaced; checking all $count commits"
 if [ "$count" = 0 ]; then
   [ $dry = 1 ] || echo "$private $new" > "$state/last"
   echo "up to date"
   exit 0
 fi
-git -C "$work" log --format='  %h %s' "$range" | head -50
+git -C "$work" log -n 50 --format='  %h %s' "$range"
 [ "$count" -le 50 ] || echo "  ... and $((count - 50)) more"
 
 hits=0
@@ -107,14 +114,15 @@ fi
 echo "gitleaks: clean"
 
 if [ $dry = 1 ]; then
-  echo "dry run: would push $new to $remote main"
+  if [ $replace = 1 ]; then echo "dry run: would replace the public main with $new on $remote"
+  else echo "dry run: would push $new to $remote main"; fi
   exit 0
 fi
 token=${GH_TOKEN:-}
 if [ -z "$token" ] && [ -x "$state/token-command" ]; then token=$("$state/token-command"); fi
 helper='!f(){ test -n "$PUBLISH_TOKEN" && echo username=x-access-token && echo "password=$PUBLISH_TOKEN"; }; f'
 PUBLISH_TOKEN=$token git -C "$work" -c credential.helper= -c "credential.helper=$helper" \
-  push -q "$remote" "$new:refs/heads/main"
+  push -q ${published:+"--force-with-lease=refs/heads/main:$published"} "$remote" "$new:refs/heads/main"
 [ "$(git ls-remote "$remote" refs/heads/main | cut -f1)" = "$new" ] || die "the remote main is not $new after the push"
 echo "$private $new" > "$state/last"
 echo "published $new"
