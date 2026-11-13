@@ -335,15 +335,19 @@ struct MetaLine: View {
 struct TagLabel: View {
     var text: String
     var symbol: String? = nil
+    /// A provider whose mark leads the label.
+    var provider: String? = nil
 
-    init(_ text: String, symbol: String? = nil) {
+    init(_ text: String, symbol: String? = nil, provider: String? = nil) {
         self.text = text
         self.symbol = symbol
+        self.provider = provider
     }
 
     var body: some View {
         HStack(spacing: 4) {
             if let symbol { Image(systemName: symbol).imageScale(.small) }
+            if let provider { ProviderIcon(provider: provider).accessibilityHidden(true) }
             Text(text).lineLimit(1)
         }
         .font(Quiet.Fonts.chip)
@@ -359,17 +363,21 @@ struct Chip: View {
     var text: String
     var symbol: String? = nil
     var active = false
+    /// A provider whose mark leads the chip.
+    var provider: String? = nil
 
-    init(_ text: String, symbol: String? = nil, active: Bool = false) {
+    init(_ text: String, symbol: String? = nil, active: Bool = false, provider: String? = nil) {
         self.text = text
         self.symbol = symbol
         self.active = active
+        self.provider = provider
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
         HStack(spacing: 4) {
             if let symbol { Image(systemName: symbol).imageScale(.small) }
+            if let provider { ProviderIcon(provider: provider).accessibilityHidden(true) }
             Text(text).lineLimit(1)
         }
         .font(Quiet.Fonts.chip)
@@ -1034,6 +1042,16 @@ struct ProviderIcon: View {
     static func asset(_ provider: String) -> String? {
         let key = provider.lowercased()
         return marks.contains(key) ? "provider-\(key)" : nil
+    }
+
+    /// A provider as a menu or picker item: its mark and its name.
+    @ViewBuilder
+    static func item(_ provider: String, title: String? = nil) -> some View {
+        if let asset = asset(provider) {
+            Label(title ?? name(provider), image: asset)
+        } else {
+            Text(title ?? name(provider))
+        }
     }
 
     static func name(_ provider: String) -> String {

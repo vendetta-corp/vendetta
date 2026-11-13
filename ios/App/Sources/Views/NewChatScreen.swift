@@ -265,14 +265,17 @@ struct NewChatScreen: View {
                         ForEach(NewAgentSheet.Kind.allCases) { Text($0.rawValue).tag($0) }
                     }
                 }
-                ChoiceChip(value: machine ? "Claude" : provider.isEmpty ? NewAgentSheet.providerName(options?.defaultProvider ?? "Default") : NewAgentSheet.providerName(provider), id: "new-chat-provider") {
+                ChoiceChip(
+                    value: machine ? "Claude" : provider.isEmpty ? NewAgentSheet.providerName(options?.defaultProvider ?? "Default") : NewAgentSheet.providerName(provider),
+                    provider: machine ? "claude" : provider.isEmpty ? options?.defaultProvider : provider, id: "new-chat-provider"
+                ) {
                     Picker("Provider", selection: $provider) {
                         if machine {
-                            Text("Claude").tag(provider)
+                            ProviderIcon.item("claude").tag(provider)
                         } else {
                             Text(options.map { "Default (\(NewAgentSheet.providerName($0.defaultProvider)))" } ?? "Default").tag("")
                             ForEach(options?.providers.map(\.provider) ?? NewAgentSheet.providers, id: \.self) {
-                                Text(NewAgentSheet.providerName($0)).tag($0)
+                                ProviderIcon.item($0, title: NewAgentSheet.providerName($0)).tag($0)
                             }
                         }
                     }
@@ -396,6 +399,8 @@ struct NewChatScreen: View {
 struct ChoiceChip<Items: View>: View {
     var value: String
     var prefix: String? = nil
+    /// A provider whose mark leads the value.
+    var provider: String? = nil
     var id: String
     @ViewBuilder var items: Items
 
@@ -405,6 +410,7 @@ struct ChoiceChip<Items: View>: View {
         } label: {
             HStack(spacing: 3) {
                 if let prefix { Text(prefix).foregroundStyle(Quiet.muted) }
+                if let provider { ProviderIcon(provider: provider).foregroundStyle(Quiet.ink2).accessibilityHidden(true) }
                 Text(value).foregroundStyle(Quiet.ink).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Quiet.muted)
             }
