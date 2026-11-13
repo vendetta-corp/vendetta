@@ -623,16 +623,16 @@ impl Session {
                 status["machines"] = crate::shared_reload::machine_clashes(&params["names"]);
                 Ok(status)
             }
-            "voice_offer" | "transcribe" | "narrate_start" | "narrate_piece" | "narrate_end" => {
+            "admin_services" | "admin_service_call" => {
                 ensure!(
                     self.directory().me.admin,
-                    "admin_only: only the admin shares voice"
+                    "admin_only: only the admin shares its services"
                 );
                 let (person, watched) = (&self.person, &self.watched);
                 crate::control_server::while_connected(watched, &AtomicBool::new(false), |stop| {
-                    crate::voice_share::serve(person, method, params, stop)
+                    crate::shared_services::serve(person, method, params, stop)
                 })
-                .expect("a voice method")
+                .expect("a method for people's services")
             }
             "pair" => {
                 ensure!(

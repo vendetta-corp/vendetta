@@ -9,8 +9,8 @@
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use muxscope_protocol::{
-    Caller, CallerKind, Event, MethodDeclaration, ServiceCall, ServiceDeclaration,
-    valid_service_name,
+    Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, ServiceCall,
+    ServiceDeclaration, valid_service_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +25,7 @@ use std::{
 
 use muxscope_protocol::services::{
     DEFAULT_ARGS, DEFAULT_CALLS, DEFAULT_DEADLINE, DEFAULT_RESULT, MAX_CALLS, MAX_DEADLINE,
-    MAX_METHODS, MAX_PAYLOAD, MAX_SERVICES, RAISABLE_EVENTS,
+    MAX_METHODS, MAX_PAYLOAD, MAX_PEOPLE_ARGS, MAX_SERVICES, RAISABLE_EVENTS,
 };
 
 /// How often a waiting call checks whether its caller is still there.
@@ -39,6 +39,8 @@ struct Method {
     max_args: usize,
     max_result: usize,
     max_calls: usize,
+    /// People's use of the admin's copy, `max_args` resolved.
+    people: Option<PeopleDeclaration>,
 }
 
 #[derive(Clone, Debug)]
@@ -125,13 +127,36 @@ fn method(declared: &MethodDeclaration) -> Result<Method> {
     let mut callers = declared.callers.clone();
     callers.sort_by_key(|kind| *kind as u8);
     callers.dedup();
+    let max_args = bound(declared.max_args, DEFAULT_ARGS, "max_args")?;
+    let people = declared
+        .people
+        .map(|people| -> Result<PeopleDeclaration> {
+            ensure!(
+                people.each >= 1 && people.each <= people.all && people.all <= MAX_CALLS,
+                "service method {}: people takes 1 <= each <= all <= {MAX_CALLS}",
+                declared.name
+            );
+            let limit = max_args.min(MAX_PEOPLE_ARGS);
+            let args = people.max_args.unwrap_or(limit);
+            ensure!(
+                (1..=limit).contains(&args),
+                "service method {}: people.max_args 1 to {limit}",
+                declared.name
+            );
+            Ok(PeopleDeclaration {
+                max_args: Some(args),
+                ..people
+            })
+        })
+        .transpose()?;
     Ok(Method {
         name: declared.name.clone(),
         callers,
         deadline,
-        max_args: bound(declared.max_args, DEFAULT_ARGS, "max_args")?,
+        max_args,
         max_result: bound(declared.max_result, DEFAULT_RESULT, "max_result")?,
         max_calls,
+        people,
     })
 }
 
@@ -258,6 +283,7 @@ pub fn list() -> Value {
                         "max_args": method.max_args,
                         "max_result": method.max_result,
                         "max_calls": method.max_calls,
+                        "people": method.people,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -272,6 +298,42 @@ pub fn callers(service: &str, method: &str) -> Result<Vec<CallerKind>> {
     let registry = registry().lock().unwrap();
     let (_, found) = find(&registry, service, method)?;
     Ok(found.callers.clone())
+}
+
+/// Whether a plugin of this worker serves the method.
+pub fn declares(service: &str, method: &str) -> bool {
+    find(&registry().lock().unwrap(), service, method).is_ok()
+}
+
+/// How people may use this worker's copy of a method, if they may.
+pub fn people(service: &str, method: &str) -> Option<PeopleDeclaration> {
+    find(&registry().lock().unwrap(), service, method)
+        .ok()
+        .and_then(|(_, method)| method.people)
+}
+
+/// What people may call of this worker's services: `{services: [{name,
+/// methods: [{name, people}]}]}`, only the methods that declare `people`.
+pub fn shared() -> Value {
+    let registry = registry().lock().unwrap();
+    let mut services: Vec<Value> = registry
+        .plugins
+        .values()
+        .flat_map(|(_, services)| services.iter())
+        .filter_map(|service| {
+            let methods: Vec<Value> = service
+                .methods
+                .iter()
+                .filter_map(|method| {
+                    let people = method.people?;
+                    Some(json!({"name": method.name, "people": people}))
+                })
+                .collect();
+            (!methods.is_empty()).then(|| json!({"name": service.name, "methods": methods}))
+        })
+        .collect();
+    services.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    json!({ "services": services })
 }
 
 fn find<'a>(registry: &'a Registry, service: &str, method: &str) -> Result<(u64, &'a Method)> {
@@ -542,6 +604,10 @@ mod tests {
             json!([{"name": "b", "methods": [{"name": "x"}, {"name": "x"}]}]),
             json!([{"name": "b", "events": ["agents"], "methods": [{"name": "x"}]}]),
             json!([{"name": "b", "methods": [{"name": "x", "secret": 1}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "people": {"each": 2, "all": 1}}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "people": {"each": 0, "all": 1}}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "people": {"each": 1, "all": 17}}]}]),
+            json!([{"name": "b", "methods": [{"name": "x", "max_args": 1000, "people": {"each": 1, "all": 1, "max_args": 1001}}]}]),
         ] {
             assert!(set(other, "other", &bad).is_err(), "{bad}");
         }
@@ -556,6 +622,49 @@ mod tests {
         assert_eq!(ours["plugin"], "hub");
         assert_eq!(ours["methods"][0]["callers"], json!(["plugin"]));
         assert_eq!(ours["methods"][1]["callers"], json!([]));
+        // People's use: bounded, its args within the method's and a link's.
+        set(
+            other,
+            "other",
+            &json!([{"name": "shared-test", "methods": [
+                {"name": "offer", "people": {"each": 1, "all": 2, "fill": true}},
+                {"name": "big", "max_args": 40000000, "people": {"each": 1, "all": 1}},
+                {"name": "private"},
+            ]}]),
+        )
+        .unwrap();
+        assert!(declares("shared-test", "private") && !declares("shared-test", "absent"));
+        assert_eq!(
+            people("shared-test", "offer"),
+            Some(PeopleDeclaration {
+                each: 1,
+                all: 2,
+                max_args: Some(DEFAULT_ARGS),
+                fill: true
+            })
+        );
+        assert_eq!(
+            people("shared-test", "big").unwrap().max_args,
+            Some(MAX_PEOPLE_ARGS)
+        );
+        assert_eq!(people("shared-test", "private"), None);
+        let shared = shared();
+        let ours = shared["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "shared-test")
+            .unwrap();
+        assert_eq!(ours["methods"].as_array().unwrap().len(), 2, "{ours}");
+        assert!(
+            !shared["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "test-hub"),
+            "a service with no people's methods is not shared"
+        );
+        assert!(forget(other));
         assert!(forget(owner));
         assert!(
             !list()["services"]

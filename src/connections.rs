@@ -595,12 +595,9 @@ fn worker_providers() -> Vec<Value> {
             (true, _) => json!({"status": "shared", "detail": format!("From {admin}")}),
         }
     };
-    let voice = given(modes.voice)
-        .then(crate::voice_share::admin_offer)
+    let voice_available = given(modes.voice)
+        .then(crate::shared_services::admin_shares_any)
         .flatten();
-    let voice_available = voice
-        .as_ref()
-        .map(|offer| offer["transcription"] == true || offer["narration"] == true);
     let git_hosts = git_proxy_hosts(&state);
     let mut git = json!({"id": "git-proxy", "name": "Git", "description": "Git through the admin's login for their git hosts",
         "icon": {"symbol": "git"}, "origin": "admin",

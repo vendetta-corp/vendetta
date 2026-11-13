@@ -516,7 +516,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/voice_people.py"
-paths = ["src/voice_share.rs", "src/capabilities.rs", "src/instances/**", "plugins/speech/**", "crates/voice/**"]
+paths = ["src/shared_services.rs", "src/capabilities.rs", "src/instances/**", "plugins/speech/**", "crates/voice/**"]
 before = ["release"]
 
 # Proxy and tailscale

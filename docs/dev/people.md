@@ -1,6 +1,6 @@
 # People, sharing, machines, and providers
 
-Rules for people under the admin's account (`src/person.rs`, `src/instances/`), sharing (`src/peers/`), what the admin gives people (`src/capabilities.rs`, `src/voice_share.rs`), container machines (`src/machines/`), and providers (`src/connections.rs`, `plugins/github`).
+Rules for people under the admin's account (`src/person.rs`, `src/instances/`), sharing (`src/peers/`), what the admin gives people (`src/capabilities.rs`, `src/shared_services.rs`), container machines (`src/machines/`), and providers (`src/connections.rs`, `plugins/github`).
 
 ## Files
 
@@ -15,10 +15,12 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
 - `src/remote.rs`: what `peers/route.rs` and `machines/route.rs` share: handles, wrapping
   answers (keys wrapped, unwrappable ones dropped, paths removed), bounded call times, and
   merging listings and the overview. Who may call what stays in each route.
-- `src/voice_share.rs`: voice for people: the admin's worker serves its speech plugin over the
-  instance link to people who take it, checking and bounding each call and forwarding it on their
-  behalf (`services::call_as_worker`); a person's worker routes its plugins' `speech` calls there
-  for what its own speech plugin lacks (`route`).
+- `src/shared_services.rs`: services for people: the admin's worker serves the service methods
+  its plugins declare for people (`people`) over the instance link to people who take them,
+  bounding each person's calls by the declaration and calling on their behalf
+  (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
+  own plugins do not serve, and fills in what they leave for a method that says `fill`
+  (`route`). It names no service: the speech plugin declares voice's methods and bounds.
   `src/capabilities.rs`: what the admin has configured to share.
 - `src/person.rs`: a person's Muxscope under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `muxscope
@@ -63,11 +65,13 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - Voice for people: the admin's worker transcribes and narrates only for people its registry gives
   voice, named by the socket their link arrives on, within bounds per person (one transcription, 16 MiB, two readings
   idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
-  crosses, never a command. Neither side keeps or logs audio or text, and nothing is retried.
+  crosses, never a command. The speech plugin declares these bounds (`people`) and keeps those
+  of its readings; the core keeps the person checks and the counts it was given, and names no
+  service. Neither side keeps or logs audio or text, and nothing is retried.
   A person's voice follows the link: their messaging plugin asks again every 10 s and tells
   connected devices with a `features` event, so it comes whichever worker started first and goes
-  when the admin stops giving it, with no restart. The core keeps these bounds; the speech
-  plugin, which holds the credentials, serves the calls.
+  when the admin stops giving it, with no restart. The speech plugin, which holds the
+  credentials, serves the calls.
 
 ## Validation
 

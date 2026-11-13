@@ -211,7 +211,7 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
 }
 
 #[test]
-fn plugins_reach_the_speech_plugin_through_the_worker_and_a_caller_leaving_cancels() {
+fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cancels() {
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -227,8 +227,8 @@ fn plugins_reach_the_speech_plugin_through_the_worker_and_a_caller_leaving_cance
             json!({"service": "speech", "method": method, "args": {}}),
         )
     };
-    let refused = call(&connect(), "offer").unwrap_err();
-    assert!(refused.to_string().contains("service_refused"), "{refused}");
+    let none = call(&connect(), "offer").unwrap_err();
+    assert!(none.to_string().contains("service_unknown"), "{none}");
     let pid = std::process::id();
     supervision.trust("messaging", pid, crate::codex::process_start(pid));
     let none = call(&connect(), "offer").unwrap_err();
@@ -245,6 +245,11 @@ fn plugins_reach_the_speech_plugin_through_the_worker_and_a_caller_leaving_cance
             ]}]}),
         )
         .unwrap();
+    // Only the callers its methods name: an unsupervised process is refused.
+    supervision.revoke(pid, &crate::codex::process_start(pid));
+    let refused = call(&connect(), "offer").unwrap_err();
+    assert!(refused.to_string().contains("service_refused"), "{refused}");
+    supervision.trust("messaging", pid, crate::codex::process_start(pid));
     let (seen, events) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(|| {

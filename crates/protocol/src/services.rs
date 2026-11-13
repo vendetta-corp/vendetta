@@ -27,9 +27,11 @@ pub const MAX_SERVICES: usize = 8;
 pub const MAX_METHODS: usize = 32;
 /// The change events a plugin may raise for a service it serves, by kind.
 pub const RAISABLE_EVENTS: [&str; 1] = ["tasks"];
-/// The speech service (`muxscope-speech`): transcription and narration. The
-/// worker routes a person's calls of it to the admin's for what their own
-/// lacks (docs/protocol.md, "Speech").
+/// The largest `args` a person sends the admin's copy of a method: it fits
+/// an instance link's 24 MiB frame.
+pub const MAX_PEOPLE_ARGS: usize = 23 * 1024 * 1024;
+/// The speech service (`muxscope-speech`): transcription and narration
+/// (docs/protocol.md, "Speech").
 pub const SPEECH: &str = "speech";
 /// The most of one recording the speech service transcribes, in seconds.
 pub const SPEECH_MAX_SECONDS: u32 = 1800;
@@ -74,6 +76,30 @@ pub struct MethodDeclaration {
     /// Calls of it in flight at once, at most `MAX_CALLS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_calls: Option<usize>,
+    /// People the admin gives its services may call the admin's copy of it,
+    /// within these bounds; none means only this worker's callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<PeopleDeclaration>,
+}
+
+/// How people under the admin's account use the admin's copy of a method
+/// (docs/protocol.md, "Services for people"). The worker checks who they
+/// are and these bounds; the plugin sees each call `on_behalf` of the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeopleDeclaration {
+    /// Calls one person has in flight at once.
+    pub each: usize,
+    /// Calls all people have in flight at once, from `each` to `MAX_CALLS`.
+    pub all: usize,
+    /// The largest `args` a person sends, as JSON bytes, at most
+    /// `MAX_PEOPLE_ARGS`; the method's `max_args` within that when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_args: Option<usize>,
+    /// A person's own copy answers first, and the admin's fills in each
+    /// top-level field it leaves null or false: for what a service offers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fill: bool,
 }
 
 /// A service, as its plugin declares it with `set_services`.
@@ -144,6 +170,25 @@ mod tests {
         assert!(
             serde_json::from_value::<ServiceDeclaration>(
                 serde_json::json!({"name": "x", "methods": [], "extra": 1})
+            )
+            .is_err()
+        );
+        let shared: MethodDeclaration = serde_json::from_value(serde_json::json!({
+            "name": "offer", "people": {"each": 1, "all": 4, "fill": true}
+        }))
+        .unwrap();
+        assert_eq!(
+            shared.people,
+            Some(PeopleDeclaration {
+                each: 1,
+                all: 4,
+                max_args: None,
+                fill: true
+            })
+        );
+        assert!(
+            serde_json::from_value::<MethodDeclaration>(
+                serde_json::json!({"name": "x", "people": {"each": 1}})
             )
             .is_err()
         );
