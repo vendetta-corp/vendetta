@@ -139,7 +139,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
           <SharedMark shared={shared} />
         </strong>
         <span className="muted small">
-          <TeamTags topic={agent.topic} className="line-tag" />
+          <TeamTags topic={agent.topic} opens className="line-tag" />
           {agent.detail && state !== "exited" ? agent.detail : meta}
         </span>
       </span>

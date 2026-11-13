@@ -454,12 +454,12 @@ describe("managers and their teams", () => {
     expect(sent[0]).toMatchObject({ type: "agents", action: "release", args: { topics: ["a"] } });
     receive({ type: "agents_result", request: sent[0].request, action: "release", ok: true, value: { released: ["k-a"], dismissed: [], notified: true } });
     await left;
-    expect(store.toast?.text).toBe("Removed 1 agent from its manager");
+    expect(store.toast?.text).toBe("Removed from every team");
     const dissolved = store.releaseAgents(["lead"]);
     receive({ type: "agents_result", request: sent[1].request, action: "release", ok: true, value: { released: ["k-a"], dismissed: ["k-lead"], notified: false, notice_error: "Offline" } });
     await dissolved;
     expect(store.toast).toMatchObject({ warning: true });
-    expect(store.toast?.text).toContain("Dissolved 1 team");
+    expect(store.toast?.text).toBe("Done, but a manager was not told: Offline");
   });
 
   it("takes a chat out of one manager's team, and sets a chat's managers, showing a refusal", async () => {
@@ -468,7 +468,7 @@ describe("managers and their teams", () => {
     expect(sent[0]).toMatchObject({ type: "agents", action: "release", args: { topics: ["a"], manager: "lead" } });
     receive({ type: "agents_result", request: sent[0].request, action: "release", ok: true, value: { released: ["k-a"], dismissed: [], notified: true } });
     await left;
-    expect(store.toast?.text).toBe("Removed 1 agent from Lead");
+    expect(store.toast?.text).toBe("Removed from Lead's team");
     const set = store.setManagers("a", ["lead", "c"]);
     expect(sent[1]).toMatchObject({ type: "agents", action: "managers", args: { topic: "a", managers: ["lead", "c"] } });
     receive({ type: "agents_result", request: sent[1].request, action: "managers", ok: true, value: { agent: "k-a", managers: ["k-lead", "k-c"], added: ["k-c"], removed: [], notified: true } });

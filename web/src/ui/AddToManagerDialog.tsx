@@ -26,7 +26,9 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
   };
   return (
     <Dialog title="Add to Manager" onClose={onClose}>
-      <p className="muted small">Choose who manages {names.length <= 3 ? names.join(", ") : count(names.length, "agent")}. Muxscope tells it about them.</p>
+      <p className="muted small">
+        Choose who manages {names.length <= 3 ? names.join(", ") : count(names.length, "agent")}. The agent you choose manages them too; they keep their other managers. Muxscope tells it who joined.
+      </p>
       <span className="search">
         <Search size={15} aria-hidden />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus={finePointer()} />

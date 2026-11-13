@@ -113,7 +113,10 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
         .filter((m) => !managersOf(store.state, m.id).every((id) => managers.some((x) => x.id === id)))
         .map((m) => `${name(m.id)} leaves ${managersOf(store.state, m.id).map(name).join(", ")}${m.manager ? " and keeps its own team" : ""}`),
     ],
-    message: "Their agents keep running on their own. Each manager is told.",
+    message: [
+      managers.length === 1 ? `Its members keep running, each on its own. Muxscope tells ${name(managers[0].id)}.` : "Their members keep running, each on its own. Muxscope tells the managers.",
+      ...(members.length === 1 ? ["The chosen member leaves every team it is in, keeping any of its own."] : members.length > 1 ? ["The chosen members leave every team they are in, keeping any of their own."] : []),
+    ].join(" "),
     confirm: "Remove from Manager",
     onConfirm: () => void release(),
   });

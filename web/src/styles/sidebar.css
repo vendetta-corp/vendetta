@@ -594,12 +594,13 @@ span.row__delete {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-a.team-tag__name {
-  color: inherit;
-  text-decoration: none;
+.team-tag--member.is-opening {
+  cursor: pointer;
 }
-a.team-tag__name:hover {
+.team-tag--member.is-opening:hover {
   color: var(--color-ink-2);
+}
+.team-tag--member.is-opening:hover .team-tag__names {
   text-decoration: underline;
 }
 a.team-tag--member:hover {

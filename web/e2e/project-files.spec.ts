@@ -115,7 +115,7 @@ test("a declared agent's menu offers no rename or leaving its team, pauses inste
   await expect(failed.locator(".declared-mark")).toContainText("failed");
   await failed.getByRole("button", { name: "Actions for Ledger tests" }).click();
   await expect(page.getByRole("menuitem", { name: "Start agent" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Remove from Manager" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: /^Remove from / })).toHaveCount(0);
   await page.keyboard.press("Escape");
   // Pausing says what a stop does to a declared agent.
   await lead.getByRole("button", { name: "Actions for Billing lead" }).click();

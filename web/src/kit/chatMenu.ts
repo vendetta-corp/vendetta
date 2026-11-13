@@ -120,7 +120,7 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
 
 function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false, declared = false, startable = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
   // The Master is never in a team; a declared agent's team is its file's.
-  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(declared ? [] : (["managers"] as const)), ...(member && !declared ? (["removeFromManager"] as const) : []), ...(manager ? (member || declared ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
+  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member && !declared ? (["removeFromManager"] as const) : []), ...(manager ? (member || declared ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
   if (team.length) team.unshift(RULE);
   return [
     ...(window ? (["open", "voice", RULE] as const) : []),
@@ -140,6 +140,8 @@ function menuActions({ window = false, interrupt = false, unread = false, master
     "voiceMode",
     ...(master || declared ? [] : (["rename"] as const)),
     "picture",
+    // After Change Picture…, as on iOS: never the Master's, nor a declared agent's, whose file names its managers.
+    ...(master || declared ? [] : (["managers"] as const)),
     ...team,
     RULE,
     ...(declared && startable ? (["start"] as const) : []),

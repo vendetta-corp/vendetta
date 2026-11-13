@@ -48,7 +48,7 @@ for (const size of [
       const beneath = (manager: string) =>
         mux.locator(".row").evaluateAll(
           (all, [manager, member]) => {
-            const titles = all.map((r) => ({ title: r.querySelector(".row__title")?.textContent, depth: Number(r.getAttribute("data-depth") ?? 0), also: [...r.querySelectorAll(".team-also .team-tag__name")].map((n) => n.textContent).join(", ") }));
+            const titles = all.map((r) => ({ title: r.querySelector(".row__title")?.textContent, depth: Number(r.getAttribute("data-depth") ?? 0), also: r.querySelector(".team-also .team-tag__names")?.textContent ?? "" }));
             const at = titles.findIndex((r) => r.title === manager);
             const team = [];
             for (let i = at + 1; i < titles.length && titles[i].depth > titles[at].depth; i++) team.push(titles[i]);
@@ -56,17 +56,25 @@ for (const size of [
           },
           [manager, "Web client parity"],
         );
-      expect(await beneath("Fix the HUD resize")).toMatchObject({ depth: 1, also: "Release notes" });
-      expect(await beneath("Release notes")).toMatchObject({ depth: 1, also: "Fix the HUD resize" });
-      await expect(rows.first().locator(".team-also")).toHaveAttribute("title", "Also managed by Release notes");
+      expect(await beneath("Fix the HUD resize")).toMatchObject({ depth: 1, also: "also Release notes" });
+      expect(await beneath("Release notes")).toMatchObject({ depth: 1, also: "also Fix the HUD resize" });
+      await expect(rows.first().locator(".team-also")).toHaveAttribute("title", "Also managed by Fix the HUD resize. Opens its manager’s chat");
       await shot(page, `managers-tree-${size.name}`);
-      // Its chat names both, each opening that manager's chat.
-      await rows.first().locator(".row__title").click();
+      // Beneath one manager, the mark names the other: a tap opens that one's chat, not the member's.
+      await rows.first().locator(".team-also").click();
+      await expect(page).toHaveURL(/#\/topic\/t2$/);
+      // Its chat names both; the mark opens either one's chat from a short list.
+      await page.evaluate(() => (location.hash = "#/topic/t1"));
       const head = page.getByRole("main", { name: "Web client parity" }).locator(".chat__head");
-      await expect(head.locator(".team-tag--member")).toHaveAttribute("title", "Managed by Fix the HUD resize and Release notes. Open a manager's chat");
-      await expect(head.locator("a.team-tag__name")).toHaveCount(2);
-      await expect(head.getByRole("link", { name: "Open Release notes’s chat" })).toHaveAttribute("href", "#/topic/t3");
+      const mark = head.locator(".team-tag--member");
+      await expect(mark).toHaveAttribute("title", "Managed by Fix the HUD resize and Release notes. Opens one of its managers’ chats");
+      await expect(mark.locator(".team-tag__names")).toHaveText("Fix the HUD r…, Release notes");
+      await mark.click();
+      const choose = page.getByRole("menu", { name: "Open a Manager's Chat" });
+      await expect(choose.getByRole("menuitem")).toHaveText(["Fix the HUD resize", "Release notes"]);
       await shot(page, `managers-chat-${size.name}`);
+      await choose.getByRole("menuitem", { name: "Release notes" }).click();
+      await expect(page).toHaveURL(/#\/topic\/t3$/);
     });
   });
 }

@@ -230,12 +230,9 @@ export class AgentsSlice {
     const outcome = await this.call("agents", "release", { topics, ...(manager ? { manager } : {}) }, 60);
     if (outcome.kind === "done") {
       const value = obj(outcome.value);
-      const released = Array.isArray(value.released) ? value.released.length : 0;
       const dismissed = Array.isArray(value.dismissed) ? value.dismissed.length : 0;
-      const from = manager ? displayName(this.state, manager) : undefined;
-      const done = dismissed ? `Dissolved ${count(dismissed, "team")}` : from ? `Removed ${count(released, "agent")} from ${from}` : `Removed ${count(released, "agent")} from ${released === 1 ? "its" : "their"} manager${released === 1 ? "" : "s"}`;
-      if (value.notified === false) this.showWarning(`${done}, but the manager was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
-      else this.showToast(done);
+      if (value.notified === false) this.showWarning(`Done, but a manager was not told: ${str(value.notice_error) ?? "it did not take the message"}`);
+      else this.showToast(manager ? `Removed from ${displayName(this.state, manager)}'s team` : dismissed ? "Stopped managing" : "Removed from every team");
     } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
     return outcome;
