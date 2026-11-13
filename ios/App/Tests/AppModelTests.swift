@@ -1581,9 +1581,10 @@ final class AppModelTests: XCTestCase {
         let changed = await model.setProjectColor("shop", color: other)
         XCTAssertTrue(changed)
         XCTAssertEqual(model.canvas?.frames.first { $0.project == "shop" }?.color, other)
-        // Only for a project on the board, and only one of the 12.
+        // Any project, one with no live agent too, and only one of the 12.
         _ = await model.setProjectColor("gone", color: 3)
-        XCTAssertNil(MockSocket.projectColors["gone"])
+        XCTAssertEqual(MockSocket.projectColors["gone"], 3)
+        XCTAssertEqual(model.projectColor("gone"), 3)
         let refused = await model.setProjectColor("shop", color: 12)
         XCTAssertFalse(refused)
         XCTAssertNotNil(model.toast)
