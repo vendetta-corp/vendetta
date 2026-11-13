@@ -19,6 +19,7 @@ import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
 import { groupTitle } from "../kit/sharing";
 import { AddToManagerDialog } from "./AddToManagerDialog";
+import { useFlip } from "./flip";
 import { HistoryRow, HistoryList } from "./HistoryRow";
 import { NewAgentDialog } from "./NewAgentDialog";
 import { NewChat } from "./NewChat";
@@ -298,7 +299,7 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
         const all = more.has(section.id) || query;
         const listed = all ? [...shown, ...more_].sort((a, b) => chat.activity(state, b) - chat.activity(state, a)) : shown;
         return (
-          <section key={section.id} className="group" aria-label={section.title}>
+          <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
             <ProjectHeader section={section} collapsed={hidden} pinned={false} onNewAgent={onNewAgent} />
             {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
             {!hidden && listed.map((topic) => <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} />)}
@@ -404,7 +405,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           const hidden = folded(section);
           const limit = limitOf(section);
           return (
-            <section key={section.id} className="group" aria-label={section.title}>
+            <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
               <ProjectHeader section={section} summary={summaryOf.get(section.title)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
               {!hidden &&
@@ -769,6 +770,8 @@ export function Sidebar() {
   const [confirm, setConfirm] = useState<Confirmation>();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  // Chats and projects that change places glide there, as on iOS.
+  useFlip(list);
   const more = useMenu();
   const online = link.kind === "online";
   useEffect(() => {

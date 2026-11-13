@@ -215,6 +215,7 @@ export const TopicRow = memo(function TopicRow({
       ref={swipe.ref}
       style={depth > 0 ? { ...swipe.style, "--depth": depth } as React.CSSProperties : swipe.style}
       data-depth={depth || undefined}
+      data-flip={[...above.split("\n").filter(Boolean), topic.id].join("/")}
       onContextMenu={selecting ? undefined : actions.onContextMenu}
       onPointerDown={(event) => {
         swipe.onPointerDown(event);
