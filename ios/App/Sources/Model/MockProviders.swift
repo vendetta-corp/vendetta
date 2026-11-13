@@ -50,7 +50,7 @@ final class MockProviders: @unchecked Sendable {
                 "relay", "Relay", symbol: "sparkles", description: "A model login the admin shares", origin: "admin",
                 status: "shared", detail: "From the admin", actions: [], offers: []),
             Self.provider(
-                "chorus", "Chorus", symbol: "mic", description: "Transcription and narration the admin shares", origin: "admin",
+                "chorus", "Chorus", symbol: "server", description: "The admin's shared services, such as transcription and narration", origin: "admin",
                 status: "off", actions: [], offers: []),
             Self.provider(
                 "tide", "Tide", symbol: "server", description: nil,
@@ -244,7 +244,7 @@ final class MockProviders: @unchecked Sendable {
                 "conduit", "Conduit", symbol: "git", description: "Your git login for your git hosts", origin: "admin",
                 status: git ? "shared" : "off", detail: gitApplied ? nil : "Pending update", actions: [git ? "unshare" : "share"], offers: [])),
             .object(provider(
-                "chorus", "Chorus", symbol: "mic", description: "Your transcription and narration", origin: "admin",
+                "chorus", "Chorus", symbol: "server", description: "Your shared services, such as transcription and narration", origin: "admin",
                 status: "shared", detail: "Not set up on your side", actions: ["unshare"], offers: [])),
         ]
         if let own {

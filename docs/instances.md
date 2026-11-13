@@ -4,7 +4,7 @@ A person is a Muxscope of their own on this computer: their own worker, Master,
 schedules, app/web endpoint, and paired devices, running under your account. Their
 agents run only in their container projects, in your rootless Podman, never on the
 host. By default they have what you have: [your Claude, git, and
-voice](#what-they-take-from-you), through you, never a copy of your credentials. They own
+shared services](#what-they-take-from-you), through you, never a copy of your credentials. They own
 their Muxscope; it never sees your agents, and yours never see theirs.
 
 ```sh
@@ -12,7 +12,7 @@ muxscope instance add ana          # their folder, workers, tailnet port, Master
 muxscope instance pair ana         # a new pairing code for their app or browser
 muxscope instance list             # each person's port, worker, and address
 muxscope instance update           # after you deploy: config written again, workers restarted
-muxscope instance update ana --voice own # their own voice instead of yours (--voice proxy: yours)
+muxscope instance update ana --services own # none of your services (--services proxy: yours)
 muxscope instance remove ana       # confirm, then their workers, machines, and folder go
 muxscope instance rename ana "Ana" # what people see them called
 ```
@@ -81,12 +81,12 @@ you turn it off for them, and your credentials never leave your account.
 |---|---|---|
 | Claude | `--claude-login proxy\|own` | your [Claude proxy](machines.md#your-claude-login), for their machines |
 | Git | `--git proxy\|own` | your [git login](#git) for your git hosts, for their machines |
-| Voice | `--voice proxy\|own` | your [transcription and narration](voice.md#for-people), through your worker |
+| Services | `--services proxy\|own` | every service your plugins share with people, such as [transcription and narration](voice.md#for-people), through your worker |
 
 `proxy` is the default. With `--claude-login own`, they log in inside each machine
 (`muxscope machine login NAME`, or its terminal in the app). `update` writes a change to
 their folder and restarts their workers. `list` shows each person's ("yours: claude, git,
-voice; their own: nothing"). The apps' People screen has a switch per capability for each
+services; their own: nothing"). The apps' People screen has a switch per capability for each
 person, which runs the same update.
 
 ## Skills and MCP servers you pick

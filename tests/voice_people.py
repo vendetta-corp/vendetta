@@ -6,8 +6,8 @@ The admin (the test's login name) runs an owned worker whose speech plugin
 and narration through a loopback stand-in voice service on a synthetic key.
 Ana's relay plugin calls the `speech` service as her plugins do. Ana and bea are people added by the real
 `muxscope instance add` under the same account (tests/people.py): ana has
-neither and takes voice from the admin (`--voice proxy`, the default), bea
-keeps her own (`--voice own`). Ana's worker starts first; her connected app
+neither and takes the admin's services (`--services proxy`, the default), bea
+keeps her own (`--services own`). Ana's worker starts first; her connected app
 device gets voice once the admin is up, and loses it when the admin stops
 giving it or she takes her own, each with no restart. The admin serves the
 methods its plugins declare for people (`people`), by the socket a person's link
@@ -175,10 +175,10 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
              '-x', '120', '-y', '40', '-c', str(scratch)], env=env)
         # Ana's worker starts first, with no admin to link to: no voice yet.
         ana_env = people.add('ana', 'Ana', extra=relay('ana'))
-        people.add('bea', 'Bea', shares=('--voice', 'own'))
+        people.add('bea', 'Bea', shares=('--services', 'own'))
         # What `instance add` wrote for ana: she takes everything from the admin.
         shared = people.root('ana') / 'state/muxscope/shared.json'
-        assert json.loads(shared.read_text())['voice'] == 'proxy', shared.read_text()
+        assert json.loads(shared.read_text())['services'] == 'proxy', shared.read_text()
         port = people.app_port('ana')
         ana = Owner(relays['ana'])
         control = owned_worker.Control(ana_env)
@@ -281,14 +281,14 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         print('PASS ana\'s app device hears a reading in the admin\'s voice')
 
         # Ana with her own voice takes none from the admin.
-        shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'own'}))
+        shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'services': 'own'}))
         # Her own is a speech plugin she does not run.
         refused = speak(ana, 'offer', error=True)
         assert 'service_unknown' in refused, refused
         refused = speak(ana, 'narrate_start', error=True)
         assert 'service_unknown' in refused, refused
         features_now(device, {'transcription': False, 'narration': False}, 'voice off on ana\'s device')
-        shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'proxy'}))
+        shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'services': 'proxy'}))
         features_now(device, {'transcription': True, 'narration': True}, 'voice back on ana\'s device')
         print('PASS with her own voice, ana takes none from the admin, and her device follows both ways')
 

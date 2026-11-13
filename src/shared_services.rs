@@ -44,7 +44,7 @@ fn serves(person: &crate::peers::identity::Person) -> Result<()> {
     let taken = registry.instances.iter().any(|instance| {
         instance.name == person.name
             && instance.state == crate::instances::registry::State::Ready
-            && instance.voice == crate::instances::registry::Mode::Proxy
+            && instance.services == crate::instances::registry::Mode::Proxy
     });
     ensure!(
         taken,
@@ -177,7 +177,7 @@ fn call_for(
 /// state folder, which `instance share` writes.
 pub fn takes(state: &Path) -> bool {
     crate::instances::setup::shared(state)
-        .is_some_and(|modes| modes.voice == crate::instances::registry::Mode::Proxy)
+        .is_some_and(|modes| modes.services == crate::instances::registry::Mode::Proxy)
 }
 
 /// The admin's link, if it is linked now: a person's calls never wait for it.

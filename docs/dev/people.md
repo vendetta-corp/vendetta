@@ -51,8 +51,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   summaries; shares, people, or a resync: everything), at most every 300 ms, and everything at
   least every 15 s.
 - A person (instance) has the admin's capabilities through the admin by default: Claude, git,
-  voice (transcription and narration), and any added later, each on unless the admin turns it
-  off (`instance add/update --claude-login|--git|--voice own`, or the People screen's switch per
+  services (every service a plugin shares with people, such as transcription and narration), and any added later, each on unless the admin turns it
+  off (`instance add/update --claude-login|--git|--services own`, or the People screen's switch per
   person, the same update as a job). The admin's credentials never leave the admin: the person's
   side gets a socket, a link method, or a marker, never a token or key. A person's own setting,
   where they have one, wins. `instance list` and the People screen show each person's. These are
@@ -112,6 +112,6 @@ person's providers' state.
 
 Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
 which has the admin's owned worker and a person added through `tests/people.py`: an admin whose speech plugin has a stand-in transcription command
-and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
-from it. A recording is transcribed and pieces are read through the admin, the person's app device
+and a loopback stand-in voice service on a synthetic key, and a person with neither who takes the admin's services
+(`--services`). A recording is transcribed and pieces are read through the admin, the person's app device
 gets the voice features and a reading, limits refuse, and either side turning voice off gives none.

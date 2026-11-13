@@ -98,7 +98,7 @@ class People:
     def add(self, name, display_name=None, extra='', shares=()):
         """Adds `name` and waits for their worker; `extra` is appended to their
         config (plugins of their own), their workers restarted to take it.
-        `shares` are `instance add` flags, such as ('--voice', 'own')."""
+        `shares` are `instance add` flags, such as ('--services', 'own')."""
         arguments = ['add', '--no-pair', '--tailnet-host', 'test.ts.net', '--port', str(free_port())]
         if display_name:
             arguments += ['--display-name', display_name]

@@ -637,7 +637,7 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
 - `share {name, provider, on}` → `{job}`: turns a provider the admin gives on or off for
-  them, as `muxscope instance update NAME --claude-login|--git|--voice proxy|own` does;
+  them, as `muxscope instance update NAME --claude-login|--git|--services proxy|own` does;
   follow its job, then `instances` again.
 - Skills and MCP servers (provider `shared-tools`, with `items`): nothing is shared until
   picked. `share {name, provider: "shared-tools", item, on, reload?}` turns one item on or

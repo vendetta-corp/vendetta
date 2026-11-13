@@ -36,8 +36,9 @@ pub(crate) enum Mode {
 pub(crate) type Claude = Mode;
 /// Whose git login for the admin's git hosts.
 pub(crate) type Git = Mode;
-/// Whose transcription and narration: the admin's, through the admin's worker.
-pub(crate) type Voice = Mode;
+/// Whose shared services (transcription, narration, and any other a plugin
+/// shares with people): the admin's, through the admin's worker.
+pub(crate) type Services = Mode;
 
 /// The admin's capabilities a person can take. Each is on (`proxy`) unless
 /// turned off; a new one joins here, with its flag and its setup.
@@ -46,17 +47,17 @@ pub(crate) type Voice = Mode;
 pub(crate) enum Capability {
     Claude,
     Git,
-    Voice,
+    Services,
 }
 
 impl Capability {
-    pub(crate) const ALL: [Capability; 3] = [Self::Claude, Self::Git, Self::Voice];
+    pub(crate) const ALL: [Capability; 3] = [Self::Claude, Self::Git, Self::Services];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Git => "git",
-            Self::Voice => "voice",
+            Self::Services => "services",
         }
     }
 
@@ -65,7 +66,7 @@ impl Capability {
         match self {
             Self::Claude => "--claude-login",
             Self::Git => "--git",
-            Self::Voice => "--voice",
+            Self::Services => "--services",
         }
     }
 
@@ -74,7 +75,7 @@ impl Capability {
         match self {
             Self::Claude => "claude-login",
             Self::Git => "git-proxy",
-            Self::Voice => "voice",
+            Self::Services => "services",
         }
     }
 
@@ -87,7 +88,11 @@ impl Capability {
                 "sparkles",
             ),
             Self::Git => ("Git", "Your git login for your git hosts", "git"),
-            Self::Voice => ("Voice", "Your transcription and narration", "mic"),
+            Self::Services => (
+                "Services",
+                "Your shared services, such as transcription and narration",
+                "server",
+            ),
         }
     }
 
@@ -107,7 +112,7 @@ pub(crate) struct Modes {
     #[serde(default)]
     pub(crate) git: Mode,
     #[serde(default)]
-    pub(crate) voice: Mode,
+    pub(crate) services: Mode,
 }
 
 impl Modes {
@@ -115,7 +120,7 @@ impl Modes {
         match capability {
             Capability::Claude => self.claude,
             Capability::Git => self.git,
-            Capability::Voice => self.voice,
+            Capability::Services => self.services,
         }
     }
 }
@@ -137,7 +142,7 @@ pub(crate) struct Instance {
     #[serde(default)]
     pub(crate) git: Git,
     #[serde(default)]
-    pub(crate) voice: Voice,
+    pub(crate) services: Services,
     /// The choices last written to their folder; different ones are written
     /// by the next add or update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,7 +155,7 @@ impl Instance {
         Modes {
             claude: self.claude,
             git: self.git,
-            voice: self.voice,
+            services: self.services,
         }
     }
 
@@ -158,7 +163,7 @@ impl Instance {
         match capability {
             Capability::Claude => self.claude = mode,
             Capability::Git => self.git = mode,
-            Capability::Voice => self.voice = mode,
+            Capability::Services => self.services = mode,
         }
     }
 }

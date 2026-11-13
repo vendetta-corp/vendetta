@@ -34,9 +34,10 @@ pub(crate) struct Shares {
     /// Whose git login for the admin's git hosts.
     #[arg(long, value_enum)]
     git: Option<registry::Git>,
-    /// Whose transcription and narration: the admin's, through the admin's worker.
+    /// Whose shared services, such as transcription and narration: the
+    /// admin's, through the admin's worker, or none.
     #[arg(long, value_enum)]
-    voice: Option<registry::Voice>,
+    services: Option<registry::Services>,
 }
 
 impl Shares {
@@ -44,7 +45,7 @@ impl Shares {
         [
             (registry::Capability::Claude, self.claude_login),
             (registry::Capability::Git, self.git),
-            (registry::Capability::Voice, self.voice),
+            (registry::Capability::Services, self.services),
         ]
         .into_iter()
         .filter_map(|(capability, mode)| Some((capability, mode?)))
@@ -1102,7 +1103,7 @@ fn add(
                     display_name: display_name.clone(),
                     claude: Default::default(),
                     git: Default::default(),
-                    voice: Default::default(),
+                    services: Default::default(),
                     applied: None,
                 });
                 shares.apply(registry.instances.last_mut().expect("just pushed"));
@@ -1970,7 +1971,7 @@ mod tests {
             display_name: None,
             claude: Default::default(),
             git: Default::default(),
-            voice: Default::default(),
+            services: Default::default(),
             applied: None,
         }
     }

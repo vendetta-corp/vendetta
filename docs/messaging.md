@@ -191,7 +191,7 @@ replayed later; send it again.
 
 **Voice transcription** uses the speech plugin's [transcription](voice.md#transcription).
 Without `[plugins.speech.transcription]`, voice notes are refused, unless this is a person's
-Muxscope that takes voice from the admin ([voice for people](voice.md#for-people)).
+Muxscope that takes the admin's services ([voice for people](voice.md#for-people)).
 
 ```toml
 [plugins.messaging.voice]
