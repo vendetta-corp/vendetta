@@ -30,7 +30,7 @@ final class ComposerFieldTests: XCTestCase {
         view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         view.followCaret()
-        XCTAssertGreaterThan(view.sizeThatFits(CGSize(width: 300, height: .greatestFiniteMagnitude)).height, view.bounds.height)
+        XCTAssertGreaterThan(view.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height, view.bounds.height)
         XCTAssertGreaterThan(view.contentOffset.y, 0, "the caret at the end is scrolled into view")
         let caret = view.caretRect(for: view.endOfDocument)
         XCTAssertLessThanOrEqual(caret.maxY, view.contentOffset.y + view.bounds.height + 3)
