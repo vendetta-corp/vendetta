@@ -824,7 +824,7 @@ it calls them as itself.
 | Method | Result |
 |---|---|
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. |
-| `bound_topics {conversation_key, process_key}` | `{topics: [{account, owner, destination, platform, name}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan. A deletion plan asks every plugin that serves it and lists them all; the owner's chooser asks too (declare `callers: ["owner"]`), and the worker asks again before carrying the plan out. A plugin's error fails the plan. Messaging serves both, from its checkpoints. |
+| `bound_topics {conversation_key, process_key}` | `{topics: [{account, owner, destination, platform, name}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan. A deletion plan asks every plugin that serves it and lists them all; the owner's chooser asks too (declare `callers: ["owner"]`), and the worker asks again before carrying the plan out. A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. Messaging serves both, from its checkpoints. |
 
 ### Speech
 

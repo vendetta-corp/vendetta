@@ -288,7 +288,7 @@ const BOUND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 /// that fails fails the plan, so no chat is left out unseen.
 fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
     let args = serde_json::json!({"conversation_key": conversation, "process_key": process});
-    let serving = |listed: &serde_json::Value| -> Vec<String> {
+    let serving = |listed: &serde_json::Value| -> Vec<(String, String)> {
         listed["services"]
             .as_array()
             .into_iter()
@@ -300,7 +300,12 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
                     .flatten()
                     .any(|method| method["name"] == BOUND_TOPICS)
             })
-            .filter_map(|service| service["name"].as_str().map(str::to_owned))
+            .filter_map(|service| {
+                Some((
+                    service["name"].as_str()?.to_owned(),
+                    service["plugin"].as_str()?.to_owned(),
+                ))
+            })
             .collect()
     };
     let parse = |service: &str, answer: serde_json::Value| -> Result<Vec<BoundTopic>> {
@@ -311,7 +316,8 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
     // In the worker, its own registry has them.
     let local = serving(&crate::services::list());
     if !local.is_empty() {
-        for service in local {
+        binders_running(&local)?;
+        for (service, _) in local {
             let answer = crate::services::call_as_worker(
                 &service,
                 BOUND_TOPICS,
@@ -336,7 +342,9 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
     else {
         return Ok(topics);
     };
-    for service in serving(&client.call("services", serde_json::json!({}))?) {
+    let listed = serving(&client.call("services", serde_json::json!({}))?);
+    binders_running(&listed)?;
+    for (service, _) in listed {
         let answer = client
             .call_timeout(
                 "service_call",
@@ -348,6 +356,38 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
     }
     client.close();
     Ok(topics)
+}
+
+/// The plugins that served `bound_topics`, remembered in the state folder:
+/// one still enabled that does not serve it now (restarting, say) stops the
+/// plan, so no deletion leaves its chats behind unseen.
+fn binders_running(serving: &[(String, String)]) -> Result<()> {
+    let path = muxscope_protocol::state_directory().join("bound-topics.json");
+    let mut known: std::collections::BTreeSet<String> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let config = crate::config::load_current()?;
+    let enabled: Vec<&String> = crate::plugins::enabled_plugins(&config)
+        .map(|(name, _)| name)
+        .collect();
+    known.retain(|plugin| enabled.contains(&plugin));
+    if let Some(missing) = known
+        .iter()
+        .find(|plugin| !serving.iter().any(|(_, serving)| serving == *plugin))
+    {
+        anyhow::bail!(
+            "The {missing} plugin binds chats to conversations and is not running; nothing was \
+             deleted. Try again once it runs, or turn it off."
+        );
+    }
+    let before = known.len();
+    known.extend(serving.iter().map(|(_, plugin)| plugin.clone()));
+    if known.len() != before || !path.exists() {
+        muxscope_protocol::private_state_directory(path.parent().context("state folder")?)?;
+        crate::instances::setup::write_replacing(&path, &serde_json::to_string(&known)?, 0o600)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn prepare(
