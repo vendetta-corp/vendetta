@@ -244,6 +244,16 @@ path = "~/alerts.log"     # every other key belongs to the plugin
 Names start with a lowercase letter and hold lowercase letters, digits, and hyphens, up
 to 64 characters. `command` is required for a plugin Muxscope does not ship.
 
+Two more keys are the plugin's manifest, which the core reads before it runs it. Set
+them only for a plugin Muxscope does not ship; Muxscope sets its own plugins':
+
+```toml
+host_only = true          # works on this computer's terminals or desktop, or serves you alone:
+                          # a person's Muxscope (docs/instances.md) refuses to run it
+delivers_alerts = true    # it calls deliver_notifications: `muxscope notify test` fails
+                          # while it is enabled and not running
+```
+
 The worker reads the config when it starts, so restart it after a change (through
 `systemctl --user` if a service manager runs it), then check the plugin's state:
 
@@ -498,15 +508,17 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 | `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
 | `unavailable` | It exited. The worker's log says why. |
 | The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
-| `muxscope` refuses the config | A bad plugin name, an empty `command`, or no `command` for a plugin Muxscope does not ship. |
+| `muxscope` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Muxscope does not ship, `host_only` or `delivers_alerts` on one it does, or a `host_only` plugin in a person's config. |
 
 ## Adding one to Muxscope
 
 1. Put the crate in `plugins/<name>`, with a binary named `muxscope-<name>`. Add it to
    `default-members` in `Cargo.toml` unless it needs system libraries.
-2. Add the name to `BUILTIN` in `src/plugins.rs`, so that it needs no `command`.
+2. Add the name and its manifest to `SHIPPED` in `src/plugins.rs`, so that it needs no
+   `command`.
 3. Install the binary from `install.sh`.
-4. Have its config reject unknown keys while accepting `command` and `enabled`, as
+4. Have its config reject unknown keys while accepting `command` and `enabled` (and, for
+   one Muxscope does not ship, `host_only` and `delivers_alerts`), as
    [the tmux host's](../plugins/host-tmux/src/main.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
 

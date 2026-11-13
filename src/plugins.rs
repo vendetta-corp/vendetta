@@ -31,30 +31,59 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 /// The plugins that ship with Muxscope, found beside the core executable
 /// without a configured command.
 pub(crate) const MESSAGING: &str = "messaging";
-const HUD_KITTY: &str = "hud-kitty";
-const DICTATION: &str = "dictation";
-const HUD: &str = "hud";
-const HOST_KITTY: &str = "host-kitty";
-const SHORTCUTS: &str = "shortcuts";
-const WEBHOOKS: &str = "webhooks";
 /// Transcription and narration, served to plugins as the `speech` service.
 pub(crate) const SPEECH: &str = "speech";
-const BUILTIN: [&str; 14] = [
-    MESSAGING,
-    HUD_KITTY,
-    DICTATION,
-    HUD,
-    HOST_KITTY,
-    muxscope_protocol::HOST_TMUX,
-    SHORTCUTS,
-    WEBHOOKS,
-    crate::claude_proxy::PLUGIN,
-    crate::tailnet::PLUGIN,
-    "github",
-    "ntfy",
-    SPEECH,
-    muxscope_protocol::services::PERSONAL_HUB,
+
+/// What the core must know of a plugin before it runs it: Muxscope's for the
+/// plugins it ships, the plugin's table's for any other (docs/plugins.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Manifest {
+    /// It works on the host's terminals or desktop, or serves the admin
+    /// alone: a person's Muxscope never runs it.
+    pub host_only: bool,
+    /// It delivers alerts (`deliver_notifications`): `muxscope notify test`
+    /// fails while it is enabled and not running.
+    pub delivers_alerts: bool,
+}
+
+const fn shipped(
+    name: &'static str,
+    host_only: bool,
+    delivers_alerts: bool,
+) -> (&'static str, Manifest) {
+    (
+        name,
+        Manifest {
+            host_only,
+            delivers_alerts,
+        },
+    )
+}
+
+const SHIPPED: [(&str, Manifest); 14] = [
+    shipped(MESSAGING, false, false),
+    shipped("hud-kitty", true, false),
+    shipped("dictation", true, false),
+    shipped("hud", true, false),
+    shipped("host-kitty", true, false),
+    shipped(muxscope_protocol::HOST_TMUX, true, false),
+    shipped("shortcuts", true, false),
+    shipped("webhooks", true, false),
+    shipped(crate::claude_proxy::PLUGIN, true, false),
+    shipped(crate::tailnet::PLUGIN, true, false),
+    shipped("github", false, false),
+    shipped("ntfy", false, true),
+    shipped(SPEECH, false, false),
+    shipped(muxscope_protocol::services::PERSONAL_HUB, true, false),
 ];
+
+/// The manifest of a plugin Muxscope ships.
+fn shipped_manifest(name: &str) -> Option<Manifest> {
+    SHIPPED
+        .iter()
+        .find(|(shipped, _)| *shipped == name)
+        .map(|(_, manifest)| *manifest)
+}
 
 #[derive(Clone, Deserialize)]
 pub struct Plugin {
@@ -64,6 +93,11 @@ pub struct Plugin {
     pub command: Option<Vec<String>>,
     #[serde(default = "enabled")]
     pub enabled: bool,
+    /// The manifest of a plugin Muxscope does not ship.
+    #[serde(default)]
+    host_only: bool,
+    #[serde(default)]
+    delivers_alerts: bool,
     #[serde(flatten)]
     settings: toml::Table,
 }
@@ -76,6 +110,14 @@ impl Plugin {
     /// The plugin's own table as `T`.
     pub(crate) fn settings<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         Ok(toml::Value::Table(self.settings.clone()).try_into()?)
+    }
+
+    /// What the core knows of the plugin named `name` before it runs it.
+    pub(crate) fn manifest(&self, name: &str) -> Manifest {
+        shipped_manifest(name).unwrap_or(Manifest {
+            host_only: self.host_only,
+            delivers_alerts: self.delivers_alerts,
+        })
     }
 
     /// A value from the plugin's own table, by its key path.
@@ -92,7 +134,7 @@ impl Plugin {
             return Ok(command.clone());
         }
         ensure!(
-            BUILTIN.contains(&name),
+            shipped_manifest(name).is_some(),
             "plugins.{name}.command is required for a plugin Muxscope does not ship"
         );
         Ok(vec![
@@ -135,36 +177,23 @@ pub fn validate(config: &Config) -> Result<()> {
                 "plugins.{name}.command must be a nonempty argv without NUL bytes"
             );
         }
+        let shipped = shipped_manifest(name).is_some();
         if plugin.enabled {
             ensure!(
-                plugin.command.is_some() || BUILTIN.contains(&name.as_str()),
+                plugin.command.is_some() || shipped,
                 "plugins.{name}.command is required for a plugin Muxscope does not ship"
             );
         }
-    }
-    // A person's Muxscope serves their apps and machines only: nothing that
-    // works on the host's terminals or desktop, nor the admin's own services.
-    if config.person.is_some() {
-        for name in [
-            HUD_KITTY,
-            DICTATION,
-            HUD,
-            HOST_KITTY,
-            muxscope_protocol::HOST_TMUX,
-            SHORTCUTS,
-            WEBHOOKS,
-            crate::claude_proxy::PLUGIN,
-            crate::tailnet::PLUGIN,
-            muxscope_protocol::services::PERSONAL_HUB,
-        ] {
-            ensure!(
-                config
-                    .plugins
-                    .get(name)
-                    .is_none_or(|plugin| !plugin.enabled),
-                "plugins.{name}: a person's Muxscope runs no {name}"
-            );
-        }
+        ensure!(
+            !shipped || !(plugin.host_only || plugin.delivers_alerts),
+            "plugins.{name}: host_only and delivers_alerts are Muxscope's own for the plugins it ships"
+        );
+        // A person's Muxscope serves their apps and machines only: nothing that
+        // works on the host's terminals or desktop, nor the admin's own services.
+        ensure!(
+            config.person.is_none() || !plugin.enabled || !plugin.manifest(name).host_only,
+            "plugins.{name}: a person's Muxscope runs no {name}"
+        );
     }
     if let Some(plugin) = config.plugins.get(muxscope_protocol::HOST_TMUX) {
         plugin
@@ -424,6 +453,42 @@ mod tests {
         load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = ['x']\n")
             .unwrap();
         load("").unwrap();
+    }
+
+    #[test]
+    fn manifests_keep_host_plugins_out_of_a_persons_muxscope() {
+        let person = "[person]\nname = 'ana'\nadmin = 'georgi'\nroot = '/tmp/people/ana'\nlinks = '/tmp/links'\n";
+        // Shipped plugins carry Muxscope's manifest, and no table changes it.
+        let config = load("[plugins.hud]\n[plugins.ntfy]\n[plugins.messaging]\n").unwrap();
+        assert!(config.plugins["hud"].manifest("hud").host_only);
+        assert!(config.plugins["ntfy"].manifest("ntfy").delivers_alerts);
+        assert_eq!(
+            config.plugins["messaging"].manifest("messaging"),
+            Manifest::default()
+        );
+        assert!(load("[plugins.hud]\nhost_only = true\n").is_err());
+        assert!(load("[plugins.ntfy]\ndelivers_alerts = true\n").is_err());
+        // Another plugin's is its table's.
+        let config = load(
+            "[plugins.pager]\ncommand = ['pager']\ndelivers_alerts = true\n\
+             [plugins.panel]\ncommand = ['panel']\nhost_only = true\n",
+        )
+        .unwrap();
+        assert!(config.plugins["pager"].manifest("pager").delivers_alerts);
+        assert!(config.plugins["panel"].manifest("panel").host_only);
+        // A person runs neither a shipped host plugin nor another declared one.
+        load(&format!("{person}[plugins.messaging]\n[plugins.ntfy]\n")).unwrap();
+        let Err(hud) = load(&format!("{person}[plugins.hud]\n")) else {
+            panic!("a person ran the HUD");
+        };
+        assert!(format!("{hud:#}").contains("runs no hud"), "{hud:#}");
+        assert!(
+            load(&format!(
+                "{person}[plugins.panel]\ncommand = ['panel']\nhost_only = true\n"
+            ))
+            .is_err()
+        );
+        load(&format!("{person}[plugins.hud]\nenabled = false\n")).unwrap();
     }
 
     fn supervised_config(directory: &Path, script: &str) -> Config {
