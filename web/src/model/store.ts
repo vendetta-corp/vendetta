@@ -1570,8 +1570,11 @@ export class AppStore {
     if (this.pushEnabled && !this.foreground) return;
     // A muted chat notifies no one; its alerts still sound, as `alert` does.
     if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
+    const body = preview(message);
+    // A turn's thinking or tool calls alone notify no one, as the server's pushes do not.
+    if (!body && message.from === "agent" && message.kind === "text" && (message.format === "progress" || !!message.responses?.length)) return;
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
-    const n = new Notification(title, { body: preview(message) || "New message", tag: `muxscope-${message.topic ?? "root"}` });
+    const n = new Notification(title, { body: body || "New message", tag: `muxscope-${message.topic ?? "root"}` });
     n.onclick = () => {
       window.focus();
       this.show({ kind: "topic", topic: message.topic });

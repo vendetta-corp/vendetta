@@ -2605,15 +2605,25 @@ fn notify(state: &mut State, message: &wire::Message) {
             None => "Audio".to_owned(),
         },
         _ if !message.responses.is_empty() => {
-            // Thinking is for the chat, which may hide it, never a notification.
-            let said: Vec<&str> = (0..message.responses.len() as u32)
+            // Thinking and tool calls are for the chat, which may hide them, never a notification.
+            let said: Vec<String> = (0..message.responses.len() as u32)
                 .filter(|index| !message.thinking.contains(index))
-                .map(|index| message.responses[index as usize].as_str())
+                .map(|index| {
+                    muxscope_kit::markdown::without_tool_calls(&message.responses[index as usize])
+                })
+                .filter(|said| !said.trim().is_empty())
                 .collect();
             if said.is_empty() {
                 return;
             }
             said.join("\n\n")
+        }
+        _ if message.format == TextFormat::Progress => {
+            let said = muxscope_kit::markdown::without_tool_calls(&message.text);
+            if said.trim().is_empty() {
+                return;
+            }
+            said
         }
         _ => message.text.clone(),
     };

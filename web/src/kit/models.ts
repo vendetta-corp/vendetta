@@ -787,7 +787,15 @@ export function preview(message: Message): string {
     case "text": {
       // Thinking is never a preview: a turn that has only thought says so.
       if (onlyThought(message)) return "Thinking…";
-      const text = message.responses?.length ? (said(message).at(-1) ?? "") : message.text;
+      // Nor are tool calls: they are for the chat, which may hide them.
+      const text = message.responses?.length
+        ? (said(message)
+            .map(withoutTools)
+            .filter((t) => t.trim())
+            .at(-1) ?? "")
+        : message.format === "progress"
+          ? withoutTools(message.text)
+          : message.text;
       const line = text.split(/\r?\n/).find((l) => l.trim()) ?? "";
       return line.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/, "").trim();
     }
