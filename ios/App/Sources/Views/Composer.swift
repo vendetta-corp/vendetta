@@ -989,15 +989,23 @@ struct ComposerModes: View {
 }
 
 
-/// The composer's message field: a growing text view that also takes pasted
-/// images. Paste from the edit menu or Cmd+V attaches each copied image as a
-/// photo and pastes any text as text. The pasteboard is read only in the
-/// paste the person chose, so iOS asks no more than it does for any paste.
+/// The composer's message field: a growing text view that shows Markdown
+/// styled and also takes pasted images. Paste from the edit menu or Cmd+V
+/// attaches each copied image as a photo and pastes any text as Markdown. The
+/// pasteboard is read only in the paste the person chose, so iOS asks no more
+/// than it does for any paste. `text` is the Markdown the field says.
 struct ComposerField: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     var placeholder: String
     var maxLines = 8
+    /// Fills the height it is given, as the full-screen editors do, instead of growing.
+    var fills = false
+    var textStyle: UIFont.TextStyle = .callout
+    /// The format bar's link to the field; the Format menu works without one.
+    var editor: RichEditor? = nil
+    /// Told whether the text takes more than one line, for the expand button.
+    var multiline: ((Bool) -> Void)? = nil
     /// Called with the images a paste carried, in pasteboard order.
     var pastedImages: ([UIImage]) -> Void
 
@@ -1006,7 +1014,7 @@ struct ComposerField: UIViewRepresentable {
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
         view.delegate = context.coordinator
-        view.font = .preferredFont(forTextStyle: .callout)
+        view.textStyle = textStyle
         view.adjustsFontForContentSizeCategory = true
         view.textColor = Quiet.inkUI
         view.backgroundColor = .clear
@@ -1016,19 +1024,26 @@ struct ComposerField: UIViewRepresentable {
         // Always scrollable: a long text scrolls inside the field once it
         // reaches its height, and the caret stays in view while typing.
         view.isScrollEnabled = true
-        view.alwaysBounceVertical = false
+        view.alwaysBounceVertical = fills
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        view.setContentHuggingPriority(fills ? .defaultLow : .defaultHigh, for: .vertical)
         view.pastedImages = { context.coordinator.parent.pastedImages($0) }
-        view.text = text
+        view.setMarkdown(text)
+        context.coordinator.markdown = text
+        view.editor = editor
+        editor?.view = view
         return view
     }
 
     func updateUIView(_ view: PastingTextView, context: Context) {
         context.coordinator.parent = self
-        if view.text != text {
-            view.text = text
-            view.updatePlaceholder()
+        if context.coordinator.markdown != text {
+            context.coordinator.markdown = text
+            view.setMarkdown(text)
+        }
+        if view.editor !== editor {
+            view.editor = editor
+            editor?.view = view
         }
         view.placeholder = placeholder
         view.accessibilityLabel = placeholder
@@ -1042,8 +1057,15 @@ struct ComposerField: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PastingTextView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? UIScreen.main.bounds.width
-        let line = (view.font ?? .preferredFont(forTextStyle: .callout)).lineHeight
+        let line = view.baseFont.lineHeight
         let fitted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let lines = fitted > line * 1.6
+        if lines != context.coordinator.multiline {
+            context.coordinator.multiline = lines
+            let report = multiline
+            DispatchQueue.main.async { report?(lines) }
+        }
+        if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: max(ceil(line), height)) }
         return CGSize(width: width, height: Self.height(fitted: fitted, line: line, maxLines: maxLines, screen: UIScreen.main.bounds.height))
     }
 
@@ -1057,13 +1079,27 @@ struct ComposerField: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerField
+        /// The Markdown last read from or shown in the field.
+        var markdown = ""
+        var multiline: Bool?
         init(_ parent: ComposerField) { self.parent = parent }
 
         func textViewDidChange(_ view: UITextView) {
-            (view as? PastingTextView)?.updatePlaceholder()
-            if parent.text != view.text { parent.text = view.text }
+            guard let view = view as? PastingTextView else { return }
+            view.updatePlaceholder()
+            let markdown = view.markdown
+            self.markdown = markdown
+            if parent.text != markdown { parent.text = markdown }
             view.invalidateIntrinsicContentSize()
-            (view as? PastingTextView)?.followCaretSoon()
+            view.followCaretSoon()
+        }
+
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            (view as? PastingTextView)?.handleBlockEdit(range, replacement: text) ?? true
+        }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            (view as? PastingTextView)?.changedFormats()
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -1073,14 +1109,40 @@ struct ComposerField: UIViewRepresentable {
         func textViewDidEndEditing(_ view: UITextView) {
             if parent.focused { parent.focused = false }
         }
+
+        /// The text's menu gains Format: every style, block, and link.
+        func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let view = view as? PastingTextView else { return nil }
+            let on = view.activeFormats()
+            let format = UIMenu(
+                title: "Format", image: UIImage(systemName: "textformat"),
+                children: RichFormat.allCases.map { item in
+                    UIAction(title: item.title, image: UIImage(systemName: item.symbol), state: on.contains(item) ? .on : .off) { _ in
+                        view.apply(item)
+                    }
+                })
+            return UIMenu(children: suggestedActions + [format])
+        }
     }
 }
 
-/// A text view whose Paste also accepts images.
+/// A text view whose Paste also accepts images, and which reads and writes
+/// its styled text as Markdown.
 final class PastingTextView: UITextView {
     var pastedImages: (([UIImage]) -> Void)?
     var placeholder = "" {
         didSet { placeholderLabel.text = placeholder }
+    }
+    weak var editor: RichEditor?
+    var textStyle: UIFont.TextStyle = .callout {
+        didSet { baseFont = .preferredFont(forTextStyle: textStyle) }
+    }
+    /// The font plain text is in; styles derive from it.
+    private(set) var baseFont: UIFont = .preferredFont(forTextStyle: .callout) {
+        didSet {
+            font = baseFont
+            placeholderLabel.font = baseFont
+        }
     }
     private let placeholderLabel = UILabel()
 
@@ -1099,6 +1161,32 @@ final class PastingTextView: UITextView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        // Dynamic Type: the styled text is redrawn in the new size.
+        guard previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
+        baseFont = .preferredFont(forTextStyle: textStyle)
+        let selection = selectedRange
+        StyledText.restyle(textStorage, in: NSRange(location: 0, length: textStorage.length), font: baseFont)
+        selectedRange = selection
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        (super.keyCommands ?? []) + [
+            UIKeyCommand(title: "Bold", action: #selector(formatBold), input: "b", modifierFlags: .command),
+            UIKeyCommand(title: "Italic", action: #selector(formatItalic), input: "i", modifierFlags: .command),
+            UIKeyCommand(title: "Code", action: #selector(formatCode), input: "e", modifierFlags: .command),
+            UIKeyCommand(title: "Link", action: #selector(formatLink), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: "Strikethrough", action: #selector(formatStrike), input: "x", modifierFlags: [.command, .shift]),
+        ]
+    }
+
+    @objc private func formatBold() { apply(.bold) }
+    @objc private func formatItalic() { apply(.italic) }
+    @objc private func formatCode() { apply(.code) }
+    @objc private func formatLink() { apply(.link) }
+    @objc private func formatStrike() { apply(.strike) }
 
     func updatePlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty
@@ -1147,10 +1235,31 @@ final class PastingTextView: UITextView {
 
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
-        guard board.hasImages else { return super.paste(sender) }
+        guard board.hasImages else {
+            // Text goes in as Markdown, styled.
+            if let string = board.string { return insertMarkdown(string) }
+            return super.paste(sender)
+        }
         let split = PastedItems(board.items)
-        if !split.text.isEmpty { insertText(split.text) }
+        if !split.text.isEmpty { insertMarkdown(split.text) }
         if !split.images.isEmpty { pastedImages?(split.images) }
+    }
+
+    /// What is copied is the selection's Markdown, so it pastes back styled.
+    override func copy(_ sender: Any?) {
+        let markdown = selectedMarkdown
+        super.copy(sender)
+        if let markdown { UIPasteboard.general.string = markdown }
+    }
+
+    override func cut(_ sender: Any?) {
+        let markdown = selectedMarkdown
+        super.cut(sender)
+        if let markdown { UIPasteboard.general.string = markdown }
+    }
+
+    private var selectedMarkdown: String? {
+        selectedRange.length > 0 ? StyledText.markdown(textStorage.attributedSubstring(from: selectedRange)) : nil
     }
 }
 
