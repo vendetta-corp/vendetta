@@ -460,7 +460,7 @@ test("shows tool calls in flight only in the open chat's working line and its ov
   await expect(page.locator(".sidebar")).not.toContainText(needle);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".sidebar")).toContainText("Web client parity");
-  await expect(page.locator("body")).not.toContainText(needle);
+  await expect(page.locator(".sidebar")).not.toContainText(needle);
 });
 
 test("keeps a draft per chat across navigation and reloads", async ({ page }) => {

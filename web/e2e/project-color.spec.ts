@@ -7,29 +7,34 @@ const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
 test.use({ viewport: { width: 390, height: 844 } });
 
+/** A project bar with no colour yet. */
+const GREY = "rgb(58, 58, 60)";
+
 const context = (page: Page) => page.evaluate(() => document.documentElement.dataset.context ?? null);
 const barColor = (page: Page, project: string) =>
   page.locator(".project", { has: page.locator(".project__name", { hasText: new RegExp(`^${project}$`) }) }).locator(".q-pbar").evaluate((el) => getComputedStyle(el).backgroundColor);
 
-test("a project with no live agent takes a colour from its menu, and its page's accent follows", async ({ page }) => {
+test("a project takes another colour from its menu, and its page's accent follows", async ({ page }) => {
   const picks = agentsSent(page, "canvas_color");
   await open(page, "#/");
-  // garden's only agent ended: no live agent has given it a colour yet.
-  const grey = await barColor(page, "garden");
-  await page.getByRole("button", { name: "Actions for garden", exact: true }).click();
+  // billing has the colour the overview gave it; another replaces it at once.
+  await expect.poll(() => barColor(page, "billing")).not.toBe(GREY);
+  const grey = await barColor(page, "billing");
+  await page.getByRole("button", { name: "Actions for billing", exact: true }).click();
   await page.getByRole("menuitem", { name: "Color" }).click();
   const swatches = page.getByRole("menuitemradio");
   await expect(swatches).toHaveCount(12);
-  await expect(page.locator('[role="menuitemradio"][aria-checked="true"]')).toHaveCount(0);
+  await expect(page.locator('[role="menuitemradio"][aria-checked="true"]')).toHaveCount(1);
+  await expect(page.getByRole("menuitemradio", { name: "Teal" })).toHaveAttribute("aria-checked", "false");
   await page.screenshot({ path: "test-results/project-color-list-menu.png" });
   await swatches.filter({ hasText: "Teal" }).click();
   await expect.poll(() => picks.length).toBe(1);
-  expect(picks[0]).toEqual({ project: "garden", color: 4 });
-  await expect.poll(() => barColor(page, "garden")).not.toBe(grey);
+  expect(picks[0]).toEqual({ project: "billing", color: 4 });
+  await expect.poll(() => barColor(page, "billing")).not.toBe(grey);
   await page.screenshot({ path: "test-results/project-color-list.png" });
 
   // Its page wears it, and its Color button shows it checked; picking another changes the accent at once.
-  await page.evaluate(() => (location.hash = "#/project/garden"));
+  await page.evaluate(() => (location.hash = "#/project/billing"));
   await expect.poll(() => context(page)).not.toBeNull();
   const teal = await context(page);
   await page.getByRole("button", { name: "Color" }).click();
@@ -38,7 +43,7 @@ test("a project with no live agent takes a colour from its menu, and its page's 
   await page.screenshot({ path: "test-results/project-color-page-menu.png" });
   await page.getByRole("menuitemradio", { name: "Rose" }).click();
   await expect.poll(() => picks.length).toBe(2);
-  expect(picks[1]).toEqual({ project: "garden", color: 10 });
+  expect(picks[1]).toEqual({ project: "billing", color: 10 });
   await expect.poll(() => context(page)).not.toBe(teal);
   await page.screenshot({ path: "test-results/project-color-page.png" });
 

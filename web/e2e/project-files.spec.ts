@@ -90,13 +90,13 @@ test("says which projects' files need the owner, in the projects view and the ov
   await expect(card.locator(".project-file__error")).toHaveText("agents.cook: unknown key `nmae`");
   await expect(card).toContainText("Nothing changed from it");
   await open(page, "#/overview");
-  const files = page.getByRole("region", { name: "Project files" });
+  const files = page.getByRole("main", { name: "Overview" }).getByRole("list", { name: "Notices" }).locator('a[href^="#/project/"]');
   // shop's and peak-coach's wait for trust, api's and billing's have items to approve, garden's and recipes' do not check.
-  await expect(files.locator(".overview__item")).toHaveCount(6);
-  await expect(files.locator(".overview__item", { hasText: "api" })).toContainText("2 added to muxscope.toml wait for your approval");
-  await expect(files.locator(".overview__item", { hasText: "peak-coach" })).toContainText("waits for you to trust its folder");
-  await expect(files.locator(".overview__item", { hasText: "billing" })).toContainText("2 added to muxscope.toml wait for your approval");
-  await files.locator(".overview__item", { hasText: "recipes" }).click();
+  await expect(files).toHaveCount(6);
+  await expect(files.filter({ hasText: "api" })).toContainText("2 added to muxscope.toml wait for your approval");
+  await expect(files.filter({ hasText: "peak-coach" })).toContainText("waits for you to trust its folder");
+  await expect(files.filter({ hasText: "billing" })).toContainText("2 added to muxscope.toml wait for your approval");
+  await files.filter({ hasText: "recipes" }).click();
   await expect(page.getByRole("main", { name: "recipes" })).toBeVisible();
 });
 

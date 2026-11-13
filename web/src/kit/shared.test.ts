@@ -247,10 +247,12 @@ describe("the dashboard", () => {
     const { overview, cases } = fixture("dashboard");
     const json = JSON.stringify(overview);
     for (const c of cases) {
-      const got = dashboardLanes(json, { ...NO_FILTER, ...c.filter });
+      const { teams, ...filter } = c.filter;
+      const got = dashboardLanes(json, { ...NO_FILTER, ...filter }, teams);
       expect(Object.fromEntries(got.lanes.map((l) => [l.id, l.cards.map((card) => card.key)])), c.name).toEqual(c.lanes);
       expect(got.projects, c.name).toEqual(c.projects);
       expect(got.providers, c.name).toEqual(c.providers);
+      if (c.managers) expect(got.managers, c.name).toEqual(c.managers);
       for (const lane of got.lanes) for (const card of lane.cards) expect(cardAgent(overview, card), c.name).toBeDefined();
     }
   });

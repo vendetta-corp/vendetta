@@ -527,9 +527,11 @@ test.describe("shares", () => {
     expect(toasts.filter((t) => t.includes("stopped sharing"))).toEqual(["Ana stopped sharing recipes with you."]);
   });
 
-  test("the overview marks a shared agent with its sharer", async ({ page }) => {
+  test("the overview shows a shared agent's card, which opens its chat", async ({ page }) => {
     await open(page, "#/overview");
-    const agent = page.locator(".overview__text", { hasText: "Shopping list" }).first();
-    await expect(agent.locator(".shared-mark")).toContainText("Ana");
+    const agent = page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Shopping list", exact: true }).first();
+    await expect(agent).toBeVisible();
+    await agent.locator(".dash-card__title").click();
+    await expect(page).toHaveURL(/#\/topic\//);
   });
 });

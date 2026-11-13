@@ -229,6 +229,60 @@ test.describe("desktop", () => {
     await expect(notices).toContainText("Needs recovery");
     await expect(notices).toContainText("muxscope.toml waits for you to trust its folder");
   });
+
+  test("filters by team, a sub-team's members too, with a project; chips remove each; kept across a reload", async ({ page }) => {
+    await open(page, "#/");
+    const filters = dash(page).getByRole("toolbar", { name: "Filters" });
+    const active = dash(page).getByRole("group", { name: "Active filters" });
+    await expect(active).toHaveCount(0);
+    await filters.getByRole("button", { name: "Any team" }).click();
+    await page.getByRole("menuitemradio", { name: "Docs lead" }).click();
+    // Docs lead, its members, and its sub-manager's members, in any project.
+    for (const title of ["Docs lead", "Changelog sweep", "API reference lead", "Endpoint examples", "Error codes table"]) await expect(card(page, title)).toBeVisible();
+    await expect(card(page, "Checkout copy")).toHaveCount(0);
+    await expect(card(page, "Web client parity")).toHaveCount(0);
+    // With a project: only the team's agents in it.
+    await filters.getByRole("button", { name: "docs-site" }).click();
+    await expect(card(page, "Endpoint examples")).toBeVisible();
+    await expect(card(page, "Changelog sweep")).toHaveCount(0);
+    await expect(active.getByText("Team: Docs lead")).toBeVisible();
+    await expect(active.getByText("Project: docs-site")).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-desktop-team.png` });
+    // Kept on this device.
+    await page.reload();
+    await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+    await expect(active.getByText("Team: Docs lead")).toBeVisible();
+    await expect(card(page, "Endpoint examples")).toBeVisible();
+    await expect(card(page, "Changelog sweep")).toHaveCount(0);
+    // Each chip removes its filter; Clear removes them all.
+    await active.getByRole("button", { name: "Remove Project: docs-site" }).click();
+    await expect(card(page, "Changelog sweep")).toBeVisible();
+    await expect(card(page, "Checkout copy")).toHaveCount(0);
+    await page.keyboard.press("/");
+    await page.keyboard.type("examples");
+    await expect(active.getByText("Search: examples")).toBeVisible();
+    await expect(card(page, "Docs lead")).toHaveCount(0);
+    await active.getByRole("button", { name: "Clear" }).click();
+    await expect(active).toHaveCount(0);
+    await expect(card(page, "Checkout copy")).toBeVisible();
+    await expect(dash(page).getByRole("searchbox", { name: "Search agents" })).toHaveValue("");
+  });
+
+  test("a manager's card shows its team", async ({ page }) => {
+    await open(page, "#/");
+    const lead = card(page, "API reference lead");
+    await lead.hover();
+    await lead.getByRole("button", { name: "Show the team of API reference lead" }).click();
+    for (const title of ["API reference lead", "Endpoint examples", "Error codes table"]) await expect(card(page, title)).toBeVisible();
+    await expect(card(page, "Docs lead")).toHaveCount(0);
+    await expect(dash(page).getByRole("group", { name: "Active filters" }).getByText("Team: API reference lead")).toBeVisible();
+    // Its menu offers it too; a member's does not.
+    await card(page, "Endpoint examples").click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Show team" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await lead.click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Show team" })).toBeVisible();
+  });
 });
 
 test.describe("phone", () => {
@@ -268,6 +322,35 @@ test.describe("phone", () => {
     await expect(dash(page).getByRole("tabpanel", { name: "Needs you" }).getByRole("group", { name: "Fix the HUD resize" })).toHaveCount(0);
     await card(page, "Release notes").locator(".dash-card__title").click();
     await expect(page).toHaveURL(/#\/topic\/t3$/);
+  });
+
+  test("the filter sheet picks a team, its chips remove filters, and a manager's menu shows its team", async ({ page }) => {
+    await openOverview(page);
+    await dash(page).getByRole("button", { name: "Filter" }).click();
+    const sheet = page.getByRole("dialog", { name: "Filter" });
+    await sheet.getByRole("button", { name: "Any team" }).click();
+    await page.getByRole("menuitemradio", { name: "Docs lead" }).click();
+    await sheet.getByRole("button", { name: "docs-site" }).click();
+    await expect(sheet.getByRole("group", { name: "Active filters" }).getByText("Team: Docs lead")).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-phone-team.png` });
+    await page.keyboard.press("Escape");
+    await expect(dash(page).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-pressed", "true");
+    const tabs = dash(page).getByRole("tablist", { name: "Lanes" });
+    await tabs.getByRole("tab", { name: /Ready/ }).click();
+    await expect(card(page, "Endpoint examples")).toBeInViewport();
+    await expect(card(page, "Changelog sweep")).toHaveCount(0);
+    // Kept across a reload.
+    await page.reload();
+    await expect(dash(page).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-pressed", "true");
+    await dash(page).getByRole("button", { name: "Filter" }).click();
+    await sheet.getByRole("group", { name: "Active filters" }).getByRole("button", { name: "Clear" }).click();
+    await expect(sheet.getByRole("group", { name: "Active filters" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await tabs.getByRole("tab", { name: /Ready/ }).click();
+    await card(page, "API reference lead").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Show team" }).click();
+    await expect(card(page, "Endpoint examples")).toBeVisible();
+    await expect(card(page, "Docs lead")).toHaveCount(0);
   });
 });
 

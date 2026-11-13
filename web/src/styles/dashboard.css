@@ -118,6 +118,45 @@
   color: var(--q-ink);
 }
 
+/* The filters in force, each removable, and Clear. */
+.dash-active {
+  gap: 4px;
+  padding-right: 3px;
+}
+.dash-active__remove {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--q-muted);
+  cursor: pointer;
+}
+.dash-active__remove:hover {
+  background: var(--color-hover);
+  color: var(--q-ink);
+}
+.dash-clear {
+  flex: none;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--q-muted);
+  font: inherit;
+  font-size: var(--q-chip);
+  cursor: pointer;
+}
+.dash-clear:hover {
+  color: var(--q-ink);
+}
+.dash-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* A project's colour, as a small square. */
 .dash-square {
   display: inline-block;
@@ -377,9 +416,13 @@
   min-width: 0;
   white-space: nowrap;
 }
-.dash-meta.is-project,
+.dash-meta.is-project {
+  flex: 0 0 auto;
+  max-width: 50%;
+}
 .dash-meta.dash-team {
   flex: 0 1 auto;
+  min-width: 4ch;
 }
 .dash-meta__name {
   min-width: 0;
@@ -528,8 +571,11 @@
   display: flex;
   flex-direction: column;
 }
+/* Beside the shell's round back button. */
 .dash.is-phone .dash-top {
   gap: var(--space-xs);
+  min-height: 56px;
+  padding-left: 60px;
 }
 .dash.is-phone .dash-search {
   width: auto;
