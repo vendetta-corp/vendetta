@@ -11,7 +11,7 @@ final class VideoPlanTests: XCTestCase {
     let mb = 1024 * 1024
     let hevc = VideoPreparation.code("hvc1")
     let h264 = VideoPreparation.code("avc1")
-    let aac = VideoPreparation.code("aac ")
+    let aac = VideoPreparation.code("mp4a")
 
     func testAnIPhoneVideoGoesAsItIs() {
         XCTAssertEqual(
@@ -62,6 +62,18 @@ final class VideoPlanTests: XCTestCase {
         XCTAssertEqual(
             VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [VideoPreparation.code("apcn")], audio: [], bytes: 200 * mb, seconds: 3_600)),
             .convert([.hevc, .h264]))
+    }
+
+    func testAVideosTracksAreReadFromItsBoxes() throws {
+        let clip = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Media/count.mp4")
+        let entries = try XCTUnwrap(MovieBoxes.sampleEntries(clip))
+        XCTAssertEqual(entries.video, [h264])
+        XCTAssertEqual(entries.audio, [])
+        // Not a movie: nothing read.
+        let text = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        try Data("not a movie at all".utf8).write(to: text)
+        defer { try? FileManager.default.removeItem(at: text) }
+        XCTAssertNil(MovieBoxes.sampleEntries(text))
     }
 
     func testOneThisDeviceCantReadGoesAsAFile() {
