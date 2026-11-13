@@ -1786,7 +1786,7 @@ fn owner_upload(file: &str, notifications: &Path) -> bool {
     let named = folder
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("messaging-") && name.ends_with(".media"));
+        .is_some_and(muxscope_protocol::is_media_folder);
     named
         && folder
             .parent()

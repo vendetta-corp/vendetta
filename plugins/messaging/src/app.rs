@@ -2643,7 +2643,7 @@ fn owner_text(prompt: &str) -> Option<(String, Option<String>)> {
     let mut kept = Vec::new();
     for paragraph in prompt.split("\n\n") {
         let paragraph = paragraph.trim_matches('\n');
-        if paragraph.starts_with("Messaging photo delivered as a private local image file")
+        if paragraph.starts_with(muxscope_protocol::PHOTO_FILE_LEAD)
             || paragraph.starts_with("Messaging document delivered")
         {
             continue;
