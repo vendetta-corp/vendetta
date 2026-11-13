@@ -28,7 +28,7 @@ pub enum Sender {
 pub enum Kind {
     Text,
     Image,
-    /// An agent's video: its one blob streams through `media`.
+    /// A video, the agent's or the owner's: its one blob streams through `media`.
     Video,
     /// An agent's audio file: its one blob streams through `media`.
     Audio,
@@ -1777,23 +1777,76 @@ pub enum UploadKind {
     Photo,
     Voice,
     Document,
+    /// A video uploaded in pieces first, named by `upload`.
+    Video,
 }
 
-/// A photo, voice note, or document a request carries, as `agents create`
-/// takes them; `send`'s are these with `marks`.
+/// A photo, voice note, document, or video a request carries, as `agents
+/// create` takes them; `send`'s are these with `marks`.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Upload {
     pub kind: UploadKind,
     pub mime: String,
-    /// The file, base64.
-    pub data: String,
+    /// The file, base64; absent for a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// A video's complete upload (`upload_start`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
     /// A voice note's length in seconds, as the device measured it; the
     /// server measures it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u32>,
+}
+
+/// Starts or resumes the upload of an owner's video.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadStart {
+    /// The client's ID for it, unique on the device.
+    pub upload: String,
+    pub mime: String,
+    pub size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+}
+
+/// One piece of an upload, at the bytes the server holds so far.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadChunk {
+    pub upload: String,
+    pub offset: u32,
+    /// Base64, at most 4 MiB decoded.
+    pub data: String,
+}
+
+/// Removes an upload.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadCancel {
+    pub upload: String,
+}
+
+/// Where an upload stands, the reply to `upload_start` and `upload_chunk`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadStatus {
+    pub upload: String,
+    /// The bytes the server holds: the next chunk's offset.
+    pub received: u32,
+    pub size: u32,
+    /// The piece size to send.
+    pub chunk: u32,
+    /// Every byte arrived and the video was checked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub complete: bool,
+    /// Why the server no longer holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// `agents create`'s reply, as far as clients read it.
