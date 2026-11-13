@@ -21,7 +21,7 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   await field.press("Enter");
   // The agent gets the references block; the chat shows the text, each name a link.
   const sent = page.locator(".message--owner", { hasText: "Ask @Fix the HUD resize about @Renew the domain" }).last();
-  await expect(sent.locator(".plain")).toHaveText("Ask @Fix the HUD resize about @Renew the domain");
+  await expect(sent.locator(".content")).toHaveText("Ask @Fix the HUD resize about @Renew the domain");
   await expect(page.getByText("Muxscope references:")).toHaveCount(0);
   await expect(sent.getByRole("link", { name: "@Renew the domain" })).toHaveAttribute("href", "#/task/task-1");
   // The agent's link opens its chat.
