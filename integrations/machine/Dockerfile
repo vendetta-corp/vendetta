@@ -2,7 +2,8 @@
 # - `muxscope machine image build --local` copies this install's muxscope and
 #   muxscope-host-tmux into the build context (BINARIES=context).
 # - CI (.forgejo/workflows/machine-image.yml) builds them from the commit
-#   (BINARIES=source, REVISION=<commit>) and publishes the image as :latest.
+#   (BINARIES=source, REVISION=<commit>, SOURCES=<sources.sh's hash>) and
+#   publishes the image as :latest.
 # Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
 # Only the stage BINARIES names is built (BuildKit, Buildah, kaniko --skip-unused-stages).
 ARG BINARIES=context
@@ -75,10 +76,12 @@ ENV ANTHROPIC_UNIX_SOCKET=$CLAUDE_PROXY_SOCKET \
     CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_PROXY_PLACEHOLDER \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     MUXSCOPE_CLAUDE_PROXY=$CLAUDE_PROXY
-# The commit CI built it from; empty for a local build. Installs use a pulled
-# image only when this is their own commit.
+# The commit CI built it from and the hash of its sources (sources.sh); empty
+# for a local build. Installs use a pulled image only when its sources are theirs.
 ARG REVISION=
+ARG SOURCES=
 LABEL muxscope.claude-proxy=$CLAUDE_PROXY \
+      dev.muxscope.sources=$SOURCES \
       org.opencontainers.image.revision=$REVISION \
       org.opencontainers.image.source=https://git.example.com/gngeorgiev/muxscope
 CMD ["/usr/local/bin/muxscope-entrypoint"]

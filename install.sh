@@ -153,13 +153,14 @@ main() {
     local project_dir config_path
     project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     cd "$project_dir"
-    # The commit this install is, for its machine image (docs/machines.md):
-    # only a clean checkout is one.
-    local revision
-    if revision="$(git rev-parse HEAD 2>/dev/null)" && [[ -z "$(git status --porcelain 2>/dev/null)" ]]; then
-        export MUXSCOPE_REVISION="$revision"
+    # The commit this install is and its machine image's sources
+    # (docs/machines.md): only a clean checkout has them.
+    local revision sources
+    if revision="$(git rev-parse HEAD 2>/dev/null)" && [[ -z "$(git status --porcelain 2>/dev/null)" ]] \
+        && sources="$(sh integrations/machine/sources.sh 2>/dev/null)"; then
+        export MUXSCOPE_REVISION="$revision" MUXSCOPE_IMAGE_SOURCES="$sources"
     else
-        unset MUXSCOPE_REVISION
+        unset MUXSCOPE_REVISION MUXSCOPE_IMAGE_SOURCES
     fi
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
