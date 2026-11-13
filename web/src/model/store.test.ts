@@ -473,7 +473,7 @@ describe("managers and their teams", () => {
     expect(sent[1]).toMatchObject({ type: "agents", action: "managers", args: { topic: "a", managers: ["lead", "c"] } });
     receive({ type: "agents_result", request: sent[1].request, action: "managers", ok: true, value: { agent: "k-a", managers: ["k-lead", "k-c"], added: ["k-c"], removed: [], notified: true } });
     expect(await set).toMatchObject({ kind: "done" });
-    expect(store.toast?.text).toBe("Alpha has 2 managers");
+    expect(store.toast?.text).toBe("2 managers");
     const loop = store.setManagers("lead", ["a"]);
     receive({ type: "agents_result", request: sent[2].request, action: "managers", ok: false, uncertain: false, message: "An agent cannot join the team of a manager in its own team, at any depth" });
     expect(await loop).toMatchObject({ kind: "failed", message: "An agent cannot join the team of a manager in its own team, at any depth" });
