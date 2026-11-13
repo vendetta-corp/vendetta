@@ -7766,6 +7766,18 @@ public func cronWords(cron: String) -> String  {
 })
 }
 /**
+ * The dashboard's lanes for the overview as the server sent it and a filter
+ * `{projects, providers, query}`, as JSON (`dashboard::Dashboard`).
+ */
+public func dashboardLanes(overview: String, filter: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_dashboard_lanes(
+        FfiConverterString.lower(overview),
+        FfiConverterString.lower(filter),$0
+    )
+})
+}
+/**
  * A declared agent's state with why the worker says.
  */
 public func declaredDetail(state: String, reason: String?) -> String  {
@@ -8999,6 +9011,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_cron_words() != 51029) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_dashboard_lanes() != 40848) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_declared_detail() != 8681) {

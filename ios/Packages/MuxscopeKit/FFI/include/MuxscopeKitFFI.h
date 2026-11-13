@@ -432,6 +432,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_canvas_tree_route(RustBuffer parent, Rust
 RustBuffer uniffi_muxscope_kit_fn_func_cron_words(RustBuffer cron, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DASHBOARD_LANES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DASHBOARD_LANES
+RustBuffer uniffi_muxscope_kit_fn_func_dashboard_lanes(RustBuffer overview, RustBuffer filter, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_DETAIL
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_DETAIL
 RustBuffer uniffi_muxscope_kit_fn_func_declared_detail(RustBuffer state, RustBuffer reason, RustCallStatus *_Nonnull out_status
@@ -1482,6 +1487,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_canvas_tree_route(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
 uint16_t uniffi_muxscope_kit_checksum_func_cron_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DASHBOARD_LANES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DASHBOARD_LANES
+uint16_t uniffi_muxscope_kit_checksum_func_dashboard_lanes(void
     
 );
 #endif

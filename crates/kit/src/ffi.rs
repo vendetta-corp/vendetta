@@ -1368,6 +1368,13 @@ pub fn file_view(file: String) -> Option<KitFileView> {
     })
 }
 
+/// The dashboard's lanes for the overview as the server sent it and a filter
+/// `{projects, providers, query}`, as JSON (`dashboard::Dashboard`).
+#[uniffi::export]
+pub fn dashboard_lanes(overview: String, filter: String) -> String {
+    crate::dashboard::lanes_json(&overview, &filter)
+}
+
 #[uniffi::export]
 pub fn schedule_run_label(status: String) -> String {
     crate::schedules::run_label(&status)
