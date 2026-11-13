@@ -1293,11 +1293,13 @@ final class AppModel {
         var uploads = message.clientId.flatMap { uploadSends[$0]?.uploads } ?? []
         for blob in message.blobs {
             // One sent in pieces goes again from its file, as the same upload.
-            if blob.isVideo || blob.id.hasPrefix("m-") || blob.size > DocumentPreparation.maxBytes {
-                guard let file = blobs.url(blob.id) ?? (blob.isVideo ? videoCache.file(blob) : nil) else { return nil }
+            // A video that couldn't be made one went as a document, and goes so again.
+            let video = blob.isVideo && message.kind != .document
+            if video || blob.id.hasPrefix("m-") || blob.size > DocumentPreparation.maxBytes {
+                guard let file = blobs.url(blob.id) ?? (video ? videoCache.file(blob) : nil) else { return nil }
                 let upload = uploads.isEmpty ? UUID().uuidString : uploads.removeFirst()
                 attachments.append(.uploaded(
-                    kind: blob.isVideo ? .video : .document, file: file, mime: blob.mime, fileName: blob.fileName,
+                    kind: video ? .video : .document, file: file, mime: blob.mime, fileName: blob.fileName,
                     upload: upload, width: blob.width, height: blob.height, durationMs: blob.durationMs))
                 continue
             }

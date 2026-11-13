@@ -191,7 +191,8 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     @State private var recordingSlide: CGFloat = 0
 
     private var canSend: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        // A video still preparing goes with the message, so it waits for it.
+        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && model.preparing == 0
     }
 
     var body: some View {
