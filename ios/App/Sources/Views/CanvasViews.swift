@@ -184,6 +184,7 @@ struct BoardSurface: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolCallsKey) private var showToolCalls = true
     @AppStorage(ChatView.toolsKey) private var showTools = true
     let canvas: Board
     /// When the board opened: it shows once laid out as it will stay (`BoardLoad`).
@@ -242,7 +243,7 @@ struct BoardSurface: View {
             && chats.contains { chat in
                 measured[chat.key]?.version
                     != ExchangeMeasurer.version(
-                        model, topic: chat.topic, showThinking: showThinking, showTools: showTools, typeSize: typeSize)
+                        model, topic: chat.topic, showThinking: showThinking, showToolCalls: showToolCalls, showTools: showTools, typeSize: typeSize)
             }
     }
 
@@ -1323,6 +1324,7 @@ struct CanvasWindowView: View, Equatable {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolCallsKey) private var showToolCalls = true
     @AppStorage(ChatView.toolsKey) private var showTools = true
     let window: WireCanvasWindow
     let rect: CanvasRect
@@ -1485,6 +1487,7 @@ struct ExchangeMeasurer: View, Equatable {
     @Environment(AudioPlayback.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolCallsKey) private var showToolCalls = true
     @AppStorage(ChatView.toolsKey) private var showTools = true
 
     struct Chat: Equatable {
@@ -1505,14 +1508,14 @@ struct ExchangeMeasurer: View, Equatable {
 
     /// What a chat's exchange shows at this text size, changing whenever its height may.
     static func version(
-        _ model: AppModel, topic: String, showThinking: Bool, showTools: Bool, typeSize: DynamicTypeSize
+        _ model: AppModel, topic: String, showThinking: Bool, showToolCalls: Bool, showTools: Bool, typeSize: DynamicTypeSize
     ) -> String {
-        GlanceContent.version(model, topic: topic, showThinking: showThinking, showTools: showTools) + "|\(typeSize)"
+        GlanceContent.version(model, topic: topic, showThinking: showThinking, showToolCalls: showToolCalls, showTools: showTools) + "|\(typeSize)"
     }
 
     var body: some View {
         let versions = chats.map {
-            Self.version(model, topic: $0.topic, showThinking: showThinking, showTools: showTools, typeSize: typeSize)
+            Self.version(model, topic: $0.topic, showThinking: showThinking, showToolCalls: showToolCalls, showTools: showTools, typeSize: typeSize)
         }
         Color.clear
             .frame(width: 0, height: 0)
@@ -1594,6 +1597,7 @@ struct ChatGlanceBody: View {
 struct GlanceContent: View {
     @Environment(AppModel.self) private var model
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolCallsKey) private var showToolCalls = true
     @AppStorage(ChatView.toolsKey) private var showTools = true
     let topic: String
     let width: Double
@@ -1605,7 +1609,7 @@ struct GlanceContent: View {
         let feed = model.feed(topic)
         let info = feed.topic
         let running = info?.state == .running
-        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running)
+        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running, showToolCalls: showToolCalls)
         VStack(alignment: .leading, spacing: 8) {
             if glance.owner == nil && glance.agent == nil {
                 Text(info.map { model.shownState($0) == .starting ? AgentState.starting.label : "No messages yet" } ?? "")
@@ -1638,6 +1642,7 @@ struct GlanceContent: View {
         .padding(10)
         .frame(width: width, alignment: .topLeading)
         .tint(.app)
+        .environment(\.hidesToolCalls, !showToolCalls)
         // Only shown: nothing in it may take a touch from the board beneath.
         .environment(\.staticMessages, true)
     }
@@ -1720,10 +1725,10 @@ extension CanvasWindowView {
         // The window's width at the step, and the exchange's height at the reading width.
         let wide = Double(window.w) * Board.cellWidth * drawn
         let content = max(1, (Double(window.h) * Board.cellHeight - CanvasLayout.barHeight) * room / (Double(window.w) * Board.cellWidth))
-        let version = GlanceContent.version(model, topic: topic, showThinking: showThinking, showTools: showTools)
+        let version = GlanceContent.version(model, topic: topic, showThinking: showThinking, showToolCalls: showToolCalls, showTools: showTools)
             + "|\(typeSize)|\(drawn)|\(dark)|\(Int(content))|\(attached.joined(separator: ","))"
-        let glance = ChatGlance(messages: model.feed(topic).messages, showThinking: showThinking, running: false)
-        let photos = GlanceContent.photos(model, topic: topic, showThinking: showThinking)
+        let glance = ChatGlance(messages: model.feed(topic).messages, showThinking: showThinking, running: false, showToolCalls: showToolCalls)
+        let photos = GlanceContent.photos(model, topic: topic, showThinking: showThinking, showToolCalls: showToolCalls)
         RasterBody(slot: slot, width: rect.w, height: height, label: [glance.owner, glance.agent].compactMap { $0?.text }.joined(separator: "\n")) {
             ChatGlanceBody(topic: topic, width: rect.w, height: height, detailed: false)
         }
@@ -1763,24 +1768,24 @@ extension GlanceContent {
     }
 
     /// The photos in a chat's exchange as it shows.
-    static func photos(_ model: AppModel, topic: String, showThinking: Bool) -> [Blob] {
+    static func photos(_ model: AppModel, topic: String, showThinking: Bool, showToolCalls: Bool) -> [Blob] {
         let feed = model.feed(topic)
         let running = feed.topic?.state == .running
-        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running)
+        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running, showToolCalls: showToolCalls)
         return [glance.owner, glance.agent].compactMap { $0 }.flatMap(\.blobs).filter { $0.mime.hasPrefix("image/") }
     }
 
     /// What a chat's exchange shows, changing whenever it does.
-    static func version(_ model: AppModel, topic: String, showThinking: Bool, showTools: Bool) -> String {
+    static func version(_ model: AppModel, topic: String, showThinking: Bool, showToolCalls: Bool, showTools: Bool) -> String {
         let feed = model.feed(topic)
         let info = feed.topic
         let running = info?.state == .running
-        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running)
+        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running, showToolCalls: showToolCalls)
         let said = [glance.owner, glance.agent].map { m in
             m.map { "\($0.id)/\($0.edited ?? 0)/\($0.text.count)/\($0.transcript?.count ?? 0)/\($0.delivery?.rawValue ?? "")" } ?? "-"
         }
         let tool = running && showTools ? feed.currentTool.map { "\($0.call.name)/\($0.call.detail ?? "")/\($0.call.done)/\($0.others)" } ?? "" : ""
-        return said.joined(separator: "|") + "|\(running)|\(tool)|\(info.map { model.shownState($0).rawValue } ?? "")"
+        return said.joined(separator: "|") + "|\(running)|\(tool)|\(showToolCalls)|\(info.map { model.shownState($0).rawValue } ?? "")"
     }
 }
 

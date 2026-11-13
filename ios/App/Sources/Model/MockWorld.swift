@@ -262,9 +262,9 @@ extension MockSocket {
         messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
         messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown", "anchor": .string(Self.findingsAnchor)]))
         let responses: JSON = [
-            "I'll reproduce the flake first by running the scheduler tests in a loop.",
+            "I'll reproduce the flake first by running the scheduler tests in a loop.\n\n⏺ Bash(cargo test -p scheduler -- --test-threads 1)",
             "**Tracing the race**\n\nThe retry helper re-arms the lease timer before the previous attempt released it, so a slow run overlaps the next. Holding the timer until the attempt settles should close the window.",
-            "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.",
+            "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.\n\n⏺ Read(src/scheduler/retry.rs)\n⏺ Edit(src/scheduler/retry.rs)",
         ]
         messages.append(message(
             4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "thinking": [1], "plan": plan]))

@@ -1561,6 +1561,10 @@ final class AppModelTests: XCTestCase {
         let flaky = ChatGlance(messages: messages("t-running"), showThinking: true, running: true)
         XCTAssertEqual(flaky.owner?.text, "Run the suite and fix flakes")
         XCTAssertTrue(flaky.agent?.text.hasPrefix("It fails about one run in five") ?? false)
+        XCTAssertTrue(flaky.agent?.text.hasSuffix("\u{23FA} Edit(src/scheduler/retry.rs)") ?? false)
+        // With tool calls hidden on this device, the same response without them.
+        let untooled = ChatGlance(messages: messages("t-running"), showThinking: true, running: true, showToolCalls: false)
+        XCTAssertTrue(untooled.agent?.text.hasSuffix("Fixing that now.") ?? false)
         XCTAssertNotNil(flaky.status)
         XCTAssertNotNil(model.state.topics["t-running"]?.currentTool)
         // Thinking shows or not as this device's chats show it.

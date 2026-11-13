@@ -313,6 +313,23 @@ final class ChatGlanceTests: XCTestCase {
         XCTAssertNil(ChatGlance(messages: messages, showThinking: true, running: false).status)
     }
 
+    func testHiddenToolCallsLeaveEachResponseWithoutItsToolLinesOrOutWhenOnlyThose() {
+        var progress = message("2", .agent, "", format: .progress)
+        progress.responses = ["Reading the tests.\n\n\u{23FA} Bash(cargo test)", "\u{23FA} Edit(src/a.rs)", "Weighing it.\n\u{23FA} Read(b.rs)"]
+        progress.thinking = [2]
+        let messages = [message("1", .owner, "Run the suite"), progress]
+        let all = messages.displayed(showThinking: true, showToolCalls: true)
+        XCTAssertEqual(all.filter { $0.step == true }.map(\.text), progress.responses)
+        // Thinking keeps what it says; the rest lose their tool lines, and one of only those is left out.
+        let hidden = messages.displayed(showThinking: true, showToolCalls: false)
+        XCTAssertEqual(hidden.filter { $0.step == true }.map(\.text), ["Reading the tests.", "Weighing it.\n\u{23FA} Read(b.rs)"])
+        XCTAssertEqual(hidden.filter { $0.step == true }.map(\.id), ["2~0", "2~2"])
+        XCTAssertEqual(messages.displayed(showThinking: false, showToolCalls: false).filter { $0.step == true }.map(\.text), ["Reading the tests."])
+        let glance = ChatGlance(messages: messages, showThinking: false, running: true, showToolCalls: false)
+        XCTAssertEqual(glance.agent?.text, "Reading the tests.")
+        XCTAssertEqual(ChatGlance(messages: messages, showThinking: false, running: true).agent?.text, "\u{23FA} Edit(src/a.rs)")
+    }
+
     func testTheModeIsChatUntilTheDeviceKeepsTerminalAndOnlyTerminalReadsScreens() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "canvas-mode-\(UUID())"))
         XCTAssertEqual(CanvasMode.stored(in: defaults), .chat)

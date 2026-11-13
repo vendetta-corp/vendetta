@@ -38,3 +38,42 @@ public enum Markdown {
         }
     }
 }
+
+/// Tool-call lines (`⏺ Bash(cargo test)`) in an agent's responses, which each
+/// device shows or hides. The shared Rust kit removes them;
+/// fixtures/kit/tool_calls.json holds cases.
+public enum ToolCalls {
+    /// Results by text, as rows ask again on every render; any thread may ask.
+    private static let cache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 2000
+        return cache
+    }()
+
+    /// The text without its tool-call lines; empty when it held only those.
+    public static func without(_ text: String) -> String {
+        guard text.contains("\u{23FA}") else { return text }
+        let key = text as NSString
+        if let value = cache.object(forKey: key) { return value as String }
+        let value = withoutToolCalls(text: text)
+        cache.setObject(value as NSString, forKey: key)
+        return value
+    }
+}
+
+extension Sequence where Element == Message {
+    /// What a chat shows of these messages: each response on its own, thinking
+    /// only while it shows, and with tool calls hidden, responses without their
+    /// tool lines, or none when they held only those.
+    public func displayed(showThinking: Bool, showToolCalls: Bool) -> [Message] {
+        flatMap(\.displayed).compactMap { message in
+            if message.isThinking == true { return showThinking ? message : nil }
+            guard !showToolCalls, message.step == true else { return message }
+            let text = ToolCalls.without(message.text)
+            if text.isEmpty { return nil }
+            var shown = message
+            shown.text = text
+            return shown
+        }
+    }
+}
