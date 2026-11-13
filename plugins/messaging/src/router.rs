@@ -63,7 +63,7 @@ mod delivery_diagnostics;
 #[path = "notes.rs"]
 mod notes;
 #[path = "receipts.rs"]
-mod receipts;
+pub(crate) mod receipts;
 use delivery_diagnostics::{Event as DeliveryEvent, Refusal, emit as delivery_event};
 #[path = "asking.rs"]
 mod asking;

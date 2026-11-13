@@ -82,6 +82,15 @@ impl ListedOrigin {
     }
 }
 
+/// A history entry's origin, as the worker names it from the prompt's text.
+pub(crate) fn history_origin<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::PromptOrigin>, D::Error> {
+    Ok(Option::<ListedOrigin>::deserialize(deserializer)?
+        .as_ref()
+        .and_then(ListedOrigin::sender))
+}
+
 /// Who a shared conversation's sender line names, as this person sees it:
 /// another person, or one of this person's own agents; `None` for this
 /// person's own prompt, which stays theirs.

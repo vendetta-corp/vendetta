@@ -1,4 +1,5 @@
 use super::*;
+use crate::prompts::{Origin, OriginKind};
 use crate::providers::{
     claude::parse_final as parse_claude,
     omp::{read_blob as read_omp_blob, read_image as read_omp_image},
@@ -155,6 +156,95 @@ fn history_lists_prompts_and_finals_without_tool_text_or_wrappers() {
         .unwrap();
     assert_eq!(changed.messages.last().unwrap().text, "Shipped");
     assert!(peek("aider", "x", None, None).unwrap().is_none());
+}
+
+#[test]
+fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let (path, mut file) = claude_file(dir.path());
+    let update = format!(
+        "{}\n- \"web\" (claude, muxscope, k) finished its turn.",
+        crate::relay::notice::<()>(&[], false).trim_end()
+    );
+    let steered =
+        |text: &str| format!("The user sent a new message while you were working:\n{text}");
+    let records = [
+        // Sent while the manager was idle: a prompt of its own.
+        claude_record(dir.path(), "idle", "user", "", json!(update)),
+        // Sent while it was busy: held, then joined to the next tool result.
+        claude_record(
+            dir.path(),
+            "busy",
+            "user",
+            "",
+            json!([{"type":"tool_result","tool_use_id":"t","content":"PRIVATE_RESULT"},
+                   {"type":"text","text":steered(&update)},
+                   {"type":"text","text":steered("Also the logs")},
+                   {"type":"text","text":steered("<cross-session-message>x</cross-session-message>")}]),
+        ),
+        claude_record(
+            dir.path(),
+            "run",
+            "user",
+            "",
+            json!(muxscope_protocol::schedule_run::mark("hub-1", "Remind me")),
+        ),
+        // The owner quoting an update is still the owner's.
+        claude_record(
+            dir.path(),
+            "quote",
+            "user",
+            "",
+            json!(format!("Why? {update}")),
+        ),
+    ];
+    for record in &records {
+        writeln!(file, "{record}").unwrap();
+    }
+    let entries = history("claude", CLAUDE_SESSION, Some(&path), 10, false)
+        .unwrap()
+        .unwrap();
+    let team = Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
+    let shown: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.owner, entry.text.as_str(), entry.origin.clone()))
+        .collect();
+    let quoted = format!("Why? {update}");
+    assert_eq!(
+        shown,
+        [
+            (true, "PRIVATE_INPUT", None),
+            (true, update.as_str(), team.clone()),
+            (true, update.as_str(), team.clone()),
+            (true, "Also the logs", None),
+            (
+                true,
+                "[muxscope-schedule hub-1]\nRemind me",
+                Some(Origin::of(OriginKind::Schedule, Some("hub-1".into())))
+            ),
+            (true, quoted.as_str(), None),
+        ]
+    );
+    // Each steered prompt has a key of its own, stable across reads.
+    let keys: std::collections::HashSet<_> = entries.iter().map(|entry| entry.key).collect();
+    assert_eq!(keys.len(), entries.len());
+    assert_eq!(
+        history("claude", CLAUDE_SESSION, Some(&path), 10, false)
+            .unwrap()
+            .unwrap(),
+        entries
+    );
+    let wire = serde_json::to_value(&entries[1]).unwrap();
+    assert_eq!(
+        wire["origin"],
+        json!({"kind":"worker","name":"Team update"})
+    );
+    assert!(
+        serde_json::to_value(&entries[0])
+            .unwrap()
+            .get("origin")
+            .is_none()
+    );
 }
 
 #[test]

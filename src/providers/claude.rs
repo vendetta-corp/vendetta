@@ -255,6 +255,28 @@ pub(super) fn tool_result(value: &Value) -> bool {
             .is_some_and(|blocks| blocks.iter().any(tool_block))
 }
 
+/// The line Claude Code, and the Mod's held prompts, put before a prompt
+/// that joins a tool result mid-turn.
+const STEERED: &str = "The user sent a new message while you were working:\n";
+
+/// The prompts a root tool result carries, delivered mid-turn.
+pub(super) fn steered(value: &Value) -> Vec<String> {
+    if !tool_result(value) {
+        return Vec::new();
+    }
+    value["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
+        .map(str::trim)
+        // Tagged input, such as another session's message, is not a prompt.
+        .filter(|text| !text.is_empty() && !text.starts_with('<'))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn tool_block(block: &Value) -> bool {
     block["type"] == "tool_result"
         && block["tool_use_id"]

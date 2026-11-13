@@ -615,8 +615,9 @@ pub(crate) struct HistoryEntry {
     /// shortened it.
     #[serde(default)]
     pub anchor: Option<String>,
-    /// Who sent a prompt the owner did not, as the worker's prompts list it.
-    #[serde(skip)]
+    /// Who sent a prompt the owner did not: as its text names it in the
+    /// worker's history, else as the worker's prompts list it.
+    #[serde(default, deserialize_with = "crate::router::receipts::history_origin")]
     pub origin: Option<PromptOrigin>,
     /// A final reply's linked local images and videos, resolved against the
     /// agent's working directory, in order.

@@ -235,6 +235,10 @@ pub(crate) struct HistoryEntry {
     /// truncation, as its live copy has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
+    /// Who sent a prompt its own text names: a team update or a plugin
+    /// schedule's run. Others are known by the worker's `prompts` listing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::prompts::Origin>,
 }
 
 /// What history includes besides prompts and final replies.
@@ -448,12 +452,30 @@ fn scan_history(
                     response: true,
                     thinking: true,
                     anchor: None,
+                    origin: None,
                 });
             }
+        }
+        // Prompts delivered mid-turn, inside a tool result, as typed ones are.
+        for (index, text) in providers::steered_prompts(provider, &value)
+            .into_iter()
+            .enumerate()
+        {
+            entries.push(HistoryEntry {
+                owner: true,
+                origin: prompt_origin(&text),
+                text,
+                ts_ms,
+                key: key.wrapping_add(index as u64 + 1),
+                response: false,
+                thinking: false,
+                anchor: None,
+            });
         }
         let entry = if let Some(text) = history_prompt(provider, &value) {
             Some(HistoryEntry {
                 owner: true,
+                origin: prompt_origin(&text),
                 text,
                 ts_ms,
                 key,
@@ -482,6 +504,7 @@ fn scan_history(
                     key,
                     response: false,
                     thinking: false,
+                    origin: None,
                 })
         } else if content.responses {
             history_response(provider, &value).map(|text| HistoryEntry {
@@ -492,6 +515,7 @@ fn scan_history(
                 response: true,
                 thinking: false,
                 anchor: None,
+                origin: None,
             })
         } else {
             None
@@ -546,6 +570,17 @@ fn history_response(provider: Provider, value: &Value) -> Option<String> {
 }
 
 /// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.
+/// Who sent a prompt whose text says so: the worker's team update, or a
+/// plugin schedule's marked run.
+fn prompt_origin(text: &str) -> Option<crate::prompts::Origin> {
+    use crate::prompts::{Origin, OriginKind};
+    if crate::relay::is_notice(text) {
+        return Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
+    }
+    muxscope_protocol::schedule_run::parse(text)
+        .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))
+}
+
 fn history_prompt(provider: Provider, value: &Value) -> Option<String> {
     // Codex logs each prompt twice; the event is the one without injected context.
     if provider == Provider::Codex && value["type"] != "event_msg" {
