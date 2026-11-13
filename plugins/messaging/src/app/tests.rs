@@ -464,6 +464,28 @@ fn read_markers_sync_and_drive_unread_counts() {
 }
 
 #[test]
+fn many_chats_are_marked_read_at_once() {
+    let (_directory, hub, mut app) = hub();
+    let one = topic(&mut app);
+    let first = app
+        .send_tracked(&one, &rendered(json!({"text":"one"})))
+        .unwrap();
+    let two = app.create("✓ omp / Second", None).unwrap();
+    let second = app
+        .send_tracked(&two, &rendered(json!({"text":"two"})))
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 2);
+    hub.lock()
+        .mark_reads(&[
+            (one.thread.clone(), first.parse().unwrap()),
+            (two.thread.clone(), second.parse().unwrap()),
+            (Some("gone".into()), 9),
+        ])
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 0);
+}
+
+#[test]
 fn deleted_topics_reject_output_and_input() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);

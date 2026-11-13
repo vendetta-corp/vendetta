@@ -264,7 +264,7 @@ the client sends).
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
 | `press {topic, message, data}` | later `toast {text}` and router output |
-| `read {topic, upto}` | `read` event |
+| `read {topic, upto}`, or `read {reads:[{topic, upto}]}` for up to 2000 chats at once (a project's or a team's Mark as Read), saved once | a `read` event per chat that moved |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |

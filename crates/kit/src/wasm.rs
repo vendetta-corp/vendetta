@@ -1205,6 +1205,37 @@ pub fn tree_build(json: &str) -> String {
 }
 
 /// The rows (`[topic, depth, …]`) whose titles hold `query`, each team whole under a match.
+/// What Mark as Read covers: `{topics, groups, chats, projects}` in, the
+/// covered chats' IDs out as a JSON array, each once.
+#[wasm_bindgen(js_name = treeReadCovers)]
+pub fn tree_read_covers(json: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Targets {
+        topics: Vec<ListTopic>,
+        groups: Vec<(String, String)>,
+        #[serde(default)]
+        chats: Vec<String>,
+        #[serde(default)]
+        projects: Vec<String>,
+    }
+    let Ok(targets) = serde_json::from_str::<Targets>(json) else {
+        return "[]".to_owned();
+    };
+    let topics = list_topics(&targets.topics);
+    let groups: Vec<(&str, &str)> = targets
+        .groups
+        .iter()
+        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .collect();
+    let covered = crate::tree::read_covers(
+        &topics,
+        &groups,
+        &strs(&targets.chats),
+        &strs(&targets.projects),
+    );
+    serde_json::json!(covered.iter().map(|&i| topics[i].id).collect::<Vec<_>>()).to_string()
+}
+
 #[wasm_bindgen(js_name = treeMatching)]
 pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u32> {
     let topics: Vec<crate::tree::TreeTopic> = titles

@@ -1,0 +1,235 @@
+{
+ "about": "Which chats Mark as Read covers: each chat named with its team at any depth, wherever its members run, and each project named as entering it shows it; each chat once, the Master only when named itself.",
+ "groups": [
+  [
+   "g1",
+   "alpha"
+  ],
+  [
+   "g2",
+   "beta"
+  ],
+  [
+   "g3",
+   "gamma"
+  ],
+  [
+   "gm",
+   "muxscope-master"
+  ]
+ ],
+ "topics": [
+  {
+   "id": "m",
+   "title": "M",
+   "state": "idle",
+   "group": "gm",
+   "master": true,
+   "managers": [],
+   "activity": 9
+  },
+  {
+   "id": "a1",
+   "title": "A1",
+   "state": "idle",
+   "group": "g1",
+   "master": false,
+   "managers": [],
+   "activity": 8
+  },
+  {
+   "id": "lead",
+   "title": "LEAD",
+   "state": "idle",
+   "group": "g1",
+   "master": false,
+   "managers": [],
+   "activity": 7
+  },
+  {
+   "id": "x1",
+   "title": "X1",
+   "state": "idle",
+   "group": "g2",
+   "master": false,
+   "managers": [
+    "lead",
+    "boss"
+   ],
+   "activity": 6
+  },
+  {
+   "id": "x2",
+   "title": "X2",
+   "state": "exited",
+   "group": "g1",
+   "master": false,
+   "managers": [
+    "lead"
+   ],
+   "activity": 5
+  },
+  {
+   "id": "sub",
+   "title": "SUB",
+   "state": "idle",
+   "group": "g3",
+   "master": false,
+   "managers": [
+    "x2"
+   ],
+   "activity": 4
+  },
+  {
+   "id": "boss",
+   "title": "BOSS",
+   "state": "running",
+   "group": "g2",
+   "master": false,
+   "managers": [],
+   "activity": 3
+  },
+  {
+   "id": "b1",
+   "title": "B1",
+   "state": "idle",
+   "group": "g2",
+   "master": false,
+   "managers": [],
+   "activity": 2
+  },
+  {
+   "id": "b2",
+   "title": "B2",
+   "state": "exited",
+   "group": "g2",
+   "master": false,
+   "managers": [],
+   "activity": 1
+  },
+  {
+   "id": "c1",
+   "title": "C1",
+   "state": "idle",
+   "group": null,
+   "master": false,
+   "managers": [],
+   "activity": 0
+  }
+ ],
+ "cases": [
+  {
+   "name": "a chat alone",
+   "chats": [
+    "a1"
+   ],
+   "projects": [],
+   "covers": [
+    "a1"
+   ]
+  },
+  {
+   "name": "a manager with its team at any depth, wherever it runs",
+   "chats": [
+    "lead"
+   ],
+   "projects": [],
+   "covers": [
+    "lead",
+    "x1",
+    "x2",
+    "sub"
+   ]
+  },
+  {
+   "name": "two managers sharing a member count it once",
+   "chats": [
+    "lead",
+    "boss"
+   ],
+   "projects": [],
+   "covers": [
+    "lead",
+    "x1",
+    "x2",
+    "sub",
+    "boss"
+   ]
+  },
+  {
+   "name": "a project with its teams, exited chats included",
+   "chats": [],
+   "projects": [
+    "alpha"
+   ],
+   "covers": [
+    "a1",
+    "lead",
+    "x1",
+    "x2",
+    "sub"
+   ]
+  },
+  {
+   "name": "a project whose member runs under a manager elsewhere",
+   "chats": [],
+   "projects": [
+    "beta"
+   ],
+   "covers": [
+    "boss",
+    "x1",
+    "b1",
+    "b2"
+   ]
+  },
+  {
+   "name": "a selection of a chat and a project",
+   "chats": [
+    "x1"
+   ],
+   "projects": [
+    "alpha"
+   ],
+   "covers": [
+    "x1",
+    "a1",
+    "lead",
+    "x2",
+    "sub"
+   ]
+  },
+  {
+   "name": "chats with no project",
+   "chats": [],
+   "projects": [
+    "Other"
+   ],
+   "covers": [
+    "c1"
+   ]
+  },
+  {
+   "name": "the Master named itself",
+   "chats": [
+    "m"
+   ],
+   "projects": [
+    "muxscope-master"
+   ],
+   "covers": [
+    "m"
+   ]
+  },
+  {
+   "name": "what is not there",
+   "chats": [
+    "gone"
+   ],
+   "projects": [
+    "nowhere"
+   ],
+   "covers": []
+  }
+ ]
+}
