@@ -283,6 +283,7 @@ fn dashboard_lanes_keep_the_servers_order_and_the_filter() {
         }
         assert_eq!(dashboard.projects, strings(&case["projects"]), "{name}");
         assert_eq!(dashboard.providers, strings(&case["providers"]), "{name}");
+        assert_eq!(dashboard.managers, strings(&case["managers"]), "{name}");
         let json = muxscope_kit::dashboard::lanes_json(
             &fixture["overview"].to_string(),
             &case["filter"].to_string(),

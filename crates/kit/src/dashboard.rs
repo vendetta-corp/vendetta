@@ -1,11 +1,13 @@
 //! The dashboard's lanes: the overview's agents by what they need from the
-//! owner, narrowed by the owner's project and provider filters and search.
+//! owner, narrowed by the owner's project, provider, and team filters and
+//! search.
 //! Lanes keep the server's order; a card's `key` follows its conversation
 //! from lane to lane, so clients animate it moving.
 
 use crate::fold::Matcher;
 use muxscope_app_wire::{Overview, OverviewAgent};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// What the owner narrowed the dashboard to; empty lists keep everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +18,14 @@ pub struct Filter {
     pub providers: Vec<String>,
     #[serde(default)]
     pub query: String,
+    /// Managers' chats picked: each shows with its whole team, members and
+    /// their own teams at any depth.
+    #[serde(default)]
+    pub managers: Vec<String>,
+    /// Every chat's managers' chats, as the chats' `managers` say: what the
+    /// team filter follows, not a filter itself.
+    #[serde(default)]
+    pub teams: std::collections::HashMap<String, Vec<String>>,
 }
 
 /// A lane: the keys of its cards, in order.
@@ -45,6 +55,9 @@ pub struct Dashboard {
     pub projects: Vec<String>,
     /// Every provider with an agent on the dashboard, by name.
     pub providers: Vec<String>,
+    /// The chats of the managers with a card on the dashboard, by title,
+    /// which the team filter offers.
+    pub managers: Vec<String>,
 }
 
 /// The lanes in their order, each with the overview's list it shows.
@@ -74,11 +87,40 @@ fn list<'a>(overview: &'a Overview, name: &str) -> &'a [OverviewAgent] {
     }
 }
 
+/// The chats in the picked managers' teams, the managers' own among them:
+/// every chat whose managers lead, at any depth, to one picked.
+pub fn team_chats(filter: &Filter) -> HashSet<String> {
+    let mut chats: HashSet<String> = filter.managers.iter().cloned().collect();
+    // Grows until no chat joins: a member of a member's team joins too,
+    // and a cycle of managers ends.
+    loop {
+        let before = chats.len();
+        for (chat, managers) in &filter.teams {
+            if !chats.contains(chat) && managers.iter().any(|manager| chats.contains(manager)) {
+                chats.insert(chat.clone());
+            }
+        }
+        if chats.len() == before {
+            return chats;
+        }
+    }
+}
+
 /// Whether an agent passes the filter: its project and provider among those
-/// picked, and the search found in its title, what it does or asks, its
-/// project, or its provider.
-pub fn passes(agent: &OverviewAgent, filter: &Filter, search: &Matcher) -> bool {
-    (filter.projects.is_empty() || filter.projects.contains(&agent.project))
+/// picked, its chat in a picked manager's team, and the search found in its
+/// title, what it does or asks, its project, or its provider.
+pub fn passes(
+    agent: &OverviewAgent,
+    filter: &Filter,
+    search: &Matcher,
+    team: Option<&HashSet<String>>,
+) -> bool {
+    team.is_none_or(|team| {
+        agent
+            .topic
+            .as_ref()
+            .is_some_and(|topic| team.contains(topic))
+    }) && (filter.projects.is_empty() || filter.projects.contains(&agent.project))
         && (filter.providers.is_empty() || filter.providers.contains(&agent.provider))
         && (filter.query.trim().is_empty()
             || [&agent.title, &agent.detail, &agent.project, &agent.provider]
@@ -90,7 +132,8 @@ pub fn passes(agent: &OverviewAgent, filter: &Filter, search: &Matcher) -> bool 
 /// (an ended entry of one that is live again) shows once, in its live lane.
 pub fn lanes(overview: &Overview, filter: &Filter) -> Dashboard {
     let search = Matcher::new(filter.query.trim());
-    let mut seen = std::collections::HashSet::new();
+    let team = (!filter.managers.is_empty()).then(|| team_chats(filter));
+    let mut seen = HashSet::new();
     let lanes = LANES
         .iter()
         .map(|(id, name)| Lane {
@@ -99,7 +142,7 @@ pub fn lanes(overview: &Overview, filter: &Filter) -> Dashboard {
                 .iter()
                 .enumerate()
                 .filter(|(_, agent)| seen.insert(key(agent)))
-                .filter(|(_, agent)| passes(agent, filter, &search))
+                .filter(|(_, agent)| passes(agent, filter, &search, team.as_ref()))
                 .map(|(index, agent)| Card {
                     key: key(agent),
                     list: (*name).to_owned(),
@@ -123,6 +166,18 @@ pub fn lanes(overview: &Overview, filter: &Filter) -> Dashboard {
         }
     }
     projects.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    let leading: HashSet<&String> = filter.teams.values().flatten().collect();
+    let mut managers: Vec<(&str, &str)> = Vec::new();
+    for (_, name) in LANES {
+        for agent in list(overview, name) {
+            if let Some(topic) = agent.topic.as_ref().filter(|topic| leading.contains(topic))
+                && !managers.iter().any(|(chat, _)| chat == topic)
+            {
+                managers.push((topic, &agent.title));
+            }
+        }
+    }
+    managers.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
     providers.sort_unstable();
     Dashboard {
         lanes,
@@ -132,6 +187,10 @@ pub fn lanes(overview: &Overview, filter: &Filter) -> Dashboard {
             .map(|(_, p)| p.to_owned())
             .collect(),
         providers: providers.into_iter().map(str::to_owned).collect(),
+        managers: managers
+            .into_iter()
+            .map(|(chat, _)| chat.to_owned())
+            .collect(),
     }
 }
 
@@ -139,7 +198,7 @@ pub fn lanes(overview: &Overview, filter: &Filter) -> Dashboard {
 /// it and the filter, the dashboard back.
 pub fn lanes_json(overview: &str, filter: &str) -> String {
     let Ok(overview) = serde_json::from_str::<Overview>(overview) else {
-        return serde_json::json!({"lanes": LANES.iter().map(|(id, _)| serde_json::json!({"id": id, "cards": []})).collect::<Vec<_>>(), "projects": [], "providers": []}).to_string();
+        return serde_json::json!({"lanes": LANES.iter().map(|(id, _)| serde_json::json!({"id": id, "cards": []})).collect::<Vec<_>>(), "projects": [], "providers": [], "managers": []}).to_string();
     };
     let filter: Filter = serde_json::from_str(filter).unwrap_or_default();
     serde_json::to_string(&lanes(&overview, &filter)).unwrap_or_default()
