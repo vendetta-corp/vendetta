@@ -6,6 +6,9 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case open, interrupt, voiceNote, pin, unpin, mute, unmute
     /// Keeps the conversation from auto-delete, or no longer.
     case keep, unkeep
+    /// Makes the conversation go once idle for a while, or no longer; keeping
+    /// it ends that, and making it ephemeral stops keeping it.
+    case ephemeral, notEphemeral
     case status, terminal, rename, picture
     /// Takes a member out of its manager's team.
     case removeFromManager
@@ -64,7 +67,10 @@ public enum ChatAction: String, CaseIterable, Sendable {
                 .filter { !$0.isEmpty }
         }
         var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
-        if !topic.master { rest.append(topic.kept ? .unkeep : .keep) }
+        if !topic.master {
+            rest.append(topic.kept ? .unkeep : .keep)
+            if topic.declared == nil { rest.append(topic.ephemeral ? .notEphemeral : .ephemeral) }
+        }
         rest += [.status, .terminal]
         let declared = topic.declared != nil
         if !topic.master && !declared { rest.append(.rename) }

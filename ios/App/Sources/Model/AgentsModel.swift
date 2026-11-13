@@ -447,6 +447,42 @@ extension AppModel {
             name: entry.title, kept, where: "History")
     }
 
+    /// Makes a chat's conversation go once idle for the server's
+    /// `ephemeral_after_ms`, or no longer, for every app; making it ephemeral
+    /// stops keeping it. The chat's topic event brings the change. Never resent.
+    func setEphemeral(topic: String, _ ephemeral: Bool) async {
+        guard keeping.insert(topic).inserted else { return }
+        let outcome = await request(
+            "agents", "ephemeral", ["topic": .string(topic), "ephemeral": .bool(ephemeral)], timeout: 20)
+        keeping.remove(topic)
+        let name = state.displayName(topic)
+        switch outcome {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: ephemeral ? "\(name) deletes after \(ephemeralAfter) idle" : "\(name) is no longer ephemeral")
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have changed; the chat shows which.", isError: true)
+        }
+        if case .failed = outcome { return }
+        if !history.isEmpty { await refreshHistory() }
+    }
+
+    /// How long an ephemeral chat stays idle before it goes, in words: "30 min".
+    var ephemeralAfter: String {
+        Self.idleWords(launchOptions?.ephemeralAfterMs ?? 30 * 60_000)
+    }
+
+    nonisolated static func idleWords(_ ms: Int64) -> String {
+        let minutes = max(1, Int((ms + 30_000) / 60_000))
+        if minutes % (24 * 60) == 0 { return "\(minutes / (24 * 60)) d" }
+        if minutes % 60 == 0 { return "\(minutes / 60) h" }
+        return "\(minutes) min"
+    }
+
     private func keep(key: String, args: [String: JSON], name: String, _ kept: Bool, where shown: String) async {
         guard keeping.insert(key).inserted else { return }
         let outcome = await request("agents", "keep", .object(args), timeout: 20)

@@ -75,7 +75,7 @@ struct ChatView: View {
                     if info.manager && (managerInline || typeSize.isAccessibilitySize) { ManagerLink(topic: info, part: .manager) }
                     if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
                     MutedMark(topic: info)
-                    KeptMark(kept: info.kept)
+                    KeptMark(kept: info.kept, ephemeral: info.ephemeral)
                     ReloadMark(topic: info)
                     DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
@@ -158,8 +158,8 @@ struct ChatView: View {
                 Text("·")
                 Text(line).accessibilityIdentifier("chat-shared-with")
             }
-            // A stopped chat auto-delete will remove says when.
-            if state == .exited, info.deletesMs != nil, !model.simple {
+            // A stopped chat auto-delete will remove says when, as does an idle ephemeral one.
+            if state == .exited || info.ephemeral, info.deletesMs != nil, !model.simple || info.ephemeral {
                 Text("·")
                 DeletesIn(deletesMs: info.deletesMs)
             }
@@ -524,6 +524,15 @@ struct ChatView: View {
                             }
                             .disabled(model.keeping.contains(topic))
                             .accessibilityIdentifier(info.kept ? "chat-unkeep" : "chat-keep")
+                        }
+                        // An ephemeral chat goes once idle; keeping it ends that, and back.
+                        if let info, !info.master, info.declared == nil {
+                            let action: ChatAction = info.ephemeral ? .notEphemeral : .ephemeral
+                            Button { Task { await model.setEphemeral(topic: topic, !info.ephemeral) } } label: {
+                                Label(action.title, systemImage: action.symbol)
+                            }
+                            .disabled(model.keeping.contains(topic))
+                            .accessibilityIdentifier(info.ephemeral ? "chat-not-ephemeral" : "chat-ephemeral")
                         }
                         // A declared agent is named in its file.
                         if info?.master != true && info?.declared == nil {

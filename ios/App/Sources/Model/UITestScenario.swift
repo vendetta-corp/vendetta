@@ -84,6 +84,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var kept: Set<String> = ["conv-coach"]
     /// How long ago each stopped conversation stopped; auto-delete removes one 72 hours after.
     /// (Off whole days, so countdowns read the same a moment later.)
+    /// Ephemeral conversations, by conversation key: they go once idle for
+    /// half an hour. (`MUX_EPHEMERAL=t-media,…` starts with those chats ephemeral.)
+    nonisolated(unsafe) static var ephemeral: Set<String> = Set(
+        (ProcessInfo.processInfo.environment["MUX_EPHEMERAL"] ?? "").split(separator: ",").map { conversationKey(String($0)) })
+    static let ephemeralAfter = 30 * 60_000.0
     static let stoppedAgo: [String: Double] = ["conv-coach": 20 * 3_600_000, "conv-tesla": 72.1 * 3_600_000, "conv-docs": 46 * 3_600_000]
     static let autoDeleteAfter = 72 * 3_600_000.0
 
@@ -98,8 +103,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let key = fields["conversation_key"]?.string ?? fields["id"]?.string.map(conversationKey) ?? ""
         let isKept = kept.contains(key)
         fields["kept"] = .bool(isKept)
+        let isEphemeral = ephemeral.contains(key) && !isKept
+        fields["ephemeral"] = .bool(isEphemeral)
         let exited = fields["state"] == "exited" || fields["exited"] == true
-        if exited, !isKept, fields["master"] != true, !key.isEmpty {
+        let idle = !["running", "question", "approval", "starting"].contains(fields["state"]?.string ?? "")
+        if isEphemeral, idle {
+            let now = (Date().timeIntervalSince1970 * 1000).rounded()
+            fields["deletes_ms"] = .number((now / 60_000).rounded(.down) * 60_000 + ephemeralAfter)
+        } else if exited, !isKept, fields["master"] != true, !key.isEmpty {
             let now = (Date().timeIntervalSince1970 * 1000).rounded()
             fields["deletes_ms"] = .number(now - (stoppedAgo[key] ?? 3_600_000) + autoDeleteAfter)
         } else {
@@ -710,7 +721,27 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     return
                 }
                 if kept { Self.kept.insert(key) } else { Self.kept.remove(key) }
-                value = ["conversation_key": .string(key), "kept": .bool(kept)]
+                // Keeping and ephemeral exclude each other.
+                if kept { Self.ephemeral.remove(key) }
+                value = ["conversation_key": .string(key), "kept": .bool(kept), "ephemeral": false]
+                if let topic { renamed = snapshot()["topics"].array?.first { $0["id"].string == topic } }
+            case "ephemeral":
+                // As the server: by chat or by conversation key; a chat's topic event follows the answer.
+                let topic = frame["args"]["topic"].string
+                let key = topic.map(Self.conversationKey) ?? frame["args"]["conversation_key"].string ?? ""
+                let ephemeral = frame["args"]["ephemeral"].bool == true
+                if topic == "t-master" {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "The Master is never deleted automatically"])
+                    return
+                }
+                if ephemeral {
+                    Self.ephemeral.insert(key)
+                    Self.kept.remove(key)
+                } else {
+                    Self.ephemeral.remove(key)
+                }
+                value = ["conversation_key": .string(key), "ephemeral": .bool(ephemeral)]
                 if let topic { renamed = snapshot()["topics"].array?.first { $0["id"].string == topic } }
             case "rename":
                 // As the server: the chat's new title follows the answer as its topic event.
@@ -920,6 +951,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let group = args["group"].string ?? groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
             let shared = args["group"].string != nil
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
+            if args["ephemeral"] == true { Self.ephemeral.insert("conv-\(id)") }
             let briefed = !(args["task"].string ?? "").contains("nobrief")
             let delay = Double(ProcessInfo.processInfo.environment["MUX_SLOW"] ?? "") ?? 1.5
             Task { @MainActor in
@@ -937,7 +969,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
                 }
                 topics([id] + members)
-                var value: [String: JSON] = ["conversation_key": key(id), "briefed": .bool(manager && briefed)]
+                var value: [String: JSON] = [
+                    "conversation_key": key(id), "briefed": .bool(manager && briefed), "ephemeral": .bool(args["ephemeral"] == true),
+                ]
                 if manager && !briefed { value["brief_error"] = "The agent did not take input within 30 seconds" }
                 // A first message goes once the agent takes input, as the worker sends it.
                 if !manager, args["prompt"].string?.isEmpty == false { value["prompted"] = true }

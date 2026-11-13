@@ -1410,7 +1410,7 @@ struct CanvasWindowView: View, Equatable {
             if let topic { MutedMark(topic: topic, size: bar * 0.34) }
             // Its chat's topic events are newer than the board's read.
             let kept = topic?.kept ?? window.kept
-            KeptMark(kept: kept, size: bar * 0.34)
+            KeptMark(kept: kept, ephemeral: topic?.ephemeral ?? window.ephemeral, size: bar * 0.34)
             MachineMark(machine: topic.map(\.machine) ?? window.machine, size: bar * 0.34)
             if ended {
                 Text("Ended")
@@ -2027,7 +2027,7 @@ struct CanvasPrompt: View {
                     HStack(spacing: 4) {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if let topic { MutedMark(topic: topic) }
-                        KeptMark(kept: topic?.kept ?? window.kept)
+                        KeptMark(kept: topic?.kept ?? window.kept, ephemeral: topic?.ephemeral ?? window.ephemeral)
                         // The project beneath names the machine.
                         MachineMark(machine: topic.map(\.machine) ?? window.machine, name: false)
                     }

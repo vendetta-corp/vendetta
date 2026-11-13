@@ -382,7 +382,7 @@ struct HistoryRow: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(entry.title).font(Quiet.Fonts.rowTitle).lineLimit(1)
                         .foregroundStyle(exited ? Quiet.muted : Quiet.ink)
-                    KeptMark(kept: entry.kept)
+                    KeptMark(kept: entry.kept, ephemeral: entry.ephemeral)
                     MachineMark(machine: entry.machine)
                     if model.keeping.contains(model.keepKey(entry)) {
                         Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 11, height: 11)
@@ -1600,7 +1600,7 @@ struct OverviewLists: View {
                 resuming = HistoryEntry(
                     wire: WireHistoryEntry(
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
-                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept, ephemeral: agent.ephemeral,
+                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept, ephemeral: chat?.ephemeral ?? agent.ephemeral,
                         deletes_ms: deletes, machine: machine, declared: agent.declared, shared: agent.shared))
             } else if let topic = agent.topic, model.listing.topics[topic] != nil {
                 model.push(.topic(topic))
@@ -1614,7 +1614,7 @@ struct OverviewLists: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(Quiet.Fonts.rowTitle).foregroundStyle(exited ? Quiet.muted : Quiet.ink).lineLimit(1)
                         if let chat { MutedMark(topic: chat) }
-                        KeptMark(kept: kept)
+                        KeptMark(kept: kept, ephemeral: chat?.ephemeral ?? agent.ephemeral)
                         MachineMark(machine: machine)
                         Spacer(minLength: 4)
                         Text(Overview.ago(agent.updated_ms)).font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
