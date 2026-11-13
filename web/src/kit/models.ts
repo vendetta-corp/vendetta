@@ -700,7 +700,20 @@ export function latestLine(message: Message): string {
 export function spoken(message: Message): string {
   if (message.from !== "agent" || message.kind !== "text" || message.thought) return "";
   const parts = message.format === "progress" ? said(message) : [message.text];
-  return parts.map(speakable).filter(Boolean).join(" ");
+  return parts.map(speakableOf).filter(Boolean).join(" ");
+}
+
+/** speakable's results by text, as each row asks on every render; the oldest go first past 2,000. */
+const speakables = new Map<string, string>();
+
+function speakableOf(text: string): string {
+  let value = speakables.get(text);
+  if (value === undefined) {
+    value = speakable(text);
+    if (speakables.size >= 2000) speakables.delete(speakables.keys().next().value as string);
+    speakables.set(text, value);
+  }
+  return value;
 }
 
 /**
