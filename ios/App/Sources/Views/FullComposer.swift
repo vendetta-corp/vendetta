@@ -120,8 +120,8 @@ struct FormatBar: View {
 
 /// A full-screen editor: the bar `top` gives, the text filling the screen with
 /// the keyboard up, the attachments, the `middle` row (the new chat's choices),
-/// the format bar, then attach and voice, or the `actions` a non-empty text or
-/// an attachment shows in its place.
+/// the format bar, then attach, what goes `beside`, and voice, or the `actions`
+/// a non-empty text or an attachment shows in its place.
 struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
@@ -131,6 +131,9 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     var attaches = true
     /// A finished voice note; nil offers none.
     var voice: ((OutgoingAttachment) -> Void)?
+    /// Shown before voice or the actions whether or not there is anything to
+    /// send, as the new chat's To Master.
+    var beside: ((_ canSend: Bool) -> AnyView)? = nil
     @ViewBuilder var top: () -> Top
     /// A row of its own above the format bar, as the new chat's choices.
     @ViewBuilder var middle: () -> Middle
@@ -176,6 +179,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                 } else {
                     if attaches { AttachButton(attachments: $attachments) }
                     Spacer(minLength: 0)
+                    beside?(canSend)
                 }
                 if let voice, !canSend || recorder.active, model.listing.transcription {
                     VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
