@@ -16,9 +16,30 @@ use std::{
 
 /// Each listing refresh's calls take at most this long.
 const REFRESH_CALL: Duration = Duration::from_secs(10);
-/// Refreshes are at least this far apart, and come at least this often.
+/// Refreshes are at least this far apart. An event names what changed and
+/// refreshes only the listings that shows; every listing is read again at
+/// least this often, for what no event announces.
 const REFRESH_GAP: Duration = Duration::from_millis(300);
-const REFRESH_EVERY: Duration = Duration::from_secs(5);
+const REFRESH_EVERY: Duration = Duration::from_secs(15);
+
+/// The listings a refresh reads, as bits.
+const AGENTS: u8 = 1;
+const HISTORY: u8 = 2;
+const SHARES: u8 = 4;
+const PROVIDERS: u8 = 8;
+const ALL: u8 = AGENTS | HISTORY | SHARES | PROVIDERS;
+
+/// What an event from a person's worker may have changed.
+fn changed_by(event: &Event) -> u8 {
+    match event {
+        Event::Agents => AGENTS,
+        Event::History => HISTORY,
+        Event::Providers => PROVIDERS,
+        // Shares and people change what every listing may show; a resync,
+        // or anything else, may have changed anything.
+        _ => ALL,
+    }
+}
 /// The most entries of a person's listing kept.
 const MAX_AGENTS: usize = 500;
 const MAX_HISTORY: usize = 2000;
@@ -62,7 +83,8 @@ pub struct Link {
     state: Mutex<State>,
     snapshot: Mutex<Snapshot>,
     pool: Mutex<Vec<Client>>,
-    dirty: (Mutex<bool>, Condvar),
+    /// The listings due again, as [`ALL`]'s bits.
+    dirty: (Mutex<u8>, Condvar),
     /// Set to connect again at once rather than after the backoff.
     retry: (Mutex<bool>, Condvar),
     /// The directory this link's supervisor last sent, so it sends again
@@ -95,7 +117,7 @@ impl Links {
             match map.get(&person.name) {
                 Some(link) => {
                     *link.person.lock().unwrap() = person.clone();
-                    link.wake();
+                    link.wake(ALL);
                 }
                 None => {
                     map.insert(person.name.clone(), Arc::new(Link::new(person.clone())));
@@ -112,7 +134,7 @@ impl Link {
             state: Mutex::new(State::Unreachable),
             snapshot: Mutex::new(Snapshot::default()),
             pool: Mutex::new(Vec::new()),
-            dirty: (Mutex::new(true), Condvar::new()),
+            dirty: (Mutex::new(ALL), Condvar::new()),
             retry: (Mutex::new(false), Condvar::new()),
             sent: Mutex::new(None),
         }
@@ -130,14 +152,14 @@ impl Link {
         self.snapshot.lock().unwrap().clone()
     }
 
-    fn wake(&self) {
-        *self.dirty.0.lock().unwrap() = true;
+    fn wake(&self, parts: u8) {
+        *self.dirty.0.lock().unwrap() |= parts;
         self.dirty.1.notify_all();
     }
 
     /// Refreshes the listings soon, after a call that changes them.
     pub fn wake_now(&self) {
-        self.wake();
+        self.wake(ALL);
     }
 
     /// Connects again at once, cutting short a backoff, as when this
@@ -355,6 +377,7 @@ fn linked(
     set_state(peers, link, State::Linked);
     let person = link.name();
     let mut last = Instant::now() - REFRESH_EVERY;
+    let mut last_full = last;
     loop {
         heartbeat.beat();
         if peers
@@ -365,11 +388,22 @@ fn linked(
             return Ok(());
         }
         send_directory(peers, link, client)?;
-        let due = { std::mem::take(&mut *link.dirty.0.lock().unwrap()) }
-            || last.elapsed() >= REFRESH_EVERY;
-        if due && last.elapsed() >= REFRESH_GAP {
-            refresh(peers, link, client, &hello)?;
-            last = Instant::now();
+        if last_full.elapsed() >= REFRESH_EVERY {
+            link.wake(ALL);
+        }
+        if last.elapsed() >= REFRESH_GAP {
+            let due = std::mem::take(&mut *link.dirty.0.lock().unwrap());
+            if due != 0 {
+                if let Err(error) = refresh(peers, link, client, &hello, due) {
+                    // What failed is read again with the next refresh.
+                    link.wake(due);
+                    return Err(error);
+                }
+                last = Instant::now();
+                if due == ALL {
+                    last_full = last;
+                }
+            }
         }
         // Events say only what changed; each makes the next refresh due.
         match client.next_event(REFRESH_GAP)? {
@@ -379,7 +413,7 @@ fn linked(
                 }
             }
             Some(Event::Prompts) => (peers.context.publish)(&Event::Prompts),
-            Some(_) => link.wake(),
+            Some(event) => link.wake(changed_by(&event)),
             None => {}
         }
         for event in client.drain_events()? {
@@ -389,7 +423,8 @@ fn linked(
                         (peers.context.publish)(&Event::Transcript { process_key: key });
                     }
                 }
-                _ => link.wake(),
+                Event::Prompts => (peers.context.publish)(&Event::Prompts),
+                event => link.wake(changed_by(&event)),
             }
         }
     }
@@ -449,42 +484,47 @@ fn bounded(list: Vec<Value>, limit: usize) -> Vec<Value> {
         .collect()
 }
 
-fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result<()> {
-    claude_targets(peers, link, client);
-    let agents = client.call_timeout("list_agents", json!({}), REFRESH_CALL)?;
-    let history = client.call_timeout("list_history", json!({"limit": 2000}), REFRESH_CALL)?;
-    let shares = client.call_timeout("shares_with_me", json!({}), REFRESH_CALL)?;
-    let overview = client
-        .call_timeout("overview", json!({}), REFRESH_CALL)
-        .ok();
+/// Reads the listings `due` names again, and the overview with the agents
+/// or the history; the rest stay as last read.
+fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) -> Result<()> {
+    let call = |method: &str, params: Value| client.call_timeout(method, params, REFRESH_CALL);
     let list = |value: &Value, field: &str| -> Vec<Value> {
         value[field].as_array().cloned().unwrap_or_default()
     };
-    let by = shown_by(&link.person.lock().unwrap(), &shares, hello);
-    // The admin keeps each person's own providers' state, for People.
-    let providers = if peers.directory().me.admin && !link.person.lock().unwrap().admin {
-        client
-            .call_timeout("provider_summaries", json!({}), REFRESH_CALL)
-            .ok()
-            .and_then(|value| value["providers"].as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .take(16)
-            .filter_map(crate::connections::checked_summary)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let next = Snapshot {
-        agents: bounded(list(&agents, "agents"), MAX_AGENTS),
-        history: bounded(list(&history, "entries"), MAX_HISTORY),
-        by,
-        shares: bounded(list(&shares, "shares"), 1024),
-        overview: overview.filter(|overview| {
+    let mut next = link.snapshot.lock().unwrap().clone();
+    if due & AGENTS != 0 {
+        claude_targets(peers, link, client);
+        next.agents = bounded(list(&call("list_agents", json!({}))?, "agents"), MAX_AGENTS);
+    }
+    if due & HISTORY != 0 {
+        let history = call("list_history", json!({"limit": 2000}))?;
+        next.history = bounded(list(&history, "entries"), MAX_HISTORY);
+    }
+    if due & SHARES != 0 {
+        let shares = call("shares_with_me", json!({}))?;
+        next.by = shown_by(&link.person.lock().unwrap(), &shares, hello);
+        next.shares = bounded(list(&shares, "shares"), 1024);
+    }
+    if due & (AGENTS | HISTORY) != 0 {
+        next.overview = call("overview", json!({})).ok().filter(|overview| {
             serde_json::to_vec(overview).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
-        }),
-        providers,
-    };
+        });
+    }
+    // The admin keeps each person's own providers' state, for People.
+    if due & PROVIDERS != 0 {
+        next.providers = if peers.directory().me.admin && !link.person.lock().unwrap().admin {
+            call("provider_summaries", json!({}))
+                .ok()
+                .and_then(|value| value["providers"].as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .take(16)
+                .filter_map(crate::connections::checked_summary)
+                .collect()
+        } else {
+            Vec::new()
+        };
+    }
     let (agents_changed, history_changed, shares_changed, providers_changed) = {
         let snapshot = link.snapshot.lock().unwrap();
         (
