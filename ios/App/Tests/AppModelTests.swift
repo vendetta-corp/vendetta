@@ -196,6 +196,11 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
+        // The connection's own reads (project files, people, shares, projects, jobs) land before
+        // counting starts: once people and shares are in, all were sent, and the mock answers in
+        // order, so one more round trip comes back after the rest.
+        _ = await wait { model.people != nil && model.shares != nil }
+        _ = await model.request("people", "list")
         let running = model.feed("t-running"), master = model.feed("t-master")
         let state = Redraws { _ = model.state }
         let list = Redraws {
