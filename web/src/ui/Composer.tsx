@@ -743,7 +743,7 @@ export function Composer({
       <input
         ref={photos}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         multiple
         hidden
         onChange={async (event) => {
