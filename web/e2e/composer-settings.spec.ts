@@ -19,10 +19,19 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   await page.getByRole("option", { name: /Renew the domain/ }).click();
   await expect(field).toHaveText("Ask @Fix the HUD resize about @Renew the domain ");
   await field.press("Enter");
-  const sent = page.locator(".message", { hasText: "Muxscope references:" }).last();
-  await expect(sent).toContainText("@Fix the HUD resize: Muxscope agent in project muxscope");
-  await expect(sent).toContainText("conversation_key k-t2");
-  await expect(sent).toContainText("@Renew the domain: personal hub task task-1 in project acme-art.shop");
+  // The agent gets the references block; the chat shows the text, each name a link.
+  const sent = page.locator(".message--owner", { hasText: "Ask @Fix the HUD resize about @Renew the domain" }).last();
+  await expect(sent.locator(".plain")).toHaveText("Ask @Fix the HUD resize about @Renew the domain");
+  await expect(page.getByText("Muxscope references:")).toHaveCount(0);
+  await expect(sent.getByRole("link", { name: "@Renew the domain" })).toHaveAttribute("href", "#/task/task-1");
+  // The agent's link opens its chat.
+  await sent.getByRole("link", { name: "@Fix the HUD resize" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t2$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+  // The task's opens it.
+  await page.locator(".message--owner", { hasText: "Ask @Fix the HUD resize" }).last().getByRole("link", { name: "@Renew the domain" }).click();
+  await expect(page).toHaveURL(/#\/task\/task-1$/);
 });
 
 test("suggests the agent's slash commands while one is typed, picked by arrow and Enter, Tab, or a click", async ({ page }) => {

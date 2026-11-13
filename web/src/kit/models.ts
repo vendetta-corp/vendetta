@@ -360,6 +360,17 @@ export interface Styled {
   bold: [number, number][];
 }
 
+/** An `@Name` an owner message names: the link it opens and where the shown text has it, in UTF-16 offsets. */
+export interface MentionLink {
+  name: string;
+  kind: "agent" | "task";
+  /** The agent's conversation key, or the task's ID. */
+  id: string;
+  /** `muxscope://conversation/HASH` for an agent's chat, `muxscope://task/ID` for a task. */
+  link: string;
+  at: [number, number][];
+}
+
 export interface Message {
   id: string;
   topic?: string;
@@ -432,6 +443,8 @@ export interface Message {
   marked?: Wire.BlobRef[];
   /** A marked send's spoken notes and message, transcribed once heard. */
   spoken?: Wire.Spoken[];
+  /** The agents and tasks an owner message names, as links: the kit takes the server's references block off its text. */
+  mentions?: MentionLink[];
 }
 
 /** One question of an answer, as asked, with what was picked or typed. */

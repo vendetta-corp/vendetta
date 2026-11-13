@@ -1,8 +1,9 @@
 // Agent Markdown: headings, lists, quotes, tables, tool lines, and code with
 // copy. Long text shows a part (the start, or for live progress the end).
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
-import { type ReactNode, memo, useMemo, useState } from "react";
+import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
+import type { MentionLink } from "../kit/models";
 import { parseReference, webLink } from "../kit/references";
 import { appLink, store, useApp } from "../model/store";
 import { cx } from "./common";
@@ -67,6 +68,44 @@ export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): Reac
     else if (email) out.push(<Anchor key={key()} href={`mailto:${email}`} onLink={onLink}>{email}</Anchor>);
   }
   if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/** Plain text whose `@Name`s link to the agents and tasks they name, and its addresses as links. `text` may be the start of the shown text. */
+export function mentionLinked(text: string, mentions: readonly MentionLink[], onLink?: LinkHandler): ReactNode[] {
+  const spans = mentions
+    .flatMap((mention) => mention.at.map(([start, end]) => ({ start, end, mention })))
+    .filter(({ start, end, mention }) => end <= text.length && text.slice(start, end) === `@${mention.name}`)
+    .sort((a, b) => a.start - b.start);
+  const out: ReactNode[] = [];
+  let last = 0;
+  spans.forEach(({ start, end, mention }, index) => {
+    if (start < last) return;
+    if (start > last) out.push(<Fragment key={`text-${index}`}>{linkified(text.slice(last, start), onLink)}</Fragment>);
+    out.push(
+      <Anchor key={`mention-${index}`} href={mention.link} onLink={onLink}>
+        {text.slice(start, end)}
+      </Anchor>,
+    );
+    last = end;
+  });
+  if (last < text.length) out.push(<Fragment key="text-end">{linkified(text.slice(last), onLink)}</Fragment>);
+  return out;
+}
+
+/** Markdown whose `@Name`s are links to the agents and tasks they name. */
+export function mentionMarkdown(text: string, mentions: readonly MentionLink[]): string {
+  const spans = mentions
+    .flatMap((mention) => mention.at.map(([start, end]) => ({ start, end, mention })))
+    .filter(({ start, end, mention }) => text.slice(start, end) === `@${mention.name}` && !/[[\]]/.test(mention.name))
+    .sort((a, b) => b.start - a.start);
+  let out = text;
+  let before = text.length;
+  for (const { start, end, mention } of spans) {
+    if (end > before) continue;
+    out = `${out.slice(0, start)}[${out.slice(start, end)}](${mention.link})${out.slice(end)}`;
+    before = start;
+  }
   return out;
 }
 

@@ -558,12 +558,19 @@ struct MessageContent: View {
         }
     }
 
+    /// Its text with links; each agent or task an owner message names opens
+    /// that chat or task.
+    private func linked(_ text: String) -> AttributedString {
+        guard let mentions = message.mentions, !mentions.isEmpty else { return Linkify.plain(text) }
+        return Linkify.mentioned(text, mentions)
+    }
+
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             switch message.kind {
             case .image, .video, .album:
                 ImageGrid(blobs: message.blobs, message: message)
-                if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
+                if !message.text.isEmpty { RichText(linked(message.text)) }
             case .audio:
                 // An agent's audio file: its name titles it, the link's text under it.
                 if let blob = message.blobs.first { AudioFileRow(blob: blob, label: message.text, message: message) }
@@ -572,10 +579,10 @@ struct MessageContent: View {
                 if let transcript = message.transcript, !transcript.isEmpty {
                     VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
                 }
-                if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
+                if !message.text.isEmpty { RichText(linked(message.text)) }
             case .document:
                 if let blob = message.blobs.first { DocumentBubble(blob: blob) }
-                if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
+                if !message.text.isEmpty { RichText(linked(message.text)) }
             case .text:
                 text
                 // A history copy of a reply carries its photos and videos.
@@ -603,10 +610,10 @@ struct MessageContent: View {
             long { RichText(styled($0, bold: message.bold)) }
         case .question:
             if QuestionCard(message: message) == nil {
-                long { RichText(Linkify.plain($0)) }
+                long { RichText(linked($0)) }
             }
         case .plain:
-            long { RichText(Linkify.plain($0)) }
+            long { RichText(linked($0)) }
         }
     }
 
