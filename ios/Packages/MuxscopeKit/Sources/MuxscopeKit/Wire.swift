@@ -311,7 +311,7 @@ public enum WireSender: String, Codable, Equatable, Sendable {
 public enum WireKind: String, Codable, Equatable, Sendable {
 	case text
 	case image
-	/// An agent's video: its one blob streams through `media`.
+	/// A video, the agent's or the owner's: its one blob streams through `media`.
 	case video
 	/// An agent's audio file: its one blob streams through `media`.
 	case audio
@@ -1753,26 +1753,93 @@ public enum WireUploadKind: String, Codable, Equatable, Sendable {
 	case photo
 	case voice
 	case document
+	/// A video uploaded in pieces first, named by `upload`.
+	case video
 }
 
-/// A photo, voice note, or document a request carries, as `agents create`
-/// takes them; `send`'s are these with `marks`.
+/// A photo, voice note, document, or video a request carries, as `agents
+/// create` takes them; `send`'s are these with `marks`.
 public struct WireUpload: Codable, Equatable, Sendable {
 	public let kind: WireUploadKind
 	public let mime: String
-	/// The file, base64.
-	public let data: String
+	/// The file, base64; absent for a video.
+	public let data: String?
+	/// A video's complete upload (`upload_start`).
+	public let upload: String?
 	public let file_name: String?
 	/// A voice note's length in seconds, as the device measured it; the
 	/// server measures it again.
 	public let duration: UInt32?
 
-	public init(kind: WireUploadKind, mime: String, data: String, file_name: String?, duration: UInt32?) {
+	public init(kind: WireUploadKind, mime: String, data: String?, upload: String?, file_name: String?, duration: UInt32?) {
 		self.kind = kind
 		self.mime = mime
 		self.data = data
+		self.upload = upload
 		self.file_name = file_name
 		self.duration = duration
+	}
+}
+
+/// Starts or resumes the upload of an owner's video.
+public struct WireUploadStart: Codable, Equatable, Sendable {
+	/// The client's ID for it, unique on the device.
+	public let upload: String
+	public let mime: String
+	public let size: UInt32
+	public let file_name: String?
+
+	public init(upload: String, mime: String, size: UInt32, file_name: String?) {
+		self.upload = upload
+		self.mime = mime
+		self.size = size
+		self.file_name = file_name
+	}
+}
+
+/// One piece of an upload, at the bytes the server holds so far.
+public struct WireUploadChunk: Codable, Equatable, Sendable {
+	public let upload: String
+	public let offset: UInt32
+	/// Base64, at most 4 MiB decoded.
+	public let data: String
+
+	public init(upload: String, offset: UInt32, data: String) {
+		self.upload = upload
+		self.offset = offset
+		self.data = data
+	}
+}
+
+/// Removes an upload.
+public struct WireUploadCancel: Codable, Equatable, Sendable {
+	public let upload: String
+
+	public init(upload: String) {
+		self.upload = upload
+	}
+}
+
+/// Where an upload stands, the reply to `upload_start` and `upload_chunk`.
+public struct WireUploadStatus: Codable, Equatable, Sendable {
+	public let upload: String
+	/// The bytes the server holds: the next chunk's offset.
+	public let received: UInt32
+	public let size: UInt32
+	/// The piece size to send.
+	public let chunk: UInt32
+	/// Every byte arrived and the video was checked.
+	public let complete: Bool?
+	/// Why the server no longer holds it.
+	public let message: String?
+
+	public init(upload: String, received: UInt32, size: UInt32, chunk: UInt32, complete: Bool?, message: String?) {
+		self.upload = upload
+		self.received = received
+		self.size = size
+		self.chunk = chunk
+		self.complete = complete
+		self.message = message
 	}
 }
 

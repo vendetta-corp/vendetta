@@ -1098,23 +1098,61 @@ export interface TeamChoices {
 }
 
 /** What an owner's attachment is. */
-export type UploadKind = "photo" | "voice" | "document";
+export type UploadKind = "photo" | "voice" | "document" | "video";
 
 /**
- * A photo, voice note, or document a request carries, as `agents create`
- * takes them; `send`'s are these with `marks`.
+ * A photo, voice note, document, or video a request carries, as `agents
+ * create` takes them; `send`'s are these with `marks`.
  */
 export interface Upload {
 	kind: UploadKind;
 	mime: string;
-	/** The file, base64. */
-	data: string;
+	/** The file, base64; absent for a video. */
+	data?: string;
+	/** A video's complete upload (`upload_start`). */
+	upload?: string;
 	file_name?: string;
 	/**
 	 * A voice note's length in seconds, as the device measured it; the
 	 * server measures it again.
 	 */
 	duration?: number;
+}
+
+/** Starts or resumes the upload of an owner's video. */
+export interface UploadStart {
+	/** The client's ID for it, unique on the device. */
+	upload: string;
+	mime: string;
+	size: number;
+	file_name?: string;
+}
+
+/** One piece of an upload, at the bytes the server holds so far. */
+export interface UploadChunk {
+	upload: string;
+	offset: number;
+	/** Base64, at most 4 MiB decoded. */
+	data: string;
+}
+
+/** Removes an upload. */
+export interface UploadCancel {
+	upload: string;
+}
+
+/** Where an upload stands, the reply to `upload_start` and `upload_chunk`. */
+export interface UploadStatus {
+	upload: string;
+	/** The bytes the server holds: the next chunk's offset. */
+	received: number;
+	size: number;
+	/** The piece size to send. */
+	chunk: number;
+	/** Every byte arrived and the video was checked. */
+	complete?: boolean;
+	/** Why the server no longer holds it. */
+	message?: string;
 }
 
 /** `agents create`'s reply, as far as clients read it. */

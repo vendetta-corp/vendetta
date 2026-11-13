@@ -259,7 +259,10 @@ the client sends).
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `upload_start {upload, mime, size, file_name?}` | `upload_status` (see [Owner videos](#owner-videos)) |
+| `upload_chunk {upload, offset, data}` | `upload_status` |
+| `upload_cancel {upload}` | none |
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
@@ -289,7 +292,8 @@ agent's to its chat as the [reference](#references) to its
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
 notes are AAC `.m4a`, WAV, MP3, Ogg Opus, or WebM Opus up to 32 MiB and must be
-sent alone; documents are up to 20 MiB. The server measures each recording, and
+sent alone; documents are up to 20 MiB; videos are [uploaded first](#owner-videos).
+The server measures each recording, and
 its length is what the message's blob `duration` shows, whatever the client
 declared. A voice note is never refused for its length: past
 `features.voice_max_seconds` only its first part is transcribed and sent, and a
@@ -303,6 +307,41 @@ A reply to a question prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
 quoted context. A `reply_to` the server no longer holds fails the send, except
 with [marks](#marks).
+
+### Owner videos
+
+A video the owner sends is uploaded in pieces first, then named by a `send` or an
+[`agents create`](#a-new-agents-first-message) attachment
+`{kind:"video", mime, upload, file_name?}`, which carries no `data`. It must be what an
+agent's video may be: `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio or
+none, up to 256 MiB. Clients convert anything else before uploading it.
+
+- `upload_start {upload, mime, size, file_name?}` starts or resumes one. `upload` is
+  the client's ID for it (1 to 64 characters, unique on that device), `size` its bytes.
+- `upload_chunk {upload, offset, data}` adds `data` (base64, at most 4 MiB decoded) at
+  `offset`, which must be what the server holds so far; any other offset adds nothing.
+- Both reply `upload_status {upload, received, size, chunk, complete?, message?}`:
+  `received` the bytes held, from which the client continues, and `chunk` the piece
+  size to send. Once `received` reaches `size` the server checks the video and replies
+  `complete: true`, or `message` saying why it was refused. A `message` (an unknown
+  upload's chunk, a refused or evicted upload) means the server no longer holds it: the
+  client starts it again from 0 or gives up and says why.
+- `upload_cancel {upload}` removes it. Clients cancel an upload when the owner removes
+  the video, once the message that named it is `accepted`, and once an `agents create`
+  naming it replied.
+
+A `send` naming an upload that is not `complete` fails. A complete upload stays until
+cancelled, so a failed send is sent again without uploading again. Uploads are held per
+device, privately, at most 4 on a device (starting a fifth removes its least recently
+used) and 1 GiB in all; one untouched for 24 hours is removed, and none survive a
+plugin restart. A connection that drops mid-upload resumes with `upload_start`.
+
+The video is kept like an agent's (a private copy named by its hash), and the owner's
+message shows it as a `video` message (an `album` with its other attachments), played and
+[marked](#marks) like an agent's. The agent gets it as a private local file the
+prompt names with its quoted metadata, kept 24 hours, as documents; a project
+[machine](machines.md)'s agent cannot take one yet. A send's videos are at most 1 GiB
+together.
 
 A Claude Code session's main-loop permission dialog comes as a message naming the
 call, `Approval needed`, with `Allow` and `Deny` buttons bound to that dialog of that
@@ -856,13 +895,14 @@ The chat's `topic` event brings the new title; its reply is `{conversation_key, 
 #### A new agent's first message
 
 `create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
-`send` takes them (photos and documents together, or one voice note; the same formats and
-limits; no `marks`), with `prompt` as their caption. They are checked, documents saved and a
+`send` takes them (photos, documents, and uploaded videos together, or one voice note; the
+same formats and limits; no `marks`), with `prompt` as their caption. They are checked,
+documents and videos saved and a
 voice note transcribed, before anything starts; a refused one starts nothing. The server
 starts the agent and, once it takes input, sends the first message through the worker's
 guards as a chat's send would reach it: photos natively where the provider takes images
 (OMP, OpenCode), else as private local files the prompt names (Codex, Claude); each
-document as a private local file the prompt names with its quoted metadata; a voice note as
+document and video as a private local file the prompt names with its quoted metadata; a voice note as
 its transcript, its first `features.voice_max_seconds` heard. The reply (`CreatedAgent`)
 carries `prompted: true`, or `prompt_error` when the message was not sent (the agent runs
 either way), and `topic` when the new chat already exists: a transcript provider's chat
@@ -871,7 +911,7 @@ comes once it names its conversation, for OMP after its first turn, so find it b
 a sent message looks (the caption, its photos and files, or the voice note with its
 `transcript`); the transcript's copy of the prompt shares its `same` key, so it shows once.
 Refused with `manager: true` (a manager's first message is its `task`), a terminal
-placement, and documents for a [project machine](machines.md)'s agent, as `send` refuses
+placement, and documents or videos for a [project machine](machines.md)'s agent, as `send` refuses
 them; nothing starts then.
 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
