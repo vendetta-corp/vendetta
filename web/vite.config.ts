@@ -24,8 +24,22 @@ const woff2Only = {
   },
 };
 
+// The kit's WebAssembly downloads beside the script and stylesheet instead of after the script runs;
+// rust.ts's fetch takes the preloaded response.
+const preloadKit = {
+  name: "preload-kit",
+  transformIndexHtml: {
+    order: "post" as const,
+    handler(_html: string, ctx: { bundle?: Record<string, { fileName: string }> }) {
+      const wasm = Object.values(ctx.bundle ?? {}).find((file) => file.fileName.endsWith(".wasm"));
+      if (!wasm) return;
+      return [{ tag: "link", attrs: { rel: "preload", href: `./${wasm.fileName}`, as: "fetch", type: "application/wasm", crossorigin: "" }, injectTo: "head" as const }];
+    },
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), woff2Only],
+  plugins: [react(), woff2Only, preloadKit],
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.1.0"),
     __APP_COMMIT__: JSON.stringify(commit()),
