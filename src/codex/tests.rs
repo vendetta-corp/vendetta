@@ -11,6 +11,33 @@ fn idle_until_killed() {
     }
 }
 
+/// Waits until `copy` can be run. A process another test forks while the
+/// copy is being written inherits its write handle until that process execs,
+/// and running the copy meanwhile fails with "Text file busy". The handle is
+/// closed once the copy is written, so no process takes it after: once one
+/// run succeeds, every later one does.
+fn settle(copy: &std::path::Path) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match std::process::Command::new(copy).arg("0").status() {
+            Ok(status) => {
+                assert!(status.success(), "{} 0: {status}", copy.display());
+                return;
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => panic!("{}: {error}", copy.display()),
+        }
+    }
+}
+
 /// A harmless child that idles: `sleep`, or on macOS, which kills copies
 /// of its own programs and hides their environment, this test binary in
 /// [`idle_until_killed`]. With a `name`, a copy by that name in `dir` runs.
@@ -24,6 +51,7 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
         Some(name) => {
             let copy = dir.join(name);
             fs::copy(&program, &copy).unwrap();
+            settle(&copy);
             copy
         }
         None => program,
