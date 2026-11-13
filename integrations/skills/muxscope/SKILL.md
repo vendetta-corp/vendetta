@@ -196,6 +196,18 @@ prompt = "Review last week's work."
   land outside every team until it adopts them (see *Starting agents in your
   team*). Say so in the brief of any such agent that will start agents.
 
+## Plugins' services
+
+Plugins serve methods through the worker, which checks who may call each.
+
+```sh
+muxscope service list                                   # each service, its plugin, who may call each method
+muxscope service call personal-hub context '{"project": "muxscope"}'
+```
+
+The arguments are one JSON object, or `-` to read it from stdin. A method you
+may not call answers `service_refused`.
+
 ## Other agents
 
 `muxscope agent` starts, reads, prompts, and answers other agents, as the owner

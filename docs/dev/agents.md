@@ -11,7 +11,7 @@ Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/p
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/mcp_control/<area>.rs` (agents, conversation, launch, deletions, schedules, teams, canvas), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
 - `src/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped), in memory only.
-- `src/agent_cli.rs`: `muxscope agent` and `muxscope hub`, the CLI an agent (the Master too) controls other agents
+- `src/agent_cli.rs`: `muxscope agent` and `muxscope service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, and `release_agents`.
