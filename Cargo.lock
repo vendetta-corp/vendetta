@@ -2114,7 +2114,6 @@ dependencies = [
  "anyhow",
  "clap",
  "muxscope-dictation",
- "muxscope-hyprland-ui",
  "serde",
  "serde_json",
  "tempfile",

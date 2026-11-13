@@ -193,6 +193,19 @@ fn class_is_blocked(target: &WindowTarget, config: &Settings) -> bool {
         .any(|blocked| blocked.eq_ignore_ascii_case(&target.class))
 }
 
+/// The paste shortcut's modifiers for this window: a terminal's, or the usual.
+fn paste_modifiers<'a>(target: &WindowTarget, config: &'a Settings) -> &'a str {
+    let terminal = config
+        .terminal_window_classes
+        .iter()
+        .any(|class| class.eq_ignore_ascii_case(&target.class));
+    if terminal {
+        &config.terminal_paste_modifiers
+    } else {
+        &config.paste_modifiers
+    }
+}
+
 fn valid_window_address(value: &str) -> bool {
     value.strip_prefix("0x").is_some_and(|hex| {
         !hex.is_empty() && hex.len() <= 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
@@ -200,15 +213,16 @@ fn valid_window_address(value: &str) -> bool {
 }
 
 fn targeted_paste_dispatch(target: &WindowTarget, config: &Settings) -> Result<String> {
+    let modifiers = paste_modifiers(target, config);
     if !valid_window_address(&target.address)
-        || !valid_paste_modifiers(&config.paste_modifiers)
+        || !valid_paste_modifiers(modifiers)
         || !valid_paste_key(&config.paste_key)
     {
         bail!("could not construct a safe targeted Hyprland paste");
     }
     Ok(format!(
         "hl.dsp.send_shortcut({{ mods = \"{}\", key = \"{}\", window = \"address:{}\" }})",
-        config.paste_modifiers, config.paste_key, target.address
+        modifiers, config.paste_key, target.address
     ))
 }
 
@@ -398,6 +412,38 @@ mod tests {
             "hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"V\", window = \"address:0xabc\" })"
         );
         assert!(!dispatch.contains("Return"));
+    }
+
+    #[test]
+    fn terminals_paste_with_ctrl_shift() {
+        let terminal = WindowTarget {
+            class: "Kitty".into(),
+            ..WindowTarget::new("0xabc")
+        };
+        let config = Settings::default();
+        assert!(
+            targeted_paste_dispatch(&terminal, &config)
+                .unwrap()
+                .contains("mods = \"CTRL SHIFT\"")
+        );
+        let editor = WindowTarget {
+            class: "org.gnome.TextEditor".into(),
+            ..WindowTarget::new("0xabc")
+        };
+        assert!(
+            targeted_paste_dispatch(&editor, &config)
+                .unwrap()
+                .contains("mods = \"CTRL\"")
+        );
+        let none = Settings {
+            terminal_window_classes: Vec::new(),
+            ..Settings::default()
+        };
+        assert!(
+            targeted_paste_dispatch(&terminal, &none)
+                .unwrap()
+                .contains("mods = \"CTRL\"")
+        );
     }
 
     #[test]

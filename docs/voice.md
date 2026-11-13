@@ -111,7 +111,9 @@ offers `dictation:toggle`, `dictation:master`, while it records or transcribes
 
 [plugins.dictation.frontend]
 command = ["muxscope-dictation-hyprland"]
-# paste_modifiers = "CTRL SHIFT"   # for terminals; default "CTRL"
+# paste_modifiers = "CTRL"                   # paste in most windows
+# terminal_paste_modifiers = "CTRL SHIFT"     # paste in a terminal
+# terminal_window_classes = ["kitty", "foot"] # replaces the built-in list of common terminals
 # blocked_window_classes = ["org.keepassxc.KeePassXC"]
 # allow_multiline_paste = false
 

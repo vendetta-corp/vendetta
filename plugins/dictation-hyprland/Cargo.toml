@@ -15,7 +15,6 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 muxscope-dictation = { path = "../../crates/dictation" }
-muxscope-hyprland-ui = { path = "../../crates/hyprland-ui" }
 
 [dev-dependencies]
 tempfile.workspace = true
