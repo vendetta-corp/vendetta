@@ -144,12 +144,42 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// Fix flaky tests here and Deploy in shop.
     nonisolated(unsafe) static var teams: [String: [String]] = [
         "t-lead": ["t-running", "t-approval", "t-checklist"],
-        // A manager with a long name, as the owner's, whose team is muted.
-        "t-boss": ["t-notes", "t-audit"],
+        // A manager with a long name, as the owner's, whose team is muted; the
+        // release checklist is in both its team and Release lead's.
+        "t-boss": ["t-notes", "t-audit", "t-checklist"],
         // Three levels in shop: Storefront lead > Checkout lead > its two.
         "t-store": ["t-checkout", "t-banner"],
         "t-checkout": ["t-payments", "t-tax"],
     ]
+    /// When each manager took each member, "manager>member", oldest first:
+    /// a member's managers are listed in this order, unlisted ones first.
+    nonisolated(unsafe) static var joined: [String] = ["t-lead>t-checklist", "t-boss>t-checklist"]
+
+    /// A chat's managers, oldest first, as the worker lists them.
+    static func managers(of id: String) -> [String] {
+        teams.filter { $0.value.contains(id) }.map(\.key)
+            .sorted { (joined.firstIndex(of: "\($0)>\(id)") ?? -1, $0) < (joined.firstIndex(of: "\($1)>\(id)") ?? -1, $1) }
+    }
+
+    /// Whether `manager` is `member` or beneath it at any depth: making
+    /// `member` its manager would make a cycle.
+    static func beneath(_ manager: String, _ member: String) -> Bool {
+        var stack = [manager], seen: Set<String> = []
+        while let current = stack.popLast() {
+            if current == member { return true }
+            if seen.insert(current).inserted { stack += managers(of: current) }
+        }
+        return false
+    }
+
+    /// Adds `manager` to `member`'s managers.
+    static func link(_ manager: String, _ member: String) {
+        guard teams[manager]?.contains(member) != true else { return }
+        teams[manager, default: []].append(member)
+        joined.removeAll { $0 == "\(manager)>\(member)" }
+        joined.append("\(manager)>\(member)")
+    }
+
     /// Muted chats, as the worker keeps them: Release lead started Fix flaky
     /// tests, so it started muted.
     nonisolated(unsafe) static var muted: Set<String> = [
@@ -554,7 +584,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 MockSocket.deleted.insert(id)
                 if id == "h-6" { event(["type": "topic_deleted", "topic": "t-docs"]) }
                 value = [:]
-            case "create", "assign", "release":
+            case "create", "assign", "release", "managers":
                 team(frame)
                 return
             case "team_choices", "set_team_choice":
@@ -966,8 +996,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 Self.created.append((id, manager ? "\(project.capitalized) manager" : named, group))
                 if manager {
-                    for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
-                    Self.teams[id] = members
+                    // Its members keep the managers they had.
+                    Self.teams[id] = []
+                    for member in members { Self.link(id, member) }
                     if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
                 }
                 topics([id] + members)
@@ -984,31 +1015,30 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             if manager == "t-master" { return refuse("The Master is never a manager") }
             if members.contains(manager) { return refuse("An agent cannot manage itself") }
             // The worker refuses a cycle: a member may not be above its new manager.
-            var above = manager
-            var seen: Set<String> = []
-            while let lead = Self.teams.first(where: { $0.value.contains(above) })?.key, seen.insert(lead).inserted {
-                if members.contains(lead) { return refuse("That would make a team that manages itself") }
-                above = lead
+            if members.contains(where: { Self.beneath(manager, $0) }) {
+                return refuse("That would make an agent its own manager")
             }
-            let before = Self.teams.filter { $0.value.contains(where: members.contains) }.map(\.key)
-            for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
-            Self.teams[manager, default: []] += members
+            // A member keeps the managers it had.
+            for member in members { Self.link(manager, member) }
             let told = !Self.stopped.contains(manager)
             var value: [String: JSON] = ["manager": key(manager), "members": .array(members.map(key)), "notified": .bool(told)]
             if !told { value["notice_error"] = "The agent is not running" }
             answer(.object(value))
-            topics([manager] + before + members)
+            topics([manager] + members)
         case "release":
             let chats = (args["topics"].array ?? []).compactMap(\.string)
+            let only = args["manager"].string
             var released: [String] = [], dismissed: [String] = [], changed: [String] = []
-            // As the worker: a member leaves its team, a sub-manager keeping its
-            // own; a manager in no team is dismissed.
+            // As the worker: a member leaves `manager`'s team, or without it
+            // every team, a sub-manager keeping its own; a manager in no team
+            // is dismissed, and only when no manager is named.
             for chat in chats {
-                if let lead = Self.teams.first(where: { $0.value.contains(chat) })?.key {
-                    Self.teams[lead]?.removeAll { $0 == chat }
+                let leads = Self.managers(of: chat).filter { only == nil || $0 == only }
+                if !leads.isEmpty {
+                    for lead in leads { Self.teams[lead]?.removeAll { $0 == chat } }
                     released.append(chat)
-                    changed += [chat, lead]
-                } else if let team = Self.teams.removeValue(forKey: chat) {
+                    changed += [chat] + leads
+                } else if only == nil, let team = Self.teams.removeValue(forKey: chat) {
                     dismissed.append(chat)
                     changed += [chat] + team
                 }
@@ -1017,6 +1047,24 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "released": .array(released.map(key)), "dismissed": .array(dismissed.map(key)), "notified": true,
             ])
             topics(changed)
+        case "managers":
+            let chat = args["topic"].string ?? ""
+            let wanted = (args["managers"].array ?? []).compactMap(\.string)
+            if chat == "t-master" { return refuse("The Master never joins a team") }
+            if wanted.contains("t-master") { return refuse("The Master is never a manager") }
+            if wanted.contains(chat) { return refuse("An agent cannot manage itself") }
+            let before = Self.managers(of: chat)
+            let added = wanted.filter { !before.contains($0) }, removed = before.filter { !wanted.contains($0) }
+            if added.contains(where: { Self.beneath($0, chat) }) {
+                return refuse("That would make an agent its own manager")
+            }
+            for lead in removed { Self.teams[lead]?.removeAll { $0 == chat } }
+            for lead in added { Self.link(lead, chat) }
+            answer([
+                "agent": key(chat), "managers": .array(Self.managers(of: chat).map(key)),
+                "added": .array(added.map(key)), "removed": .array(removed.map(key)), "notified": true,
+            ])
+            topics([chat] + added + removed)
         default:
             break
         }

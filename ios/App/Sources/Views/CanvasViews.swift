@@ -1406,7 +1406,7 @@ struct CanvasWindowView: View, Equatable {
                 .font(.system(size: bar * 0.44, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(Quiet.ink)
-            TeamTagMark(topic: topic, size: bar * 0.3)
+            TeamTagMark(topic: topic, size: bar * 0.3, opens: false)
             if let topic { MutedMark(topic: topic, size: bar * 0.34) }
             // Its chat's topic events are newer than the board's read.
             let kept = topic?.kept ?? window.kept

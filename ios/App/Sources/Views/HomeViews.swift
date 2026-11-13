@@ -1265,7 +1265,7 @@ struct ManagerPicker: View {
                     } header: {
                         Text("Agents")
                     } footer: {
-                        Text("The agent you choose becomes their manager. Muxscope tells it who joined.")
+                        Text("The agent you choose manages them too; they keep their other managers. Muxscope tells it who joined.")
                     }
                 }
                 if candidates.isEmpty {
@@ -1286,7 +1286,7 @@ struct ManagerPicker: View {
 
     private func row(_ topic: Topic) -> some View {
         let state = model.state
-        let team = state.topics.values.filter { $0.managedBy == topic.id }.count
+        let team = state.topics.values.filter { $0.managers.contains(topic.id) }.count
         let exited = topic.state == .exited
         return Button {
             assigning = topic.id
@@ -1307,7 +1307,7 @@ struct ManagerPicker: View {
                             .foregroundStyle(exited ? Color.secondary : Color.primary)
                     }
                     HStack(spacing: 6) {
-                        TeamTagMark(topic: topic, followed: true)
+                        TeamTagMark(topic: topic, followed: true, opens: false)
                         Text(
                             [state.projectName(topic), topic.manager ? (team == 1 ? "1 member" : "\(team) members") : nil]
                                 .compactMap { $0 }.joined(separator: " · ")
@@ -1349,7 +1349,7 @@ struct PinsSheet: View {
                         Label {
                             HStack(spacing: 6) {
                                 Text(model.state.displayName(chat)).lineLimit(1)
-                                TeamTagMark(topic: model.listing.topics[chat])
+                                TeamTagMark(topic: model.listing.topics[chat], opens: false)
                             }
                         } icon: {
                             Image(systemName: "bubble.left")
@@ -1677,5 +1677,95 @@ struct OverviewLists: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Chooses a chat's managers: those it has, checked, oldest first, then any
+/// other agent but the Master and those in its own team at any depth, which
+/// would make a cycle. Save sets exactly the ones checked (`managers`); one
+/// newly checked becomes a manager. The server's refusal shows as a toast.
+struct ManagersSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    @State private var chosen: [String]?
+    @State private var query = ""
+    @State private var saving = false
+
+    var body: some View {
+        let state = model.state
+        let current = state.topics[topic]?.managers ?? []
+        let picked = chosen ?? current
+        let theirs = current.compactMap { state.topics[$0] }
+        let others = state.tree(filter: query).sections.flatMap(\.topics)
+            .filter { $0.id != topic && !$0.master && !current.contains($0.id) && !state.under($0.id, topic) }
+        NavigationStack {
+            List {
+                if !theirs.isEmpty {
+                    Section("Its Managers") { ForEach(theirs) { row($0, picked: picked) } }
+                }
+                Section {
+                    ForEach(others) { row($0, picked: picked) }
+                } header: {
+                    Text("Agents")
+                } footer: {
+                    Text("It shows beneath each of its managers, and each hears what it does. Muxscope tells the managers added and removed.")
+                }
+            }
+            .searchable(text: $query, prompt: "Agents")
+            .disabled(saving)
+            .navigationTitle("Managers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving {
+                        ProgressView()
+                    } else {
+                        Button("Save") { save(picked) }
+                            .disabled(picked == current)
+                            .accessibilityIdentifier("managers-save")
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ candidate: Topic, picked: [String]) -> some View {
+        let on = picked.contains(candidate.id)
+        let exited = candidate.state == .exited
+        return Button {
+            Haptics.select()
+            var next = picked
+            if on { next.removeAll { $0 == candidate.id } } else { next.append(candidate.id) }
+            chosen = next
+        } label: {
+            HStack(spacing: 12) {
+                RowMark(state: candidate.state, picture: candidate.picture, size: 36, dimmed: exited)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(candidate.title).font(.body.weight(.medium)).lineLimit(1)
+                        .foregroundStyle(exited ? Color.secondary : Color.primary)
+                    Text(model.state.projectName(candidate)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("managers-\(candidate.id)")
+    }
+
+    private func save(_ picked: [String]) {
+        saving = true
+        Task {
+            let changed = await model.setManagers(topic: topic, picked)
+            saving = false
+            if changed { dismiss() }
+        }
     }
 }

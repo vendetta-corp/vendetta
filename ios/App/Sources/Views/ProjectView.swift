@@ -233,16 +233,18 @@ struct ProjectView: View {
     private func team(_ row: TreeRow) -> some View {
         let folds = FoldedTeams(foldedRaw)
         ForEach(row.lines(folded: folds, searching: false)) { line in
-            let fold = TeamFold(row: line.row, folded: folds.contains(line.id)) {
+            let fold = TeamFold(row: line.row, folded: folds.contains(line.row.id)) {
                 Haptics.select()
                 var folds = FoldedTeams(foldedRaw)
-                folds.toggle(line.id)
+                folds.toggle(line.row.id)
                 withAnimation(.quietMotion) { foldedRaw = folds.raw }
             }
             if line.topic.isPlaceholder {
-                DeclaredAgentRow(topic: line.topic, depth: line.depth, team: fold)
+                DeclaredAgentRow(topic: line.topic, depth: line.depth, ancestors: line.ancestors, team: fold)
             } else {
-                ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, team: fold) { stopping = $0 }
+                ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, ancestors: line.ancestors, team: fold) {
+                    stopping = $0
+                }
             }
         }
     }
@@ -270,7 +272,7 @@ struct ProjectView: View {
 
     /// A quiet section label: the section's name, its agents by state, and how many.
     private func label(_ title: String, rows: [TreeRow], extra: Int = 0, counts: Bool = false) -> some View {
-        let agents = rows.flatMap { [$0.topic] + $0.members }
+        let agents = rows.flatMap { [$0.topic] + $0.members }.once
         let byState = counts
             ? AgentState.allCases.filter { $0 != .exited }.map { state in
                 StateCount(state: state, count: agents.filter { $0.state == state }.count + (state == .starting ? extra : 0))
@@ -398,6 +400,8 @@ struct DeclaredAgentRow: View {
     @Environment(AppModel.self) private var model
     var topic: Topic
     var depth = 0
+    /// The chats it is drawn beneath, the top first.
+    var ancestors: [String] = []
     var team: TeamFold? = nil
 
     var body: some View {
@@ -431,7 +435,7 @@ struct DeclaredAgentRow: View {
         .padding(.vertical, Quiet.Metrics.rowPad)
         .frame(minHeight: Quiet.Metrics.row2)
         .accessibilityElement(children: .contain)
-        .modifier(TeamIndent(topic: topic, depth: depth, team: team))
+        .modifier(TeamIndent(topic: topic, depth: depth, ancestors: ancestors, team: team))
         .accessibilityIdentifier("declared-\(agent?.id ?? topic.id)")
     }
 }

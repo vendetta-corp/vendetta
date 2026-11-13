@@ -990,9 +990,9 @@ final class AppModelTests: XCTestCase {
     }
 
     func testTeamsNestAndChangeThroughTheWorker() async throws {
-        let seeded = MockSocket.teams
+        let seeded = (MockSocket.teams, MockSocket.joined)
         defer {
-            MockSocket.teams = seeded
+            (MockSocket.teams, MockSocket.joined) = seeded
             MockSocket.created = []
             MockSocket.newGroups = [:]
         }
@@ -1007,22 +1007,22 @@ final class AppModelTests: XCTestCase {
         // Adding Refactor to the team: its chat follows.
         let added = await model.assign(["t-question"], to: "t-lead")
         XCTAssertTrue(added)
-        let joined = await wait { model.state.topics["t-question"]?.managedBy == "t-lead" }
+        let joined = await wait { model.state.topics["t-question"]?.managers == ["t-lead"] }
         XCTAssertTrue(joined)
         // A manager cannot join a team beneath it: refused, and nothing changes.
         let refused = await model.assign(["t-lead"], to: "t-running")
         XCTAssertFalse(refused)
         XCTAssertEqual(model.toast?.isError, true)
-        XCTAssertNil(model.state.topics["t-lead"]?.managedBy)
+        XCTAssertEqual(model.state.topics["t-lead"]?.managers, [])
         // A member leaves; then the team ends and the rest are free.
         let left = await model.release(["t-question"])
         XCTAssertTrue(left)
-        let free = await wait { model.state.topics["t-question"]?.managedBy == nil }
+        let free = await wait { model.state.topics["t-question"]?.managers == [] }
         XCTAssertTrue(free)
         let ended = await model.release(["t-lead"])
         XCTAssertTrue(ended)
         let dissolved = await wait {
-            model.state.topics["t-lead"]?.manager == false && model.state.topics.values.allSatisfy { $0.managedBy != "t-lead" }
+            model.state.topics["t-lead"]?.manager == false && model.state.topics.values.allSatisfy { !$0.managers.contains("t-lead") }
         }
         XCTAssertTrue(dissolved)
         // A new manager starts showing as starting, then leads the agents it was given.
@@ -1036,13 +1036,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(started)
         XCTAssertEqual(model.toast?.isWarning, true, "an unbriefed manager is a warning")
         let manager = try XCTUnwrap(model.state.topics.values.first { $0.manager && $0.id.hasPrefix("t-new-") })
-        XCTAssertEqual(model.state.topics["t-thinking"]?.managedBy, manager.id)
+        XCTAssertEqual(model.state.topics["t-thinking"]?.managers, [manager.id])
         XCTAssertTrue(model.startingAgents(in: "shop").isEmpty, "its chat replaced the placeholder")
     }
 
     func testThreeLevelTeamsNestAndASubManagerLeavesKeepingItsOwn() async throws {
-        let seeded = MockSocket.teams
-        defer { MockSocket.teams = seeded }
+        let seeded = (MockSocket.teams, MockSocket.joined)
+        defer { (MockSocket.teams, MockSocket.joined) = seeded }
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
@@ -1052,20 +1052,71 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(store.team.map(\.id), ["t-checkout", "t-banner"])
         XCTAssertEqual(Set(store.team[0].team.map(\.id)), ["t-payments", "t-tax"])
         XCTAssertEqual(store.lines(folded: FoldedTeams(), searching: false).map(\.depth), [0, 1, 2, 2, 1])
-        XCTAssertEqual(store.lines(folded: FoldedTeams("t-checkout"), searching: false).map(\.id), ["t-store", "t-checkout", "t-banner"])
+        XCTAssertEqual(store.lines(folded: FoldedTeams("t-checkout"), searching: false).map(\.id), ["t-store", "t-store/t-checkout", "t-store/t-banner"])
         // A sub-manager released leaves its team and keeps its own.
         let left = await model.release(["t-checkout"])
         XCTAssertTrue(left)
         let moved = await wait {
-            model.state.topics["t-checkout"]?.managedBy == nil && model.state.topics["t-checkout"]?.manager == true
+            model.state.topics["t-checkout"]?.managers == [] && model.state.topics["t-checkout"]?.manager == true
         }
         XCTAssertTrue(moved)
-        XCTAssertEqual(model.state.topics["t-tax"]?.managedBy, "t-checkout")
+        XCTAssertEqual(model.state.topics["t-tax"]?.managers, ["t-checkout"])
         // And joins again: a manager may be another's member.
         let joined = await model.assign(["t-checkout"], to: "t-store")
         XCTAssertTrue(joined)
-        let back = await wait { model.state.topics["t-checkout"]?.managedBy == "t-store" }
+        let back = await wait { model.state.topics["t-checkout"]?.managers == ["t-store"] }
         XCTAssertTrue(back)
+    }
+
+    /// The release checklist is in Release lead's team and the long-named
+    /// manager's: it shows beneath each, oldest first. Adding a manager keeps
+    /// the others; releasing from one keeps the rest; Managers… sets the
+    /// exact set; a cycle is refused, changing nothing.
+    func testAMemberOfSeveralManagersShowsBeneathEachAndTheyChange() async throws {
+        let seeded = (MockSocket.teams, MockSocket.joined)
+        defer { (MockSocket.teams, MockSocket.joined) = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(model.state.topics["t-checklist"]?.managers, ["t-lead", "t-boss"])
+        let mux = try XCTUnwrap(model.state.tree().sections.first { $0.title == "muxscope" })
+        let lines = mux.rows.flatMap { $0.lines(folded: FoldedTeams(), searching: false) }
+        let checklist = lines.filter { $0.topic.id == "t-checklist" }
+        XCTAssertEqual(Set(checklist.map(\.parent)), ["t-lead", "t-boss"])
+        XCTAssertEqual(Set(lines.map(\.id)).count, lines.count)
+        XCTAssertEqual(mux.topics.filter { $0.id == "t-checklist" }.count, 1, "counted once")
+        for line in checklist {
+            guard case .member(let names, also: true) = TeamTag.of(line.topic, in: model.listing.topics, under: line.parent) else {
+                return XCTFail("beneath one manager, the tag names the other")
+            }
+            XCTAssertEqual(names, [model.state.displayName(line.parent == "t-lead" ? "t-boss" : "t-lead")])
+        }
+        // Adding a manager keeps the others.
+        let added = await model.assign(["t-checklist"], to: "t-question")
+        XCTAssertTrue(added)
+        let three = await wait { model.state.topics["t-checklist"]?.managers == ["t-lead", "t-boss", "t-question"] }
+        XCTAssertTrue(three)
+        // Releasing from one manager keeps the rest.
+        let left = await model.release(["t-checklist"], from: "t-boss")
+        XCTAssertTrue(left)
+        XCTAssertEqual(model.toast?.text, "Removed from \(model.state.displayName("t-boss"))'s team")
+        let two = await wait { model.state.topics["t-checklist"]?.managers == ["t-lead", "t-question"] }
+        XCTAssertTrue(two)
+        // A cycle is refused, changing nothing: Release lead cannot be managed by its member.
+        let refused = await model.setManagers(topic: "t-lead", ["t-checklist"])
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.state.topics["t-lead"]?.managers, [])
+        // Managers… sets exactly the set chosen.
+        let set = await model.setManagers(topic: "t-checklist", ["t-question", "t-boss"])
+        XCTAssertTrue(set)
+        let exact = await wait { model.state.topics["t-checklist"]?.managers == ["t-question", "t-boss"] }
+        XCTAssertTrue(exact)
+        // None: out of every team.
+        let none = await model.setManagers(topic: "t-checklist", [])
+        XCTAssertTrue(none)
+        let free = await wait { model.state.topics["t-checklist"]?.managers == [] }
+        XCTAssertTrue(free)
     }
 
     /// Project files arrive on connecting and follow each decision: a trust of a
@@ -1440,7 +1491,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(menu.title, "Fix flaky tests")
         XCTAssertEqual(
             titles(menu),
-            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Managers…", "Stop Agent", "Delete Agent…"]])
         XCTAssertFalse(try XCTUnwrap(action(menu, "Interrupt")).attributes.contains(.disabled))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Stop Agent")).attributes.contains(.destructive))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Delete Agent…")).attributes.contains(.destructive))
@@ -1458,7 +1509,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(
             titles(board),
             [["Open Chat", "Send Voice Note"], ["Interrupt"],
-             ["Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+             ["Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Managers…", "Stop Agent", "Delete Agent…"]])
         var muted = running
         muted.muted = true
         XCTAssertNotNil(action(ChatAction.uiMenu(for: muted, title: "Fix flaky tests", interrupt: false, pinned: false, interrupting: false) { _ in }, "Unmute"))

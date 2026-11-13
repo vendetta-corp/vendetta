@@ -163,7 +163,7 @@ extension AppModel {
         switch route {
         case .topic(let id?):
             guard let topic = listing.topics[id] else { return nil }
-            if let team = topic.manager ? managerColor(topic) : managerColor(id: topic.managedBy) { return team }
+            if let team = topic.manager ? managerColor(topic) : managerColor(id: topic.managers.first) { return team }
             return projectColor(listing.projectName(topic))
         case .project(let name), .projectTasks(let name), .projectSchedules(let name):
             return projectColor(name)
