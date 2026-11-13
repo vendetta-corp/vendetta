@@ -558,34 +558,45 @@ struct MessageContent: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
-            switch message.kind {
-            case .image, .video, .album:
-                ImageGrid(blobs: message.blobs, message: message)
-                if !message.text.isEmpty { RichText(linked(message.text)) }
-            case .audio:
-                // An agent's audio file: its name titles it, the link's text under it.
-                if let blob = message.blobs.first { AudioFileRow(blob: blob, label: message.text, message: message) }
-            case .speech, .voice:
-                if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
-                if let transcript = message.transcript, !transcript.isEmpty {
-                    VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
-                }
-                if !message.text.isEmpty { RichText(linked(message.text)) }
-            case .document:
-                if let blob = message.blobs.first { DocumentBubble(blob: blob) }
-                if !message.text.isEmpty { RichText(linked(message.text)) }
-            case .text:
-                text
-                // A history copy of a reply carries its photos and videos.
-                if !message.media.isEmpty { ImageGrid(blobs: message.media, message: message) }
-                ForEach(message.blobs.filter(\.isAudioFile)) { blob in
-                    AudioFileRow(blob: blob, label: "", message: message)
-                }
-                if let marks = message.marks, !marks.isEmpty { MarkedReply(message: message, marks: marks) }
-                // Interactive pages the agent linked travel with its reply.
-                ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
-                    PageCard(blob: page, topic: message.topic)
-                }
+            messageBody
+            // The owner's files on their way up, in pieces.
+            if message.delivery == .sending, let client = message.clientId,
+                message.blobs.contains(where: { $0.id.hasPrefix("local-") })
+            {
+                UploadBar(message: message, client: client)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var messageBody: some View {
+        switch message.kind {
+        case .image, .video, .album:
+            ImageGrid(blobs: message.blobs, message: message)
+            if !message.text.isEmpty { RichText(linked(message.text)) }
+        case .audio:
+            // An agent's audio file: its name titles it, the link's text under it.
+            if let blob = message.blobs.first { AudioFileRow(blob: blob, label: message.text, message: message) }
+        case .speech, .voice:
+            if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
+            if let transcript = message.transcript, !transcript.isEmpty {
+                VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
+            }
+            if !message.text.isEmpty { RichText(linked(message.text)) }
+        case .document:
+            if let blob = message.blobs.first { DocumentBubble(blob: blob) }
+            if !message.text.isEmpty { RichText(linked(message.text)) }
+        case .text:
+            text
+            // A history copy of a reply carries its photos and videos.
+            if !message.media.isEmpty { ImageGrid(blobs: message.media, message: message) }
+            ForEach(message.blobs.filter(\.isAudioFile)) { blob in
+                AudioFileRow(blob: blob, label: "", message: message)
+            }
+            if let marks = message.marks, !marks.isEmpty { MarkedReply(message: message, marks: marks) }
+            // Interactive pages the agent linked travel with its reply.
+            ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
+                PageCard(blob: page, topic: message.topic)
             }
         }
     }
@@ -837,5 +848,45 @@ extension View {
             .environment(\.messageInk, MessageInk(text: Quiet.ink2UI))
             .foregroundStyle(Quiet.ink2)
             .frame(maxWidth: 680, alignment: .leading)
+    }
+}
+
+/// How far a message's files have uploaded, with a control that stops it:
+/// the message then waits as failed, to send again from where it stopped.
+struct UploadBar: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    let client: String
+
+    var body: some View {
+        if let progress = model.uploadProgress[client] {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Uploading \(Int((progress * 100).rounded(.down)))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Quiet.muted)
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .tint(Color.app)
+                }
+                Button {
+                    model.cancelUpload(message)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Quiet.ink2)
+                        .frame(width: 24, height: 24)
+                        .background(Quiet.paper3, in: RoundedRectangle(cornerRadius: 6))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop uploading")
+                .accessibilityIdentifier("upload-cancel")
+            }
+            .frame(maxWidth: ImageGrid.width)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("upload-progress")
+        }
     }
 }

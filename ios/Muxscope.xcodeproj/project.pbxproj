@@ -19,6 +19,7 @@
 		EF9411E423CEE523813F174A /* MockPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1521C8FF6C7F3EEF183B2AF7 /* MockPlanner.swift */; };
 		F81410475CE439B69717A769 /* MockWorld.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8895A010BF682E8EBA76CE35 /* MockWorld.swift */; };
 		284D4325687CD6164242D017 /* VideoRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 348443F84D868B8E7244DDCE /* VideoRetryTests.swift */; };
+		D47C2B21640278A870E400C5 /* UploadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07183327F54FF0D914CD3FD7 /* UploadTests.swift */; };
 		97C384AAC3C89427C5A56130 /* VideoPlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3C84B269D3A3D0F90DC451 /* VideoPlaybackTests.swift */; };
 		09095FBD76980B3160163437 /* VideoHandoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBC27658FCB01EBA3F8A5B1 /* VideoHandoverTests.swift */; };
 		934FA510889DE0C7F4A41C70 /* VideoCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 053814887D2CA8120AA5974C /* VideoCacheTests.swift */; };
@@ -62,6 +63,7 @@
 		1650870CEE0B307310EE69DC /* MessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF13CEA12F9642022B693B8C /* MessageRow.swift */; };
 		175179C3C60540C53C04F5EA /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46AFF7C462168BABA2843C9E /* Media.swift */; };
 		1AA93E662730EE60A7BA3BAE /* Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2CA04BAF4C2CCE96C803FB1 /* Video.swift */; };
+		BBD466262769C56B865CF36B /* Uploads.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9CE6C51AF2FAF5F1657C98D /* Uploads.swift */; };
 		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
 		65D0A6E9357766EB0A5024EE /* NewChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19C34E4521E120E1ECD6160 /* NewChatScreen.swift */; };
 		73608F5E8176F581E988BE87 /* FullComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D849189E490A2EA346A0B34B /* FullComposer.swift */; };
@@ -135,6 +137,7 @@
 		1521C8FF6C7F3EEF183B2AF7 /* MockPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockPlanner.swift; sourceTree = "<group>"; };
 		8895A010BF682E8EBA76CE35 /* MockWorld.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockWorld.swift; sourceTree = "<group>"; };
 		348443F84D868B8E7244DDCE /* VideoRetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoRetryTests.swift; sourceTree = "<group>"; };
+		07183327F54FF0D914CD3FD7 /* UploadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadTests.swift; sourceTree = "<group>"; };
 		3B3C84B269D3A3D0F90DC451 /* VideoPlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlaybackTests.swift; sourceTree = "<group>"; };
 		0FBC27658FCB01EBA3F8A5B1 /* VideoHandoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoHandoverTests.swift; sourceTree = "<group>"; };
 		053814887D2CA8120AA5974C /* VideoCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoCacheTests.swift; sourceTree = "<group>"; };
@@ -216,6 +219,7 @@
 		D7EFD773BF5C22DF9DC8A732 /* alert-ping.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "alert-ping.wav"; sourceTree = "<group>"; };
 		DE12EAEF2AE27DD2C2204438 /* LinkText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkText.swift; sourceTree = "<group>"; };
 		E2CA04BAF4C2CCE96C803FB1 /* Video.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Video.swift; sourceTree = "<group>"; };
+		F9CE6C51AF2FAF5F1657C98D /* Uploads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploads.swift; sourceTree = "<group>"; };
 		E86769D60DE221BCED5C0FAB /* MediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViews.swift; sourceTree = "<group>"; };
 		EAE13AC499B1CAECEC4FE969 /* Accent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Accent.swift; sourceTree = "<group>"; };
 		F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViews.swift; sourceTree = "<group>"; };
@@ -350,6 +354,7 @@
 			isa = PBXGroup;
 			children = (
 				348443F84D868B8E7244DDCE /* VideoRetryTests.swift */,
+				07183327F54FF0D914CD3FD7 /* UploadTests.swift */,
 				3B3C84B269D3A3D0F90DC451 /* VideoPlaybackTests.swift */,
 				0FBC27658FCB01EBA3F8A5B1 /* VideoHandoverTests.swift */,
 				053814887D2CA8120AA5974C /* VideoCacheTests.swift */,
@@ -409,6 +414,7 @@
 				10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */,
 				E5F44BF6501E58FDBDCF1FAF /* MockSharing.swift */,
 				E2CA04BAF4C2CCE96C803FB1 /* Video.swift */,
+				F9CE6C51AF2FAF5F1657C98D /* Uploads.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -601,6 +607,7 @@
 				FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */,
 				8969041123A628A6097BF28D /* MockSharing.swift in Sources */,
 				1AA93E662730EE60A7BA3BAE /* Video.swift in Sources */,
+				BBD466262769C56B865CF36B /* Uploads.swift in Sources */,
 				FE658B6D09613C06E270342A /* VideoViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -610,6 +617,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				284D4325687CD6164242D017 /* VideoRetryTests.swift in Sources */,
+				D47C2B21640278A870E400C5 /* UploadTests.swift in Sources */,
 				97C384AAC3C89427C5A56130 /* VideoPlaybackTests.swift in Sources */,
 				09095FBD76980B3160163437 /* VideoHandoverTests.swift in Sources */,
 				934FA510889DE0C7F4A41C70 /* VideoCacheTests.swift in Sources */,

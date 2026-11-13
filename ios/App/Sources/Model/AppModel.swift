@@ -157,9 +157,10 @@ final class ChatFeed {
     }
 }
 
-/// An attachment prepared for upload.
+/// An attachment prepared for upload: its bytes, or, for a video or a large
+/// document, its file on this device, uploaded in pieces before the send.
 struct OutgoingAttachment: Equatable {
-    enum Kind: String { case photo, voice, document }
+    enum Kind: String { case photo, voice, document, video }
     var kind: Kind
     var mime: String
     var data: Data
@@ -167,12 +168,41 @@ struct OutgoingAttachment: Equatable {
     var duration: Int?
     /// A photo's small copy for the message box, made once when attached.
     var preview: UIImage? = nil
+    /// The file it is uploaded from, never read whole.
+    var file: URL? = nil
+    /// Its upload's ID, the same on every attempt so one cut short resumes.
+    var upload: String? = nil
+    /// A video's displayed size and length, for its tile while it uploads.
+    var width: Int? = nil
+    var height: Int? = nil
+    var durationMs: Int? = nil
+
+    /// Uploaded in pieces first, then named by its upload.
+    var uploads: Bool { file != nil }
+
+    var size: Int {
+        guard let file else { return data.count }
+        return ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0
+    }
+
+    /// A file sent in pieces: a video, or a document too large to go inline.
+    static func uploaded(
+        kind: Kind, file: URL, mime: String, fileName: String?, upload: String = UUID().uuidString,
+        width: Int? = nil, height: Int? = nil, durationMs: Int? = nil
+    ) -> OutgoingAttachment {
+        OutgoingAttachment(
+            kind: kind, mime: mime, data: Data(), fileName: fileName, duration: nil, file: file, upload: upload,
+            width: width, height: height, durationMs: durationMs)
+    }
 
     /// As a send carries it, and a new agent's first message.
     var wire: JSON {
-        var value: [String: JSON] = [
-            "kind": .string(kind.rawValue), "mime": .string(mime), "data": .string(data.base64EncodedString()),
-        ]
+        var value: [String: JSON] = ["kind": .string(kind.rawValue), "mime": .string(mime)]
+        if uploads, let upload {
+            value["upload"] = .string(upload)
+        } else {
+            value["data"] = .string(data.base64EncodedString())
+        }
         if let fileName { value["file_name"] = .string(fileName) }
         if let duration { value["duration"] = .number(Double(duration)) }
         return .object(value)
@@ -249,12 +279,18 @@ final class AppModel {
     /// A file another app shared or opened in Muxscope: a new chat opens with
     /// it attached, or the reason it can't be attached shows.
     func receiveShared(_ url: URL) {
-        defer { if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) } }
-        do {
-            let attachment = try DocumentPreparation.attachment(at: url)
-            shared = (shared ?? []).prefix(9) + [attachment]
-        } catch {
-            toast = Toast(text: "\(url.lastPathComponent): \(error.localizedDescription)", isError: true)
+        preparing += 1
+        Task {
+            defer {
+                preparing -= 1
+                if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+            }
+            do {
+                let attachment = try await FilePreparation.attachment(at: url)
+                shared = (shared ?? []).prefix(9) + [attachment]
+            } catch {
+                toast = Toast(text: "\(url.lastPathComponent): \(error.localizedDescription)", isError: true)
+            }
         }
     }
     var tasks: TaskList?
@@ -414,6 +450,15 @@ final class AppModel {
     /// launches with their pictures and recordings, so one rejected or failed
     /// goes again whole, and a restart still settles one accepted meanwhile.
     @ObservationIgnored var markSends: [String: MarkSend] = AppModel.loadMarkSends()
+    /// Sends whose files went in pieces, by client ID, until accepted.
+    @ObservationIgnored var uploadSends: [String: UploadSend] = AppModel.loadUploadSends()
+    /// How far each message's files have uploaded, 0 to 1, by client ID, while they do.
+    var uploadProgress: [String: Double] = [:]
+    /// Files being prepared to attach: a video converting, a file copying.
+    var preparing = 0
+    @ObservationIgnored var uploadTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var uploadWaiters: [String: (ask: Int, continuation: CheckedContinuation<WireUploadStatus?, Never>)] = [:]
+    @ObservationIgnored var uploadAsks = 0
     /// Sends out, by client ID, each keeping the app running in the background
     /// until Muxscope answers it, so leaving the app right after sending a
     /// voice note does not cut its upload short.
@@ -469,6 +514,7 @@ final class AppModel {
         // it waits as failed for the owner to send again or discard.
         chat.failUnconfirmed()
         keepVoiceNotesBounded()
+        Staging.tidy()
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
@@ -682,6 +728,7 @@ final class AppModel {
             // Replies to fetches on the old connection will not arrive.
             for id in Array(blobWaiters.keys) { failFetch(id) }
             failMedia()
+            failUploads()
             for id in Array(requests.keys) {
                 settle(id, .uncertain("The connection dropped before Muxscope replied."))
             }
@@ -710,6 +757,7 @@ final class AppModel {
         // A batch's events are applied in one pass, so views redraw once.
         let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
         for event in events {
+            receiveUploadStatus(event)
             observeInspection(event)
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
@@ -727,6 +775,7 @@ final class AppModel {
         applySuppression(events)
         if !launches.isEmpty && (!changes.topics.isEmpty || changes.groups) { arriveLaunches() }
         if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
+        if !uploadSends.isEmpty, !changes.isEmpty { settleAcceptedUploads() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,
@@ -740,7 +789,13 @@ final class AppModel {
             for (index, blob) in sent.enumerated() {
                 guard let id = blob["id"].string else { continue }
                 let local = "local-\(client)-\(index)"
-                if let uploads, uploads.indices.contains(index) {
+                if id.hasPrefix("m-") || (uploads?.indices.contains(index) == true && uploads?[index].uploads == true) {
+                    // An uploaded file: this device's copy becomes the blob's, never downloaded.
+                    let message = state.sent(clientId: client, in: event["message"]["topic"].string)
+                    if let message, let named = message.blobs.first(where: { $0.id == id }) {
+                        adoptUploaded(local, as: named, video: named.isVideo && message.kind != .document)
+                    }
+                } else if let uploads, uploads.indices.contains(index) {
                     blobs.store(id: id, data: uploads[index].data, mime: uploads[index].mime, keep: voice)
                 } else if !blobs.has(id), let url = blobs.url(local), let data = try? Data(contentsOf: url) {
                     blobs.store(id: id, data: data, mime: blob["mime"].string ?? "application/octet-stream", keep: voice)
@@ -913,7 +968,7 @@ final class AppModel {
     /// Sends a message the owner wrote, checking a silent link first, and
     /// fails it at once when it could not go: offline, it was not sent; a
     /// failed write may have reached Muxscope. Never sent again on its own.
-    private func sendOwned(_ frame: JSON, clientId: String) {
+    func sendOwned(_ frame: JSON, clientId: String) {
         let session = session
         Task { [weak self] in
             let delivery = await session?.sendChecked(frame) ?? .notSent
@@ -984,15 +1039,32 @@ final class AppModel {
         case (1, .photo): kind = .image
         case (1, .voice): kind = .voice
         case (1, .document): kind = .document
+        case (1, .video): kind = .video
         default: kind = .album
         }
-        let local = attachments.enumerated().map { index, attachment in
+        var attachments = attachments
+        var local: [Blob] = []
+        for (index, attachment) in attachments.enumerated() {
             let id = "local-\(clientId)-\(index)"
+            let size = attachment.size
             // Kept outside the caches until Muxscope has it or the owner discards it.
-            blobs.store(id: id, data: attachment.data, mime: attachment.mime, keep: true)
-            return Blob(
-                id: id, mime: attachment.mime, size: attachment.data.count,
-                fileName: attachment.fileName, duration: attachment.duration)
+            if let file = attachment.file {
+                // A file sent in pieces is copied (a clone), or moved from where it was staged.
+                let ext = attachment.fileName.map { ($0 as NSString).pathExtension }
+                guard let kept = blobs.store(
+                    id: id, file: file, mime: attachment.mime, ext: ext, keep: true, moving: Staging.contains(file))
+                else {
+                    toast = Toast(text: "\(attachment.fileName ?? "A file") can't be read.", isError: true)
+                    return false
+                }
+                Staging.remove(file)
+                attachments[index].file = kept
+            } else {
+                blobs.store(id: id, data: attachment.data, mime: attachment.mime, keep: true)
+            }
+            local.append(Blob(
+                id: id, mime: attachment.mime, size: size, width: attachment.width, height: attachment.height,
+                fileName: attachment.fileName, duration: attachment.duration, durationMs: attachment.durationMs))
         }
         change {
             $0.addOutgoing(
@@ -1009,6 +1081,13 @@ final class AppModel {
         if !attachments.isEmpty { frame["attachments"] = .array(attachments.map(\.wire)) }
         Haptics.send()
         holdAwake(clientId)
+        let files = attachments.filter(\.uploads)
+        if !files.isEmpty {
+            // Its videos and large files first, in pieces; the send once Muxscope holds them all.
+            sendAfterUploading(.object(frame), clientId: clientId, files: files, topic: topic)
+            scheduleSave()
+            return true
+        }
         // Offline, nothing went out; a write that failed on a live link may
         // have reached Muxscope, so it is unconfirmed rather than unsent.
         sendOwned(.object(frame), clientId: clientId)
@@ -1135,7 +1214,7 @@ final class AppModel {
         for index in 0..<MarkDraft.maxPictures + 2 { blobs.release("local-\(client)-m\(index)") }
     }
 
-    private func failLocal(clientId: String, message: String) {
+    func failLocal(clientId: String, message: String) {
         change { $0.applying(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)])).changes }
         Haptics.error()
         letSleep(clientId)
@@ -1194,6 +1273,8 @@ final class AppModel {
             }
             change { $0.discard(clientId: client) }
             localUploads[client] = nil
+            // The new send names the same uploads.
+            if uploadSends.removeValue(forKey: client) != nil { saveUploadSends() }
             release(message)
         case .rejected:
             guard let attachments = savedAttachments(message) else {
@@ -1209,7 +1290,17 @@ final class AppModel {
     /// A sent message's attachments, as this device cached them.
     private func savedAttachments(_ message: Message) -> [OutgoingAttachment]? {
         var attachments: [OutgoingAttachment] = []
+        var uploads = message.clientId.flatMap { uploadSends[$0]?.uploads } ?? []
         for blob in message.blobs {
+            // One sent in pieces goes again from its file, as the same upload.
+            if blob.isVideo || blob.id.hasPrefix("m-") || blob.size > DocumentPreparation.maxBytes {
+                guard let file = blobs.url(blob.id) ?? (blob.isVideo ? videoCache.file(blob) : nil) else { return nil }
+                let upload = uploads.isEmpty ? UUID().uuidString : uploads.removeFirst()
+                attachments.append(.uploaded(
+                    kind: blob.isVideo ? .video : .document, file: file, mime: blob.mime, fileName: blob.fileName,
+                    upload: upload, width: blob.width, height: blob.height, durationMs: blob.durationMs))
+                continue
+            }
             guard let url = blobs.url(blob.id), let data = try? Data(contentsOf: url) else { return nil }
             let kind: OutgoingAttachment.Kind =
                 message.kind == .voice ? .voice : blob.mime.hasPrefix("image/") ? .photo : .document
@@ -1238,6 +1329,11 @@ final class AppModel {
 
     func discard(_ message: Message) {
         guard let client = message.clientId else { return }
+        stopUploading(client)
+        if let send = uploadSends.removeValue(forKey: client) {
+            cancelUploads(send.uploads)
+            saveUploadSends()
+        }
         change { $0.discard(clientId: client) }
         localUploads[client] = nil
         release(message)

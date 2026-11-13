@@ -53,7 +53,7 @@ final class MediaTests: XCTestCase {
     func testDocumentsKeepNameAndType() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("notes.txt")
         try Data("hello".utf8).write(to: url)
-        let attachment = try DocumentPreparation.attachment(at: url)
+        let attachment = try FilePreparation.document(at: url, type: .plainText, owned: false)
         XCTAssertEqual(attachment.kind, .document)
         XCTAssertEqual(attachment.fileName, "notes.txt")
         XCTAssertEqual(attachment.mime, "text/plain")

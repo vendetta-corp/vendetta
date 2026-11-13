@@ -241,6 +241,30 @@ final class BlobCache: @unchecked Sendable {
         return url
     }
 
+    /// Stores a file as a blob without reading it: a copy (a clone on APFS),
+    /// or the file itself when `moving`. Named with `ext`, else by its MIME type.
+    @discardableResult
+    func store(id: String, file: URL, mime: String, ext: String? = nil, keep: Bool = false, moving: Bool = false) -> URL? {
+        let ext = ext.flatMap { $0.isEmpty ? nil : $0 } ?? UTType(mimeType: mime)?.preferredFilenameExtension ?? "bin"
+        let url = (keep ? kept ?? directory : directory).appendingPathComponent("\(safe(id)).\(ext)")
+        return lock.withLock {
+            guard url.standardizedFileURL != file.standardizedFileURL else { return url }
+            try? FileManager.default.removeItem(at: url)
+            do {
+                if moving {
+                    try FileManager.default.moveItem(at: file, to: url)
+                } else {
+                    try FileManager.default.copyItem(at: file, to: url)
+                }
+            } catch {
+                return nil
+            }
+            _ = indexed()
+            index?[safe(id)] = url
+            return url
+        }
+    }
+
     /// Moves a kept blob to the caches, where the system may clear it.
     func unkeep(_ id: String) {
         lock.withLock {

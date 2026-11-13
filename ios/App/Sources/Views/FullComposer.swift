@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 /// The composer's +: a photo or video from the library, a photo from the
 /// camera, or a file, each joining `attachments`, ten at most. A video goes as
-/// a file; whatever cannot be attached says why.
+/// a video, converted when it must be; a file over 20 MB uploads first;
+/// whatever cannot be attached says why.
 struct AttachButton: View {
     @Environment(AppModel.self) private var model
     @Binding var attachments: [OutgoingAttachment]
@@ -40,15 +41,9 @@ struct AttachButton: View {
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
-            let room = max(0, 10 - attachments.count)
-            for url in urls.prefix(room) {
-                do {
-                    attachments.append(try DocumentPreparation.attachment(at: url))
-                } catch {
-                    model.toast = .init(text: error.localizedDescription, isError: true)
-                }
-            }
+            let room = max(0, 10 - attachments.count - model.preparing)
             if urls.count > room { model.toast = Self.tooMany }
+            Self.prepare(urls.prefix(room).map { url -> () async throws -> OutgoingAttachment in { try await FilePreparation.attachment(at: url) } }, into: $attachments, model: model)
         }
     }
 
@@ -56,27 +51,43 @@ struct AttachButton: View {
 
     private func load(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        let room = max(0, 10 - attachments.count - model.preparing)
+        if items.count > room { model.toast = Self.tooMany }
+        Self.prepare(items.prefix(room).map { item -> () async throws -> OutgoingAttachment in { try await Self.attachment(item) } }, into: $attachments, model: model)
+        picked = []
+    }
+
+    /// Prepares files in order, each joining the attachments once ready
+    /// while the tray shows them preparing; each that can't says why.
+    @MainActor
+    static func prepare(
+        _ jobs: [() async throws -> OutgoingAttachment], into attachments: Binding<[OutgoingAttachment]>, model: AppModel
+    ) {
+        guard !jobs.isEmpty else { return }
+        model.preparing += jobs.count
         Task {
-            let room = max(0, 10 - attachments.count)
-            for item in items.prefix(room) {
+            for job in jobs {
                 do {
-                    attachments.append(try await Self.attachment(item))
+                    attachments.wrappedValue.append(try await job())
                 } catch {
                     model.toast = .init(text: error.localizedDescription, isError: true)
                 }
+                model.preparing -= 1
             }
-            if items.count > room { model.toast = Self.tooMany }
-            picked = []
         }
     }
 
-    /// A picked video as a file, read from a copy only once its size fits;
+    /// A picked video as the library's file, converted only when it must be;
     /// a picked photo as JPEG.
     static func attachment(_ item: PhotosPickerItem) async throws -> OutgoingAttachment {
         if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
             guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw MediaError.unreadable }
-            defer { try? FileManager.default.removeItem(at: movie.url.deletingLastPathComponent()) }
-            return try DocumentPreparation.attachment(at: movie.url)
+            do {
+                return try await FilePreparation.attachment(at: movie.url, owned: true)
+            } catch {
+                Staging.remove(movie.url)
+                throw error
+            }
         }
         guard let data = try await item.loadTransferable(type: Data.self) else { throw MediaError.unreadable }
         return try PhotoPreparation.jpeg(from: data)
@@ -85,27 +96,29 @@ struct AttachButton: View {
     /// Pasted pictures, videos, and files join the attachments as picked ones
     /// do, within the same ten; what a paste could not take says so.
     @MainActor
-    static func attach(_ pasted: PastedItems, to attachments: inout [OutgoingAttachment], model: AppModel) {
-        let room = max(0, 10 - attachments.count)
+    static func attach(_ pasted: PastedItems, to attachments: Binding<[OutgoingAttachment]>, model: AppModel) {
+        let room = max(0, 10 - attachments.wrappedValue.count - model.preparing)
         var taken = 0
         for image in pasted.images.prefix(room) {
             taken += 1
             do {
-                attachments.append(try PhotoPreparation.jpeg(from: image))
+                attachments.wrappedValue.append(try PhotoPreparation.jpeg(from: image))
             } catch {
                 model.toast = .init(text: error.localizedDescription, isError: true)
             }
         }
-        for file in pasted.files.prefix(room - taken) {
-            taken += 1
-            let name = (file.type.conforms(to: .movie) ? "Pasted video" : "Pasted file")
-                + (file.type.preferredFilenameExtension.map { ".\($0)" } ?? "")
-            do {
-                attachments.append(try DocumentPreparation.attachment(data: file.data, type: file.type, fileName: name))
-            } catch {
-                model.toast = .init(text: error.localizedDescription, isError: true)
+        let files = pasted.files.prefix(room - taken).map { file -> () async throws -> OutgoingAttachment in
+            {
+                let url = try Staging.write(file.data, name: file.name)
+                do {
+                    return try await FilePreparation.attachment(at: url, owned: true)
+                } catch {
+                    Staging.remove(url)
+                    throw error
+                }
             }
         }
+        prepare(files, into: attachments, model: model)
         if pasted.images.count + pasted.files.count > room {
             model.toast = tooMany
         } else if pasted.dropped > 0 {
@@ -191,13 +204,13 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     model.toast = .init(text: "This message can't take attachments.", isError: true)
                     return
                 }
-                AttachButton.attach(pasted, to: &attachments, model: model)
+                AttachButton.attach(pasted, to: $attachments, model: model)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .frame(maxHeight: .infinity, alignment: .top)
             .accessibilityIdentifier("full-composer")
-            if !attachments.isEmpty {
+            if !attachments.isEmpty || model.preparing > 0 {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }

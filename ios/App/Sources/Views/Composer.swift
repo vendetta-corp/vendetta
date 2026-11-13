@@ -50,7 +50,7 @@ struct Composer: View {
                 .padding(.top, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if !attachments.isEmpty {
+            if !attachments.isEmpty || model.preparing > 0 {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -262,7 +262,7 @@ struct Composer: View {
 
     /// Pasted pictures, videos, and files join the attachments as picked ones do, within the same ten.
     private func attach(_ pasted: PastedItems) {
-        AttachButton.attach(pasted, to: &attachments, model: model)
+        AttachButton.attach(pasted, to: $attachments, model: model)
     }
 }
 
@@ -402,6 +402,7 @@ struct CommandPicker: View {
 }
 
 struct AttachmentTray: View {
+    @Environment(AppModel.self) private var model
     @Binding var attachments: [OutgoingAttachment]
 
     var body: some View {
@@ -409,21 +410,12 @@ struct AttachmentTray: View {
             HStack(spacing: 8) {
                 ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
                     ZStack(alignment: .topTrailing) {
-                        Group {
-                            if attachment.kind == .photo, let image = attachment.preview {
-                                Image(uiImage: image).resizable().scaledToFill()
-                            } else {
-                                VStack(spacing: 4) {
-                                    Image(systemName: "doc.fill").font(.title2)
-                                    Text(attachment.fileName ?? "File").font(.caption2).lineLimit(2)
-                                }
-                                .padding(6)
-                            }
-                        }
-                        .frame(width: 64, height: 64)
-                        .background(Quiet.paper3)
-                        .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+                        chip(attachment)
+                            .frame(width: 64, height: 64)
+                            .background(Quiet.paper3)
+                            .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
                         Button {
+                            Staging.remove(attachments[index].file)
                             attachments.remove(at: index)
                         } label: {
                             Image(systemName: "xmark")
@@ -439,9 +431,43 @@ struct AttachmentTray: View {
                         .accessibilityLabel("Remove attachment")
                     }
                 }
+                // A video converting or a file copying, until it joins them.
+                ForEach(0..<model.preparing, id: \.self) { _ in
+                    VStack(spacing: 4) {
+                        ProgressView().controlSize(.small)
+                        Text("Preparing").font(.caption2).foregroundStyle(Quiet.muted)
+                    }
+                    .frame(width: 64, height: 64)
+                    .background(Quiet.paper3)
+                    .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("attachment-preparing")
+                }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func chip(_ attachment: OutgoingAttachment) -> some View {
+        if attachment.kind == .photo, let image = attachment.preview {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else if attachment.kind == .video {
+            VStack(spacing: 4) {
+                Image(systemName: "video.fill").font(.title2)
+                if let ms = attachment.durationMs {
+                    Text(MarkFormat.duration(ms)).font(.caption2).monospacedDigit()
+                }
+            }
+            .foregroundStyle(Quiet.ink2)
+            .accessibilityLabel("Video")
+        } else {
+            VStack(spacing: 4) {
+                Image(systemName: "doc.fill").font(.title2)
+                Text(attachment.fileName ?? "File").font(.caption2).lineLimit(2)
+            }
+            .padding(6)
         }
     }
 }
@@ -1252,6 +1278,11 @@ struct PastedItems {
     struct File {
         var data: Data
         var type: UTType
+
+        /// What it is called once attached.
+        var name: String {
+            (type.conforms(to: .movie) ? "Pasted video" : "Pasted file") + (type.preferredFilenameExtension.map { ".\($0)" } ?? "")
+        }
     }
 
     var images: [UIImage] = []

@@ -58,18 +58,9 @@ final class PasteTests: XCTestCase {
         XCTAssertEqual(pasted.dropped, 0)
     }
 
-    func testAPastedVideoAttachesAsADocumentWithinTheLimit() throws {
-        let attachment = try DocumentPreparation.attachment(
-            data: Data(repeating: 1, count: 64), type: .quickTimeMovie, fileName: "Pasted video.mov")
-        XCTAssertEqual(attachment.kind, .document)
-        XCTAssertEqual(attachment.mime, "video/quicktime")
-        XCTAssertEqual(attachment.fileName, "Pasted video.mov")
-        XCTAssertThrowsError(
-            try DocumentPreparation.attachment(
-                data: Data(count: DocumentPreparation.maxBytes + 1), type: .mpeg4Movie, fileName: "long.mp4")
-        ) { error in
-            XCTAssertEqual(error.localizedDescription, "Attachments must be at most 20 MB.")
-        }
+    func testAPastedVideoIsNamedAsOne() {
+        XCTAssertEqual(PastedItems.File(data: Data(), type: .quickTimeMovie).name, "Pasted video.mov")
+        XCTAssertEqual(PastedItems.File(data: Data(), type: .pdf).name, "Pasted file.pdf")
     }
 
     func testAPasteOfNothingAttachableIsCounted() {

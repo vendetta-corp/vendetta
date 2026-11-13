@@ -871,6 +871,24 @@ final class VideoCache {
         return task
     }
 
+    /// Takes a file this device already has whole as a blob's copy, as the
+    /// owner's own upload once Muxscope named it: moved, never downloaded.
+    @discardableResult
+    func adopt(_ blob: Blob, moving file: URL) -> URL? {
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
+        guard let size, VideoKeeping.whole(bytes: size.int64Value, size: blob.size) else { return nil }
+        let target = target(blob)
+        do {
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: file, to: target)
+        } catch {
+            return nil
+        }
+        trim(keeping: blob.id)
+        return target
+    }
+
     /// A copy that won't play goes, so the next player streams.
     func drop(_ id: String) { try? FileManager.default.removeItem(at: folder(id)) }
 
