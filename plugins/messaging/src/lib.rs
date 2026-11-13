@@ -256,10 +256,6 @@ pub struct AppSettings {
     /// Web Push for browsers that subscribe; on by default.
     #[serde(default)]
     pub web_push: web_push::WebPushSettings,
-    /// Show tool calls in the app's progress like Claude Code: one line per
-    /// call with a short summary of its input, never its output. Overrides
-    /// `[plugins.messaging.progress] tool_calls` for the app alone.
-    pub tool_calls: Option<bool>,
     /// The built web client's folder, served on the same port. Without it, the
     /// default install location is served when it holds a built client.
     pub web: Option<std::path::PathBuf>,
@@ -1028,14 +1024,14 @@ impl Platform {
     }
 
     /// What this platform's running-turn progress shows. The app shows each
-    /// response as its own message and always gets readable thinking, marked
-    /// for each device to show or hide; the others follow the settings.
+    /// response as its own message and always gets readable thinking and tool
+    /// calls, for each device to show or hide; the others follow the settings.
     fn progress(
         &self,
         mut progress: muxscope_protocol::ProgressContent,
     ) -> muxscope_protocol::ProgressContent {
-        if let Self::App(config, _) = self {
-            progress.tool_calls = config.tool_calls.unwrap_or(progress.tool_calls);
+        if let Self::App(..) = self {
+            progress.tool_calls = true;
             progress.separate_responses = true;
             progress.reasoning = true;
         }
@@ -1344,21 +1340,20 @@ mod tests {
     }
 
     #[test]
-    fn the_app_always_gets_marked_thinking_and_the_others_follow_the_settings() {
+    fn the_app_always_gets_marked_thinking_and_tool_calls_and_the_others_follow_the_settings() {
         let hidden = muxscope_protocol::ProgressContent {
             commentary: true,
             reasoning: false,
             tool_calls: false,
             separate_responses: false,
         };
-        let app = |tool_calls| {
+        let app = || {
             Platform::App(
                 AppSettings {
                     listen: app_listen(),
                     public_url: "wss://example.invalid/app".into(),
                     apns: None,
                     web_push: Default::default(),
-                    tool_calls,
                     web: None,
                 },
                 Arc::new(app_server::Options {
@@ -1370,10 +1365,9 @@ mod tests {
                 }),
             )
         };
-        let progress = app(None).progress(hidden);
+        let progress = app().progress(hidden);
         assert!(progress.reasoning && progress.separate_responses && progress.commentary);
-        assert!(!progress.tool_calls);
-        assert!(app(Some(true)).progress(hidden).tool_calls);
+        assert!(progress.tool_calls);
         let (discord, _) = discord_settings();
         for platform in [
             Platform::Discord(discord.discord.unwrap()),
