@@ -154,3 +154,115 @@
   font-size: var(--text-sm);
   padding: var(--space-sm) 0;
 }
+
+/* The inspector keeps to its column at every width: one column no wider than it,
+   a long name ellipsized, buttons wrapping, nothing running past its edge. */
+.inspector {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-x: hidden;
+}
+.inspector > * {
+  min-width: 0;
+}
+.inspector__card > :first-child {
+  flex: none;
+}
+.inspector__actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.inspector__actions > .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.inspector__section header > h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspector__section header > .btn {
+  flex: none;
+}
+.inspector__facts .q-ruled__value {
+  white-space: normal;
+}
+.inspector .terminal pre {
+  max-width: 100%;
+}
+
+/* Usage & Context beside the chat: the dialog's figures, two to a row. */
+.inspector__usage .usage {
+  gap: var(--space-sm);
+}
+.inspector__usage .usage__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.inspector__usage .usage__section h3 {
+  font-size: var(--text-xs);
+}
+
+/* The Team view: managers above to the top, the chat, its members beneath. */
+.team-view {
+  display: grid;
+  gap: var(--space-xs);
+}
+.team-view__label {
+  margin: 0;
+  font: 500 var(--text-2xs) / 1.3 var(--font-body);
+  color: var(--q-muted);
+}
+.team-view__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+.team-view__list .team-view__list,
+.team-view__above {
+  margin-left: var(--space-md);
+  padding-left: var(--space-xs);
+  border-left: var(--rule-hair) solid var(--q-rule);
+}
+.team-view__by {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--text-2xs);
+  color: var(--q-muted);
+}
+.team-view__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--q-ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.team-view__row:hover {
+  background: var(--q-paper-2);
+}
+.team-view__row.is-current {
+  cursor: default;
+  background: var(--q-paper-2);
+  font-weight: 600;
+}
+.team-view__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-view__tag {
+  margin-left: auto;
+}

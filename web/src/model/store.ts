@@ -185,6 +185,9 @@ export interface PageOrigin {
 /** A narration's piece of audio, base64, with the server's estimate of the whole reading's seconds. */
 type NarrationPart = { index: number; mime: string; data: string; length?: number };
 
+/** What the inspector shows beside a chat, besides its usage: its status, terminal, or team. */
+export type InspectorView = "status" | "terminal" | "team";
+
 export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string; reason?: Wire.Refusal; busy?: boolean } | { kind: "uncertain"; message: string };
 
 export interface Toast {
@@ -345,6 +348,8 @@ export class AppStore {
   deleting: ReadonlySet<string> = new Set();
   pairingError?: string;
   inspection?: Inspection;
+  /** The inspector's view beside a chat, kept across chats and reloads. */
+  inspectorView: InspectorView | undefined = (["status", "terminal", "team"] as const).find((v) => v === readLocal<unknown>("inspectorView", null));
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
   editingManagers?: string;
   voiceMode?: VoiceMode;
@@ -1438,6 +1443,18 @@ export class AppStore {
 
   closeInspection() {
     this.inspection = undefined;
+    if (this.inspectorView !== "team") this.inspectorView = undefined;
+    writeLocal("inspectorView", this.inspectorView ?? null);
+    this.changed();
+  }
+
+  /** The inspector's view, kept as the owner moves between chats: Status and Terminal read the chat shown, Team draws its hierarchy. */
+  showInspectorView(view: InspectorView | undefined, topic?: string) {
+    this.inspectorView = view;
+    writeLocal("inspectorView", view ?? null);
+    if (view === "status" || view === "terminal") {
+      if (topic) this.inspect(view, topic);
+    } else this.inspection = undefined;
     this.changed();
   }
 

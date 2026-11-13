@@ -1,6 +1,6 @@
 // The agent beside its chat on wide screens: status, terminal, plan, queue,
 // and photos. Narrow screens show status and terminal in a dialog.
-import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircle } from "lucide-react";
+import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
@@ -13,6 +13,8 @@ import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
 import { PlanView } from "./MessageRow";
+import { TeamView } from "./TeamView";
+import { UsagePanel } from "./Usage";
 
 /** A read-only copy of an agent's terminal screen. */
 export function TerminalView({ text }: { text: string }) {
@@ -113,6 +115,13 @@ export function Inspector({ topic }: { topic?: string }) {
   }, [list, info?.state]);
   const plan = status?.plan;
   const mine = inspection && inspection.topic === topic ? inspection : undefined;
+  const view = useApp((s) => s.inspectorView);
+  // The view stays as the owner moves between chats: Status and Terminal read the chat now shown.
+  useEffect(() => {
+    if (!topic || (view !== "status" && view !== "terminal")) return;
+    const now = store.inspection;
+    if (now?.topic !== topic || now.kind !== view) store.inspect(view, topic);
+  }, [topic, view]);
   const latest = list?.[list.length - 1];
 
   if (!topic || !info) {
@@ -165,12 +174,17 @@ export function Inspector({ topic }: { topic?: string }) {
         )}
       </RuledTable>
       <div className="inspector__actions">
-        <Button size="sm" icon={<Info size={15} />} onClick={() => store.inspect("status", topic)} pressed={mine?.kind === "status"}>
+        <Button size="sm" icon={<Info size={15} />} onClick={() => store.showInspectorView("status", topic)} pressed={view === "status"}>
           Status
         </Button>
-        <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.inspect("terminal", topic)} pressed={mine?.kind === "terminal"}>
+        <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.showInspectorView("terminal", topic)} pressed={view === "terminal"}>
           Terminal
         </Button>
+        {!info.master && (
+          <Button size="sm" icon={<Users size={15} />} onClick={() => store.showInspectorView(view === "team" ? undefined : "team", topic)} pressed={view === "team"}>
+            Team
+          </Button>
+        )}
         {voiceOn && (
           <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
             Voice
@@ -195,6 +209,15 @@ export function Inspector({ topic }: { topic?: string }) {
           </Button>
         )}
       </div>
+      {view === "team" && !info.master && (
+        <section className="inspector__section" aria-label="Team">
+          <header>
+            <h3>Team</h3>
+            <Button variant="ghost" size="sm" label="Close" icon={<span aria-hidden>×</span>} onClick={() => store.showInspectorView(undefined)} />
+          </header>
+          <TeamView topic={topic} />
+        </section>
+      )}
       {mine && (
         <section className="inspector__section">
           <header>
@@ -232,6 +255,7 @@ export function Inspector({ topic }: { topic?: string }) {
           )}
         </section>
       )}
+      <UsagePanel topic={topic} />
       <section className="inspector__section">
         <header>
           <h3>Photos and Videos</h3>
