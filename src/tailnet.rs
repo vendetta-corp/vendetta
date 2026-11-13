@@ -513,8 +513,7 @@ mod tests {
 
     #[test]
     fn the_admins_note_names_its_port_address() {
-        let node =
-            json!({"host": "arch.example.ts.net", "tags": ["tag:ssh"], "ports": [8743]});
+        let node = json!({"host": "arch.example.ts.net", "tags": ["tag:ssh"], "ports": [8743]});
         let admin = json!({"id": "admin", "port": 8743, "port_state": "served",
             "service": "svc:muxscope", "host": "muxscope.example.ts.net", "state": "waiting"});
         let address = address(&node, &admin);
