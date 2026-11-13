@@ -139,7 +139,8 @@ draws the [HUD](hud.md#desktop-hud).
 Muxscope's keys in the server itself, from `[plugins.host-tmux.keys]`, and binds them
 again whenever you change them; add nothing to `tmux.conf`. Each binding passes the exact
 client and socket, so the right terminal switches when several clients are attached.
-If Alt+s does nothing, check `tmux list-keys -T root M-s`, and the worker's log for the
+No key is bound until the table names it. If a bound Alt+s does nothing, check
+`tmux list-keys -T root M-s`, and the worker's log for the
 keys table. For a prefix binding, copy a line of
 `~/.local/state/muxscope/tmux/muxscope.conf` into `tmux.conf` as `bind-key s ...`.
 

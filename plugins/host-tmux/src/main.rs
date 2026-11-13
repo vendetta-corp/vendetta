@@ -199,6 +199,24 @@ impl Shortcuts {
     }
 }
 
+/// The hooks that record recently focused panes, which the previous agent reads.
+const HOOKS: [&str; 3] = [
+    "window-pane-changed[110]",
+    "session-window-changed[110]",
+    "client-session-changed[110]",
+];
+
+/// What a server with Muxscope's keys also gets.
+const SERVER: &str = concat!(
+    "# Recently focused panes, recorded in tmux itself, for the previous agent.\n",
+    "set-hook -g window-pane-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
+    "set-hook -g session-window-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
+    "set-hook -g client-session-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
+    "# Distinguish Shift+Enter from Enter in apps that request extended keys.\n",
+    "set -s extended-keys on\n",
+    "set -s extended-keys-format csi-u\n",
+);
+
 /// The keys `text` binds in the root table.
 fn bound(text: &str) -> BTreeSet<&str> {
     text.lines()
@@ -214,8 +232,16 @@ fn load(tmux: &Tmux, path: &Path, previous: Option<&str>, text: &str) -> Result<
         return Ok(());
     }
     let keeps = bound(text);
-    for key in bound(previous.unwrap_or_default()).difference(&keeps) {
+    let previous = previous.unwrap_or_default();
+    for key in bound(previous).difference(&keeps) {
         let _ = tmux.call(&["unbind-key", "-n", key]);
+    }
+    // The last key gone: the focus hooks go with it. The extended keys stay as
+    // they are, since the server's own config may want them too.
+    if previous.contains(SERVER) && !text.contains(SERVER) {
+        for hook in HOOKS {
+            let _ = tmux.call(&["set-hook", "-gu", hook]);
+        }
     }
     let path = path.to_str().context("Non-UTF8 state directory")?;
     tmux.call(&["source-file", path])?;
@@ -269,15 +295,10 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
             other => bail!("Unknown action {other}"),
         });
     }
-    lines.push_str(concat!(
-        "# Recently focused panes, recorded in tmux itself, for the previous agent.\n",
-        "set-hook -g window-pane-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
-        "set-hook -g session-window-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
-        "set-hook -g client-session-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
-        "# Distinguish Shift+Enter from Enter in apps that request extended keys.\n",
-        "set -s extended-keys on\n",
-        "set -s extended-keys-format csi-u\n",
-    ));
+    // Server-wide settings only for a server that has some of Muxscope's keys.
+    if !table.bindings().is_empty() {
+        lines.push_str(SERVER);
+    }
     Ok(lines)
 }
 
@@ -300,6 +321,19 @@ mod tests {
         assert!(toml::from_str::<Config>("[plugins.host-tmux]\ntab_label = true\n").is_err());
     }
 
+    /// Every action with a key.
+    fn all() -> GlobalKeys {
+        GlobalKeys {
+            chooser: "alt+s".into(),
+            history: "alt+d".into(),
+            overview: "alt+w".into(),
+            master: "alt+shift+a".into(),
+            previous: "alt+shift+d".into(),
+            agents: "alt+a".into(),
+            layout: "alt+z".into(),
+        }
+    }
+
     fn program() -> Vec<String> {
         vec!["/home/me/.local/bin/muxscope".into()]
     }
@@ -309,17 +343,17 @@ mod tests {
         let config: Config =
             toml::from_str("[plugins.host-tmux.keys]\nchooser = 'alt+x'\nagents = ''\n").unwrap();
         assert_eq!(config.plugins.tmux.keys.chooser, "alt+x");
-        assert_eq!(config.plugins.tmux.keys.history, "alt+d");
+        assert_eq!(config.plugins.tmux.keys.history, "");
         assert!(toml::from_str::<Config>("[plugins.host-tmux.keys]\nchoser = 'alt+x'\n").is_err());
     }
 
     #[test]
     fn a_key_no_longer_bound_is_found() {
-        let before = keys(&GlobalKeys::default(), &program()).unwrap();
+        let before = keys(&all(), &program()).unwrap();
         let table = GlobalKeys {
             chooser: "alt+x".into(),
             agents: String::new(),
-            ..GlobalKeys::default()
+            ..all()
         };
         let after = keys(&table, &program()).unwrap();
         let gone: Vec<_> = bound(&before).difference(&bound(&after)).copied().collect();
@@ -329,10 +363,10 @@ mod tests {
 
     #[test]
     fn paths_tmux_or_the_shell_would_read_are_refused() {
-        assert!(keys(&GlobalKeys::default(), &["/tmp/a#{b}/muxscope".into()]).is_err());
-        assert!(keys(&GlobalKeys::default(), &["/tmp/a'b/muxscope".into()]).is_err());
+        assert!(keys(&all(), &["/tmp/a#{b}/muxscope".into()]).is_err());
+        assert!(keys(&all(), &["/tmp/a'b/muxscope".into()]).is_err());
         let spaced = keys(
-            &GlobalKeys::default(),
+            &all(),
             &[
                 "/tmp/a b/muxscope".into(),
                 "--config".into(),
@@ -348,7 +382,7 @@ mod tests {
 
     #[test]
     fn bindings_cover_every_action_from_the_table() {
-        let text = keys(&GlobalKeys::default(), &program()).unwrap();
+        let text = keys(&all(), &program()).unwrap();
         for binding in [
             "bind-key -n M-s run-shell -C 'display-popup",
             "bind-key -n M-d ",
@@ -372,11 +406,23 @@ mod tests {
         let table = GlobalKeys {
             chooser: "alt+x".into(),
             agents: String::new(),
-            ..GlobalKeys::default()
+            ..all()
         };
         let text = keys(&table, &program()).unwrap();
         assert!(text.contains("bind-key -n M-x run-shell -C"));
         assert!(!text.contains("bind-key -n M-s"));
         assert!(!text.contains("select-window -t :0"));
+    }
+
+    #[test]
+    fn no_keys_leave_the_server_alone() {
+        let text = keys(&GlobalKeys::default(), &program()).unwrap();
+        assert!(bound(&text).is_empty(), "{text}");
+        assert!(!text.contains("set-hook") && !text.contains("extended-keys"), "{text}");
+        let one = GlobalKeys {
+            chooser: "alt+s".into(),
+            ..GlobalKeys::default()
+        };
+        assert!(keys(&one, &program()).unwrap().contains(SERVER));
     }
 }

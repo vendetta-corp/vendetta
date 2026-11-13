@@ -49,8 +49,8 @@ keep_finished = 20
 # tab_labels = false   # title tmux windows after the agents in them (integrations/tmux-tabs.conf)
 # tab_label_width = 42 # longest title in a label, in columns, 8–200
 # [plugins.host-tmux.keys]
-# Muxscope's shortcuts, bound in tmux and bound again when you change them. Empty
-# leaves one unbound.
+# Muxscope's shortcuts, bound in tmux and bound again when you change them. Only the
+# keys named here are bound; with none, the host leaves the server's options alone.
 # chooser = "alt+s"
 # history = "alt+d"
 # overview = "alt+w"
