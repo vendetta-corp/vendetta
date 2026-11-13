@@ -24,7 +24,7 @@ impl App {
         frame.render_widget(block, area);
         let hints = self.jump_hints();
         let now = chrono::Utc::now().timestamp_millis();
-        // Each row's marks: machine, shares, muted, kept. They fill one column as wide as
+        // Each row's marks: machine, shares, muted, kept, ephemeral. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
         let marks = |entry: &crate::history::Entry| {
             let conversation = self.conversation(entry);
@@ -46,6 +46,12 @@ impl App {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Kept)),
                     KEPT,
+                ));
+            }
+            if self.entry_ephemeral(entry) {
+                marks.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Ephemeral)),
+                    EPHEMERAL,
                 ));
             }
             if let Some(mark) = self.teams.declared.get(&conversation) {
@@ -928,8 +934,8 @@ impl App {
         );
         match &self.mode {
             Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n{} ephemeral: deleted once idle\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.icons.get(Icon::Ephemeral), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let icon = |icon| self.icons.get(icon);
                 let mut legend = legend;
                 let at = legend.rfind("\n\n").unwrap_or(legend.len());
@@ -1335,6 +1341,8 @@ impl App {
                 };
                 let kept = if self.row_kept(row) {
                     format!(" {}", self.icons.get(Icon::Kept))
+                } else if self.row_ephemeral(row) {
+                    format!(" {}", self.icons.get(Icon::Ephemeral))
                 } else {
                     String::new()
                 };
@@ -1403,6 +1411,12 @@ impl App {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Kept)),
                         KEPT,
+                    ));
+                }
+                if self.row_ephemeral(row) {
+                    badges.spans.push(Span::styled(
+                        format!("{} ", self.icons.get(Icon::Ephemeral)),
+                        EPHEMERAL,
                     ));
                 }
                 if let Some(mark) = self.row_declared(row) {
@@ -1991,6 +2005,7 @@ impl App {
 const BG: Color = Color::Rgb(24, 24, 37);
 
 const KEPT: Color = Color::Rgb(116, 199, 236);
+const EPHEMERAL: Color = Color::Rgb(249, 226, 175);
 
 fn deletion_title(deletion: &Deletion) -> String {
     let count =

@@ -70,10 +70,12 @@ pub enum Icon {
     Received,
     /// An agent, or a project, this person shares with others.
     Given,
+    /// A conversation deleted once idle.
+    Ephemeral,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 41] = [
+const GLYPHS: [(&str, &str); 42] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -115,6 +117,7 @@ const GLYPHS: [(&str, &str); 41] = [
     ("\u{f016}", "∅"),        // nf-fa-file_o
     ("\u{f04e1}", "⇄"),       // nf-md-swap_horizontal
     ("\u{f1e0}", "⇉"),        // nf-fa-share_alt
+    ("\u{f253}", "⧖"),        // nf-fa-hourglass_end
 ];
 
 pub struct IconSet {
