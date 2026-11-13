@@ -138,6 +138,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const simple = useApp((s) => s.simple);
   const foldResponses = useApp((s) => s.foldResponses) || simple;
   const showThinking = useApp((s) => s.showThinking) && !simple;
+  const showToolCalls = useApp((s) => s.showToolCalls) && !simple;
   const showCurrentTools = useApp((s) => s.showCurrentTools) && !simple;
   const nameRow = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -196,7 +197,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const list = all ?? [];
   const start = Math.max(0, list.length - shown);
   const running = info?.state === "running";
-  const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking)), [list, start, showThinking]);
+  const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking, showToolCalls)), [list, start, showThinking, showToolCalls]);
   // A turn's working state and plan live in a bar above the composer, not in the list.
   const status = running ? [...expanded].reverse().find(isStatus) : undefined;
   // When this device first saw the turn run, for the working line's elapsed time.

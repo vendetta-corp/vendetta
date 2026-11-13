@@ -10,7 +10,7 @@ import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 import { parseRuns } from "./schedules";
-import { elapsedText, originLabel } from "./models";
+import { elapsedText, originLabel, withoutTools } from "./models";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
 import { parseVtt, roleWords, trackTitle } from "./vtt";
@@ -38,6 +38,12 @@ describe("the shared kit's cases", () => {
     const cases: { text: string; spoken: string }[] = fixture("speakable");
     expect(cases.length).toBeGreaterThan(0);
     for (const { text, spoken } of cases) expect(speakable(text), JSON.stringify(text)).toBe(spoken);
+  });
+
+  it("leaves a response's text without its tool calls", () => {
+    const cases: { text: string; without: string }[] = fixture("tool_calls");
+    expect(cases.length).toBeGreaterThan(0);
+    for (const { text, without } of cases) expect(withoutTools(text), JSON.stringify(text)).toBe(without);
   });
 
   it("splits Markdown into blocks", () => {

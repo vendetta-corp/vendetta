@@ -1319,9 +1319,10 @@ const NO_BLOBS: never[] = [];
 const ChatGlance = memo(function ChatGlance({ topic, onRows }: { topic: Topic; onRows: (rows: number) => void }) {
   const messages = useApp((s) => s.state.messages[topic.id]);
   const showThinking = useApp((s) => s.showThinking);
+  const showToolCalls = useApp((s) => s.showToolCalls);
   const showCurrentTools = useApp((s) => s.showCurrentTools);
   const running = topic.state === "running";
-  const { owner, agent, status } = useMemo(() => glance(messages ?? [], showThinking, running), [messages, showThinking, running]);
+  const { owner, agent, status } = useMemo(() => glance(messages ?? [], showThinking, running, showToolCalls), [messages, showThinking, running, showToolCalls]);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
