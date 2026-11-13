@@ -1,0 +1,146 @@
+//! The dashboard's lanes: the overview's agents by what they need from the
+//! owner, narrowed by the owner's project and provider filters and search.
+//! Lanes keep the server's order; a card's `key` follows its conversation
+//! from lane to lane, so clients animate it moving.
+
+use crate::fold::Matcher;
+use muxscope_app_wire::{Overview, OverviewAgent};
+use serde::{Deserialize, Serialize};
+
+/// What the owner narrowed the dashboard to; empty lists keep everything.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filter {
+    #[serde(default)]
+    pub projects: Vec<String>,
+    #[serde(default)]
+    pub providers: Vec<String>,
+    #[serde(default)]
+    pub query: String,
+}
+
+/// A lane: the keys of its cards, in order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lane {
+    /// `needs`, `working`, `ready`, or `ended`.
+    pub id: String,
+    pub cards: Vec<Card>,
+}
+
+/// One agent on the dashboard: which list of the overview it is in, at
+/// which index, under a key that stays the same as it changes lanes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Card {
+    pub key: String,
+    /// `attention`, `running`, `ready`, or `ended`.
+    pub list: String,
+    pub index: u32,
+}
+
+/// The lanes, and the projects and providers the filters offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dashboard {
+    pub lanes: Vec<Lane>,
+    /// Every project with an agent on the dashboard, those needing the
+    /// owner first, then by name.
+    pub projects: Vec<String>,
+    /// Every provider with an agent on the dashboard, by name.
+    pub providers: Vec<String>,
+}
+
+/// The lanes in their order, each with the overview's list it shows.
+pub const LANES: [(&str, &str); 4] = [
+    ("needs", "attention"),
+    ("working", "running"),
+    ("ready", "ready"),
+    ("ended", "ended"),
+];
+
+/// A card's key: its conversation, live or ended, so it keeps its place in
+/// the client's animation as it moves between lanes.
+pub fn key(agent: &OverviewAgent) -> String {
+    if agent.conversation_key.is_empty() {
+        agent.id.clone()
+    } else {
+        agent.conversation_key.clone()
+    }
+}
+
+fn list<'a>(overview: &'a Overview, name: &str) -> &'a [OverviewAgent] {
+    match name {
+        "attention" => &overview.attention,
+        "running" => &overview.running,
+        "ready" => &overview.ready,
+        _ => &overview.ended,
+    }
+}
+
+/// Whether an agent passes the filter: its project and provider among those
+/// picked, and the search found in its title, what it does or asks, its
+/// project, or its provider.
+pub fn passes(agent: &OverviewAgent, filter: &Filter, search: &Matcher) -> bool {
+    (filter.projects.is_empty() || filter.projects.contains(&agent.project))
+        && (filter.providers.is_empty() || filter.providers.contains(&agent.provider))
+        && (filter.query.trim().is_empty()
+            || [&agent.title, &agent.detail, &agent.project, &agent.provider]
+                .iter()
+                .any(|text| search.matches(text)))
+}
+
+/// The dashboard for an overview and a filter. A conversation in two lists
+/// (an ended entry of one that is live again) shows once, in its live lane.
+pub fn lanes(overview: &Overview, filter: &Filter) -> Dashboard {
+    let search = Matcher::new(filter.query.trim());
+    let mut seen = std::collections::HashSet::new();
+    let lanes = LANES
+        .iter()
+        .map(|(id, name)| Lane {
+            id: (*id).to_owned(),
+            cards: list(overview, name)
+                .iter()
+                .enumerate()
+                .filter(|(_, agent)| seen.insert(key(agent)))
+                .filter(|(_, agent)| passes(agent, filter, &search))
+                .map(|(index, agent)| Card {
+                    key: key(agent),
+                    list: (*name).to_owned(),
+                    index: index as u32,
+                })
+                .collect(),
+        })
+        .collect();
+    let mut projects: Vec<(bool, &str)> = Vec::new();
+    let mut providers: Vec<&str> = Vec::new();
+    for (_, name) in LANES {
+        for agent in list(overview, name) {
+            let needs = name == "attention";
+            match projects.iter_mut().find(|(_, p)| *p == agent.project) {
+                Some(entry) => entry.0 |= needs,
+                None => projects.push((needs, &agent.project)),
+            }
+            if !providers.contains(&agent.provider.as_str()) {
+                providers.push(&agent.provider);
+            }
+        }
+    }
+    projects.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    providers.sort_unstable();
+    Dashboard {
+        lanes,
+        projects: projects
+            .into_iter()
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(_, p)| p.to_owned())
+            .collect(),
+        providers: providers.into_iter().map(str::to_owned).collect(),
+    }
+}
+
+/// [`lanes`] over JSON, as the apps call it: the overview as the server sent
+/// it and the filter, the dashboard back.
+pub fn lanes_json(overview: &str, filter: &str) -> String {
+    let Ok(overview) = serde_json::from_str::<Overview>(overview) else {
+        return serde_json::json!({"lanes": LANES.iter().map(|(id, _)| serde_json::json!({"id": id, "cards": []})).collect::<Vec<_>>(), "projects": [], "providers": []}).to_string();
+    };
+    let filter: Filter = serde_json::from_str(filter).unwrap_or_default();
+    serde_json::to_string(&lanes(&overview, &filter)).unwrap_or_default()
+}

@@ -8,6 +8,7 @@ pub mod canvas;
 pub mod chat;
 pub mod clock;
 pub mod commands;
+pub mod dashboard;
 pub mod files;
 pub mod fold;
 mod fold_tables;

@@ -1,0 +1,304 @@
+{
+  "overview": {
+    "as_of_ms": 10,
+    "attention": [
+      {
+        "id": "id-c-rate",
+        "title": "Add rate limiting",
+        "provider": "claude",
+        "project": "atlas-api",
+        "state": "question",
+        "detail": "Which limiter backend?",
+        "updated_ms": 1,
+        "conversation_key": "c-rate",
+        "kept": false,
+        "ephemeral": false
+      },
+      {
+        "id": "id-c-checkout",
+        "title": "Checkout redesign",
+        "provider": "omp",
+        "project": "atlas-web",
+        "state": "approval",
+        "detail": "git push origin checkout_v2",
+        "updated_ms": 1,
+        "conversation_key": "c-checkout",
+        "kept": false,
+        "ephemeral": false
+      }
+    ],
+    "running": [
+      {
+        "id": "id-c-flaky",
+        "title": "Fix flaky auth tests",
+        "provider": "claude",
+        "project": "atlas-api",
+        "state": "running",
+        "detail": "Bash cargo test auth::",
+        "updated_ms": 1,
+        "conversation_key": "c-flaky",
+        "kept": false,
+        "ephemeral": false
+      },
+      {
+        "id": "id-c-react",
+        "title": "Upgrade to React 19",
+        "provider": "codex",
+        "project": "atlas-web",
+        "state": "running",
+        "detail": "Edit src/ui/field.tsx",
+        "updated_ms": 1,
+        "conversation_key": "c-react",
+        "kept": false,
+        "ephemeral": false
+      },
+      {
+        "id": "id-c-pg",
+        "title": "Postgres 17 upgrade",
+        "provider": "claude",
+        "project": "infra",
+        "state": "running",
+        "detail": "Bash pg_upgrade --check",
+        "updated_ms": 1,
+        "conversation_key": "c-pg",
+        "kept": false,
+        "ephemeral": false
+      }
+    ],
+    "ready": [
+      {
+        "id": "id-c-master",
+        "title": "Master",
+        "provider": "claude",
+        "project": "hub",
+        "state": "idle",
+        "detail": "Two things",
+        "updated_ms": 1,
+        "conversation_key": "c-master",
+        "kept": false,
+        "ephemeral": false
+      },
+      {
+        "id": "id-c-review",
+        "title": "Review open PRs",
+        "provider": "claude",
+        "project": "atlas-api",
+        "state": "idle",
+        "detail": "Café notes reviewed",
+        "updated_ms": 1,
+        "conversation_key": "c-review",
+        "kept": false,
+        "ephemeral": false
+      }
+    ],
+    "ended": [
+      {
+        "id": "h-old-pg",
+        "title": "Postgres 17 upgrade",
+        "provider": "claude",
+        "project": "infra",
+        "state": "exited",
+        "detail": "",
+        "updated_ms": 1,
+        "conversation_key": "c-pg",
+        "kept": false,
+        "ephemeral": false
+      },
+      {
+        "id": "h-tokio",
+        "title": "Bump tokio",
+        "provider": "claude",
+        "project": "atlas-api",
+        "state": "exited",
+        "detail": "",
+        "updated_ms": 1,
+        "conversation_key": "c-tokio",
+        "kept": false,
+        "ephemeral": false
+      },
+      {
+        "id": "h-nokey",
+        "title": "Landing copy",
+        "provider": "codex",
+        "project": "atlas-web",
+        "state": "exited",
+        "detail": "",
+        "updated_ms": 1,
+        "conversation_key": "",
+        "kept": false,
+        "ephemeral": false
+      }
+    ],
+    "projects": [],
+    "schedules": {
+      "available": false,
+      "worker_running": false,
+      "paused": 0,
+      "next": [],
+      "problems": []
+    },
+    "tasks": {
+      "available": false,
+      "timezone": "UTC",
+      "pending": 0,
+      "items": []
+    }
+  },
+  "cases": [
+    {
+      "name": "every agent in its lane in the server's order; a live conversation's old ended entry and a keyless one",
+      "filter": {},
+      "lanes": {
+        "needs": [
+          "c-rate",
+          "c-checkout"
+        ],
+        "working": [
+          "c-flaky",
+          "c-react",
+          "c-pg"
+        ],
+        "ready": [
+          "c-master",
+          "c-review"
+        ],
+        "ended": [
+          "c-tokio",
+          "h-nokey"
+        ]
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ]
+    },
+    {
+      "name": "projects picked",
+      "filter": {
+        "projects": [
+          "atlas-web",
+          "infra"
+        ]
+      },
+      "lanes": {
+        "needs": [
+          "c-checkout"
+        ],
+        "working": [
+          "c-react",
+          "c-pg"
+        ],
+        "ready": [],
+        "ended": [
+          "h-nokey"
+        ]
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ]
+    },
+    {
+      "name": "provider picked",
+      "filter": {
+        "providers": [
+          "codex"
+        ]
+      },
+      "lanes": {
+        "needs": [],
+        "working": [
+          "c-react"
+        ],
+        "ready": [],
+        "ended": [
+          "h-nokey"
+        ]
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ]
+    },
+    {
+      "name": "search ignores case and accents, in title, detail, project, provider",
+      "filter": {
+        "query": "  CAFE "
+      },
+      "lanes": {
+        "needs": [],
+        "working": [],
+        "ready": [
+          "c-review"
+        ],
+        "ended": []
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ]
+    },
+    {
+      "name": "search by project with a project filter",
+      "filter": {
+        "query": "atlas",
+        "projects": [
+          "atlas-api"
+        ]
+      },
+      "lanes": {
+        "needs": [
+          "c-rate"
+        ],
+        "working": [
+          "c-flaky"
+        ],
+        "ready": [
+          "c-review"
+        ],
+        "ended": [
+          "c-tokio"
+        ]
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ]
+    }
+  ]
+}
