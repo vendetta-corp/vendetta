@@ -315,6 +315,8 @@ Tell each member in its brief: end a turn only with a finished report, a blocker
 question (see In a team).
 Keep one todo item per owner request and per delegated task, marked in progress or done
 as members report.
+Giving an existing member new work, rename it to match (`muxscope agent rename KEY "NAME"`),
+so the owner reads what each agent does now.
 
 A member may have other managers too (its `managers` in `team` and `list`). Each of
 you gets its team updates and may prompt, answer, and mute it; coordinate with the
