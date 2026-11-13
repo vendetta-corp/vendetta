@@ -1,5 +1,5 @@
-//! The built-in to-do section: the Personal Hub's unfinished tasks from
-//! `hub_projection`, reread when the hub changes. It never edits them.
+//! The built-in to-do section: unfinished tasks from the `tasks` service's
+//! projection, reread when they change. It never edits them.
 use crate::{
     section::{Color, Row, Section, Span, Text},
     tasks::{Due, Priority, Status, Tasks},
@@ -46,8 +46,8 @@ pub fn feed() -> Result<Receiver<Result<Snapshot, String>>> {
                     let snapshot = client
                         .call_timeout(
                             "service_call",
-                            json!({"service": muxscope_protocol::services::PERSONAL_HUB,
-                                "method": "projection"}),
+                            json!({"service": muxscope_protocol::tasks::SERVICE,
+                                "method": muxscope_protocol::tasks::PROJECTION}),
                             HUB,
                         )
                         .map_err(|error| format!("{error:#}"));

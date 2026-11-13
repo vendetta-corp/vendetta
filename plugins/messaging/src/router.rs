@@ -1576,7 +1576,7 @@ impl Router {
         assert!(self.personal_hub, "configured hub");
         personal_projection(self.control.call(
             "service_call",
-            crate::app_server::hub_call("projection", json!({})),
+            crate::app_server::tasks_call(muxscope_protocol::tasks::PROJECTION, json!({})),
         ))
     }
 
@@ -1591,7 +1591,7 @@ impl Router {
         ensure!(status == "submitted", "Reminder intent is not submitted");
         let value = self.control.call(
             "service_call",
-            crate::app_server::hub_call("validate_reminder_eligibility", json!({"key":key})),
+            hub_call("validate_reminder_eligibility", json!({"key":key})),
         )?;
         value["eligible"]
             .as_bool()
@@ -1601,7 +1601,7 @@ impl Router {
     fn reminder_status(&self, key: &str, agent: &Agent) -> Result<Option<String>> {
         let reply = self.control.call(
             "service_call",
-            crate::app_server::hub_call(
+            hub_call(
                 "reminder_status",
                 json!({"provider":agent.provider,"session_id":agent.session_id,"key":key}),
             ),
@@ -1620,7 +1620,7 @@ impl Router {
         ensure!(current == "submitted", "Reminder intent is not submitted");
         self.control.call(
             "service_call",
-            crate::app_server::hub_call("mark_reminders", json!({"keys":[key],"status":status})),
+            hub_call("mark_reminders", json!({"keys":[key],"status":status})),
         )?;
         Ok(())
     }
@@ -2203,6 +2203,11 @@ impl Router {
         ensure!(!failed, "Some agent topics could not reconcile safely");
         Ok(())
     }
+}
+
+/// A call to the Personal Hub plugin's reminder methods.
+fn hub_call(method: &str, args: Value) -> Value {
+    json!({"service": "personal-hub", "method": method, "args": args})
 }
 
 // Optional presentation cleanup only: authorization comes from the real inbound

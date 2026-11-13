@@ -448,7 +448,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # type = "agents"
 # max = 8
 # [[plugins.hud.sections]]
-# type = "todo" # Personal Hub tasks; needs [plugins.personal-hub].
+# type = "todo" # Tasks; needs a plugin serving them, such as [plugins.personal-hub].
 # max = 10
 # [[plugins.hud.sections]]
 # type = "notifications" # The worker's alerts; hover or keep open for the history.
@@ -590,8 +590,8 @@ team_choice = ["E"] # the selected manager's team model & effort: what its new a
 trust = ["A"] # trust the selected project's muxscope.toml, approve what it added, or stop trusting it, after a confirmation
 native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
-tasks = ["p"] # personal hub tasks
-calendar = ["C"] # personal hub tasks on a week calendar with hourly timeline
+tasks = ["p"] # tasks, from the plugin serving them
+calendar = ["C"] # tasks on a week calendar with hourly timeline
 new_agent = ["n"] # shared managed launch: provider, project, cwd, optional provider-filtered profile
 new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]

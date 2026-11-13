@@ -3,7 +3,7 @@
 
 One Python plugin, `echo`, serves a service of the same name: methods for any
 caller, for plugins only, for the worker only, one that takes a 16 MiB
-recording as base64, and one that never answers. It raises `tasks` and keeps
+recording as base64, and one that never answers. It also serves `tasks`, so it raises `tasks`, and keeps
 schedules of its own. A second plugin, `caller`, calls it as a plugin. Checks:
 the worker lists the service; a call reaches the plugin with who called, and
 its answer comes back; methods refuse callers they do not name; 16 MiB of
@@ -75,7 +75,7 @@ def say(*words):
 ECHO = COMMON + r'''
 call("hello", {"plugin": "echo", "protocol": 1})
 call("report_health", {"state": "running"})
-service = {"name": "echo", "events": ["tasks"], "methods": [
+service = {"name": "echo", "methods": [
     {"name": "echo", "callers": ["plugin", "any"]},
     {"name": "plugins_only", "callers": ["plugin"]},
     {"name": "worker_only"},
@@ -84,10 +84,12 @@ service = {"name": "echo", "events": ["tasks"], "methods": [
     {"name": "raise", "callers": ["any"]},
     {"name": "schedules", "callers": ["any"]},
 ]}
-say("declared", json.dumps(call("set_services", {"services": [service]}).get("error")))
+# Only the tasks service raises tasks.
+tasks = {"name": "tasks", "events": ["tasks"], "methods": [{"name": "projection"}]}
+say("declared", json.dumps(call("set_services", {"services": [service, tasks]}).get("error")))
 bad = call("set_services", {"services": [{"name": "Bad", "methods": [{"name": "x"}]}]})
 say("bad", json.dumps(bad.get("error")))
-call("set_services", {"services": [service]})
+call("set_services", {"services": [service, tasks]})
 call("subscribe", {"topics": ["service_calls"]})
 say("ready")
 silent = {}
@@ -231,9 +233,10 @@ command = ["{sys.executable}", "{root / 'caller.py'}", "{caller_log}", "{request
                 wait(lambda: plugin_log.exists() and 'ready' in plugin_log.read_text(),
                      lambda: f'A plugin did not start:\n{log.read_text()[-2000:]}')
             listed = control.call('services')['services']
-            assert [service['name'] for service in listed] == ['echo'], listed
+            assert [service['name'] for service in listed] == ['echo', 'tasks'], listed
             echo = listed[0]
-            assert echo['plugin'] == 'echo' and echo['events'] == ['tasks'], echo
+            assert echo['plugin'] == 'echo' and echo['events'] == [], echo
+            assert listed[1]['plugin'] == 'echo' and listed[1]['events'] == ['tasks'], listed
             methods = {method['name']: method for method in echo['methods']}
             assert methods['worker_only']['callers'] == [], methods
             assert methods['echo']['callers'] == ['plugin', 'any'], methods

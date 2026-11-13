@@ -617,7 +617,7 @@ fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
         calls.lock().unwrap().last().unwrap(),
         &(
             "service_call".to_owned(),
-            json!({"service": "personal-hub", "method": "task_mutate", "args": change})
+            json!({"service": "tasks", "method": "task_mutate", "args": change})
         )
     );
 

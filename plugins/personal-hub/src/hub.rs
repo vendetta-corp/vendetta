@@ -6,10 +6,10 @@
 //! Nothing is replayed: a reminder whose run was uncertain stays blocked
 //! until the owner settles it.
 
+use crate::PLUGIN;
 use crate::adapter::Adapter;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{SecondsFormat, Utc};
-use muxscope_protocol::services::PERSONAL_HUB;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -110,7 +110,7 @@ pub fn schedule_id(vault: &Path, kind: &str, key: &str) -> String {
     digest.update(kind.as_bytes());
     digest.update([0]);
     digest.update(key.as_bytes());
-    format!("{PERSONAL_HUB}-{:x}", digest.finalize())
+    format!("{PLUGIN}-{:x}", digest.finalize())
 }
 
 /// Captures awaiting the Master, by `id:source_hash`: pending ones, and
@@ -281,7 +281,7 @@ pub fn schedule(wanted: &Wanted, binding: &Binding, enabled: bool) -> Value {
         "provider": binding.provider, "session_id": binding.session_id, "session_file": null,
         "cwd": binding.cwd, "tmux_session": binding.project, "prompt": wanted.prompt,
         "master": true,
-        "guard": {"service": PERSONAL_HUB, "method": "guard",
+        "guard": {"service": PLUGIN, "method": "guard",
             "args": {"kind": wanted.intent.kind, "key": wanted.intent.key}},
     })
 }

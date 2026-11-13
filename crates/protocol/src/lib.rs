@@ -19,6 +19,7 @@ mod session;
 pub mod sharing;
 mod shortcuts;
 mod state;
+pub mod tasks;
 mod titles;
 mod watchdog;
 mod wire;

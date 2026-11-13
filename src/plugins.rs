@@ -74,7 +74,7 @@ const SHIPPED: [(&str, Manifest); 14] = [
     shipped("github", false, false),
     shipped("ntfy", false, true),
     shipped(SPEECH, false, false),
-    shipped(muxscope_protocol::services::PERSONAL_HUB, true, false),
+    shipped("personal-hub", true, false),
 ];
 
 /// The manifest of a plugin Muxscope ships.

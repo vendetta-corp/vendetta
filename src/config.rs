@@ -354,15 +354,6 @@ impl Config {
     }
 }
 
-impl Config {
-    /// Whether the Personal Hub plugin is configured to run.
-    pub(crate) fn serves_personal_hub(&self) -> bool {
-        self.plugins
-            .get(muxscope_protocol::services::PERSONAL_HUB)
-            .is_some_and(|plugin| plugin.enabled)
-    }
-}
-
 /// The configuration the worker and its commands run with now.
 pub(crate) fn load_current() -> Result<Config> {
     Config::load(crate::master_start::config_path().map(ToOwned::to_owned))

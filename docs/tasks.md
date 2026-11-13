@@ -2,6 +2,13 @@
 
 ![The web client's tasks, grouped by project](images/web-tasks.png)
 
+Tasks come from one plugin that serves the [`tasks` service](protocol.md#tasks). The chooser,
+apps, Telegram and Discord Master messages, and the HUD show them while it runs. Muxscope
+ships `personal-hub` as that plugin; another task source, such as a to-do service, can take
+its place by serving the same contract.
+
+## Personal Hub
+
 [Personal Hub](https://git.example.com/gngeorgiev/personal-hub), a separate optional
 project, keeps personal tasks in an Obsidian vault. The `personal-hub` plugin watches the
 vault, and the Master receives reminders and clarification requests.
@@ -53,7 +60,7 @@ reopens it), **e** edit, **s** snooze, **p** priority, **u** status, **c**
 cancel, **n** new task. Dates take `today`, `tomorrow`, `fri`, `+3d`, `+2w`,
 `2026-11-02`, or `11-02`, with an optional `14:30`, in the hub's time zone.
 
-Changes go through the same guarded hub edit as the app: each names the task's
+Changes go through the same guarded edit as the app: each names the task's
 current version, so an edit made elsewhere conflicts instead of being
 overwritten, and a failed or uncertain change is never retried. Tasks appear
 only when the chooser runs on the worker's tmux server.

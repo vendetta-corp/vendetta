@@ -1,9 +1,9 @@
 //! `muxscope-personal-hub`: the Personal Hub as a Muxscope plugin. It serves
-//! the hub's operations as the `personal-hub` service (the Master's through
-//! `muxscope hub`, the owner's tasks to the chooser and apps, reminder
-//! receipts to messaging), keeps the hub's reminders and captures as its own
-//! schedules that prompt the Master, and raises `tasks` when the vault's tasks
-//! or inbox change.
+//! the owner's tasks as the `tasks` service, raising `tasks` when the vault's
+//! tasks or inbox change, and the hub's own operations as the `personal-hub`
+//! service (the Master's through `muxscope service call`, reminder receipts to
+//! messaging). It keeps the hub's reminders and captures as its own schedules
+//! that prompt the Master.
 
 mod adapter;
 mod gate;
@@ -12,9 +12,7 @@ mod mutation;
 
 use adapter::Adapter;
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::{
-    Client, Event, Heartbeat, Master, ServiceCall, Topic, services::PERSONAL_HUB,
-};
+use muxscope_protocol::{Client, Event, Heartbeat, Master, ServiceCall, Topic, tasks};
 use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,6 +29,8 @@ const VAULT_TICK: Duration = Duration::from_millis(500);
 /// An adapter call may take 15 s; a method allows for it.
 const ADAPTER_DEADLINE_MS: u64 = 20_000;
 const MAX_ADAPTER: usize = adapter::MAX_BYTES + 64 * 1024;
+/// The plugin's name, its hub service's name, and its schedules' prefix.
+pub const PLUGIN: &str = "personal-hub";
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -100,25 +100,32 @@ fn declaration() -> Value {
         json!({"name": name, "callers": callers, "deadline_ms": ADAPTER_DEADLINE_MS,
             "max_args": MAX_ADAPTER, "max_result": MAX_ADAPTER})
     };
-    json!([{
-        "name": PERSONAL_HUB,
-        "events": ["tasks"],
-        "methods": [
-            adapter("snapshot", &["master"]),
-            adapter("mutate", &["master"]),
-            adapter("resolve", &["master"]),
-            adapter("validate_reminder", &["master"]),
-            adapter("context", &["any"]),
-            adapter("record_change", &["any"]),
-            adapter("projection", &["owner", "plugin"]),
-            adapter("task_mutate", &["owner", "plugin"]),
-            {"name": "reminder_status", "callers": ["plugin"]},
-            adapter("validate_reminder_eligibility", &["plugin"]),
-            {"name": "mark_reminders", "callers": ["plugin"], "deadline_ms": 60_000},
-            // The scheduler asks it right before prompting the Master.
-            {"name": "guard", "callers": ["any"], "deadline_ms": 30_000},
-        ],
-    }])
+    json!([
+        {
+            "name": PLUGIN,
+            "methods": [
+                adapter("snapshot", &["master"]),
+                adapter("mutate", &["master"]),
+                adapter("resolve", &["master"]),
+                adapter("validate_reminder", &["master"]),
+                adapter("context", &["any"]),
+                adapter("record_change", &["any"]),
+                {"name": "reminder_status", "callers": ["plugin"]},
+                adapter("validate_reminder_eligibility", &["plugin"]),
+                {"name": "mark_reminders", "callers": ["plugin"], "deadline_ms": 60_000},
+                // The scheduler asks it right before prompting the Master.
+                {"name": "guard", "callers": ["any"], "deadline_ms": 30_000},
+            ],
+        },
+        {
+            "name": tasks::SERVICE,
+            "events": [tasks::EVENT],
+            "methods": [
+                adapter(tasks::PROJECTION, &["owner", "plugin"]),
+                adapter(tasks::TASK_MUTATE, &["owner", "plugin"]),
+            ],
+        },
+    ])
 }
 
 struct Plugin {
@@ -144,15 +151,20 @@ impl Plugin {
             self.projection.lock().unwrap().clear();
             self.gate.lock().unwrap().forget();
         }
+        if call.service == tasks::SERVICE {
+            return match call.method.as_str() {
+                tasks::PROJECTION => self.projection(),
+                tasks::TASK_MUTATE => self.adapter.call("mutate", &mutation::task_mutation(args)?),
+                other => anyhow::bail!("No method {other}"),
+            };
+        }
         match call.method.as_str() {
-            "projection" => self.projection(),
             "snapshot" => self.adapter.call("snapshot", &json!({})),
             "mutate" => operation("mutate"),
             "resolve" => operation("resolve"),
             "context" => operation("context"),
             "record_change" => operation("record-change"),
             "validate_reminder" => operation("validate-reminder"),
-            "task_mutate" => self.adapter.call("mutate", &mutation::task_mutation(args)?),
             "validate_reminder_eligibility" => {
                 let key = args["key"].as_str().context("key is required")?;
                 self.adapter.call("validate-reminder", &json!({"key": key}))
@@ -184,15 +196,17 @@ impl Plugin {
         }
     }
 
-    /// The hub's snapshot for the owner's tasks, reused while the vault and
-    /// the hub's state are as they were, for at most [`gate::STALE`].
+    /// The hub's snapshot as the `tasks` contract carries it, reused while
+    /// the vault and the hub's state are as they were, for at most
+    /// [`gate::STALE`].
     fn projection(&self) -> Result<Value> {
         let inputs = gate::fingerprint(&(gate::vault(&self.adapter.vault), gate::hub_state()));
         if let Some(held) = self.projection.lock().unwrap().get(inputs) {
             return Ok(held);
         }
         let started = Instant::now();
-        let snapshot = self.adapter.call("snapshot", &json!({}))?;
+        let snapshot = tasks::Projection::normalize(self.adapter.call("snapshot", &json!({}))?)
+            .context("The hub's snapshot is not a tasks projection")?;
         self.projection
             .lock()
             .unwrap()
@@ -327,7 +341,7 @@ fn own_records(control: &Client) -> Result<Vec<Value>> {
         .as_array()
         .context("schedule_snapshot lists records")?
         .iter()
-        .filter(|record| record["schedule"]["plugin"] == PERSONAL_HUB)
+        .filter(|record| record["schedule"]["plugin"] == PLUGIN)
         .cloned()
         .collect())
 }
@@ -368,7 +382,7 @@ fn run() -> Result<()> {
     let file: File = load_config(None)?;
     let settings = file.plugins.hub;
     validate(&settings, &file.master)?;
-    let directory = muxscope_protocol::state_directory().join(PERSONAL_HUB);
+    let directory = muxscope_protocol::state_directory().join(PLUGIN);
     muxscope_protocol::private_state_directory(&directory)?;
     let path = directory.join("state.json");
     let plugin = Arc::new(Plugin {
@@ -467,6 +481,8 @@ mod tests {
         assert!(validate(&file.plugins.hub, &file.master).is_err());
         let declared: Vec<muxscope_protocol::ServiceDeclaration> =
             serde_json::from_value(declaration()).unwrap();
-        assert_eq!(declared[0].name, PERSONAL_HUB);
+        assert_eq!(declared[0].name, PLUGIN);
+        assert_eq!(declared[1].name, tasks::SERVICE);
+        assert_eq!(declared[1].events, [tasks::EVENT]);
     }
 }
