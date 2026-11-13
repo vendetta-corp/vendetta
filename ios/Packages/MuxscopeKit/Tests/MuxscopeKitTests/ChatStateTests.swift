@@ -811,6 +811,16 @@ final class FixtureTests: XCTestCase {
             XCTAssertEqual(projection(state), fixture["expect"], name)
             // The get_message requests sent, in order, and chosen messages' revisions and responses.
             XCTAssertEqual(JSON.array(requests), fixture["requests"].array.map(JSON.array) ?? [], name)
+            // Chosen messages' question card, as the chat engine hands it over.
+            if case .object(let chats) = fixture["questions"] {
+                for (chat, ids) in chats {
+                    guard case .object(let ids) = ids else { continue }
+                    for (id, expected) in ids {
+                        let card = try JSONDecoder().decode(WireQuestion.self, from: Data(expected.serialized().utf8))
+                        XCTAssertEqual(state.find(chat, id: id)?.question, card, "\(name) \(chat)/\(id) question")
+                    }
+                }
+            }
             if case .object(let chats) = fixture["progress"] {
                 for (chat, ids) in chats {
                     guard case .object(let ids) = ids else { continue }

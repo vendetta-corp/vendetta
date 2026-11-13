@@ -9,7 +9,8 @@
 //! A fixture may also list, beside `expect`, `progress`: for chosen messages
 //! by chat and ID, the `rev` and `responses` they end with; and `requests`:
 //! the `get_message` requests (`{topic, id}`) the client sends while applying
-//! the frames, in order (none when absent).
+//! the frames, in order (none when absent); and `questions`: for chosen
+//! messages by chat and ID, the question card they end with.
 use super::*;
 use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
 use std::path::Path;
@@ -1120,6 +1121,74 @@ fn progress_catch_up() -> Value {
     })
 }
 
+/// A two-question menu as Claude's AskUserQuestion asks it, each option
+/// described, as the router shows it: one card whose page turns in place.
+fn question() -> Value {
+    let native: muxscope_protocol::Question = serde_json::from_value(json!({
+        "id": "0123456789abcdef0123456789abcdef",
+        "questions": [
+            {"id": "0", "header": "Events", "question": "Who hears about it?", "custom": true,
+                "options": [{"label": "Every manager (Recommended)", "description": "Each gets it."},
+                            {"label": "One lead manager", "description": "The first one gets it."}]},
+            {"id": "1", "header": "Display", "question": "Where is it shown?", "custom": true,
+                "options": [{"label": "Under each manager", "description": "In every team."},
+                            {"label": "Under one", "description": "Listed once."}]},
+        ],
+    }))
+    .unwrap();
+    let mut draft = crate::questions::Draft::new(native, "claude").unwrap();
+    let menu = |draft: &crate::questions::Draft| {
+        let card = draft.card().unwrap();
+        let mut message = message("201", Some("t1"), Sender::Agent, &draft.render().unwrap().0);
+        message.format = TextFormat::Question;
+        message.buttons = card
+            .options
+            .iter()
+            .map(|option| {
+                vec![wire::Button {
+                    text: option.number.to_string(),
+                    data: option.data.clone(),
+                    role: None,
+                }]
+            })
+            .chain(std::iter::once(card.actions.clone()))
+            .collect();
+        message.question = Some(card);
+        crate::app_wire::derive(&mut message);
+        message
+    };
+    let first = menu(&draft);
+    let pick = first.question.as_ref().unwrap().options[0].data.clone();
+    draft.callback(&pick).unwrap();
+    let second = menu(&draft);
+    let mut asking = topic("t1", "? muxscope / Plugins", Some("g1"), 0);
+    asking.state = TopicState::Question;
+    let frames = vec![
+        snapshot(
+            "a",
+            10,
+            vec![topic("t1", "▶ muxscope / Plugins", Some("g1"), 0)],
+            Vec::new(),
+        ),
+        event(11, json!({"type": "topic", "topic": asking})),
+        event(12, json!({"type": "message", "message": first})),
+        event(13, json!({"type": "edit", "message": second})),
+    ];
+    json!({
+        "description": "A two-question menu arrives as one card with each option's description, and its page turns in place; `questions` holds the card each message must end with.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Plugins", "state": "question", "read": 0}],
+            "messages": {
+                "t1": [{"id": "201", "from": "agent", "text": second.text, "history": false}],
+            },
+            "queues": {},
+            "unread": {"t1": 1},
+        },
+        "questions": {"t1": {"201": second.question}},
+    })
+}
+
 #[test]
 fn client_fixtures_are_current() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
@@ -1136,6 +1205,7 @@ fn client_fixtures_are_current() {
         ("receipts", receipts()),
         ("progress", progress()),
         ("progress-catch-up", progress_catch_up()),
+        ("question", question()),
     ] {
         let path = directory.join(format!("{name}.json"));
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
