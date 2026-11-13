@@ -1480,10 +1480,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let state: WireTopicState
 	public let group: String?
 	public let master: Bool
-	/// The agent manages a team: the chats whose `managed_by` names it.
+	/// The agent manages a team: the chats whose `managers` name it.
 	public let manager: Bool
-	/// The chat of the manager whose team this agent is in.
-	public let managed_by: String?
+	/// The chats of the managers whose teams this agent is in, oldest first.
+	public let managers: [String]?
 	/// The newest message read on any device.
 	public let read: String
 	public let created_ms: Int64
@@ -1517,14 +1517,14 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Who this chat is shared with.
 	public let shares: [WireShareTo]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
 		self.id = id
 		self.title = title
 		self.state = state
 		self.group = group
 		self.master = master
 		self.manager = manager
-		self.managed_by = managed_by
+		self.managers = managers
 		self.read = read
 		self.created_ms = created_ms
 		self.avatar = avatar

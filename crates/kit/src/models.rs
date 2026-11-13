@@ -120,7 +120,8 @@ pub struct Topic {
     pub group: Option<String>,
     pub master: bool,
     pub manager: bool,
-    pub managed_by: Option<String>,
+    /// Its managers' chats, oldest first.
+    pub managers: Vec<String>,
     /// The newest message read on any device.
     pub read: u64,
     pub created_ms: i64,
@@ -159,7 +160,7 @@ impl Topic {
             group: topic.group,
             master: topic.master,
             manager: topic.manager,
-            managed_by: topic.managed_by,
+            managers: topic.managers,
             read: topic.read.parse().unwrap_or(0),
             created_ms: topic.created_ms,
             picture,

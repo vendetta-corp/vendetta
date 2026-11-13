@@ -1766,7 +1766,12 @@ fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Recei
     std::thread::spawn(move || {
         let keys: Vec<String> = agents.iter().map(|agent| agent.key.clone()).collect();
         let result = crate::server::shared(&socket)
-            .and_then(|server| server.request(&ReleaseAgents { agents: keys }))
+            .and_then(|server| {
+                server.request(&ReleaseAgents {
+                    agents: keys,
+                    manager: None,
+                })
+            })
             .map(|value| {
                 let plural = |n: usize| if n == 1 { "" } else { "s" };
                 let (released, dismissed) = (value.released.len(), value.dismissed.len());

@@ -950,6 +950,7 @@ impl Reconciler {
                         let (control, _) = self.control()?;
                         let _ = control.request(&muxscope_protocol::rpc::teams::ReleaseAgents {
                             agents: vec![key.clone()],
+                            manager: None,
                         });
                     }
                 }

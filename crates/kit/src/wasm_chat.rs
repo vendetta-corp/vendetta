@@ -221,7 +221,9 @@ fn topic(t: &Topic) -> Value {
         }
     };
     set("group", json!(t.group));
-    set("managedBy", json!(t.managed_by));
+    if !t.managers.is_empty() {
+        set("managers", json!(t.managers));
+    }
     set("deletesMs", json!(t.deletes_ms));
     set("machine", json!(t.machine));
     set("declared", json!(t.declared));

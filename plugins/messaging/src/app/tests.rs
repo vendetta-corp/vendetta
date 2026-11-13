@@ -1614,14 +1614,14 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
             manager.clone(),
             Placement {
                 manager: true,
-                managed_by: None,
+                managers: Vec::new(),
             },
         ),
         (
             member.clone(),
             Placement {
                 manager: false,
-                managed_by: Some(manager.clone()),
+                managers: vec![manager.clone(), "t-missing".into()],
             },
         ),
         // A chat this hub does not have is never named as a manager.
@@ -1629,7 +1629,7 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
             "t-elsewhere".into(),
             Placement {
                 manager: false,
-                managed_by: Some("t-missing".into()),
+                managers: vec!["t-missing".into()],
             },
         ),
     ]));
@@ -1648,13 +1648,15 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
             .clone()
     };
     assert_eq!(by_id(&manager)["manager"], true);
-    assert!(by_id(&manager).get("managed_by").is_none());
+    assert!(by_id(&manager).get("managers").is_none());
     assert_eq!(by_id(&member)["manager"], false);
-    assert_eq!(by_id(&member)["managed_by"], manager.as_str());
+    assert_eq!(by_id(&member)["managers"], json!([manager]));
     let snapshot = state.snapshot_json();
-    assert!(snapshot["topics"].as_array().unwrap().iter().any(|topic| {
-        topic["id"] == member.as_str() && topic["managed_by"] == manager.as_str()
-    }));
+    assert!(
+        snapshot["topics"].as_array().unwrap().iter().any(|topic| {
+            topic["id"] == member.as_str() && topic["managers"] == json!([manager])
+        })
+    );
     // The same places again tell no one; a release re-emits only the member.
     let seq = state.seq;
     let teams = state.teams.clone();
@@ -1664,7 +1666,7 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
         manager.clone(),
         Placement {
             manager: true,
-            managed_by: None,
+            managers: Vec::new(),
         },
     )]));
     let released: Vec<Value> = state
@@ -1675,7 +1677,7 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
         .collect();
     assert_eq!(released.len(), 1);
     assert_eq!(released[0]["id"], member.as_str());
-    assert!(released[0].get("managed_by").is_none());
+    assert!(released[0].get("managers").is_none());
 }
 
 #[test]
