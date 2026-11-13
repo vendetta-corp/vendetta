@@ -2582,9 +2582,17 @@ fn content(payload: &Value) -> Result<Content> {
     })
 }
 
+/// Whether a message may push: never a turn's in-between work, its running
+/// copy or the responses it carries, only what ends or stops a turn and what an
+/// agent sends on purpose; an alert always.
+fn pushes(message: &wire::Message) -> bool {
+    message.alert.is_some()
+        || !(message.format == TextFormat::Progress || !message.responses.is_empty())
+}
+
 /// Queue a push notification for an agent message when no device is looking.
 fn notify(state: &mut State, message: &wire::Message) {
-    if state.push.is_empty() {
+    if state.push.is_empty() || !pushes(message) {
         return;
     }
     let topic = message.topic.clone();
@@ -2625,27 +2633,6 @@ fn notify(state: &mut State, message: &wire::Message) {
             Some(name) => format!("Audio {name}"),
             None => "Audio".to_owned(),
         },
-        _ if !message.responses.is_empty() => {
-            // Thinking and tool calls are for the chat, which may hide them, never a notification.
-            let said: Vec<String> = (0..message.responses.len() as u32)
-                .filter(|index| !message.thinking.contains(index))
-                .map(|index| {
-                    muxscope_kit::markdown::without_tool_calls(&message.responses[index as usize])
-                })
-                .filter(|said| !said.trim().is_empty())
-                .collect();
-            if said.is_empty() {
-                return;
-            }
-            said.join("\n\n")
-        }
-        _ if message.format == TextFormat::Progress => {
-            let said = muxscope_kit::markdown::without_tool_calls(&message.text);
-            if said.trim().is_empty() {
-                return;
-            }
-            said
-        }
         _ => message.text.clone(),
     };
     let question = message.format == TextFormat::Question || message.has_buttons();

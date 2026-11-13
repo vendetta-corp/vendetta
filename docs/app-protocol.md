@@ -1181,6 +1181,11 @@ an `edit` then sets `cancelled`, and nothing sounds.
 
 ## Web Push
 
+What pushes, on APNs and Web Push alike, and what clients notify of themselves: a
+turn's final reply, a question, an approval, an alert or a timer that rings, and the
+pictures, audio, and video an agent sends. A turn's in-between responses (its
+`progress` copy and the responses it carries) never do.
+
 Browsers get the pushes APNs gives the iPhone app: the same notices, at the same
 moments, worded the same (`[plugins.messaging.app.web_push] preview`, on by default,
 as APNs's `preview`). The plugin makes a VAPID key pair once and keeps it in its state

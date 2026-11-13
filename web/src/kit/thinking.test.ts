@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Message, displayed, foldingResponses, fromWire, isStatus, latestLine, preview, rowMessages, rowPreview, rowsFrom, spoken, windowStart } from "./models";
+import { type Message, displayed, foldingResponses, fromWire, isStatus, latestLine, preview, rowMessages, rowPreview, notifies, rowsFrom, spoken, windowStart } from "./models";
 import type * as Wire from "./wire";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -108,5 +108,16 @@ describe("the chat's window", () => {
     const list = [plain("a"), step("1"), step("2"), plain("b"), plain("c")];
     expect(rowsFrom(list, 1, shown, true)).toBe(3);
     expect(windowStart(list, rowsFrom(list, 1, shown, true), shown, true)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("what notifies the owner", () => {
+  it("never a turn's in-between work; its end, a question, and an alert do", () => {
+    const running = fromWire(wire({ id: "p1", from: "agent", format: "progress", text: "", responses: ["By V I'll take it you mean B…"] }));
+    const step = fromWire(wire({ id: "p2", from: "agent", format: "progress", text: "Looking at the logs" }));
+    const final = fromWire(wire({ id: "f1", from: "agent", format: "markdown", text: "Done: the fix is pushed." }));
+    const question = fromWire(wire({ id: "q1", from: "agent", format: "question", text: "Which corner?" }));
+    const alerted = fromWire(wire({ id: "a1", from: "agent", format: "progress", text: "Rest is over", alert: "bell" }));
+    expect([running, step, final, question, alerted].map(notifies)).toEqual([false, false, true, true, true]);
   });
 });

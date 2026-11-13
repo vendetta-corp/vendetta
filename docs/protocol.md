@@ -210,8 +210,9 @@ manager's prompt. When no manager takes its notice, refused or with no live mana
 the owner gets those events' alerts instead; none is retried. A muted sub-manager is a
 member like any: its events reach its direct managers only, never one further up.
 
-A manager's turn that a team update starts is **quiet**: its final reply and progress
-alert nobody, unless the manager flags it while it runs. `list_agents` entries carry
+A manager's turn that a team update starts is **quiet**: its final reply alerts
+nobody, unless the manager flags it while it runs. A turn's progress alerts nobody,
+quiet or not: Telegram and Discord get it without a sound, and the apps no push. `list_agents` entries carry
 `quiet`, always present:
 
 - It turns true when the worker sends a team update to an agent that is not running,

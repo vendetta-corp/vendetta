@@ -393,6 +393,29 @@ fn a_quiet_turns_reply_and_progress_go_quietly_and_its_question_does_not() {
 }
 
 #[test]
+fn any_turns_progress_goes_quietly_and_its_reply_does_not() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("running");
+    commentary(&harness, "turn-1", "By V I'll take it you mean B");
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("first", &[("reply-1", "It means B.")], false),
+    );
+    router.tick().unwrap();
+    let sent = sent_with_quiet(&harness);
+    let progress = sent
+        .iter()
+        .find(|(text, _)| text.contains("By V I'll take it you mean B"))
+        .unwrap_or_else(|| panic!("{sent:?}"));
+    assert!(progress.1, "a turn's in-between response notifies no one");
+    assert!(sent.contains(&("It means B.".to_owned(), false)), "{sent:?}");
+    assert!(!harness.lock().quiet, "the switch is off again");
+}
+
+#[test]
 fn app_quiet_turns_push_nothing_for_their_reply_but_do_for_their_question() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);

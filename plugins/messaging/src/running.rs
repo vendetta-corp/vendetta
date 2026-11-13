@@ -361,8 +361,9 @@ impl Router {
                     return self.progress_failed(index, live, was_uncertain, error);
                 }
             } else {
-                // A quiet turn's progress notifies no one.
-                self.transport.set_quiet(agent.quiet);
+                // A turn's progress notifies no one, quiet or not: only its reply,
+                // a question, an approval, or an alert does.
+                self.transport.set_quiet(true);
                 let sent = self.transport.send_tracked(&destination, rendered);
                 self.transport.set_quiet(false);
                 let id = match sent {
