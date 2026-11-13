@@ -97,6 +97,8 @@ const SIMPLE_HIDDEN: ReadonlySet<string> = new Set([
   "Team model & effort…",
   "Keep",
   "Don’t keep",
+  "Ephemeral",
+  "Not ephemeral",
 ]);
 
 /** A menu with no rule first, last, or twice. */

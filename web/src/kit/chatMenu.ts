@@ -61,8 +61,8 @@ export interface ChatMenuOptions {
   working?: boolean;
 }
 
-/** What Simple mode's menus keep: opening it, a voice note, muting, ephemeral, marking it read, renaming, starting, stopping, and deleting. */
-const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "ephemeral", "read", "rename", "start", "stop", "delete"]);
+/** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
+const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "read", "rename", "start", "stop", "delete"]);
 
 /** Rules only between what is left, none first or last or twice. */
 const tidy = (actions: (ChatAction | typeof RULE)[]) => {
