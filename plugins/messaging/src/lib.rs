@@ -1110,11 +1110,12 @@ impl Runtime {
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
                 .spawn(move || {
-                    // Voice and speech may take minutes; allow as long as a fence lives.
-                    let heartbeat = muxscope_protocol::Heartbeat::new(
+                    // Voice and speech run on their own threads. The router beats
+                    // before each bounded operation, the longest a 60 s download.
+                    let heartbeat = Arc::new(muxscope_protocol::Heartbeat::new(
                         format!("{name} messaging"),
-                        Duration::from_secs(15 * 60),
-                    );
+                        ROUTER_WATCH,
+                    ));
                     while !shutdown.load(Ordering::Acquire) {
                         heartbeat.beat();
                         let connected = (|| -> Result<(router::Router, Backend, Arc<muxscope_protocol::Client>)> {
@@ -1138,6 +1139,7 @@ impl Runtime {
                                 master.project.clone(), shutdown.clone(), transcriber)?;
                             let options = client.call("launch_options", serde_json::json!({}))?;
                             router.configure_default_provider(default_provider(&options));
+                            router.configure_heartbeat(heartbeat.clone());
                             router.configure_master_start(options["master_start"] == true);
                             router.configure_launch_providers(launch_providers(&options));
                             router.configure_speech(speech.as_ref()
@@ -1258,6 +1260,9 @@ impl Drop for Runtime {
 }
 
 /// The longest a router waits for core events before handling local deadlines.
+/// How long the router thread may go without a beat: past its longest
+/// bounded operation, a Telegram download (60 s).
+const ROUTER_WATCH: Duration = Duration::from_secs(90);
 const TICK: Duration = Duration::from_millis(500);
 
 /// Move core events into the router's inbox until the connection or the
