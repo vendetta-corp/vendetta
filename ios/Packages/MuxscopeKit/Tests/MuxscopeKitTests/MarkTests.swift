@@ -412,6 +412,22 @@ final class VideoKeepingTests: XCTestCase {
         XCTAssertFalse(VideoKeeping.whole(bytes: 4096, size: 2048))
         XCTAssertFalse(VideoKeeping.whole(bytes: 0, size: 0))
     }
+
+    /// A download cut mid-way goes on from what it has, only when the
+    /// server answers from exactly there.
+    func testADownloadGoesOnOnlyFromWhereItStopped() {
+        XCTAssertEqual(VideoKeeping.answer(status: 206, contentRange: "bytes 3145728-8072967/8072968", offset: 3_145_728), .append)
+        XCTAssertEqual(VideoKeeping.answer(status: 206, contentRange: "bytes 0-9/10", offset: 0), .append)
+        XCTAssertEqual(VideoKeeping.answer(status: 206, contentRange: "bytes 0-9/10", offset: 4), .refused)
+        XCTAssertEqual(VideoKeeping.answer(status: 206, contentRange: nil, offset: 4), .refused)
+        XCTAssertEqual(VideoKeeping.answer(status: 206, contentRange: "bytes */10", offset: 4), .refused)
+        // The whole file instead: start again.
+        XCTAssertEqual(VideoKeeping.answer(status: 200, contentRange: nil, offset: 4), .restart)
+        for status in [404, 410, 416, 503] {
+            XCTAssertEqual(VideoKeeping.answer(status: status, contentRange: nil, offset: 4), .refused)
+        }
+        XCTAssertEqual((1...6).map(VideoKeeping.backoff), [1, 2, 4, 8, 8, 8])
+    }
 }
 
 final class MarkGroupTests: XCTestCase {
