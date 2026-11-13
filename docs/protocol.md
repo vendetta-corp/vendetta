@@ -713,7 +713,7 @@ therefore add and remove people and their containers.
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `instance_remove {plan}` | A job, only while the plan is unchanged. |
 | `instance_rename {name, display_name}` | |
-| `capabilities {}` | `{claude, git, services}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report and whether any service method declares [`people`](#services). Any caller. |
+| `capabilities {}` | `{claude, git, services}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report and whether any service method declares [`people`](#services) other than one with `fill`, which only says what is offered. Any caller. |
 
 ### Container projects
 

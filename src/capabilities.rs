@@ -34,15 +34,14 @@ pub fn in_worker() -> bool {
 }
 
 /// What the Claude proxy reports (`claude_login`) and what services people
-/// may call (`services::shared`) say the admin has.
+/// may call (`services::shared`) say the admin has: a service counts by a
+/// method that does something, never one that only says what is offered.
 fn from(proxy: &Value, shared: &Value) -> Offered {
     let running = proxy["plugin"] == "running";
     Offered {
         claude: running,
         git: running && proxy["source"]["git"] == true,
-        services: shared["services"]
-            .as_array()
-            .is_some_and(|services| !services.is_empty()),
+        services: crate::shared_services::gives(shared),
     }
 }
 
@@ -107,7 +106,10 @@ mod tests {
         let none = from(&json!({"plugin": "unavailable"}), &Value::Null);
         assert_eq!(none, Offered::default());
         let proxy = json!({"plugin": "running", "source": {"present": true, "git": true}});
-        let speech = json!({"services": [{"name": "speech", "methods": [{"name": "transcribe"}]}]});
+        let speech = json!({"services": [{"name": "speech", "methods": [
+            {"name": "offer", "people": {"each": 2, "all": 4, "fill": true}},
+            {"name": "transcribe", "people": {"each": 1, "all": 4}},
+        ]}]});
         assert_eq!(
             from(&proxy, &speech),
             Offered {
@@ -117,7 +119,9 @@ mod tests {
             }
         );
         let no_git = json!({"plugin": "running", "source": {"present": true}});
-        let nothing = json!({"services": []});
+        let nothing = json!({"services": [{"name": "speech", "methods": [
+            {"name": "offer", "people": {"each": 2, "all": 4, "fill": true}},
+        ]}]});
         assert_eq!(
             from(&no_git, &nothing),
             Offered {

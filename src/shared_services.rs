@@ -219,10 +219,20 @@ pub fn admin_listing() -> Option<Value> {
 
 /// Whether the admin shares anything with this person; none while unknown.
 pub fn admin_shares_any() -> Option<bool> {
-    admin_listing().map(|listing| {
-        listing["services"]
-            .as_array()
-            .is_some_and(|services| !services.is_empty())
+    admin_listing().map(|listing| gives(&listing))
+}
+
+/// Whether a listing of what people may call (`services::shared`) gives them
+/// something: a method beyond one that only says what is offered (`fill`).
+pub fn gives(listing: &Value) -> bool {
+    listing["services"].as_array().is_some_and(|services| {
+        services.iter().any(|service| {
+            service["methods"].as_array().is_some_and(|methods| {
+                methods
+                    .iter()
+                    .any(|method| method["people"]["fill"] != true)
+            })
+        })
     })
 }
 
