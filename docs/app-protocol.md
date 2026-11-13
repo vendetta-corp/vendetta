@@ -837,15 +837,18 @@ The chat's `topic` event brings the new title; its reply is `{conversation_key, 
 #### A new agent's first message
 
 `create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
-`send` takes them (photos, documents, or one voice note; the same formats and limits; no
-`marks`), with `prompt` as their caption. They are checked before anything starts, and a
-refused one starts nothing. The server starts the agent, waits up to about 30 s for it to
-take input and for its chat, then sends `prompt` and the attachments into that chat as the
-owner's message, exactly as `send` does: an album goes at once, each photo as its provider
-takes images, a voice note transcribed and sent as its text. A voice note goes alone, without
-`prompt`. The reply (`CreatedAgent`) adds `topic`, the new chat, and `prompted: true`, or
-`prompt_error` when the message was not sent; the agent runs either way, and its chat shows
-the message as any sent one, with its `accepted` or `rejected` state for a voice note.
+`send` takes them (photos, or one voice note; the same formats and limits; no `marks`;
+documents are refused), with `prompt` as their caption. They are checked, and a voice note
+transcribed, before anything starts; a refused one starts nothing. The server starts the
+agent and, once it takes input, sends the first message through the worker's guards, as a
+chat's send would reach it: photos natively where the provider takes images (OMP,
+OpenCode), else as private local files the prompt names (Codex, Claude); a voice note as
+its transcript, its first `features.voice_max_seconds` heard. A voice note goes alone,
+without `prompt`. The reply (`CreatedAgent`) carries `prompted: true`, or `prompt_error`
+when the message was not sent (the agent runs either way), and `topic` when the new chat
+already exists: a transcript provider's chat comes once it names its conversation, for OMP
+after its first turn, so find it by `conversation_key`. The chat's history shows the first
+message as the provider recorded it, in text; its photos are not shown there.
 Refused with `manager: true` (a manager's first message is its `task`) and a terminal
 placement.
 

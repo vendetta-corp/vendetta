@@ -1794,7 +1794,8 @@ pub struct CreatedAgent {
     /// Present once the agent's conversation is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
-    /// The new agent's chat, when a first message with attachments went to it.
+    /// The new agent's chat, when it already exists; else find it by
+    /// `conversation_key` once it appears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     #[serde(default)]

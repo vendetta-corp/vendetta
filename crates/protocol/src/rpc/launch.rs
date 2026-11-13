@@ -80,6 +80,9 @@ pub struct CreateAgent {
     /// The new conversation goes once idle for `[auto_delete] ephemeral_after`.
     #[serde(default, skip_serializing_if = "off")]
     pub ephemeral: bool,
+    /// Photos sent with the first message, as `send_image` takes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::MessageImage>,
 }
 
 impl Request for CreateAgent {

@@ -950,6 +950,76 @@ fn ephemeral_names_a_chats_or_history_entrys_conversation_to_the_worker() {
 }
 
 #[test]
+fn create_with_attachments_sends_the_photos_with_the_first_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "create_agent" => Some(Ok(json!({"conversation_key":"conv-new","prompted":true,
+            "ephemeral":params["ephemeral"] == true,"pane":"%1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let destination = app.create("✓ omp / New", None).unwrap();
+    let thread = destination.thread.clone().unwrap();
+    // The router binds the new agent's chat.
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-new","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let photo = json!({"kind":"photo","mime":"image/png","data":png});
+    // Refused before anything starts.
+    for (args, why) in [
+        (
+            json!({"cwd":"/tmp","project":"p","attachments":[{"kind":"photo","mime":"image/heic","data":"bm9wZQ=="}]}),
+            "",
+        ),
+        (
+            json!({"cwd":"/tmp","project":"p","manager":true,"attachments":[photo]}),
+            "request",
+        ),
+        (
+            json!({"cwd":"/tmp","placement":"terminal","attachments":[photo]}),
+            "terminal",
+        ),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":"n","action":"create","args":args}),
+        );
+        let refused = next_of(&mut socket, "error");
+        assert_eq!(refused["id"], "n", "{refused}");
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+    assert!(calls.lock().unwrap().is_empty());
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp","project":"p",
+            "ephemeral":true,"prompt":"What is in this picture?","attachments":[photo]}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
+    assert_eq!(created.topic.as_deref(), Some(thread.as_str()));
+    assert_eq!(created.prompted, Some(true));
+    assert!(created.ephemeral);
+    // The worker sends the photo with the first message once the agent takes input.
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [(
+            "create_agent".to_owned(),
+            json!({"cwd":"/tmp","project":"p","ephemeral":true,"prompt":"What is in this picture?",
+                "images":[{"mime_type":"image/png","data":png}]})
+        )]
+    );
+    assert!(fixture.hub.lock().incoming.is_empty());
+}
+
+#[test]
 fn a_chats_commands_are_its_agents_and_the_routers_own() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");

@@ -1770,7 +1770,8 @@ public struct WireUpload: Codable, Equatable, Sendable {
 public struct WireCreatedAgent: Codable, Equatable, Sendable {
 	/// Present once the agent's conversation is known.
 	public let conversation_key: String?
-	/// The new agent's chat, when a first message with attachments went to it.
+	/// The new agent's chat, when it already exists; else find it by
+	/// `conversation_key` once it appears.
 	public let topic: String?
 	public let ephemeral: Bool?
 	/// The first message was sent; absent when there was none.

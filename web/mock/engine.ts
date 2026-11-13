@@ -51,6 +51,7 @@ function wireTopic(t: J): J {
     manager: t.manager === true,
     muted: t.muted === true,
     kept: kept.has(key),
+    ephemeral: false,
     reload_pending: t.reload_pending === true,
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...(managed_by && topics[managed_by] ? { managed_by } : {}),

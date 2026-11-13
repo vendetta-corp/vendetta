@@ -1041,48 +1041,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .context("Missing client message ID")?
                     .to_owned();
                 let outcome = (|| -> Result<String> {
-                    let mut attachments = Vec::new();
-                    for attachment in value["attachments"].as_array().into_iter().flatten() {
-                        let kind = match attachment["kind"].as_str() {
-                            Some("photo") => AttachmentKind::Photo,
-                            Some("voice") => AttachmentKind::Voice,
-                            Some("document") => AttachmentKind::Document,
-                            _ => bail!("Unsupported attachment"),
-                        };
-                        let mime = attachment["mime"]
-                            .as_str()
-                            .unwrap_or("application/octet-stream")
-                            .to_owned();
-                        let bytes = STANDARD
-                            .decode(attachment["data"].as_str().unwrap_or_default())
-                            .context("Invalid attachment encoding")?;
-                        crate::app::validate_upload(kind, &mime, &bytes)?;
-                        // A recording's length is what the server measures, never
-                        // what the device declares: here, before the chat's lock.
-                        let duration = match kind {
-                            AttachmentKind::Voice => {
-                                Some(crate::app::measure_voice(&bytes, &shared.stop)?)
-                            }
-                            _ => attachment["duration"].as_u64().map(|d| d as u32),
-                        };
-                        attachments.push(Attachment {
-                            kind,
-                            mime,
-                            bytes,
-                            file_name: attachment["file_name"]
-                                .as_str()
-                                .filter(|name| name.len() <= 255 && !name.contains(['/', '\0']))
-                                .map(str::to_owned),
-                            duration,
-                            marks: match &attachment["marks"] {
-                                Value::Null => Vec::new(),
-                                marks => serde_json::from_value::<Vec<u32>>(marks.clone())
-                                    .ok()
-                                    .filter(|marks| marks.len() <= crate::marks::MAX_MARKS)
-                                    .context("Invalid picture marks")?,
-                            },
-                        });
-                    }
+                    let attachments = attachments(shared, &value["attachments"])?;
                     shared.hub.submit(OwnerInput {
                         client_id: client_id.clone(),
                         topic: topic_arg(value)?,
@@ -1438,6 +1397,23 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                         request,
                         action.to_owned(),
                         move |worker| ephemeral(worker, arguments),
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents"
+                    && action == "create"
+                    && value["args"]["attachments"]
+                        .as_array()
+                        .is_some_and(|list| !list.is_empty())
+                {
+                    let (arguments, first) = create_with_attachments(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| create_and_send(worker, arguments, first),
                     )?;
                     return Ok(None);
                 }
@@ -1929,6 +1905,150 @@ fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
         .next()
         .context("Invalid keep receipt")?;
     Ok(json!({"conversation_key": conversation, "kept": reply.kept}))
+}
+
+/// A new agent's first message's voice note, to transcribe into its text;
+/// its photos go in the worker's arguments.
+struct FirstMessage {
+    voice: Option<Vec<u8>>,
+}
+
+/// `create` with attachments: everything checked here, before anything
+/// starts. Photos go to the worker's `create_agent` with the first message;
+/// a voice note is transcribed first, in [`create_and_send`].
+fn create_with_attachments(shared: &Shared, args: &Value) -> Result<(Value, FirstMessage)> {
+    ensure!(
+        args["manager"] != true,
+        "A manager's first message is its request"
+    );
+    ensure!(
+        args["placement"] != "terminal",
+        "A first message needs the project's Agents tab, not a terminal window"
+    );
+    let attachments = attachments(shared, &args["attachments"])?;
+    ensure!(
+        attachments
+            .iter()
+            .all(|attachment| attachment.marks.is_empty()),
+        "A new agent's first message has no marks"
+    );
+    ensure!(attachments.len() <= 10, "At most ten attachments");
+    ensure!(
+        attachments
+            .iter()
+            .all(|attachment| attachment.kind != AttachmentKind::Document),
+        "Attach documents in the chat once the agent has started"
+    );
+    let has_text = args["prompt"]
+        .as_str()
+        .is_some_and(|text| !text.trim().is_empty());
+    let mut voice = None;
+    let mut images = Vec::new();
+    for attachment in attachments {
+        match attachment.kind {
+            AttachmentKind::Voice => {
+                ensure!(
+                    voice.is_none() && !has_text,
+                    "A voice note must be sent on its own"
+                );
+                voice = Some(attachment.bytes);
+            }
+            _ => images.push(json!({"mime_type": attachment.mime,
+                "data": STANDARD.encode(&attachment.bytes)})),
+        }
+    }
+    ensure!(
+        voice.is_none() || images.is_empty(),
+        "A voice note must be sent on its own"
+    );
+    let mut arguments = create_args(shared, args)?;
+    if let Some(fields) = arguments.as_object_mut() {
+        fields.remove("attachments");
+        if !images.is_empty() {
+            fields.insert("images".into(), json!(images));
+        }
+    }
+    Ok((arguments, FirstMessage { voice }))
+}
+
+/// Transcribes a voice note into the first message, before anything starts,
+/// then starts the agent with it, as `create` with `prompt` does. The agent
+/// runs whatever becomes of the message.
+fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -> Result<Value> {
+    if let Some(voice) = first.voice {
+        let client = client(worker)?;
+        let transcriber =
+            muxscope_transcription::Worker::offered(&client, worker.control.clone(), "messaging")?
+                .context("Voice needs transcription, which is not set up")?;
+        let max_seconds = worker
+            .hub
+            .voice_max_seconds
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let heard = muxscope_transcription::Transcriber::transcribe_up_to(
+            &transcriber,
+            muxscope_transcription::Audio::from_bytes(voice)?,
+            max_seconds,
+            &worker.stop,
+        )?;
+        ensure!(
+            !heard.text.trim().is_empty(),
+            "Nothing was heard in the voice note"
+        );
+        arguments["prompt"] = json!(heard.text);
+    }
+    let mut value = muxscope_protocol::Client::connect(&worker.control, "messaging")?
+        .call_timeout("create_agent", arguments, RUN_TIMEOUT)?;
+    if let Some(conversation) = value["conversation_key"].as_str()
+        && let Some(topic) = chats(worker).remove(conversation)
+    {
+        value["topic"] = json!(topic);
+    }
+    Ok(value)
+}
+
+/// An owner's attachments, checked and measured as `send` takes them.
+fn attachments(shared: &Shared, list: &Value) -> Result<Vec<Attachment>> {
+    let mut attachments = Vec::new();
+    for attachment in list.as_array().into_iter().flatten() {
+        let kind = match attachment["kind"].as_str() {
+            Some("photo") => AttachmentKind::Photo,
+            Some("voice") => AttachmentKind::Voice,
+            Some("document") => AttachmentKind::Document,
+            _ => bail!("Unsupported attachment"),
+        };
+        let mime = attachment["mime"]
+            .as_str()
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let bytes = STANDARD
+            .decode(attachment["data"].as_str().unwrap_or_default())
+            .context("Invalid attachment encoding")?;
+        crate::app::validate_upload(kind, &mime, &bytes)?;
+        // A recording's length is what the server measures, never what the
+        // device declares: here, before the chat's lock.
+        let duration = match kind {
+            AttachmentKind::Voice => Some(crate::app::measure_voice(&bytes, &shared.stop)?),
+            _ => attachment["duration"].as_u64().map(|d| d as u32),
+        };
+        attachments.push(Attachment {
+            kind,
+            mime,
+            bytes,
+            file_name: attachment["file_name"]
+                .as_str()
+                .filter(|name| name.len() <= 255 && !name.contains(['/', '\0']))
+                .map(str::to_owned),
+            duration,
+            marks: match &attachment["marks"] {
+                Value::Null => Vec::new(),
+                marks => serde_json::from_value::<Vec<u32>>(marks.clone())
+                    .ok()
+                    .filter(|marks| marks.len() <= crate::marks::MAX_MARKS)
+                    .context("Invalid picture marks")?,
+            },
+        });
+    }
+    Ok(attachments)
 }
 
 /// The conversation behind a chat, or the one `history` lists by its key.
