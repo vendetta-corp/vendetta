@@ -607,7 +607,7 @@ test.describe("on a touch screen", () => {
     expect(await camera(page)).toEqual(zoomed);
   });
 
-  test("a mouse's drag stops where it is let go, and with reduced motion so does a flick", async ({ page }) => {
+  test("a mouse's drag stops where it is let go; a flick glides on even with reduced motion", async ({ page }) => {
     await open(page, "#/", nearTop);
     await sized(page);
     const x = middle((await canvasWindow(page, "Checkout copy").locator(".canvas-window__body").boundingBox())!).x;
@@ -619,11 +619,12 @@ test.describe("on a touch screen", () => {
     await movedBy(page, before, 0, 260);
     await page.waitForTimeout(300);
     await movedBy(page, before, 0, 260);
+    // The owner wants motion whatever the setting: a flick still glides past where it was let go.
     await page.emulateMedia({ reducedMotion: "reduce" });
     before = await camera(page);
     await swipe(page, { x, y: 750 }, 0, -300);
-    await page.waitForTimeout(400);
-    await movedBy(page, before, 0, -300);
+    await page.waitForTimeout(800);
+    expect((await camera(page)).y).toBeLessThan(before.y - 300 - 20);
   });
 });
 

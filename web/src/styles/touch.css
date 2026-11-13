@@ -215,14 +215,6 @@
     opacity: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .lists-sheet__panel,
-  .lists-sheet__scrim {
-    animation: none;
-    transition: none;
-  }
-}
-
 /* The board at phone width: the toolbar fits the screen, fingers pinch rather than press Zoom in and out, and the board has the room the minimap would take. */
 .canvas.is-narrow .canvas__toolbar {
   left: 8px;

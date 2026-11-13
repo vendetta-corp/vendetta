@@ -421,12 +421,6 @@ button.thinking__label {
     box-shadow: 0 0 0 2px transparent, 0 0 0 7px transparent;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .message.is-referenced .message__stack {
-    animation: none;
-    box-shadow: 0 0 0 2px var(--color-ink);
-  }
-}
 .bubble.is-found,
 .asked.is-found,
 .answered.is-found,

@@ -129,12 +129,6 @@
     opacity: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .alert-banner {
-    animation: none;
-  }
-}
-
 /* The board's prompt box for an ended conversation: what happened, and Resume beside it. */
 .canvas-prompt__ended {
   display: flex;
