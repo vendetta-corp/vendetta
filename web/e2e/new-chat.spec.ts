@@ -74,6 +74,13 @@ for (const size of [
       // The chips show what it runs on.
       await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /Default model · default effort/, /Agent/]);
       await shot(page, `new-chat-typed-${size.name}`);
+      // The chips never sit under To Master and Send.
+      const chips = (await screen(page).getByRole("group", { name: "Agent" }).boundingBox())!;
+      for (const name of ["To Master", "Start in dot"]) {
+        const b = (await screen(page).getByRole("button", { name }).boundingBox())!;
+        const overlaps = chips.x < b.x + b.width && chips.x + chips.width > b.x && chips.y < b.y + b.height && chips.y + chips.height > b.y;
+        expect(overlaps, name).toBe(false);
+      }
       await send.click();
       await expect(screen(page)).toHaveCount(0);
       await expect.poll(launches).toEqual([expect.objectContaining({ project: "dot", ephemeral: true, prompt: "Summarize the **open** issues" })]);

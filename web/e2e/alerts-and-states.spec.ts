@@ -78,17 +78,17 @@ test("keeps and stops keeping a chat from its row and its chat, and /keep does t
   await expect(chat.locator(".message--agent", { hasText: "No longer kept." })).toBeVisible();
 });
 
-test("makes a chat ephemeral from its row and its chat: a timer beside it, and keeping it ends ephemeral", async ({ page }) => {
+test("makes a chat ephemeral from its row and its chat: a flame beside it, and keeping it ends ephemeral", async ({ page }) => {
   await open(page);
   const ephemeral = (scope: ReturnType<Page["locator"]>) => scope.getByRole("img", { name: "Ephemeral" });
   const kept = (scope: ReturnType<Page["locator"]>) => scope.getByRole("img", { name: "Kept" });
   // The Master never goes.
   await row(page, "Master").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Mute", exact: true })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Ephemeral", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Make Ephemeral" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await row(page, "Training coach").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Ephemeral", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Make Ephemeral" }).click();
   await expect(page.locator(".toast")).toHaveText("Training coach deletes after 30 min idle");
   await expect(ephemeral(row(page, "Training coach"))).toBeVisible();
   await row(page, "Training coach").click();
@@ -96,18 +96,18 @@ test("makes a chat ephemeral from its row and its chat: a timer beside it, and k
   await expect(ephemeral(chat.locator(".chat__head"))).toBeVisible();
   // Keeping it ends ephemeral, as Muxscope does.
   await chat.getByRole("button", { name: "More", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "Not ephemeral" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Not Ephemeral" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
   await expect(kept(chat.locator(".chat__head"))).toBeVisible();
   await expect(ephemeral(chat.locator(".chat__head"))).toHaveCount(0);
   await expect(ephemeral(row(page, "Training coach"))).toHaveCount(0);
   // And ephemeral again ends keeping.
   await chat.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Ephemeral", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Make Ephemeral" }).click();
   await expect(ephemeral(chat.locator(".chat__head"))).toBeVisible();
   await expect(kept(chat.locator(".chat__head"))).toHaveCount(0);
   await chat.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Not ephemeral" }).click();
+  await page.getByRole("menuitem", { name: "Not Ephemeral" }).click();
   await expect(page.locator(".toast")).toHaveText("Training coach is no longer ephemeral");
   await expect(ephemeral(chat.locator(".chat__head"))).toHaveCount(0);
 });

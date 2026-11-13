@@ -1,5 +1,5 @@
 // An exited or live conversation in History, and the History list.
-import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Timer, TimerOff, Trash2 } from "lucide-react";
+import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, Infinity as Lasting, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { machineDown, stateLabel } from "../kit/models";
 import { type HistoryEntry, historyMatches, resumeKey, shownEntry } from "../kit/support";
@@ -42,7 +42,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
       ? [
           { label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep },
           // Ephemeral and kept exclude each other: Muxscope clears the other.
-          { label: entry.ephemeral ? "Not ephemeral" : "Ephemeral", icon: entry.ephemeral ? <TimerOff size={15} /> : <Timer size={15} />, disabled: ephemeraling || !!deleting, onSelect: () => void store.ephemeralAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.ephemeral) },
+          { label: entry.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: entry.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling || !!deleting, onSelect: () => void store.ephemeralAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.ephemeral) },
         ]
       : []),
     ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
