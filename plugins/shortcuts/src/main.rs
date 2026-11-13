@@ -133,6 +133,14 @@ impl Desktop {
         }
     }
 
+    /// Whether this desktop can hold keys now, and if not, why.
+    fn ready(&self) -> Result<()> {
+        match self {
+            Self::Hyprland => hyprland::ready(),
+            Self::Macos(_) => Ok(()),
+        }
+    }
+
     fn load(&mut self, text: &str) -> Result<()> {
         match self {
             Self::Hyprland => hyprland::load(text),
@@ -172,7 +180,6 @@ fn run() -> Result<()> {
     let mut desktop = Desktop::start(platform)?;
     let client = Client::from_env("shortcuts")?;
     client.subscribe(&[Topic::Actions, Topic::Resync])?;
-    client.call("report_health", serde_json::json!({"state": "running"}))?;
     let saved = muxscope_protocol::state_directory().join(match platform {
         Platform::Macos => "shortcuts/macos.json",
         _ => "shortcuts/hyprland.lua",
@@ -187,6 +194,7 @@ fn run() -> Result<()> {
     let mut again = true;
     let mut reported = String::new();
     let mut absent = BTreeSet::new();
+    let mut health = Health::default();
     let result = (|| -> Result<()> {
         while !terminating() {
             heartbeat.beat();
@@ -196,8 +204,16 @@ fn run() -> Result<()> {
                 applied.stale();
             }
             ensure!(!client.closed(), "Control connection closed");
-            // Hyprland reloading its config drops the binds.
-            again |= !desktop.alive()?;
+            // Hyprland reloading its config drops the binds; with no Hyprland
+            // at all, or one without Lua binds, this plugin is unavailable
+            // until one is there.
+            let lost = !desktop.alive()?;
+            if lost && let Err(error) = desktop.ready() {
+                health.report(&client, Some(format!("{error:#}")))?;
+                continue;
+            }
+            health.report(&client, None)?;
+            again |= lost;
             let outcome = applied.refresh(
                 again,
                 || {
@@ -220,6 +236,29 @@ fn run() -> Result<()> {
     })();
     desktop.stop();
     result
+}
+
+/// The health last reported, so each change is reported, and logged, once.
+#[derive(Default)]
+struct Health(Option<Option<String>>);
+
+impl Health {
+    /// Running, or unavailable for `reason`.
+    fn report(&mut self, client: &Client, reason: Option<String>) -> Result<()> {
+        if self.0.as_ref() == Some(&reason) {
+            return Ok(());
+        }
+        let state = match &reason {
+            Some(reason) => {
+                eprintln!("muxscope-shortcuts: unavailable: {reason}");
+                "unavailable"
+            }
+            None => "running",
+        };
+        client.call("report_health", serde_json::json!({ "state": state }))?;
+        self.0 = Some(reason);
+        Ok(())
+    }
 }
 
 /// The actions the worker and its plugins offer.

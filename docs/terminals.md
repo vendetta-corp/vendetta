@@ -180,6 +180,10 @@ actions is refused, keeping the keys as they were. The desktop takes these keys 
 window, so terminals no longer see them. A change applies within a second, and the keys end
 with the plugin: Hyprland drops them if it dies.
 
+On Linux the keys need Hyprland with its Lua config (`hl.bind`), as in 0.57. On any other
+desktop, or while no Hyprland runs, `muxscope notify status` shows the plugin as
+`unavailable` and the worker's log says why; the keys are bound once Hyprland starts.
+
 On macOS the [Muxscope app](../plugins/dictation-macos/README.md) holds the keys as global
 hotkeys while it runs, and tells the plugin which app was in front as one was pressed. The
 chooser floats through Kitty's panel, so a key outside a terminal needs Kitty running.

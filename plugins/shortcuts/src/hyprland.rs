@@ -11,6 +11,10 @@ const STOP: &str = "if muxscope_shortcuts then muxscope_shortcuts.stop() end";
 /// Fails once Hyprland lost the binds, as when its config reloads.
 const ALIVE: &str = r#"assert(muxscope_shortcuts, "gone").alive = true"#;
 
+/// Fails on a Hyprland whose Lua lacks what [`arm`] uses.
+const LUA: &str =
+    r#"assert(hl and hl.bind and hl.timer and hl.dsp and hl.dsp.exec_cmd, "no Lua binds")"#;
+
 /// One key as Hyprland binds it, and the shell command it runs.
 struct Bind {
     key: String,
@@ -114,6 +118,17 @@ fn eval(code: &str) -> Result<()> {
 /// Bind what `lua`, from [`arm`], names.
 pub fn load(lua: &str) -> Result<()> {
     eval(lua)
+}
+
+/// Whether a Hyprland desktop is running whose Lua can bind keys, and if not,
+/// why: no desktop, or one without Lua binds.
+pub fn ready() -> Result<()> {
+    hyprland::request("version")?;
+    eval(LUA).map_err(|error| {
+        anyhow::anyhow!(
+            "This Hyprland has no Lua binds (hl.bind, hl.timer); 0.57 has them: {error:#}"
+        )
+    })
 }
 
 /// Tell Hyprland the binds are still wanted; false once it no longer has them.

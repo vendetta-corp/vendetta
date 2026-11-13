@@ -410,7 +410,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/shortcuts.py"
-paths = ["plugins/shortcuts/**", "src/shortcut.rs"]
+paths = ["plugins/shortcuts/**", "src/shortcut.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs"]
 before = ["release"]
 
 [[test]]
