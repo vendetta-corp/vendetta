@@ -1,0 +1,690 @@
+// Agents: the `agents` requests, history, overview, commands, teams, and project files.
+
+import { createHash } from "node:crypto";
+import { type J, minute, newId, now } from "./base";
+import { emit, later, out, setState } from "./engine";
+import { add, blobs, day, delays, deletedHistory, deletesAt, demoEnded, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics } from "./world";
+import { timing } from "./schedules";
+import { canvas, canvasWindows, colors, move, screens, tidy } from "./canvas";
+import { drainQueue, turns } from "./chat";
+
+/** Why the worker would refuse a provider's model and effort, as it checks a launch's; nothing when it takes them. */
+function choiceRefusal(provider: string | undefined, choice: J): string | undefined {
+  const launching = LAUNCH_OPTIONS.providers.find((p) => p.provider === (provider ?? LAUNCH_OPTIONS.default_provider));
+  if (!launching) return `Unknown provider ${provider}`;
+  if (choice.model !== undefined && (typeof choice.model !== "string" || !/^[^\s-]\S{0,255}$/.test(choice.model))) return "model must be one word of at most 256 bytes, not starting with -";
+  if (choice.effort !== undefined && !launching.efforts.includes(choice.effort)) {
+    return launching.efforts.length ? `${launching.provider}'s effort is one of ${launching.efforts.join(", ")}` : `${launching.provider} takes no effort at launch`;
+  }
+  return undefined;
+}
+
+/** A history entry's or overview agent's `shared` and `machine`, for a received chat. */
+const sharedEntry = (t: J): J => {
+  const { shared, machine } = sharing.topicFields(t);
+  return shared ? { shared, machine } : {};
+};
+
+/** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
+export const historyEntries = (): J[] => {
+  const live = Object.values(topics)
+    .filter((t) => !t.master || masterInHistory)
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id, ...sharedEntry(t) }))
+    .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
+  const ended = empty ? [] : process.env.MOCK_DEMO ? demoEnded : [
+    // An agent still starting: no activity yet.
+    { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
+    { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
+    // Auto-delete removes it within the day.
+    { id: "history-triage", provider: "codex", project: "muxscope", title: "Flaky test triage", state: "exited", updated_ms: now - 61.5 * 3_600_000, conversation_key: "k-triage" },
+    // Auto-delete skips its project.
+    { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
+    // A project only history knows: none of its conversations has a chat.
+    { id: "history-recipes", provider: "claude", project: "recipes", title: "Scale the bread recipe", state: "exited", updated_ms: now - 7 * 86_400_000, conversation_key: "k-recipes" },
+  ];
+  return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
+    .filter((e) => !deletedHistory.has(e.conversation_key))
+    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
+};
+
+/** What `agent_info` reads from each fixture agent's own records, as of `at`. */
+function agentInfo(topic: string, at: number): J {
+  const provider = providers[topic] ?? "claude";
+  const nothing = { provider, supported: true, as_of_ms: null, model: null, context: null, session: null, limits: [], plan: null, credits: null };
+  switch (topic) {
+    case "master":
+    case "t1":
+      // Claude: the model and effort from its settings, plan limits from its status line.
+      return {
+        provider,
+        supported: true,
+        as_of_ms: at - 2 * minute,
+        model: { id: "claude-opus-5-5", name: "Opus 5.5", provider: null, effort: "xhigh", detail: "thinking summarized" },
+        context: { used: 713_695, window: 1_000_000 },
+        session: { input: 12_000, output: 340_000, cache_read: 51_000_000, cache_write: 900_000, reasoning: 120_000, cost_usd: null, responses: 3848 },
+        limits: [
+          { name: "5-hour", scope: null, used_percent: 5, window_minutes: 300, resets_at_ms: at + (2 * 60 + 14) * minute + 30_000, as_of_ms: at - 5 * minute },
+          { name: "Weekly", scope: "Opus", used_percent: 61, window_minutes: 10_080, resets_at_ms: at + (3 * 24 + 4) * 60 * minute + 30_000, as_of_ms: at - 5 * minute },
+        ],
+        plan: "max 20x",
+        credits: null,
+      };
+    case "t2":
+      // Codex: its own rate-limit records, plan, and credits.
+      return {
+        provider,
+        supported: true,
+        as_of_ms: at - 1 * minute,
+        model: { id: "gpt-5.5-codex", name: "GPT-5.5 Codex", provider: null, effort: "high", detail: "summaries auto" },
+        context: { used: 182_340, window: 272_000 },
+        session: { input: 2_140_000, output: 84_200, cache_read: 9_800_000, cache_write: 0, reasoning: 41_000, cost_usd: null, responses: 212 },
+        limits: [
+          { name: "5-hour", scope: null, used_percent: 37, window_minutes: 300, resets_at_ms: at + (1 * 60 + 5) * minute + 30_000, as_of_ms: at - 1 * minute },
+          { name: "Weekly", scope: null, used_percent: 88, window_minutes: 10_080, resets_at_ms: at + 2 * 24 * 60 * minute + 30_000, as_of_ms: at - 1 * minute },
+        ],
+        plan: "pro",
+        credits: { balance: "12.40", unlimited: false },
+      };
+    case "t3":
+      // OMP: the model it routes to and the session's cost; no window recorded.
+      return {
+        provider,
+        supported: true,
+        as_of_ms: at - 12 * minute,
+        model: { id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", effort: "medium", detail: null },
+        context: { used: 48_210, window: null },
+        session: { input: 310_500, output: 22_800, cache_read: 1_200_000, cache_write: 64_000, reasoning: null, cost_usd: 1.23, responses: 57 },
+        limits: [],
+        plan: null,
+        credits: null,
+      };
+  }
+  return providers[topic] === "opencode" ? { provider, supported: false } : nothing;
+}
+
+/** A command as `agent_commands` lists it. */
+const cmd = (name: string, description: string, source = "builtin", hint: string | null = null): J => ({ name, description, hint, source });
+
+/** Messaging's own commands that work from the app, which replace the provider's of the same name. */
+const muxscopeCommands = [
+  cmd("mute", "Stop this chat notifying you, but for its alerts", "muxscope"),
+  cmd("unmute", "Let this chat notify you again", "muxscope"),
+  cmd("keep", "Never auto-delete this conversation", "muxscope"),
+  cmd("unkeep", "Let auto-delete remove this conversation once stopped", "muxscope"),
+  cmd("photo", "Send an image file from the agent's machine to this chat", "muxscope", "<path>"),
+  cmd("queue", "Queue a prompt for after the agent's turn", "muxscope", "<prompt>"),
+  cmd("transcribe", "Read the agent's latest reply aloud", "muxscope"),
+];
+
+/** What `agents commands` answers for each fixture chat: the provider's commands that run from a chat message, then Muxscope's, by name. */
+function agentCommands(topic: string): J {
+  const provider = providers[topic] ?? "claude";
+  const lists: Record<string, { live: boolean; commands: J[] }> = {
+    // Claude: its Mod lists built-ins, skills, plugin commands, and MCP prompts itself.
+    claude: {
+      live: true,
+      commands: [
+        cmd("add-dir", "Add a new working directory", "builtin", "<path>"),
+        cmd("compact", "Clear conversation history but keep a summary in context", "builtin", "<optional custom summarization instructions>"),
+        cmd("context", "Visualize current context usage as a colored grid"),
+        cmd("init", "Initialize a new CLAUDE.md file with codebase documentation"),
+        cmd("pr-comments", "Get comments from a GitHub pull request", "builtin", "<pr number>"),
+        cmd("release-notes", "View release notes"),
+        cmd("rename", "Rename the current conversation", "builtin", "<name>"),
+        cmd("review", "Review a pull request", "builtin", "<pr number>"),
+        cmd("security-review", "Complete a security review of the pending changes on the current branch"),
+        cmd("todos", "List current todo items"),
+        cmd("systematic-debugging", "Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes", "skill"),
+        cmd("writing-plans", "Use when you have a spec or requirements for a multi-step task, before touching code", "skill"),
+        cmd("marketing-skills:copywriting", "Write, rewrite, or improve marketing copy for any page", "plugin", "<page or brief>"),
+        cmd("mcp__github__summarize_pr", "Summarize a pull request's changes and discussion", "mcp", "<repo> <number>"),
+      ],
+    },
+    // Codex: Muxscope's table of its commands, pasted into its pane.
+    codex: {
+      live: false,
+      commands: [
+        cmd("compact", "Summarize the conversation to prevent hitting the context limit"),
+        cmd("diff", "Show git diff (including untracked files)"),
+        cmd("init", "Create an AGENTS.md file with instructions for Codex"),
+        cmd("mention", "Mention a file", "builtin", "<path>"),
+        cmd("review", "Review my current changes and find issues", "builtin", "<instructions>"),
+      ],
+    },
+    // OMP: its extension lists commands, skills, and prompt templates.
+    omp: {
+      live: true,
+      commands: [
+        cmd("compact", "Summarize the session so far", "builtin", "<focus>"),
+        cmd("plan", "Plan before editing, then ask to proceed", "extension", "<goal>"),
+        cmd("fix-tests", "Run the tests and fix what fails", "prompt"),
+        cmd("skill:writing-plans", "Use when you have a spec or requirements for a multi-step task", "skill"),
+      ],
+    },
+    opencode: {
+      live: false,
+      commands: [
+        cmd("init", "Create or update AGENTS.md"),
+        cmd("compact", "Compact the session"),
+        cmd("changelog", "Write a changelog entry for the last commits", "project"),
+      ],
+    },
+  };
+  const list = lists[provider] ?? { live: false, commands: [] };
+  return { live: list.live, commands: [...list.commands, ...muxscopeCommands].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
+}
+
+/** A live agent's newest prompts and replies, as one plain paragraph each. */
+export function peekOf(e: J): J[] {
+  const said = messages
+    .filter((m) => m.topic === e.topic && m.kind === "text" && (m.from === "owner" || m.from === "agent"))
+    .slice(-3)
+    // Never the agent's thinking.
+    .map((m) => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
+    .filter((m) => m.text)
+    .map((m) => ({ owner: m.from === "owner", response: false, text: String(m.text).replace(/[*`#]/g, "").replace(/\s+/g, " ").trim().slice(0, 400), ts_ms: m.ts }));
+  if (e.state === "running") said.push({ owner: false, response: true, text: "Wiring the ranking into the overview next.", ts_ms: Date.now() });
+  return said.slice(-3);
+}
+
+/** The overview as the server derives it from the same agents, schedules, and tasks. */
+function overview(): J {
+  const entries = historyEntries();
+  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key, ...machineOf(e.topic), ...(e.shared ? { shared: e.shared, machine: e.machine } : {}) });
+  const peek = peekOf;
+  const live = entries.filter((e) => e.state !== "exited");
+  const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
+  const count = (name: string, states: string[]) => live.filter((e) => e.project === name && states.includes(e.state)).length;
+  const today = day(0);
+  const items = tasks
+    .filter((t) => t.status !== "done" && t.status !== "canceled" && !(t.snoozed_until && Date.parse(t.snoozed_until) > Date.now()))
+    .map((t) => {
+      const time = t.deadline ?? t.scheduled;
+      const date = time?.date ?? (time?.instant ? new Date(time.instant).toLocaleDateString("en-CA", { timeZone: tasksZone }) : undefined);
+      return { t, time, date };
+    })
+    .filter(({ date }) => date && date <= today)
+    .map(({ t, time, date }) => ({ id: t.id, title: t.title, project: t.project_ids?.[0], due_ms: time.instant ? Date.parse(time.instant) : Date.parse(`${date}T23:59:00Z`), all_day: !!time.date, deadline: !!t.deadline, overdue: !!t.deadline && date! < today }))
+    .sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.due_ms - b.due_ms);
+  const schedule = (r: J) => ({ id: r.schedule.id, provider: r.schedule.provider ?? "codex", project: r.schedule.tmux_session, prompt: r.schedule.prompt, reminder: false, ...(r.schedule.source ? { file: true } : {}) });
+  return {
+    as_of_ms: Date.now(),
+    attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
+    running: pick(["running", "starting"]),
+    ready: pick(["idle", "unknown"]),
+    ended: entries.filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.topic === "t10").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
+    projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running", "starting"]), ready: count(name, ["idle", "unknown"]) })),
+    schedules: {
+      available: true,
+      worker_running: schedulerRunning,
+      paused: schedules.filter((r) => !r.schedule.enabled).length,
+      next: schedules.filter((r) => timing(r).next_run).map((r) => ({ ...schedule(r), next_ms: Date.parse(timing(r).next_run) })),
+      problems: schedules
+        .filter((r) => r.recovery_needed || ["failed", "uncertain"].includes(r.last_outcome?.status))
+        .map((r) => ({ ...schedule(r), problem: r.recovery_needed ? "recovery" : r.last_outcome.status, at_ms: r.last_outcome?.at_ms })),
+    },
+    tasks: { available: true, timezone: tasksZone, pending: 0, items },
+    project_files: fileOverview(),
+  };
+}
+
+/** The overview's project files: those waiting for trust, invalid, missing, or with items awaiting approval. */
+const fileOverview = () => projectFiles.filter((f) => f.state !== "trusted" || f.pending?.length).map(({ folder, project, state, error, pending }) => ({ folder, project, state, error, pending: pending ?? [] }));
+
+/** A declared agent's chat changes with its file's state: paused, failed, or started again. */
+function declaredTopic(folder: string, id: string): J | undefined {
+  return Object.values(topics).find((t) => t.declared?.folder === folder && t.declared.id === id);
+}
+
+/** Mutes or unmutes a chat's agent; every device gets its topic event. */
+export function mute(topic: string, muted: boolean) {
+  topics[topic].muted = muted;
+  emit({ type: "topic", topic: topics[topic] });
+}
+
+/** Keeps a conversation from auto-delete, or no longer; its chat's devices get its topic event. */
+export function keep(key: string, value: boolean) {
+  if (value) kept.add(key);
+  else kept.delete(key);
+  const topic = Object.keys(topics).find((id) => !topics[id].master && keyOf(id) === key);
+  if (topic) emit({ type: "topic", topic: topics[topic] });
+}
+
+// MARK: Teams, as the worker keeps them: on each chat, `manager` and `managed_by`.
+
+/** Why the worker refuses this team change, nothing changed; none when it goes ahead. */
+function teamRefusal(manager: J | undefined, members: J[]): string | undefined {
+  if (manager?.master) return "The Master never manages a team";
+  // The manager's own managers, at any depth: none of them may join its team.
+  const above = new Set<string>();
+  for (let at = manager?.managed_by; at && topics[at] && !above.has(at); at = topics[at].managed_by) above.add(at);
+  for (const member of members) {
+    if (member.master) return "The Master is never in a team";
+    if (manager && member.id === manager.id) return "An agent cannot manage itself";
+    if (above.has(member.id)) return "An agent cannot join the team of a manager in its own team, at any depth";
+  }
+  return undefined;
+}
+
+/** The chats these topic IDs name, or none when one names no chat. */
+function chatsOf(ids: unknown): J[] | undefined {
+  if (!Array.isArray(ids)) return undefined;
+  const found = ids.map((id) => topics[id]);
+  return found.every(Boolean) ? found : undefined;
+}
+
+/** Makes `manager` one and moves `members` into its team; each chat that changed is sent again. */
+function join(manager: J, members: J[]): J[] {
+  if (!manager.manager) {
+    manager.manager = true;
+    emit({ type: "topic", topic: manager });
+  }
+  const joined = members.filter((m) => m.managed_by !== manager.id);
+  for (const member of joined) {
+    member.managed_by = manager.id;
+    emit({ type: "topic", topic: member });
+  }
+  return joined;
+}
+
+/** What the worker tells a manager whose team changed, unless a notice is set to fail. */
+function notice(manager: J, text: string): J {
+  if (failures.notice) return { notified: false, notice_error: failures.notice.message };
+  emit({ type: "message", message: add({ topic: manager.id, from: "owner", ts: Date.now(), text, format: "plain", outcome: "accepted" }) });
+  return { notified: true };
+}
+
+const conversationKey = (t: J) => resumed[t.id] ?? `k-${t.id}`;
+
+export function handleAgents(ws: any, frame: J) {
+  const ok = (value: J) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
+  const fail = (message: string) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message })), 400);
+  // A received chat takes only what its share's role allows.
+  const shareRefused = sharing.agentsRefusal(frame);
+  if (shareRefused) return void setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, ...shareRefused })), 400);
+  switch (frame.action) {
+    case "delete_plan": {
+      const entry = historyEntries().find((e) => e.id === frame.args?.id);
+      if (!entry) return fail("Unknown history handle; call list_history first");
+      if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
+      // A chat in the app has a Telegram topic too, as on a server with both.
+      const places = entry.topic ? [{ platform: "telegram", name: entry.title }, { platform: "app", name: entry.title }] : [];
+      return ok({ plan: JSON.stringify({ key: entry.conversation_key, topic: entry.topic ?? null }), title: entry.title, topics: places });
+    }
+    case "delete": {
+      let plan: J = {};
+      try {
+        plan = JSON.parse(frame.args?.plan);
+      } catch {
+        return fail("Invalid deletion plan");
+      }
+      const entry = historyEntries().find((e) => e.conversation_key === plan.key);
+      if (!entry) return fail("This conversation is no longer in the history");
+      if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
+      if ((entry.topic ?? null) !== plan.topic) return fail("This conversation or its chats changed; review the deletion again");
+      deletedHistory.add(entry.conversation_key);
+      // A conversation deleted by hand loses its keep.
+      kept.delete(entry.conversation_key);
+      if (entry.topic) {
+        delete topics[entry.topic];
+        emit({ type: "topic_deleted", topic: entry.topic });
+      }
+      return ok({});
+    }
+    case "projects":
+      // Most recently used first, as the chooser ranks them: never alphabetical.
+      return ok({ sessions: empty ? [] : process.env.MOCK_DEMO ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })) : PROJECTS });
+    case "options":
+      return ok(LAUNCH_OPTIONS);
+    case "history":
+      return ok({ entries: historyEntries() });
+    case "rename": {
+      const topic = topics[frame.args?.topic];
+      if (!topic) return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
+      if (topic.declared) return fail("named_in_file: its project's muxscope.toml names it; rename it there");
+      const name = String(frame.args?.name ?? "").trim();
+      topic.original ??= topic.title;
+      topic.title = name || topic.original;
+      emit({ type: "topic", topic });
+      return ok({ conversation_key: `conv-${topic.id}`, name });
+    }
+    case "stop": {
+      // The guarded shutdown: the agent exits and its chat says so; nothing is added to it.
+      const topic = topics[frame.args?.topic];
+      if (!topic) return fail("That chat has no agent to stop");
+      if (topic.state === "exited") return fail("No live agent has this conversation. Nothing was stopped.");
+      if (topic.state === "question" || topic.state === "approval") return fail("The agent is waiting for a question or an approval in its terminal; resolve it there first. Nothing was stopped.");
+      return later(() => {
+        if (!topics[topic.id]) return;
+        // The owner's stop of a declared agent pauses it: its file's state says so too.
+        if (topic.declared) {
+          topics[topic.id].declared = { ...topic.declared, paused: true };
+          const agent = projectFiles.find((f) => f.folder === topic.declared.folder)?.agents.find((a: J) => a.id === topic.declared.id);
+          if (agent) agent.state = "paused";
+          emit({ type: "project_files", files: projectFiles });
+        }
+        setState(topic.id, "exited");
+        ok({});
+      }, 300);
+    }
+    case "interrupt": {
+      // Escape in the agent's terminal: the turn ends and the agent waits for the next prompt, then the chat says so; nothing is added to it, its newest message is marked.
+      const topic = topics[frame.args?.topic];
+      if (!topic) return fail("That chat has no agent to interrupt");
+      if (topic.state === "question") return fail("A question is waiting; answer or cancel it first. Nothing was interrupted.");
+      if (topic.state === "approval") return fail("An approval is waiting in the agent's terminal; resolve it there first. Nothing was interrupted.");
+      if (topic.state !== "running") return fail("The agent isn't working on a turn. Nothing was interrupted.");
+      turns[topic.id] = (turns[topic.id] ?? 0) + 1;
+      // As the plugin: the chat's newest message keeps where the turn was cut short.
+      const newest = messages.filter((m) => m.topic === topic.id).at(-1);
+      if (newest && !newest.interrupted) {
+        newest.interrupted = true;
+        emit({ type: "edit", message: newest });
+      }
+      ok({});
+      return later(() => {
+        if (topics[topic.id]?.state !== "running") return;
+        setState(topic.id, "idle");
+        // Its queue goes on as after any turn.
+        drainQueue(topic.id);
+      }, 500);
+    }
+    case "avatar": {
+      // As the server: an emoji, a JPEG, PNG, or WebP in strict base64, or nothing to remove it.
+      const args = frame.args ?? {};
+      const topic = topics[args.topic];
+      if (!topic) return fail("Only agent chats have a picture");
+      if (typeof args.emoji === "string" && args.image === undefined) {
+        const emoji = args.emoji.trim();
+        if (!emoji || Buffer.byteLength(emoji) > 32 || /[\s\p{Cc}]/u.test(emoji)) return fail("A chat picture's emoji must be 1 to 32 bytes without spaces");
+        topic.avatar = { emoji };
+      } else if (typeof args.image === "string" && args.emoji === undefined) {
+        const bytes = Buffer.from(args.image, "base64");
+        if (bytes.toString("base64") !== args.image) return fail("Invalid picture encoding");
+        if (bytes.length > 512 * 1024) return fail("A chat picture must be at most 512 KiB");
+        const mime = imageType(bytes);
+        if (!mime) return fail("A chat picture must be a JPEG, PNG, or WebP image");
+        if (mime !== args.mime) return fail("The picture's type does not match its contents");
+        const id = "avatar-" + createHash("sha256").update(bytes).digest("hex");
+        blobs[id] = { mime, data: args.image };
+        topic.avatar = { image: id };
+      } else if (args.emoji === undefined && args.image === undefined) {
+        delete topic.avatar;
+      } else return fail("A chat picture is an emoji or an image");
+      emit({ type: "topic", topic });
+      return ok({});
+    }
+    case "info": {
+      // As the server: a chat with no conversation behind it is refused before anything runs.
+      const topic = frame.args?.topic;
+      if (typeof topic !== "string" || !topics[topic]) {
+        return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
+      }
+      return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()) });
+    }
+    case "keep": {
+      // As the server: by a chat, or a history entry without one by its conversation key.
+      const topic = frame.args?.topic;
+      const byKey = frame.args?.conversation_key;
+      if (typeof frame.args?.kept !== "boolean") return fail("Missing kept");
+      if (typeof topic === "string") {
+        if (!topics[topic]) return fail("Unknown chat");
+        if (topics[topic].master) return fail("The Master is never auto-deleted");
+        keep(keyOf(topic), frame.args.kept);
+        return ok({ conversation_key: keyOf(topic), kept: frame.args.kept });
+      }
+      if (typeof byKey !== "string" || !historyEntries().some((e) => e.conversation_key === byKey)) return fail("Unknown conversation");
+      keep(byKey, frame.args.kept);
+      return ok({ conversation_key: byKey, kept: frame.args.kept });
+    }
+    case "project_files":
+      return ok({ files: projectFiles });
+    case "trust_project": {
+      // As the server: the owner trusts a folder once; its agents start.
+      const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+      if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
+      if (frame.args.trusted && file.error) return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
+      if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
+      file.state = frame.args.trusted ? "trusted" : "untrusted";
+      file.trusted = Boolean(frame.args.trusted);
+      file.pending = [];
+      for (const agent of file.agents) agent.state = frame.args.trusted ? "running" : "untrusted";
+      // Untrusted, its agents run on as ordinary agents and its schedules are removed.
+      if (!frame.args.trusted) {
+        for (const t of Object.values(topics)) {
+          if (t.declared?.folder !== file.folder) continue;
+          delete t.declared;
+          emit({ type: "topic", topic: t });
+        }
+        setSchedules(schedules.filter((r) => r.schedule.source?.folder !== file.folder));
+      }
+      emit({ type: "project_files", files: projectFiles });
+      return ok({ folder: file.folder, trusted: frame.args.trusted });
+    }
+    case "approve_project_item": {
+      // As the server: an id a trusted file added runs once approved.
+      const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+      if (file?.state === "invalid") return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
+      if (!file || file.state !== "trusted") return fail("That folder is not trusted");
+      if (frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
+      file.pending = (file.pending ?? []).filter((p: J) => !(p.kind === frame.args?.kind && p.id === frame.args?.id));
+      for (const agent of file.agents) if (frame.args?.kind === "agent" && agent.id === frame.args?.id) agent.state = "running";
+      emit({ type: "project_files", files: projectFiles });
+      return ok({ folder: file.folder, kind: frame.args.kind, id: frame.args.id, approved: true });
+    }
+    case "start_declared": {
+      const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+      const agent = file?.agents.find((a) => a.id === frame.args?.id);
+      if (!file || !agent) return fail("No such declared agent");
+      if (agent.state !== "paused" && agent.state !== "failed") return fail("It is neither paused nor failed");
+      agent.state = "running";
+      delete agent.reason;
+      const chat = declaredTopic(file.folder, agent.id);
+      if (chat) {
+        chat.declared = { folder: file.folder, id: agent.id, paused: false };
+        later(() => setState(chat.id, "idle"), 400);
+      }
+      emit({ type: "project_files", files: projectFiles });
+      return ok({ folder: file.folder, id: agent.id, started: true });
+    }
+    case "mute": {
+      const topic = frame.args?.topic;
+      if (typeof topic !== "string" || !topics[topic]) return fail("Unknown chat");
+      if (typeof frame.args?.muted !== "boolean") return fail("Missing muted");
+      mute(topic, frame.args.muted);
+      return ok({ conversation_key: keyOf(topic), muted: frame.args.muted });
+    }
+    case "commands": {
+      // As the server: a chat with no conversation is refused; a list takes a moment to gather.
+      const topic = frame.args?.topic;
+      if (typeof topic !== "string" || !topics[topic]) {
+        return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "That chat has no conversation" }));
+      }
+      return later(() => ok(agentCommands(topic)), 500);
+    }
+    case "overview":
+      return ok(overview());
+    case "canvas":
+      return ok(canvas(frame.args));
+    case "canvas_move": {
+      // As the worker: saves where live windows were dropped, in whole cells, as offsets from the layout.
+      const moves = frame.args?.moves;
+      if (!Array.isArray(moves) || !moves.length) return fail("canvas_move needs moves");
+      if (moves.some((m: J) => typeof m?.key !== "string" || !Number.isInteger(m.x) || !Number.isInteger(m.y))) return fail("Each move needs a key and whole-cell x and y");
+      move(moves, frame.args);
+      return ok({});
+    }
+    case "canvas_color": {
+      // As the worker: a live project's color, kept from then on.
+      const { project, color } = frame.args ?? {};
+      if (typeof project !== "string" || !Number.isInteger(color) || color < 0 || color > 11) return fail("canvas_color needs a project and a color from 0 to 11");
+      if (canvasWindows().some((w) => w.project === project)) colors[project] = color;
+      return ok({});
+    }
+    case "canvas_tidy":
+      tidy();
+      return ok({});
+    case "screens": {
+      const list = frame.args?.topics;
+      if (!Array.isArray(list) || list.length > 24) return fail("screens takes at most 24 topics");
+      return ok(screens(list));
+    }
+    case "create": {
+      const args = frame.args ?? {};
+      const managing = args.manager === true;
+      if (!managing && (args.members !== undefined || args.task !== undefined || args.team !== undefined)) return fail("Only a manager takes members, a request, and its team's model and effort");
+      // As the worker: a first message, sent once the agent takes input; a manager's is its task.
+      const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
+      if (managing && prompt !== undefined) return fail("A manager's first message is its request (task)");
+      if (prompt !== undefined && !prompt.trim()) return fail("A first message is 1 to 32768 bytes of text");
+      // As the worker checks a launch's model and effort, and its team's.
+      const refusedChoice = choiceRefusal(args.provider, { model: args.model, effort: args.effort });
+      if (refusedChoice) return fail(refusedChoice);
+      for (const [name, choice] of Object.entries((args.team ?? {}) as Record<string, J>)) {
+        const refusedTeam = choiceRefusal(name, choice);
+        if (refusedTeam) return fail(refusedTeam);
+      }
+      const team = managing ? chatsOf(args.members ?? []) : [];
+      if (!team) return fail("A chosen chat has no agent conversation");
+      const refused = teamRefusal(undefined, team);
+      if (refused) return fail(refused);
+      launches.push(structuredClone(args));
+      // `group` names a received shared project's group: the agent starts there, at its sharer's.
+      const sharedGroup = typeof args.group === "string" ? groups.find((x) => x.id === args.group && x.shared_by) : undefined;
+      const project = sharedGroup?.name ?? args.project ?? "project";
+      const g = sharedGroup ?? groups.find((x) => x.name === project && !x.shared_by) ?? { id: "g-" + newId(), name: project };
+      if (!groups.includes(g)) {
+        groups.push(g);
+        emit({ type: "group", group: g });
+      }
+      const topicId = "t" + newId();
+      const receipt = { target: "%99", server_key: "srv", launch_token: "tok", conversation_key: `k-${topicId}` };
+      const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
+      later(() => {
+        topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
+        if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
+        if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
+        emit({ type: "topic", topic: topics[topicId] });
+        if (!managing && prompt !== undefined)
+          return later(() => {
+            if (!topics[topicId]) return;
+            setState(topicId, "idle");
+            emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: prompt, format: "plain", outcome: "accepted" }) });
+            ok({ ...receipt, prompted: true });
+            later(() => topics[topicId] && emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now(), text: "On it." }) }), 600);
+          }, 1500);
+        if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
+        // A manager's team is recorded at launch; Muxscope answers once it has taken its brief.
+        join(topics[topicId], team.filter((m) => topics[m.id]));
+        later(() => {
+          if (!topics[topicId]) return;
+          setState(topicId, "idle");
+          if (failures.brief) return ok({ ...receipt, briefed: false, brief_error: failures.brief.message });
+          const names = team.map((m) => m.title).join(", ") || "none yet";
+          const brief = `You manage agents in ${project}. Your team: ${names}.${typeof args.task === "string" && args.task.trim() ? `\n\nThe owner asks:\n${args.task.trim()}` : ""}`;
+          emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: brief, format: "plain", outcome: "accepted" }) });
+          ok({ ...receipt, briefed: true });
+        }, delays.brief ?? 800);
+      }, delays.launch ?? 1200);
+      return managing || prompt !== undefined ? undefined : ok(receipt);
+    }
+    case "assign": {
+      const manager = topics[frame.args?.manager];
+      const members = chatsOf(frame.args?.members);
+      if (!manager || !members?.length) return fail("A chosen chat has no agent conversation");
+      const refused = teamRefusal(manager, members);
+      if (refused) return fail(refused);
+      const joined = join(manager, members);
+      const told = joined.length ? notice(manager, `These agents joined your team: ${joined.map((m) => m.title).join(", ")}.`) : { notified: true };
+      return ok({ manager: conversationKey(manager), members: joined.map(conversationKey), ...told });
+    }
+    case "team_choices": {
+      const manager = topics[frame.args?.topic];
+      if (!manager) return fail("That chat has no agent conversation");
+      if (!manager.manager) return fail("That agent manages no team");
+      return ok({ choices: teamChoices[manager.id] ?? {} });
+    }
+    case "set_team_choice": {
+      const args = frame.args ?? {};
+      const manager = topics[args.topic];
+      if (!manager) return fail("That chat has no agent conversation");
+      if (typeof args.provider !== "string") return fail("Missing provider");
+      const choice: J = { ...(args.model !== undefined ? { model: args.model } : {}), ...(args.effort !== undefined ? { effort: args.effort } : {}) };
+      const refused = choiceRefusal(args.provider, choice);
+      if (refused) return fail(refused);
+      if (!manager.manager) return fail("That agent manages no team");
+      teamChoiceSets.push(structuredClone(args));
+      const choices = (teamChoices[manager.id] ??= {});
+      if (Object.keys(choice).length) choices[args.provider] = choice;
+      else delete choices[args.provider];
+      return ok({ choices });
+    }
+    case "release": {
+      const chosen = chatsOf(frame.args?.topics);
+      if (!chosen?.length) return fail("A chosen chat has no agent conversation");
+      const released: string[] = [];
+      const dismissed: string[] = [];
+      const told = new Map<string, string[]>();
+      for (const t of chosen) {
+        // A sub-manager leaves its team and keeps its own; a manager in no team stops managing.
+        if (t.manager && !(t.managed_by && topics[t.managed_by])) {
+          for (const member of Object.values(topics).filter((m) => m.managed_by === t.id)) {
+            delete member.managed_by;
+            emit({ type: "topic", topic: member });
+            released.push(conversationKey(member));
+          }
+          t.manager = false;
+          delete teamChoices[t.id];
+          emit({ type: "topic", topic: t });
+          dismissed.push(conversationKey(t));
+          told.set(t.id, []);
+        } else if (t.managed_by && topics[t.managed_by]) {
+          const manager = t.managed_by;
+          delete t.managed_by;
+          emit({ type: "topic", topic: t });
+          released.push(conversationKey(t));
+          told.set(manager, [...(told.get(manager) ?? []), t.title]);
+        }
+      }
+      let result: J = { notified: true };
+      for (const [manager, left] of told) {
+        const one = notice(topics[manager], left.length ? `These agents left your team: ${left.join(", ")}.` : "You no longer manage a team.");
+        if (!one.notified) result = one;
+      }
+      return ok({ released, dismissed, ...result });
+    }
+    case "resume": {
+      const entry = historyEntries().find((e) => e.id === frame.args?.id);
+      if (!entry || entry.state !== "exited") {
+        return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, message: "Conversation is already running" }));
+      }
+      const g = groups.find((x) => x.name === entry.project)!;
+      // A conversation with a chat resumes in it; one without gets a new chat.
+      const existing = entry.topic && topics[entry.topic] ? entry.topic : undefined;
+      const topicId = existing ?? "t" + newId();
+      // Resuming a stopped machine's conversation starts the machine; one out of reach refuses.
+      const refused = machineRefusal(existing);
+      if (refused && refused.reason !== "machine_stopped") return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, ...refused }));
+      if (existing && machines[existing]) machines[existing] = { ...machines[existing], state: "running" };
+      later(() => {
+        if (existing && !topics[existing]) return;
+        topics[topicId] = existing ? { ...topics[existing], state: "starting" } : { id: topicId, title: entry.title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
+        resumed[topicId] = entry.conversation_key;
+        emit({ type: "topic", topic: topics[topicId] });
+        if (!existing) {
+          const day = Date.now() - 86_400_000;
+          emit({
+            type: "messages",
+            messages: [
+              add({ topic: topicId, from: "owner", ts: day - 60_000, text: "Plan my week", format: "plain", history: true }),
+              add({ topic: topicId, from: "agent", ts: day, text: "Last time we planned three training sessions this week.", history: true }),
+            ],
+          });
+        }
+        later(() => topics[topicId] && setState(topicId, "idle"), 1500);
+      }, delays.launch ?? 1200);
+      return ok({ target: "%100", next: "Call list_agents after startup" });
+    }
+  }
+  return;
+}
