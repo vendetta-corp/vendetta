@@ -12,10 +12,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ### Transport and topics
 
-The router thread beats its 90 s watch before each bounded operation (`active()`,
-worker calls, downloads); nothing on it blocks past 60 s. Transcription, read-aloud,
-and other long work run on their own threads. The app's accept loop and each
-connection's loop have their own watches.
+The router beats its 90 s watch before each bounded step; none blocks past 60 s,
+and long work (transcription, read-aloud) runs on its own threads.
 
 Messaging is a plugin process supervised by the existing notification worker,
 never a separate daemon or an OMP Telegram plugin; it reaches agents only through

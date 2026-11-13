@@ -151,7 +151,10 @@ class StandIn:
             return {'managers': []}
         if method == 'service_call' and params.get('service') == 'speech':
             raise LookupError('service_unknown: no service speech')
-        if method in ('report_health', 'report_shown', 'set_actions'):
+        if method == 'launch_options':
+            return {'default_provider': 'omp', 'ephemeral_after_ms': 1_800_000,
+                    'master_start': False, 'providers': [{'provider': 'omp'}]}
+        if method in ('report_health', 'report_shown', 'set_actions', 'set_services'):
             return {}
         raise LookupError(f'Unknown method {method}')
 
