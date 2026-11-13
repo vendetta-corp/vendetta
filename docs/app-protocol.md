@@ -793,7 +793,9 @@ Each agent chat can hold up to 50 messages for after the agent's turn.
 `queue` actions are `add {text}` (replies with the new `id`), `edit {id, text}`,
 `remove {id}`, `move {id, index}`, `resume`, and `clear`. The `queue` event
 `{topic, items:[{id,text}], sending?, paused}` follows every change and is in
-snapshots under `queues`.
+snapshots under `queues`. An item's `text` keeps its references block; clients
+show it without the block, and an edit of that shown text sends the edit with
+the block's lines for each `@Name` it still has.
 
 Once the agent has been idle for a few seconds with no other input pending,
 the first item is sent as an ordinary owner message; the next waits until the
