@@ -354,6 +354,15 @@
   pointer-events: none;
   z-index: var(--z-raised);
 }
+/* Cards leaving fade where they were, under the lanes, so cards moving into their place pass over them. */
+.dash-ghosts.is-under {
+  z-index: 0;
+}
+.dash-lanes,
+.dash-pager {
+  position: relative;
+  z-index: 1;
+}
 .dash-card__head {
   display: flex;
   align-items: center;
