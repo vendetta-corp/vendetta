@@ -181,13 +181,23 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
     assert!(denied.to_string().contains("supervised"), "{denied}");
     assert!(connect().call("deletions_list", json!({})).is_err());
     // A pid with the wrong start time is a different process.
-    supervision.trust("messaging", pid, format!("{start}0"));
+    supervision.trust(
+        "messaging",
+        crate::plugins::Manifest::default(),
+        pid,
+        format!("{start}0"),
+    );
     assert!(
         connect()
             .call("report_health", json!({"state":"running"}))
             .is_err()
     );
-    supervision.trust("messaging", pid, start.clone());
+    supervision.trust(
+        "messaging",
+        crate::plugins::Manifest::default(),
+        pid,
+        start.clone(),
+    );
     let client = connect();
     client
         .call("report_health", json!({"state":"running"}))
@@ -230,7 +240,12 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
     let none = call(&connect(), "offer").unwrap_err();
     assert!(none.to_string().contains("service_unknown"), "{none}");
     let pid = std::process::id();
-    supervision.trust("messaging", pid, crate::codex::process_start(pid));
+    supervision.trust(
+        "messaging",
+        crate::plugins::Manifest::default(),
+        pid,
+        crate::codex::process_start(pid),
+    );
     let none = call(&connect(), "offer").unwrap_err();
     assert!(none.to_string().contains("service_unknown"), "{none}");
     // A stand-in speech plugin: answers offer, holds transcribe.
@@ -249,7 +264,12 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
     supervision.revoke(pid, &crate::codex::process_start(pid));
     let refused = call(&connect(), "offer").unwrap_err();
     assert!(refused.to_string().contains("service_refused"), "{refused}");
-    supervision.trust("messaging", pid, crate::codex::process_start(pid));
+    supervision.trust(
+        "messaging",
+        crate::plugins::Manifest::default(),
+        pid,
+        crate::codex::process_start(pid),
+    );
     let (seen, events) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(|| {
@@ -320,7 +340,12 @@ fn plugins_offer_actions_that_end_with_them() {
     let binder = connect("shortcuts");
     binder.subscribe(&[Topic::Actions]).unwrap();
     let pid = std::process::id();
-    supervision.trust("dictation", pid, crate::codex::process_start(pid));
+    supervision.trust(
+        "dictation",
+        crate::plugins::Manifest::default(),
+        pid,
+        crate::codex::process_start(pid),
+    );
     let plugin = connect("dictation");
     plugin.call("set_actions", offered.clone()).unwrap();
     assert_eq!(
@@ -369,7 +394,12 @@ fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
     assert!(stranger.call("report_shown", report(2000)).is_err());
     assert_eq!(server.shown("conversation-a", 2000), None);
     let pid = std::process::id();
-    supervision.trust("messaging", pid, crate::codex::process_start(pid));
+    supervision.trust(
+        "messaging",
+        crate::plugins::Manifest::default(),
+        pid,
+        crate::codex::process_start(pid),
+    );
     let app = connect("messaging");
     app.call("hold_alerts", json!({})).unwrap();
     assert_eq!(server.shown("conversation-a", 2000), Some(false));
@@ -425,7 +455,12 @@ fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
         json!({"state": null, "age_ms": 0})
     );
     let pid = std::process::id();
-    supervision.trust("dictation", pid, crate::codex::process_start(pid));
+    supervision.trust(
+        "dictation",
+        crate::plugins::Manifest::default(),
+        pid,
+        crate::codex::process_start(pid),
+    );
     let plugin = connect("dictation");
     plugin.call("report_dictation", listening.clone()).unwrap();
     assert_eq!(
@@ -626,7 +661,12 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
     let first_test = test["id"].as_u64().unwrap();
     // A plugin that delivers alerts answers each test; its failure is the test's.
     let pid = std::process::id();
-    supervision.trust("ntfy", pid, crate::codex::process_start(pid));
+    supervision.trust(
+        "ntfy",
+        crate::plugins::Manifest::default(),
+        pid,
+        crate::codex::process_start(pid),
+    );
     let ntfy = Client::connect(server.path(), "ntfy").unwrap();
     ntfy.subscribe(&[Topic::Notifications]).unwrap();
     ntfy.call("deliver_notifications", json!({})).unwrap();
@@ -696,4 +736,46 @@ fn image_batches_are_validated_before_dispatch() {
             .unwrap_err();
         assert!(!muxscope_protocol::uncertain(&error));
     }
+}
+
+#[test]
+fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
+    let directory = crate::test_support::tempdir().unwrap();
+    let supervision = Supervision::default();
+    let server = Server::bind(
+        directory.path().join("control/test.sock"),
+        directory.path().join("no-tmux"),
+        supervision.clone(),
+    )
+    .unwrap();
+    let pid = std::process::id();
+    let start = crate::codex::process_start(pid);
+    // A malformed report passes the role check and fails on its own terms.
+    let report = |method: &str| {
+        let client = Client::connect(server.path(), "tunnel").unwrap();
+        format!("{:#}", client.call(method, json!({})).unwrap_err())
+    };
+    let refused = |error: String| error.contains("only available to the supervised plugin");
+    let first = report("expose_report");
+    assert!(refused(first.clone()), "{first}");
+    // The shipped names alone grant nothing.
+    supervision.trust("tailscale", Manifest::default(), pid, start.clone());
+    assert!(refused(report("expose_report")));
+    assert!(refused(report("proxy_report")));
+    let exposes = Manifest {
+        exposes: true,
+        ..Manifest::default()
+    };
+    supervision.trust("tunnel", exposes, pid, start.clone());
+    assert!(report("expose_report").contains("expose_report takes"));
+    assert!(refused(report("proxy_report")));
+    assert!(refused(report("share_items_report")));
+    let proxies = Manifest {
+        proxies: true,
+        ..Manifest::default()
+    };
+    supervision.trust("relay", proxies, pid, start);
+    assert!(report("proxy_report").contains("proxy_report takes"));
+    assert!(report("share_items_report").contains("share_items_report takes"));
+    assert!(refused(report("expose_report")));
 }

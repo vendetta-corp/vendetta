@@ -78,7 +78,7 @@ def scenario(fixture, control, admin_port):
             check(now['Web'].get(host) == entry, f'{host} changed: {now}')
 
     def sync():
-        control.call('tailscale_sync')
+        control.call('expose_sync')
 
     # The admin's existing port entry is taken over; its name waits.
     admin = wait('the admin target', lambda: (t := target(control, 'admin')) and

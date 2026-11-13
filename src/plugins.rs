@@ -44,37 +44,58 @@ pub(crate) struct Manifest {
     /// It delivers alerts (`deliver_notifications`): `muxscope notify test`
     /// fails while it is enabled and not running.
     pub delivers_alerts: bool,
+    /// It exposes the app endpoint and instances beyond this computer
+    /// (`expose_targets`, `expose_report`).
+    pub exposes: bool,
+    /// It lends the admin's Claude login, skills, and MCP servers to machines
+    /// (`proxy_targets`, `proxy_report`, `share_items_report`).
+    pub proxies: bool,
 }
 
-const fn shipped(
-    name: &'static str,
-    host_only: bool,
-    delivers_alerts: bool,
-) -> (&'static str, Manifest) {
-    (
-        name,
-        Manifest {
-            host_only,
-            delivers_alerts,
-        },
-    )
-}
+const NONE: Manifest = Manifest {
+    host_only: false,
+    delivers_alerts: false,
+    exposes: false,
+    proxies: false,
+};
+const HOST_ONLY: Manifest = Manifest {
+    host_only: true,
+    ..NONE
+};
 
 const SHIPPED: [(&str, Manifest); 14] = [
-    shipped(MESSAGING, false, false),
-    shipped("hud-kitty", true, false),
-    shipped("dictation", true, false),
-    shipped("hud", true, false),
-    shipped("host-kitty", true, false),
-    shipped(muxscope_protocol::HOST_TMUX, true, false),
-    shipped("shortcuts", true, false),
-    shipped("webhooks", true, false),
-    shipped(crate::claude_proxy::PLUGIN, true, false),
-    shipped(crate::tailnet::PLUGIN, true, false),
-    shipped("github", false, false),
-    shipped("ntfy", false, true),
-    shipped(SPEECH, false, false),
-    shipped("personal-hub", true, false),
+    (MESSAGING, NONE),
+    ("hud-kitty", HOST_ONLY),
+    ("dictation", HOST_ONLY),
+    ("hud", HOST_ONLY),
+    ("host-kitty", HOST_ONLY),
+    (muxscope_protocol::HOST_TMUX, HOST_ONLY),
+    ("shortcuts", HOST_ONLY),
+    ("webhooks", HOST_ONLY),
+    (
+        "claude-proxy",
+        Manifest {
+            proxies: true,
+            ..HOST_ONLY
+        },
+    ),
+    (
+        "tailscale",
+        Manifest {
+            exposes: true,
+            ..HOST_ONLY
+        },
+    ),
+    ("github", NONE),
+    (
+        "ntfy",
+        Manifest {
+            delivers_alerts: true,
+            ..NONE
+        },
+    ),
+    (SPEECH, NONE),
+    ("personal-hub", HOST_ONLY),
 ];
 
 /// The manifest of a plugin Muxscope ships.
@@ -98,6 +119,10 @@ pub struct Plugin {
     host_only: bool,
     #[serde(default)]
     delivers_alerts: bool,
+    #[serde(default)]
+    exposes: bool,
+    #[serde(default)]
+    proxies: bool,
     #[serde(flatten)]
     settings: toml::Table,
 }
@@ -117,6 +142,8 @@ impl Plugin {
         shipped_manifest(name).unwrap_or(Manifest {
             host_only: self.host_only,
             delivers_alerts: self.delivers_alerts,
+            exposes: self.exposes,
+            proxies: self.proxies,
         })
     }
 
@@ -178,14 +205,36 @@ pub fn validate(config: &Config) -> Result<()> {
             );
         }
         ensure!(
-            !shipped || !(plugin.host_only || plugin.delivers_alerts),
-            "plugins.{name}: host_only and delivers_alerts are Muxscope's own for the plugins it ships"
+            !shipped
+                || !(plugin.host_only
+                    || plugin.delivers_alerts
+                    || plugin.exposes
+                    || plugin.proxies),
+            "plugins.{name}: host_only, delivers_alerts, exposes, and proxies are Muxscope's own for the plugins it ships"
         );
         // A person's Muxscope serves their apps and machines only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
         ensure!(
             config.person.is_none() || !plugin.enabled || !plugin.manifest(name).host_only,
             "plugins.{name}: a person's Muxscope runs no {name}"
+        );
+    }
+    // Each role's targets and status are one plugin's, whole.
+    let holders = |has: fn(&Manifest) -> bool| -> Vec<&str> {
+        enabled_plugins(config)
+            .filter(|(name, plugin)| has(&plugin.manifest(name)))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    };
+    for (role, holders) in [
+        ("exposes", holders(|manifest| manifest.exposes)),
+        ("proxies", holders(|manifest| manifest.proxies)),
+    ] {
+        ensure!(
+            holders.len() <= 1,
+            "plugins.{} and plugins.{} both {role}; enable one",
+            holders[0],
+            holders[1]
         );
     }
     if let Some(plugin) = config.plugins.get(muxscope_protocol::HOST_TMUX) {
@@ -229,6 +278,7 @@ impl Supervisor {
         for (name, plugin) in enabled_plugins(config) {
             let launch = Launch {
                 name: name.clone(),
+                manifest: plugin.manifest(name),
                 argv: plugin.argv(name)?,
                 control: control.to_owned(),
                 config: config_path.map(Path::to_owned),
@@ -284,6 +334,7 @@ impl Drop for Supervisor {
 
 struct Launch {
     name: String,
+    manifest: Manifest,
     argv: Vec<String>,
     control: PathBuf,
     config: Option<PathBuf>,
@@ -347,7 +398,7 @@ fn spawn(launch: &Launch, supervision: &Supervision) -> Result<(Child, ChildStdi
     let released = if start.is_empty() {
         Err(anyhow::anyhow!("Plugin exited before it was registered"))
     } else {
-        supervision.trust(&launch.name, pid, start.clone());
+        supervision.trust(&launch.name, launch.manifest, pid, start.clone());
         stdin.write_all(b"\n").context("Release plugin")
     };
     if let Err(error) = released {
@@ -482,6 +533,31 @@ mod tests {
             .is_err()
         );
         load(&format!("{person}[plugins.hud]\nenabled = false\n")).unwrap();
+    }
+
+    #[test]
+    fn roles_are_granted_by_the_manifest_to_one_plugin_each() {
+        let config = load("[plugins.tailscale]\n[plugins.claude-proxy]\n").unwrap();
+        assert!(config.plugins["tailscale"].manifest("tailscale").exposes);
+        assert!(
+            config.plugins["claude-proxy"]
+                .manifest("claude-proxy")
+                .proxies
+        );
+        assert!(load("[plugins.tailscale]\nproxies = true\n").is_err());
+        // Another exposer takes the role only while the shipped one is off.
+        let tunnel = "[plugins.tunnel]\ncommand = ['tunnel']\nexposes = true\n";
+        let Err(refused) = load(&format!("{tunnel}[plugins.tailscale]\n")) else {
+            panic!("two plugins that expose were accepted");
+        };
+        assert!(
+            format!("{refused:#}").contains("both exposes"),
+            "{refused:#}"
+        );
+        let config = load(&format!("{tunnel}[plugins.tailscale]\nenabled = false\n")).unwrap();
+        assert!(config.plugins["tunnel"].manifest("tunnel").exposes);
+        let config = load("[plugins.relay]\ncommand = ['relay']\nproxies = true\n").unwrap();
+        assert!(config.plugins["relay"].manifest("relay").proxies);
     }
 
     fn supervised_config(directory: &Path, script: &str) -> Config {

@@ -453,7 +453,7 @@ fn run() -> Result<()> {
         &home,
         &muxscope_protocol::state_directory(),
     );
-    client.subscribe(&[Topic::ClaudeProxy, Topic::Machines, Topic::People])?;
+    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
@@ -469,7 +469,7 @@ fn run() -> Result<()> {
         let event = client.next_event(Duration::from_millis(500))?;
         if event.is_some() || synced.elapsed() >= RESYNC {
             synced = Instant::now();
-            let listed = client.call("claude_proxy_targets", json!({}))?;
+            let listed = client.call("proxy_targets", json!({}))?;
             let wanted: Vec<Target> = serde_json::from_value(listed["targets"].clone())
                 .context("The worker's targets")?;
             let wanted: BTreeMap<String, Target> = wanted
@@ -542,7 +542,7 @@ fn run() -> Result<()> {
             let value = report(&targets, &login, git_on);
             let text = value.to_string();
             if text != reported {
-                client.call("claude_proxy_report", value)?;
+                client.call("proxy_report", value)?;
                 reported = text;
             }
             let used: Vec<u64> = targets

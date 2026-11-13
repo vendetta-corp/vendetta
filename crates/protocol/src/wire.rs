@@ -80,14 +80,15 @@ pub enum Event {
     Shares,
     /// A slow job (an instance, a container project) moved a step; reread `jobs`.
     Jobs,
-    /// The Claude proxy's targets changed; it rereads `claude_proxy_targets`.
-    ClaudeProxyTargets,
+    /// The proxy's targets changed; the plugin that proxies rereads
+    /// `proxy_targets`.
+    ProxyTargets,
     /// The Claude proxy reported; reread `claude_login`.
     ClaudeLogin,
-    /// The tailnet addresses the Tailscale plugin serves changed; it rereads
-    /// `tailscale_targets`.
-    TailscaleTargets,
-    /// The Tailscale plugin reported; reread `tailnet`.
+    /// What is exposed changed; the plugin that exposes rereads
+    /// `expose_targets`.
+    ExposeTargets,
+    /// The plugin that exposes reported; reread `tailnet`.
     Tailnet,
     /// A provider appeared, went, or changed state; reread `providers`.
     Providers,
@@ -131,9 +132,9 @@ impl Event {
             Self::People => Topic::People,
             Self::Shares => Topic::Shares,
             Self::Jobs => Topic::Jobs,
-            Self::ClaudeProxyTargets => Topic::ClaudeProxy,
+            Self::ProxyTargets => Topic::Proxy,
             Self::ClaudeLogin => Topic::ClaudeLogin,
-            Self::TailscaleTargets => Topic::Tailscale,
+            Self::ExposeTargets => Topic::Expose,
             Self::Tailnet => Topic::Tailnet,
             Self::Providers => Topic::Providers,
             Self::ProviderCall { .. } => Topic::ProviderCalls,
@@ -166,9 +167,9 @@ pub enum Topic {
     People,
     Shares,
     Jobs,
-    ClaudeProxy,
+    Proxy,
     ClaudeLogin,
-    Tailscale,
+    Expose,
     Tailnet,
     Providers,
     ProviderCalls,

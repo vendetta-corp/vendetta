@@ -13,8 +13,6 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// The plugin's name in `[plugins.*]`.
-pub const PLUGIN: &str = "claude-proxy";
 /// Where a machine sees its target's folder.
 pub const MOUNT: &str = "/run/muxscope-claude";
 /// The `muxscope` a machine's processes run, which runs the MCP bridge there.
@@ -184,7 +182,7 @@ fn merged(known: &PersonMachines) -> Reported {
 
 /// The admin's link's listing of one person's machines. A requested
 /// machine that is listed is no longer only requested. Returns whether the
-/// targets changed, so the caller publishes `claude_proxy_targets`.
+/// targets changed, so the caller publishes `proxy_targets`.
 pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
     machines.retain(|machine| muxscope_protocol::valid_machine_name(machine));
     machines.sort();
@@ -383,10 +381,7 @@ fn valid(report: &Value) -> bool {
 
 /// The plugin's report, kept until the next. Returns whether it changed.
 pub fn report(report: Value) -> Result<bool> {
-    anyhow::ensure!(
-        valid(&report),
-        "claude_proxy_report takes {{source, targets}}"
-    );
+    anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
     let mut kept = reports().lock().unwrap();
     let changed = kept.as_ref() != Some(&report);
     *kept = Some(report);

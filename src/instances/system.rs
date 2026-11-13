@@ -137,7 +137,7 @@ impl System {
                     "instance",
                 )
                 .context("The worker is not running")?;
-                client.call("tailscale_sync", serde_json::json!({}))?;
+                client.call("expose_sync", serde_json::json!({}))?;
                 let deadline = Instant::now() + Duration::from_secs(60);
                 loop {
                     if let Some(status) = crate::tailnet::read() {

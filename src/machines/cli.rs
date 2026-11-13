@@ -916,7 +916,7 @@ fn providers_ready(machine: &Machine) -> Result<()> {
     // Best effort: without a worker, git there simply has no providers.
     let _ = muxscope_protocol::socket_path().and_then(|socket| {
         muxscope_protocol::Client::connect(&socket, "machines")?
-            .call("claude_proxy_sync", serde_json::json!({}))
+            .call("proxy_sync", serde_json::json!({}))
     });
     Ok(())
 }
@@ -934,7 +934,7 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
         // Best effort: without a worker, the proxy finds the target itself.
         let _ = muxscope_protocol::socket_path().and_then(|socket| {
             muxscope_protocol::Client::connect(&socket, "machines")?
-                .call("claude_proxy_sync", serde_json::json!({}))
+                .call("proxy_sync", serde_json::json!({}))
         });
     }
     if !admin && !dir.is_dir() {

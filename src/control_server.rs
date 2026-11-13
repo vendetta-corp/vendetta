@@ -6,6 +6,7 @@ use crate::{
     host::{Host, Hosts},
     mcp_control::Control,
     media::Image,
+    plugins::Manifest,
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -54,20 +55,24 @@ const AGENT_SCAN: Duration = Duration::from_secs(1);
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
 
+/// A supervised plugin's name and manifest.
+type Supervised = (String, Manifest);
+
 /// Plugin processes the worker spawned, by pid and Linux process start time,
-/// and the health each reported. A pid alone is never trusted.
+/// with each one's name and manifest, and the health each reported. A pid
+/// alone is never trusted.
 #[derive(Clone, Default)]
 pub(crate) struct Supervision {
-    trusted: Arc<Mutex<HashMap<(u32, String), String>>>,
+    trusted: Arc<Mutex<HashMap<(u32, String), Supervised>>>,
     health: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl Supervision {
-    pub(crate) fn trust(&self, plugin: &str, pid: u32, start: String) {
+    pub(crate) fn trust(&self, plugin: &str, manifest: Manifest, pid: u32, start: String) {
         self.trusted
             .lock()
             .unwrap()
-            .insert((pid, start), plugin.to_owned());
+            .insert((pid, start), (plugin.to_owned(), manifest));
     }
 
     pub(crate) fn revoke(&self, pid: u32, start: &str) {
@@ -80,11 +85,27 @@ impl Supervision {
     /// The plugin name for a live peer, or none for any other process. The
     /// start time is read now, so a recycled pid is never trusted.
     pub(crate) fn plugin(&self, pid: u32) -> Option<String> {
+        self.supervised(pid).map(|(name, _)| name)
+    }
+
+    /// The name and manifest of a live supervised peer.
+    fn supervised(&self, pid: u32) -> Option<Supervised> {
         let start = crate::codex::process_start(pid);
         if start.is_empty() {
             return None;
         }
         self.trusted.lock().unwrap().get(&(pid, start)).cloned()
+    }
+
+    /// Refuses `method` unless the peer is a supervised plugin whose manifest
+    /// grants it the role `has` reads (docs/plugins.md, "Roles").
+    fn role(&self, pid: u32, method: &str, role: &str, has: fn(&Manifest) -> bool) -> Result<()> {
+        ensure!(
+            self.supervised(pid)
+                .is_some_and(|(_, manifest)| has(&manifest)),
+            "{method} is only available to the supervised plugin that {role}"
+        );
+        Ok(())
     }
 
     pub(crate) fn report(&self, plugin: &str, state: &str) -> Result<()> {
@@ -837,12 +858,12 @@ fn serve(
                         &crate::connections::machines(),
                     ))
                 })(),
-                "claude_proxy_targets" => {
-                    proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_targets")?;
+                "proxy_targets" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "proxy_targets")?;
                     crate::claude_proxy::targets_value()
-                }
-                "claude_proxy_report" => {
-                    proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_report")?;
+                })(),
+                "proxy_report" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "proxy_report")?;
                     let in_use = crate::claude_proxy::mcp_in_use_all();
                     let changed = crate::claude_proxy::report(params)?;
                     proxy_reported = true;
@@ -855,20 +876,20 @@ fn serve(
                         }
                     }
                     Ok(json!({}))
-                }
+                })(),
                 // Names, descriptions, and states of the admin's skills and
                 // MCP servers; never a definition.
-                "share_items_report" => {
-                    proxy_plugin(supervision.plugin(peer_pid), "share_items_report")?;
+                "share_items_report" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "share_items_report")?;
                     let changed = crate::shared_tools::report(params)?;
                     shares_reported = true;
                     if changed {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::People);
-                        hub.publish(&Event::ClaudeProxyTargets);
+                        hub.publish(&Event::ProxyTargets);
                     }
                     Ok(json!({}))
-                }
+                })(),
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
                 // One-line notes for agents' chats, such as a reload for new tools.
@@ -896,35 +917,35 @@ fn serve(
                 }
                 // A machine about to start: the proxy reads its targets now,
                 // not at its next pass, so the socket and gitconfig are there.
-                "claude_proxy_sync" => {
+                "proxy_sync" => {
                     crate::connections::plumb(
                         &muxscope_protocol::state_directory(),
                         &crate::connections::machines(),
                     );
-                    hub.lock().unwrap().publish(&Event::ClaudeProxyTargets);
+                    hub.lock().unwrap().publish(&Event::ProxyTargets);
                     hub.lock().unwrap().publish(&Event::Machines);
                     Ok(json!({}))
                 }
-                "tailscale_targets" => {
-                    tailscale_plugin(supervision.plugin(peer_pid), "tailscale_targets")?;
+                "expose_targets" => (|| -> Result<Value> {
+                    expose_role(supervision, peer_pid, "expose_targets")?;
                     crate::tailnet::targets_value()
-                }
-                "tailscale_report" => {
-                    tailscale_plugin(supervision.plugin(peer_pid), "tailscale_report")?;
+                })(),
+                "expose_report" => (|| -> Result<Value> {
+                    expose_role(supervision, peer_pid, "expose_report")?;
                     let changed = crate::tailnet::report(params)?;
                     tailnet_reported = true;
                     if changed {
                         hub.lock().unwrap().publish(&Event::Tailnet);
                     }
                     Ok(json!({}))
-                }
+                })(),
                 // Addresses and states only.
                 "tailnet" => Ok(crate::tailnet::status()),
                 // The app endpoint's address in use, for its plugin, pages, and instances.
                 "app_address" => Ok(crate::tailnet::app_address()),
                 // An instance added or removed: the plugin reads its targets now.
-                "tailscale_sync" => {
-                    hub.lock().unwrap().publish(&Event::TailscaleTargets);
+                "expose_sync" => {
+                    hub.lock().unwrap().publish(&Event::ExposeTargets);
                     Ok(json!({}))
                 }
                 "test_notification" => Ok(test_notification(hub, stop)),
@@ -1016,22 +1037,16 @@ fn serve(
     result
 }
 
-/// Only the supervised Tailscale plugin reads its targets and reports.
-fn tailscale_plugin(plugin: Option<String>, method: &str) -> Result<()> {
-    ensure!(
-        plugin.as_deref() == Some(crate::tailnet::PLUGIN),
-        "{method} is only available to the supervised tailscale plugin"
-    );
-    Ok(())
+/// Only the plugin that exposes (its manifest's `exposes`) reads its targets
+/// and reports.
+fn expose_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
+    supervision.role(pid, method, "exposes", |manifest| manifest.exposes)
 }
 
-/// Only the supervised Claude proxy reads its targets and reports.
-fn proxy_plugin(plugin: Option<String>, method: &str) -> Result<()> {
-    ensure!(
-        plugin.as_deref() == Some(crate::claude_proxy::PLUGIN),
-        "{method} is only available to the supervised claude-proxy plugin"
-    );
-    Ok(())
+/// Only the plugin that proxies (its manifest's `proxies`) reads its targets
+/// and reports.
+fn proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
+    supervision.role(pid, method, "proxies", |manifest| manifest.proxies)
 }
 
 /// A chooser the owner runs: registered for this worker's tmux server by pid
