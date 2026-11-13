@@ -1,0 +1,301 @@
+{
+  "description": "A two-question menu arrives as one card with each option's description, and its page turns in place; `questions` holds the card each message must end with.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "from": "agent",
+          "history": false,
+          "id": "201",
+          "text": "Question 2 of 2\nDisplay\nWhere is it shown?\n\nChoose one option.\n\n1. Under each manager\nIn every team.\n\n2. Under one\nListed once.\n"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "question",
+        "title": "Plugins"
+      }
+    ],
+    "unread": {
+      "t1": 1
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 10,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "reload_pending": false,
+          "state": "running",
+          "title": "Plugins"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "seq": 11,
+      "topic": {
+        "created_ms": 1700000000000,
+        "ephemeral": false,
+        "group": "g1",
+        "id": "t1",
+        "kept": false,
+        "manager": false,
+        "master": false,
+        "muted": false,
+        "read": "0",
+        "reload_pending": false,
+        "state": "question",
+        "title": "Plugins"
+      },
+      "type": "topic"
+    },
+    {
+      "message": {
+        "buttons": [
+          [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:pick-0:0",
+              "text": "1"
+            }
+          ],
+          [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:pick-0:1",
+              "text": "2"
+            }
+          ],
+          [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:custom-0",
+              "text": "Other / custom"
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:cancel-0",
+              "role": "cancel",
+              "text": "Cancel"
+            }
+          ]
+        ],
+        "format": "question",
+        "from": "agent",
+        "id": "201",
+        "kind": "text",
+        "question": {
+          "actions": [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:custom-0",
+              "text": "Other / custom"
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:cancel-0",
+              "role": "cancel",
+              "text": "Cancel"
+            }
+          ],
+          "extras": [],
+          "freeform": false,
+          "multi": false,
+          "options": [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:pick-0:0",
+              "detail": "Each gets it.",
+              "label": "Every manager (Recommended)",
+              "number": 1,
+              "recommended": false,
+              "selected": false
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:0:pick-0:1",
+              "detail": "The first one gets it.",
+              "label": "One lead manager",
+              "number": 2,
+              "recommended": false,
+              "selected": false
+            }
+          ],
+          "prompt": "Events\nWho hears about it?",
+          "review": false,
+          "step": 1,
+          "steps": 2,
+          "submits_on_pick": false
+        },
+        "same": [
+          "319af3b5a53839e9"
+        ],
+        "text": "Question 1 of 2\nEvents\nWho hears about it?\n\nChoose one option.\n\n1. Every manager (Recommended)\nEach gets it.\n\n2. One lead manager\nThe first one gets it.\n",
+        "topic": "t1",
+        "ts": 1700000000201
+      },
+      "seq": 12,
+      "type": "message"
+    },
+    {
+      "message": {
+        "buttons": [
+          [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:pick-1:0",
+              "text": "1"
+            }
+          ],
+          [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:pick-1:1",
+              "text": "2"
+            }
+          ],
+          [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:custom-1",
+              "text": "Other / custom"
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:back-1",
+              "text": "Back"
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:cancel-1",
+              "role": "cancel",
+              "text": "Cancel"
+            }
+          ]
+        ],
+        "format": "question",
+        "from": "agent",
+        "id": "201",
+        "kind": "text",
+        "question": {
+          "actions": [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:custom-1",
+              "text": "Other / custom"
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:back-1",
+              "text": "Back"
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:cancel-1",
+              "role": "cancel",
+              "text": "Cancel"
+            }
+          ],
+          "extras": [],
+          "freeform": false,
+          "multi": false,
+          "options": [
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:pick-1:0",
+              "detail": "In every team.",
+              "label": "Under each manager",
+              "number": 1,
+              "recommended": false,
+              "selected": false
+            },
+            {
+              "data": "q:0123456789abcdef0123456789abcdef:1:pick-1:1",
+              "detail": "Listed once.",
+              "label": "Under one",
+              "number": 2,
+              "recommended": false,
+              "selected": false
+            }
+          ],
+          "prompt": "Display\nWhere is it shown?",
+          "review": false,
+          "step": 2,
+          "steps": 2,
+          "submits_on_pick": false
+        },
+        "same": [
+          "da1b4520b7b5370f"
+        ],
+        "text": "Question 2 of 2\nDisplay\nWhere is it shown?\n\nChoose one option.\n\n1. Under each manager\nIn every team.\n\n2. Under one\nListed once.\n",
+        "topic": "t1",
+        "ts": 1700000000201
+      },
+      "seq": 13,
+      "type": "edit"
+    }
+  ],
+  "questions": {
+    "t1": {
+      "201": {
+        "actions": [
+          {
+            "data": "q:0123456789abcdef0123456789abcdef:1:custom-1",
+            "text": "Other / custom"
+          },
+          {
+            "data": "q:0123456789abcdef0123456789abcdef:1:back-1",
+            "text": "Back"
+          },
+          {
+            "data": "q:0123456789abcdef0123456789abcdef:1:cancel-1",
+            "role": "cancel",
+            "text": "Cancel"
+          }
+        ],
+        "extras": [],
+        "freeform": false,
+        "multi": false,
+        "options": [
+          {
+            "data": "q:0123456789abcdef0123456789abcdef:1:pick-1:0",
+            "detail": "In every team.",
+            "label": "Under each manager",
+            "number": 1,
+            "recommended": false,
+            "selected": false
+          },
+          {
+            "data": "q:0123456789abcdef0123456789abcdef:1:pick-1:1",
+            "detail": "Listed once.",
+            "label": "Under one",
+            "number": 2,
+            "recommended": false,
+            "selected": false
+          }
+        ],
+        "prompt": "Display\nWhere is it shown?",
+        "review": false,
+        "step": 2,
+        "steps": 2,
+        "submits_on_pick": false
+      }
+    }
+  }
+}
