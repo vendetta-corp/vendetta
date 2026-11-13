@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Kitty HUD: real tmux/agent fixtures with an isolated desktop adapter."""
+import contextlib
 import fcntl
 import json
 import os
@@ -66,14 +67,6 @@ with tempfile.TemporaryDirectory(prefix='muxscope-hud-kitty-') as temporary:
     desktop = temp / 'bin'
     desktop.mkdir()
     ENV['PATH'] = str(desktop) + os.pathsep + ENV['PATH']
-    (desktop / 'hyprctl').write_text('''#!/usr/bin/env python3
-import os, pathlib, sys
-root = pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP'])
-if sys.argv[-1] != 'instances' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') != 'test-only':
-    print('Cannot connect to stale Hyprland socket', file=sys.stderr)
-    sys.exit(1)
-print((root / (sys.argv[-1] + '.json')).read_text())
-''')
     (desktop / 'kitten').write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys, time
 if '--help' in sys.argv:
@@ -92,10 +85,29 @@ if sys.argv[1] == 'panel':
     window = dict(pid=os.getpid(), at=[50, 80], size=[1600, 900], monitor=1, hidden=False)
     (temp / 'activewindow.json').write_text(json.dumps(window))
     (temp / 'monitors.json').write_text(json.dumps([dict(id=1, name='TEST-1', x=0, y=0, width=1920, height=1080, scale=1, transform=0)]))
-    (temp / 'instances.json').write_text(json.dumps([dict(instance='test-only', wl_socket='test-only')]))
+    # A stand-in Hyprland: its lock file names the display, and its request
+    # socket answers j/WHAT from WHAT.json.
+    instance = temp / 'runtime/hypr/test-only'
+    instance.mkdir(parents=True)
+    (instance / 'hyprland.lock').write_text(f'{os.getpid()}\ntest-only\n')
+    requests_server = socket.socket(socket.AF_UNIX)
+    requests_server.bind(str(instance / '.socket.sock'))
+    requests_server.listen()
+
+    def answer_requests():
+        while True:
+            connection = requests_server.accept()[0]
+            # A client checks the desktop is live by connecting and leaving.
+            with connection, contextlib.suppress(OSError):
+                request = connection.recv(4096).decode()
+                if not request:
+                    continue
+                what = request.removeprefix('j/')
+                path = temp / (what + '.json')
+                connection.sendall(path.read_bytes() if what != request and path.exists() else b'unknown request')
+    threading.Thread(target=answer_requests, daemon=True).start()
     # Hyprland's event socket: the HUD rechecks placement when it reports a change.
-    events_path = temp / 'runtime/hypr/test-only/.socket2.sock'
-    events_path.parent.mkdir(parents=True)
+    events_path = instance / '.socket2.sock'
     events_server = socket.socket(socket.AF_UNIX)
     events_server.bind(str(events_path))
     events_server.listen()
