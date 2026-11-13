@@ -17,6 +17,7 @@ pub mod names;
 pub mod providers;
 pub mod sharing;
 pub mod speakable;
+pub mod subtitles;
 mod text;
 pub mod words;
 
