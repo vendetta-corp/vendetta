@@ -126,14 +126,14 @@ describe("providers", () => {
   });
 
   test("the providers event and feature reach the state", () => {
-    let [state] = chat.apply(chat.emptyState(), { type: "welcome", epoch: "e", device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, providers: 1 } });
+    let [state] = chat.apply(chat.emptyState(), { type: "welcome", epoch: "e", seq: 0, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, providers: 1 } });
     expect(state.providersVersion).toBe(1);
     [state] = chat.apply(state, { type: "providers", seq: 1, version: 1, providers: [base, { kind: "nope" }] });
     expect(state.providers?.map((p) => p.id)).toEqual(["acme"]);
     // A frame it cannot read leaves what was there.
     [state] = chat.apply(state, { type: "providers", seq: 2 });
     expect(state.providers?.map((p) => p.id)).toEqual(["acme"]);
-    [state] = chat.apply(state, { type: "welcome", epoch: "e", device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false } });
+    [state] = chat.apply(state, { type: "welcome", epoch: "e", seq: 2, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 } });
     expect(state.providersVersion).toBeUndefined();
   });
 

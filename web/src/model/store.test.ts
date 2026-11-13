@@ -302,7 +302,7 @@ describe("pages", () => {
 
 describe("alerts", () => {
   const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
-  const topic = { id: "t1", title: "coach", state: "idle", master: false, read: "0", created_ms: 0 };
+  const topic = { id: "t1", title: "coach", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false };
   const alert = (id: string, age: number, sound = "alarm") => ({ id, topic: "t1", from: "agent", ts: Date.now() - age, kind: "text", text: "Start the next set", format: "plain", alert: sound });
 
   function synced() {
@@ -364,7 +364,7 @@ describe("alerts", () => {
 
 describe("managers and their teams", () => {
   const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
-  const topic = (id: string, title: string, fields: Record<string, unknown> = {}) => ({ id, title, state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, ...fields });
+  const topic = (id: string, title: string, fields: Record<string, unknown> = {}) => ({ id, title, state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
 
   function synced() {
     const connection = connected();
@@ -482,12 +482,12 @@ describe("kept voice notes", () => {
 
   async function synced() {
     const connection = connected();
-    connection.receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0 }], messages: [], root_read: "0", queues: [] });
+    connection.receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false }], messages: [], root_read: "0", queues: [] });
     // Kept notes load from storage first.
     await new Promise((resolve) => setTimeout(resolve));
     return connection;
   }
-  const owner = (clientId: string, fields: Record<string, unknown> = {}) => ({ id: "500", topic: "t1", from: "owner", ts: Date.now(), kind: "voice", text: "", client_id: clientId, blob: { id: "b500", mime: "audio/wav", size: 4, duration: 2 }, ...fields });
+  const owner = (clientId: string, fields: Record<string, unknown> = {}) => ({ id: "500", topic: "t1", from: "owner", ts: Date.now(), kind: "voice", text: "", format: "plain", client_id: clientId, blobs: [{ id: "b500", mime: "audio/wav", size: 4, duration: 2 }], ...fields });
 
   it("keeps an owner's voice note under its message until Muxscope accepts it", async () => {
     const { store, receive } = await synced();
@@ -550,7 +550,7 @@ describe("kept voice notes", () => {
 
 describe("the owner's sends", () => {
   const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
-  const snapshot = { type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0 }], messages: [], root_read: "0", queues: [] };
+  const snapshot = { type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false }], messages: [], root_read: "0", queues: [] };
 
   /** A store whose checked sends end as `delivery`. */
   function sending(delivery: string) {

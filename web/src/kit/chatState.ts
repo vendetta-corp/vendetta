@@ -1,33 +1,17 @@
-// The app's synchronized view of the server, merged into local history.
+// The app's synchronized view of the server, merged into local history. The
+// shared kit's chat engine (crates/kit/src/chat.rs) holds and changes it, as
+// on iOS; this is the copy the views read, brought up to date from the
+// engine's report of what each call changed.
 import * as kit from "./rust";
-import {
-  type Delivery,
-  type Message,
-  type ProjectGroup,
-  type Topic,
-  applyProgress,
-  arr,
-  bool,
-  fromWire,
-  fromWireTopic,
-  id,
-  isBlank,
-  num,
-  numericId,
-  obj,
-  parseRefusal,
-  str,
-} from "./models";
+import { type Message, type ProjectGroup, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
 import type { Launch } from "./support";
-import { type Job, type Person, type Shares, groupTitle, parseGroup, parseJobs, parsePeople, parseShares } from "./sharing";
+import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares } from "./sharing";
 import { type Provider, parseProviders } from "./providers";
-import { isQuiet } from "./timers";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { foldText } from "./rust";
 
 export const ROOT_KEY = "";
-export const MAX_MESSAGES = 1500;
 
 export type QueueItem = Wire.QueueItem;
 /** An agent chat's messages waiting for the end of the agent's turn. */
@@ -68,15 +52,133 @@ export interface ChatState {
   queues: Record<string, MessageQueue>;
   /** Queued messages a server restart dropped before they were sent. */
   droppedQueues: Record<string, QueueItem[]>;
-  /**
-   * Messages this connection asked for with `get_message`, by `fetchKey`, with
-   * the `progress` events for each held until the copy arrives.
-   */
-  fetching?: Record<string, Wire.ProgressDelta[]>;
+}
+
+// MARK: The engine
+
+/** Each state's engine; an engine changes only from the newest state it made. */
+const engines = new WeakMap<ChatState, kit.ChatEngine>();
+const heads = new WeakMap<kit.ChatEngine, ChatState>();
+
+function engineOf(state: ChatState): kit.ChatEngine {
+  const engine = engines.get(state);
+  if (!engine || heads.get(engine) !== state) throw new Error("A chat state changes only from the newest copy its engine made");
+  return engine;
+}
+
+function own(engine: kit.ChatEngine, state: ChatState): ChatState {
+  engines.set(state, engine);
+  heads.set(engine, state);
+  return state;
+}
+
+interface Scalars {
+  epoch: string;
+  seq: number;
+  rootRead: number;
+  device?: string;
+  personalHub: boolean;
+  narration: boolean;
+  narrationRewrite: boolean;
+  transcription: boolean;
+  voiceMaxSeconds?: number;
+  webPushKey?: string;
+  admin: boolean;
+  providersVersion: number;
+}
+
+type KitEffect =
+  | { kind: "pass" | "project_files"; index: number | null }
+  | { kind: "paired"; device: string; token: string }
+  | { kind: "connected" | "resynced" }
+  | { kind: "sent"; clientId: string; id: string }
+  | { kind: "send_failed"; clientId: string; message: string }
+  | { kind: "incoming" | "alerted" | "get_message"; topic: string | null; id: string }
+  | { kind: "unshared"; topic: string; project: string; by: string };
+
+type ChatReport = { key: string; gone?: true; order?: string[]; changed: Message[]; updated?: number[]; appended?: number };
+
+/** What one engine call changed, as `crates/kit/src/wasm_chat.rs` reports it. */
+interface Report {
+  effects: KitEffect[];
+  scalars: Scalars;
+  topics: Topic[];
+  removedTopics: string[];
+  groups?: ProjectGroup[];
+  queues?: Record<string, MessageQueue>;
+  dropped?: Record<string, QueueItem[]>;
+  chats: ChatReport[];
+  failed?: string[];
+  upto?: number | null;
+}
+
+/** The copy with what the report says changed; the same copy when nothing did, and each untouched part the same object. */
+function project(state: ChatState, report: Report): ChatState {
+  const s = report.scalars;
+  const scalars: Partial<ChatState> = {
+    epoch: s.epoch,
+    seq: s.seq,
+    rootRead: s.rootRead,
+    device: s.device ?? undefined,
+    personalHub: s.personalHub,
+    narration: s.narration,
+    narrationRewrite: s.narrationRewrite,
+    transcription: s.transcription,
+    voiceMaxSeconds: s.voiceMaxSeconds ?? undefined,
+    webPushKey: s.webPushKey ?? undefined,
+    admin: s.admin,
+    providersVersion: s.providersVersion > 0 ? s.providersVersion : undefined,
+  };
+  const same =
+    (Object.keys(scalars) as (keyof ChatState)[]).every((k) => state[k] === scalars[k]) &&
+    !report.topics.length &&
+    !report.removedTopics.length &&
+    !report.groups &&
+    !report.queues &&
+    !report.dropped &&
+    !report.chats.length;
+  if (same) return state;
+  const next: ChatState = { ...state, ...scalars };
+  if (report.topics.length || report.removedTopics.length) {
+    next.topics = { ...state.topics };
+    for (const topic of report.topics) next.topics[topic.id] = topic;
+    for (const id of report.removedTopics) delete next.topics[id];
+  }
+  if (report.groups) next.groups = Object.fromEntries(report.groups.map((g) => [g.id, g]));
+  if (report.queues) next.queues = report.queues;
+  if (report.dropped) next.droppedQueues = report.dropped;
+  if (report.chats.length) {
+    next.messages = { ...state.messages };
+    for (const chat of report.chats) {
+      if (chat.gone) {
+        delete next.messages[chat.key];
+        continue;
+      }
+      const old = state.messages[chat.key] ?? [];
+      if (chat.order) {
+        const byId = new Map(old.map((m) => [m.id, m]));
+        for (const m of chat.changed) byId.set(m.id, m);
+        next.messages[chat.key] = chat.order.map((id) => byId.get(id)!);
+      } else {
+        const list = old.slice();
+        const updated = chat.updated ?? [];
+        updated.forEach((index, i) => (list[index] = chat.changed[i]));
+        for (let i = updated.length; i < chat.changed.length; i++) list.push(chat.changed[i]);
+        next.messages[chat.key] = list;
+      }
+    }
+  }
+  return next;
+}
+
+function call(state: ChatState, change: (engine: kit.ChatEngine) => string): [ChatState, Report] {
+  const engine = engineOf(state);
+  const report = JSON.parse(change(engine)) as Report;
+  return [own(engine, project(state, report)), report];
 }
 
 export function emptyState(): ChatState {
-  return {
+  return own(new kit.ChatEngine(), {
     epoch: "",
     seq: 0,
     groups: {},
@@ -87,18 +189,53 @@ export function emptyState(): ChatState {
     narration: false,
     narrationRewrite: false,
     transcription: false,
+    admin: false,
     queues: {},
     droppedQueues: {},
-  };
+  });
 }
 
-/** The saved state's format; a state saved in another one starts over from the server. */
-export const STATE_VERSION = 2;
+// MARK: Saving
 
-export function restoreState(saved: unknown): ChatState {
-  const state = obj(saved) as Partial<ChatState> & { version?: number };
-  if (state.version !== STATE_VERSION) return emptyState();
-  return { ...emptyState(), ...state };
+/** The saved state's format; a state saved in another one starts over from the server. */
+export const STATE_VERSION = 3;
+
+interface Saved {
+  version: number;
+  meta: string;
+  chats: Record<string, string>;
+  people?: Person[];
+  shares?: Shares;
+  jobs?: Job[];
+}
+
+/** Each chat's saved form, while its list is the same. */
+const savedChats = new WeakMap<Message[], string>();
+
+/** The state as saved: the engine's own form, each chat saved again only once it changed. */
+export function saveState(state: ChatState): Saved {
+  const engine = engineOf(state);
+  const chats: Record<string, string> = {};
+  for (const [k, list] of Object.entries(state.messages)) {
+    let saved = savedChats.get(list);
+    if (saved === undefined) {
+      saved = engine.saveChat(k);
+      savedChats.set(list, saved);
+    }
+    chats[k] = saved;
+  }
+  return { version: STATE_VERSION, meta: engine.saveMeta(), chats, people: state.people, shares: state.shares, jobs: state.jobs };
+}
+
+export function restoreState(value: unknown): ChatState {
+  const saved = obj(value) as Partial<Saved>;
+  const state = emptyState();
+  if (saved.version !== STATE_VERSION || typeof saved.meta !== "string") return state;
+  const engine = engineOf(state);
+  if (!engine.loadMeta(saved.meta)) return state;
+  for (const [k, chat] of Object.entries(obj(saved.chats))) if (typeof chat === "string") engine.loadChat(k, chat);
+  const [restored] = call(state, (e) => e.everything());
+  return own(engine, { ...restored, people: saved.people, shares: saved.shares, jobs: saved.jobs });
 }
 
 /** The reply to a schedule, task, agents, queue, narration, or page request. */
@@ -144,27 +281,57 @@ export type Effect =
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
-// The state is treated as immutable: every change returns new containers for
-// what changed, so React can compare references.
+// MARK: Frames
 
-export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
+/** Applies a frame from the server, as parsed, with its text when there is one. */
+export function apply(state: ChatState, frame: unknown, text?: string): [ChatState, Effect[]] {
   const f = obj(frame);
-  switch (str(f.type)) {
-    case "paired": {
-      const device = str(f.device);
-      const token = str(f.token);
-      if (!device || !token) return [state, []];
-      return [{ ...state, device }, [{ type: "paired", device, token }]];
+  let [next, report] = call(state, (e) => e.apply(text ?? JSON.stringify(f)));
+  const engine = engineOf(next);
+  const events = str(f.type) === "events" ? arr(f.events).map(obj) : [];
+  const effects: Effect[] = [];
+  const message = (topic: string | null, id: string) => find(next, topic ?? undefined, id);
+  for (const effect of report.effects) {
+    switch (effect.kind) {
+      case "pass": {
+        const passed = framePassed(next, effect.index === null ? f : (events[effect.index] ?? {}));
+        next = passed[0];
+        effects.push(...passed[1]);
+        break;
+      }
+      case "paired":
+        effects.push({ type: "paired", device: effect.device, token: effect.token });
+        break;
+      case "resynced":
+        effects.push({ type: "resynced" });
+        break;
+      case "sent":
+        effects.push({ type: "sent", clientId: effect.clientId, id: effect.id });
+        break;
+      case "send_failed": {
+        const failed = [f, ...events].find((e) => e.type === "send_failed" && e.client_id === effect.clientId);
+        const reason = parseRefusal(failed?.reason);
+        effects.push({ type: "sendFailed", clientId: effect.clientId, message: effect.message, ...(reason ? { reason } : {}) });
+        break;
+      }
+      case "incoming":
+      case "alerted": {
+        const found = message(effect.topic, effect.id);
+        if (found) effects.push({ type: effect.kind, message: found });
+        break;
+      }
+      case "get_message":
+        effects.push({ type: "getMessage", ...(effect.topic ? { topic: effect.topic } : {}), id: effect.id });
+        break;
     }
-    case "snapshot":
-      // A new connection: requests the old one made get no answer.
-      return [{ ...applySnapshot(state, f), fetching: {} }, [{ type: "resynced" }]];
-    case "welcome": {
-      const welcome = f as unknown as Wire.Welcome;
-      return [{ ...state, epoch: welcome.epoch, device: welcome.device, ...features(welcome.features), fetching: {} }, []];
-    }
-    case "message_copy":
-      return [applyCopy(state, f as unknown as Wire.MessageCopy), []];
+  }
+  return [own(engine, next), effects];
+}
+
+/** A frame or event the engine holds nothing of: the results, lists, and notices the app reads itself. */
+function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, Effect[]] {
+  const type = str(f.type);
+  switch (type) {
     case "error": {
       const code = str(f.code) ?? "error";
       const message = str(f.message) ?? "Request failed";
@@ -176,22 +343,6 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       if (code === "request") return [state, [{ type: "requestFailed", request: str(f.request) ?? "", message }]];
       return [state, [{ type: "rejected", code, message }]];
     }
-    case "sent": {
-      const clientId = str(f.client_id);
-      const messageId = id(f.id);
-      if (!clientId || !messageId) return [state, []];
-      return [confirmSent(state, clientId, messageId), [{ type: "sent", clientId, id: messageId }]];
-    }
-    case "send_failed": {
-      const clientId = str(f.client_id);
-      if (!clientId) return [state, []];
-      const message = str(f.message) ?? "Not sent";
-      const reason = parseRefusal(f.reason);
-      return [
-        updateLocal(state, clientId, (m) => ({ ...m, delivery: "failed", error: message, ...(reason ? { refusal: reason } : {}) })),
-        [{ type: "sendFailed", clientId, message, ...(reason ? { reason } : {}) }],
-      ];
-    }
     case "toast": {
       const text = str(f.text);
       return [state, text ? [{ type: "toast", text }] : []];
@@ -202,198 +353,8 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       if (!blobId || data === undefined) return [state, []];
       return [state, [{ type: "blob", id: blobId, mime: str(f.mime) ?? "application/octet-stream", data, fileName: str(f.file_name) }]];
     }
-    case "tasks": {
-      // A reply has no seq; the server's change event does, and a replayed one is already applied.
-      const seq = num(f.seq);
-      if (seq !== undefined && seq <= state.seq) return [state, []];
-      return [seq === undefined ? state : { ...state, seq }, [{ type: "tasks", list: parseTaskList(f) }]];
-    }
-    case "narration_part": {
-      const request = str(f.request);
-      const index = num(f.index);
-      const data = str(f.data);
-      if (!request || index === undefined || data === undefined) return [state, []];
-      const length = num(f.length);
-      return [state, [{ type: "narrationPart", request, index, mime: str(f.mime) ?? "audio/mpeg", data, ...(length !== undefined && length > 0 ? { length } : {}) }]];
-    }
-    case "narration_result":
-    case "media_result":
-    case "queue_result":
-    case "schedule_result":
-    case "task_result":
-    case "agents_result":
-    case "page_result":
-    case "timer_result":
-    case "people_result":
-    case "projects_result":
-    case "shares_result":
-    case "jobs_result":
-    case "providers_result":
-    case "claude_login_result": {
-      const request = str(f.request);
-      if (!request) return [state, []];
-      const type = str(f.type);
-      // A media grant's refusal says whether the copy is gone: the store reads the frame whole.
-      const ok = type === "queue_result" || type === "media_result" ? true : bool(f.ok) === true;
-      const whole = type === "narration_result" || type === "queue_result" || type === "media_result";
-      // A machine refusal never reached the machine: certainly not applied.
-      const reason = ok ? undefined : parseRefusal(f.reason);
-      return [
-        state,
-        [
-          {
-            type: "result",
-            result: {
-              request,
-              ok,
-              value: whole ? f : type === "page_result" ? f.data ?? null : f.value ?? null,
-              message: ok ? undefined : str(f.message) ?? "Request failed",
-              uncertain: !reason && bool(f.uncertain) === true,
-              ...(reason ? { reason } : {}),
-            },
-          },
-        ],
-      ];
-    }
-    case "push_registered":
-      return [state, [{ type: "pushRegistered" }]];
-    case "web_push_registered":
-      return [state, [{ type: "webPushRegistered" }]];
-    case "web_push_unregistered":
-      return [state, [{ type: "webPushUnregistered" }]];
-    case "pong":
-      return [state, []];
-    case "events": {
-      // Several events at once, such as the missed ones after a reconnect.
-      let next = state;
-      const effects: Effect[] = [];
-      for (const event of arr(f.events)) {
-        const [after, more] = apply(next, event);
-        next = after;
-        effects.push(...more);
-      }
-      const seq = num(f.seq);
-      return [seq === undefined || seq <= next.seq ? next : { ...next, seq }, effects];
-    }
-    default: {
-      const seq = num(f.seq);
-      if (seq === undefined || seq <= state.seq) return [state, []];
-      return applyEvent({ ...state, seq }, f);
-    }
-  }
-}
-
-function features(features: Wire.Features) {
-  return {
-    personalHub: features.personal_hub,
-    narration: features.narration,
-    narrationRewrite: features.narration_rewrite,
-    // Unsaid, voice is off, as on iOS.
-    transcription: features.transcription === true,
-    voiceMaxSeconds: features.voice_max_seconds,
-    webPushKey: features.web_push_key,
-    admin: features.admin === true,
-    providersVersion: typeof features.providers === "number" && features.providers > 0 ? features.providers : undefined,
-  };
-}
-
-function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState {
-  const snapshot = f as unknown as Wire.Snapshot;
-  const restarted = snapshot.epoch !== state.epoch;
-  const queues: Record<string, MessageQueue> = {};
-  for (const queue of snapshot.queues) queues[queue.topic] = queue;
-  const droppedQueues = { ...state.droppedQueues };
-  if (restarted) {
-    // Items the old server still held were never sent: it would have removed them.
-    for (const [topic, old] of Object.entries(state.queues)) {
-      if (old.items.length && !queues[topic]) droppedQueues[topic] = [...(droppedQueues[topic] ?? []), ...old.items];
-    }
-  }
-  const groups: Record<string, ProjectGroup> = {};
-  for (const value of snapshot.groups) {
-    const group = parseGroup(value);
-    if (group) groups[group.id] = group;
-  }
-  const topics: Record<string, Topic> = {};
-  for (const value of snapshot.topics) {
-    const topic = fromWireTopic(value);
-    topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);
-    topics[topic.id] = topic;
-  }
-  // Topics missing from a snapshot were deleted on the server.
-  const messages: Record<string, Message[]> = {};
-  for (const [k, list] of Object.entries(state.messages)) {
-    if (k === ROOT_KEY || topics[k]) messages[k] = list;
-  }
-  let next: ChatState = {
-    ...state,
-    queues,
-    droppedQueues,
-    epoch: snapshot.epoch,
-    seq: snapshot.seq,
-    device: snapshot.device,
-    ...features(snapshot.features),
-    groups,
-    topics,
-    messages,
-    rootRead: Math.max(state.rootRead, Number(snapshot.root_read) || 0),
-  };
-  for (const message of snapshot.messages) next = upsert(next, fromWire(message));
-  return next;
-}
-
-const fetchKey = (topic: string | undefined, id: string) => `${key(topic)}\n${id}`;
-
-/** A `progress` event: applied to the copy at its `base`, ignored when the copy has it, else held while the message is asked for. */
-function applyDelta(state: ChatState, delta: Wire.ProgressDelta): [ChatState, Effect[]] {
-  const k = fetchKey(delta.topic, delta.id);
-  const held = state.fetching?.[k];
-  if (held) return [{ ...state, fetching: { ...state.fetching, [k]: [...held, delta] } }, []];
-  const message = find(state, delta.topic, delta.id);
-  const rev = message?.rev ?? 0;
-  if (message && rev === delta.base) return [update(state, delta.topic, delta.id, (m) => applyProgress(m, delta)), []];
-  if (message && delta.rev <= rev) return [state, []];
-  return [
-    { ...state, fetching: { ...state.fetching, [k]: [delta] } },
-    [{ type: "getMessage", ...(delta.topic ? { topic: delta.topic } : {}), id: delta.id }],
-  ];
-}
-
-/** The answer to `get_message`: the copy, then the held events that build on it. */
-function applyCopy(state: ChatState, copy: Wire.MessageCopy): ChatState {
-  const k = fetchKey(copy.topic, copy.id);
-  const held = state.fetching?.[k] ?? [];
-  const fetching = { ...state.fetching };
-  delete fetching[k];
-  let next: ChatState = { ...state, fetching };
-  if (copy.message) {
-    const message = fromWire(copy.message);
-    const current = find(next, copy.topic, copy.id);
-    if (!current || (message.rev ?? 0) >= (current.rev ?? 0)) next = upsert(next, message);
-  }
-  for (const delta of held) {
-    const current = find(next, delta.topic, delta.id);
-    if (current && (current.rev ?? 0) === delta.base) next = update(next, delta.topic, delta.id, (m) => applyProgress(m, delta));
-  }
-  return next;
-}
-
-function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, Effect[]] {
-  switch (str(f.type)) {
-    case "progress":
-      return applyDelta(state, f as unknown as Wire.ProgressDelta);
-    case "queue": {
-      const queue = f as unknown as Wire.Queue;
-      const queues = { ...state.queues };
-      if (!queue.items.length && !queue.sending && !queue.paused) delete queues[queue.topic];
-      else queues[queue.topic] = queue;
-      return [{ ...state, queues }, []];
-    }
-    case "group": {
-      const group = parseGroup(f.group);
-      if (!group) return [state, []];
-      return [{ ...state, groups: { ...state.groups, [group.id]: group } }, []];
-    }
+    case "tasks":
+      return [state, [{ type: "tasks", list: parseTaskList(f) }]];
     case "people":
       return [{ ...state, people: parsePeople(f) }, []];
     case "shares":
@@ -404,102 +365,50 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       const providers = parseProviders(f);
       return [providers ? { ...state, providers: providers.providers } : state, []];
     }
-    case "features":
-      // What the server can do changed while connected, such as a person's
-      // voice coming from the admin.
-      if (!f.features || typeof f.features !== "object") return [state, []];
-      return [{ ...state, ...features(f.features as unknown as Wire.Features) }, []];
     case "claude_login":
       return [state, [{ type: "claudeLogin" }]];
     case "machines":
       return [state, [{ type: "machines" }]];
-    case "topic": {
-      const topic = fromWireTopic(f.topic as unknown as Wire.Topic);
-      topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);
-      return [{ ...state, topics: { ...state.topics, [topic.id]: topic } }, []];
+    case "narration_part": {
+      const request = str(f.request);
+      const index = num(f.index);
+      const data = str(f.data);
+      if (!request || index === undefined || data === undefined) return [state, []];
+      const length = num(f.length);
+      return [state, [{ type: "narrationPart", request, index, mime: str(f.mime) ?? "audio/mpeg", data, ...(length !== undefined && length > 0 ? { length } : {}) }]];
     }
-    case "topic_deleted": {
-      const topicId = str(f.topic);
-      if (!topicId) return [state, []];
-      const topics = { ...state.topics };
-      const messages = { ...state.messages };
-      delete topics[topicId];
-      delete messages[topicId];
-      return [{ ...state, topics, messages }, []];
-    }
-    case "message": {
-      const message = fromWire(f.message as unknown as Wire.Message);
-      const previous = find(state, message.topic, message.id);
-      const next = upsert(state, message);
-      const effects: Effect[] = [];
-      // A timer counts as news only once it rings.
-      if (message.from === "agent" && !previous && !isBlank(message) && !message.history && !isQuiet(message.timer)) effects.push({ type: "incoming", message });
-      if (bringsAlert(previous, message)) effects.push({ type: "alerted", message });
-      return [next, effects];
-    }
-    case "messages": {
-      // A revived conversation's transcript, all at once; never incoming.
-      let next = state;
-      for (const message of Array.isArray(f.messages) ? (f.messages as unknown as Wire.Message[]) : []) next = upsert(next, fromWire(message));
-      return [next, []];
-    }
-    case "edit": {
-      const message = fromWire(f.message as unknown as Wire.Message);
-      const previous = find(state, message.topic, message.id);
-      return [upsert(state, message), bringsAlert(previous, message) ? [{ type: "alerted", message }] : []];
-    }
-    case "buttons_cleared": {
-      const messageId = id(f.id);
-      if (!messageId) return [state, []];
-      // A question menu that loses its buttons takes no more answers.
-      return [update(state, str(f.topic), messageId, (m) => ({ ...m, buttons: [], ...(m.question ? { question: { ...m.question, resolved: true } } : {}) })), []];
-    }
-    case "outcome": {
-      const messageId = id(f.id);
-      const outcome = str(f.outcome);
-      if (!messageId || (outcome !== "accepted" && outcome !== "rejected")) return [state, []];
-      // A refusal's reason follows in a second `outcome`; one without it keeps what was said, and any other outcome drops it.
-      const reason = outcome === "rejected" ? str(f.reason) : undefined;
-      return [
-        update(state, str(f.topic), messageId, ({ reason: kept, ...m }) => {
-          const why = outcome === "rejected" ? (reason ?? kept) : undefined;
-          return { ...m, delivery: outcome, ...(why ? { reason: why } : {}) };
-        }),
-        [],
-      ];
-    }
-    case "delivered": {
-      const messageId = id(f.id);
-      if (!messageId) return [state, []];
-      const messages = { ...state.messages };
-      for (const [k, list] of Object.entries(messages)) {
-        const index = list.findIndex((m) => m.id === messageId);
-        if (index < 0) continue;
-        const m = list[index];
-        if (m.delivery === "queued" || m.delivery === "sending") {
-          const copy = list.slice();
-          copy[index] = { ...m, delivery: "delivered" };
-          messages[k] = copy;
-        }
-      }
-      return [{ ...state, messages }, []];
-    }
-    case "read": {
-      const upto = Number(id(f.upto));
-      if (!Number.isFinite(upto)) return [state, []];
-      return [markRead(state, str(f.topic), upto), []];
-    }
-    default:
-      return [state, []];
+    case "push_registered":
+      return [state, [{ type: "pushRegistered" }]];
+    case "web_push_registered":
+      return [state, [{ type: "webPushRegistered" }]];
+    case "web_push_unregistered":
+      return [state, [{ type: "webPushUnregistered" }]];
   }
+  if (!type?.endsWith("_result")) return [state, []];
+  const request = str(f.request);
+  if (!request) return [state, []];
+  // A media grant's refusal says whether the copy is gone: the store reads the frame whole.
+  const ok = type === "queue_result" || type === "media_result" ? true : bool(f.ok) === true;
+  const whole = type === "narration_result" || type === "queue_result" || type === "media_result";
+  // A machine refusal never reached the machine: certainly not applied.
+  const reason = ok ? undefined : parseRefusal(f.reason);
+  const result: RequestResult = {
+    request,
+    ok,
+    value: whole ? f : type === "page_result" ? (f.data ?? null) : (f.value ?? null),
+    message: ok ? undefined : (str(f.message) ?? "Request failed"),
+    uncertain: !reason && bool(f.uncertain) === true,
+    ...(reason ? { reason } : {}),
+  };
+  return [state, [{ type: "result", result }]];
+}
+
+/** The state with the lists the app reads itself (people, shares, jobs, providers) changed. */
+export function withLists(state: ChatState, lists: Partial<Pick<ChatState, "people" | "shares" | "jobs" | "providers">>): ChatState {
+  return own(engineOf(state), { ...state, ...lists });
 }
 
 // MARK: Messages
-
-/** An agent's alert this live message or edit brings for the first time, as when a timer rings. */
-function bringsAlert(previous: Message | undefined, message: Message): boolean {
-  return message.from === "agent" && !!message.alert && !message.history && !previous?.alert;
-}
 
 /** Content keys of the messages held, newest first: a snapshot leaves out
  *  transcript history the client already has. */
@@ -512,154 +421,40 @@ export function find(state: ChatState, topic: string | undefined, messageId: str
   return state.messages[key(topic)]?.find((m) => m.id === messageId);
 }
 
-function update(state: ChatState, topic: string | undefined, messageId: string, change: (m: Message) => Message): ChatState {
-  const k = key(topic);
-  const list = state.messages[k];
-  const index = list?.findIndex((m) => m.id === messageId) ?? -1;
-  if (!list || index < 0) return state;
-  const copy = list.slice();
-  copy[index] = change(copy[index]);
-  return { ...state, messages: { ...state.messages, [k]: copy } };
-}
-
-function updateLocal(state: ChatState, clientId: string, change: (m: Message) => Message): ChatState {
-  for (const [k, list] of Object.entries(state.messages)) {
-    const index = list.findIndex((m) => m.clientId === clientId && m.from === "owner");
-    if (index >= 0) {
-      const copy = list.slice();
-      copy[index] = change(copy[index]);
-      return { ...state, messages: { ...state.messages, [k]: copy } };
-    }
-  }
-  return state;
-}
-
-/** The server's content keys say when transcript history repeats a live message. */
-function sameContent(a: Message, b: Message): boolean {
-  return !!a.same?.some((k) => b.same?.includes(k));
-}
-
-function sortKey(message: Message): number {
-  const n = numericId(message);
-  return n > 0 ? n : Math.max(message.ts, 0) * 1000 + 999;
-}
-
-const RANK: Record<string, number> = {
-  none: 0,
-  sending: 1,
-  queued: 2,
-  delivered: 3,
-  failed: 4,
-  accepted: 5,
-  rejected: 5,
-};
-
-function later(left?: Delivery, right?: Delivery): Delivery | undefined {
-  return RANK[left ?? "none"] >= RANK[right ?? "none"] ? left : right;
-}
-
-/** Insert or replace by ID; owner echoes replace their local placeholder. */
-export function upsert(state: ChatState, incoming: Message): ChatState {
-  const k = key(incoming.topic);
-  let list = (state.messages[k] ?? []).slice();
-  let message = incoming;
-  const messages = { ...state.messages };
-  // Nothing to show; an edit that empties a message removes it.
-  if (isBlank(message)) {
-    list = list.filter((m) => m.id !== message.id);
-    if (list.length) messages[k] = list;
-    else delete messages[k];
-    return { ...state, messages };
-  }
-  // Transcript history and live delivery can carry the same message.
-  if (message.history) {
-    if (list.some((m) => !m.history && sameContent(m, message))) {
-      // A corrected copy of a history message that matches a live one also retires the earlier copy.
-      if (!list.some((m) => m.id === message.id && m.history)) return state;
-      list = list.filter((m) => !(m.id === message.id && m.history));
-      if (list.length) messages[k] = list;
-      else delete messages[k];
-      return { ...state, messages };
-    }
-  } else {
-    list = list.filter((m) => !(m.history && sameContent(m, message)));
-  }
-  const index = list.findIndex((m) => m.id === message.id);
-  if (index >= 0) {
-    if (message.from === "owner") {
-      const delivery = later(list[index].delivery, message.delivery);
-      // An edit that leaves it refused keeps why, unless it says anew.
-      const reason = delivery === "rejected" ? (message.reason ?? list[index].reason) : undefined;
-      const { reason: _, ...rest } = message;
-      message = { ...rest, delivery, ...(reason ? { reason } : {}) };
-    }
-    list[index] = message;
-  } else {
-    const local = message.from === "owner" && message.clientId ? list.findIndex((m) => m.clientId === message.clientId && m.from === "owner") : -1;
-    if (local >= 0) {
-      // A send that read as failed, as when the connection dropped before Muxscope confirmed it, reached it after all.
-      const mine = list[local].delivery;
-      message = { ...message, delivery: mine === "failed" ? message.delivery : later(mine, message.delivery) };
-      list.splice(local, 1);
-    }
-    list.push(message);
-  }
-  list.sort((a, b) => sortKey(a) - sortKey(b));
-  if (list.length > MAX_MESSAGES) list = list.slice(list.length - MAX_MESSAGES);
-  messages[k] = list;
-  return { ...state, messages };
-}
-
 /** A local placeholder for a message being sent. */
 export function addOutgoing(
   state: ChatState,
   outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken">,
 ): ChatState {
-  return upsert(state, {
-    id: `local-${outgoing.clientId}`,
+  const wire = {
     topic: outgoing.topic,
-    from: "owner",
     ts: Date.now(),
     kind: outgoing.kind,
     text: outgoing.text,
-    format: "plain",
-    bold: [],
-    buttons: [],
-    replyPrompt: false,
-    replyTo: outgoing.replyTo,
-    blobs: outgoing.blobs,
-    clientId: outgoing.clientId,
-    delivery: "sending",
-    ...(outgoing.page ? { page: outgoing.page } : {}),
+    blobs: outgoing.blobs.map((b) => ({
+      id: b.id,
+      mime: b.mime,
+      size: b.size,
+      width: b.width,
+      height: b.height,
+      file_name: b.fileName,
+      duration: b.duration,
+      duration_ms: b.durationMs,
+      frame_rate: b.frameRate,
+      subtitles: b.subtitles,
+    })),
+    reply_to: outgoing.replyTo,
+    page: outgoing.page || undefined,
     ...(outgoing.marks?.length ? { marks: outgoing.marks, marked: outgoing.marked ?? [] } : {}),
     ...(outgoing.spoken?.length ? { spoken: outgoing.spoken } : {}),
-  });
-}
-
-function confirmSent(state: ChatState, clientId: string, messageId: string): ChatState {
-  for (const [k, list] of Object.entries(state.messages)) {
-    const index = list.findIndex((m) => m.clientId === clientId && m.from === "owner");
-    if (index < 0) continue;
-    if (list.some((m) => m.id === messageId && m.clientId !== clientId)) return state;
-    const copy = list.slice();
-    const { error: _, refusal: __, ...m } = copy[index];
-    copy[index] = { ...m, id: m.id.startsWith("local-") ? messageId : m.id, delivery: m.delivery === "failed" ? "queued" : later(m.delivery, "queued") };
-    copy.sort((a, b) => sortKey(a) - sortKey(b));
-    return { ...state, messages: { ...state.messages, [k]: copy } };
-  }
-  return state;
+  };
+  return call(state, (e) => e.addOutgoing(outgoing.clientId, JSON.stringify(wire)))[0];
 }
 
 /** Removes messages the app presents elsewhere, such as a terminal snapshot shown in a sheet. */
 export function removeWhere(state: ChatState, topic: string | undefined, matches: (m: Message) => boolean): ChatState {
-  const k = key(topic);
-  const list = state.messages[k];
-  if (!list?.some(matches)) return state;
-  const messages = { ...state.messages };
-  const kept = list.filter((m) => !matches(m));
-  if (kept.length) messages[k] = kept;
-  else delete messages[k];
-  return { ...state, messages };
+  const ids = (state.messages[key(topic)] ?? []).filter(matches).map((m) => m.id);
+  return ids.length ? call(state, (e) => e.remove(topic, ids))[0] : state;
 }
 
 /** The client IDs of the owner's messages still waiting for Muxscope to confirm them. */
@@ -678,45 +473,44 @@ export function findLocal(state: ChatState, clientId: string): Message | undefin
 
 /** A failed message is only ever resent by the owner, never automatically. */
 export function discard(state: ChatState, clientId: string): ChatState {
-  const messages: Record<string, Message[]> = {};
-  for (const [k, list] of Object.entries(state.messages)) {
-    messages[k] = list.filter((m) => !(m.clientId === clientId && m.delivery === "failed"));
-  }
-  return { ...state, messages };
+  return call(state, (e) => e.discard(clientId))[0];
+}
+
+/** Forgets the queued messages a server restart dropped from a chat. */
+export function forgetDropped(state: ChatState, topic: string): ChatState {
+  return call(state, (e) => e.forgetDropped(topic))[0];
 }
 
 // MARK: Reading
 
 export function readMarker(state: ChatState, topic?: string): number {
-  return topic ? state.topics[topic]?.read ?? 0 : state.rootRead;
+  return topic ? (state.topics[topic]?.read ?? 0) : state.rootRead;
 }
 
 export function markRead(state: ChatState, topic: string | undefined, upto: number): ChatState {
-  if (topic) {
-    const current = state.topics[topic];
-    if (current && upto > current.read) return { ...state, topics: { ...state.topics, [topic]: { ...current, read: upto } } };
-    return state;
-  }
-  return upto > state.rootRead ? { ...state, rootRead: upto } : state;
+  if (upto <= readMarker(state, topic)) return state;
+  return call(state, (e) => e.markRead(topic, upto))[0];
 }
 
 /** Mark everything read and return the server marker to send, if it advanced. */
 export function markAllRead(state: ChatState, topic?: string): [ChatState, number | undefined] {
-  const list = state.messages[key(topic)] ?? [];
-  let newest: Message | undefined;
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].from === "agent" && numericId(list[i]) > 0) {
-      newest = list[i];
-      break;
-    }
-  }
-  if (!newest || numericId(newest) <= readMarker(state, topic)) return [state, undefined];
-  return [markRead(state, topic, numericId(newest)), numericId(newest)];
+  const [next, report] = call(state, (e) => e.markAllRead(topic));
+  return [next, report.upto ?? undefined];
 }
 
+/** The agent's live messages past the read marker, as the engine counts them. */
 export function unread(state: ChatState, topic?: string): number {
   const read = readMarker(state, topic);
-  return (state.messages[key(topic)] ?? []).filter((m) => m.from === "agent" && !m.history && !isQuiet(m.timer) && numericId(m) > read).length;
+  const list = state.messages[key(topic)] ?? [];
+  let count = 0;
+  // Lists are in ID order: everything before the first read message is read.
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    const id = numericId(m);
+    if (id > 0 && id <= read) break;
+    if (m.from === "agent" && !m.history && id > read) count++;
+  }
+  return count;
 }
 
 /** Unread across agent chats and Master, but for muted ones; the root command chat is not shown. */

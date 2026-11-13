@@ -87,6 +87,51 @@ pub struct ChatChange {
     pub updated: BTreeSet<String>,
 }
 
+/// How one chat's change reaches an app's copy.
+pub enum ChatReport<'a> {
+    /// The chat holds no messages any more.
+    Gone,
+    /// Take the whole order again, with these new or changed messages.
+    Reordered {
+        order: &'a [Message],
+        changed: Vec<&'a Message>,
+    },
+    /// Replace these at their indexes, then add these at the end.
+    InPlace {
+        updated: Vec<(usize, &'a Message)>,
+        appended: &'a [Message],
+    },
+}
+
+impl ChatChange {
+    /// What the app does with this change to chat `k` of `state`.
+    pub fn report<'a>(&self, state: &'a State, k: &str) -> ChatReport<'a> {
+        let Some(list) = state.messages.get(k) else {
+            return ChatReport::Gone;
+        };
+        if self.reordered {
+            let changed = list
+                .iter()
+                .filter(|m| self.updated.contains(&m.id))
+                .collect();
+            return ChatReport::Reordered {
+                order: list,
+                changed,
+            };
+        }
+        let start = list.len() - self.appended.len().min(list.len());
+        let updated = list[..start]
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| self.updated.contains(&m.id))
+            .collect();
+        ChatReport::InPlace {
+            updated,
+            appended: &list[start..],
+        }
+    }
+}
+
 /// What a call changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {

@@ -283,10 +283,10 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
   await expect(card.getByRole("button", { name: "Cancel" })).toHaveCount(0);
   await page.waitForTimeout(500);
   expect((await alerts.seen()).tones).toEqual([]);
-  // A timer started in another chat is nothing new to read until it rings.
+  // A timer started in another chat is a new message there, as on iOS, though it sounds only once it rings.
   await startTimer("t5", "Elsewhere", { seconds: 60 });
   await page.waitForTimeout(500);
-  await expect(row(page, "Product photos").locator(".badge")).toHaveText("2");
+  await expect(row(page, "Product photos").locator(".badge")).toHaveText("3");
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 

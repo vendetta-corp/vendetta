@@ -1,0 +1,483 @@
+//! The chat engine for the web client: one `ChatEngine` the store owns, each
+//! call answering with a report of what changed as JSON, in the shapes the
+//! web client's `Message`, `Topic`, and `ProjectGroup` have
+//! (`web/src/kit/models.ts`), so the store takes it with `JSON.parse` alone.
+use crate::chat::{self, Chat, ChatReport, Effect};
+use crate::models::{Delivery, Message, Picture, Topic};
+use muxscope_app_wire as wire;
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use wasm_bindgen::prelude::*;
+
+fn skip<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebBlob<'a> {
+    id: &'a str,
+    mime: &'a str,
+    size: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frame_rate: Option<f64>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    subtitles: &'a [wire::Subtitle],
+}
+
+fn blob(b: &wire::BlobRef) -> WebBlob<'_> {
+    WebBlob {
+        id: &b.id,
+        mime: &b.mime,
+        size: b.size,
+        width: b.width,
+        height: b.height,
+        file_name: b.file_name.as_deref(),
+        duration: b.duration,
+        duration_ms: b.duration_ms,
+        frame_rate: b.frame_rate,
+        subtitles: &b.subtitles,
+    }
+}
+
+#[derive(Serialize)]
+struct WebTimer<'a> {
+    id: &'a str,
+    #[serde(rename = "endsMs")]
+    ends_ms: i64,
+    state: wire::TimerState,
+}
+
+#[derive(Serialize)]
+struct WebChoice<'a> {
+    text: &'a str,
+    data: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<wire::ButtonRole>,
+}
+
+/// A message as the web client holds it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebMessage<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topic: Option<&'a str>,
+    from: wire::Sender,
+    ts: i64,
+    kind: wire::Kind,
+    text: &'a str,
+    format: wire::TextFormat,
+    bold: &'a [[u32; 2]],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    footer: Option<&'a wire::Styled>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    responses: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<&'a [u32]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<&'a wire::Plan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: Option<&'a wire::Question>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answered: Option<&'a wire::Answered>,
+    buttons: Vec<Vec<WebChoice<'a>>>,
+    reply_prompt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<&'a str>,
+    blobs: Vec<WebBlob<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edited: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<Delivery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt: Option<wire::Receipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<wire::Refusal>,
+    #[serde(skip_serializing_if = "skip")]
+    history: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<&'a str>,
+    #[serde(skip_serializing_if = "skip")]
+    interrupted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    links: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "skip")]
+    rev: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    same: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    alert: Option<wire::AlertSound>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timer: Option<WebTimer<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refs: Option<&'a [wire::Ref]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'a wire::Origin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    marks: Option<&'a [wire::Mark]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    marked: Option<Vec<WebMarked<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spoken: Option<&'a [wire::Spoken]>,
+}
+
+/// The media marks name, as the wire has them.
+type WebMarked<'a> = &'a wire::BlobRef;
+
+fn message(m: &Message) -> WebMessage<'_> {
+    WebMessage {
+        id: &m.id,
+        topic: m.topic.as_deref(),
+        from: m.from,
+        ts: m.ts,
+        kind: m.kind,
+        text: &m.text,
+        format: m.format,
+        bold: &m.bold,
+        footer: m.footer.as_ref(),
+        responses: m.responses.as_deref(),
+        thinking: m.thinking.as_deref(),
+        plan: m.plan.as_ref(),
+        question: m.question.as_ref(),
+        answered: m.answered.as_ref(),
+        buttons: m
+            .buttons
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|c| WebChoice {
+                        text: &c.text,
+                        data: &c.data,
+                        role: c.role,
+                    })
+                    .collect()
+            })
+            .collect(),
+        reply_prompt: m.reply_prompt,
+        reply_to: m.reply_to.as_deref(),
+        blobs: m.blobs.iter().map(blob).collect(),
+        client_id: m.client_id.as_deref(),
+        edited: m.edited,
+        delivery: m.delivery,
+        receipt: m.receipt,
+        error: m.error.as_deref(),
+        reason: m.reason.as_deref(),
+        refusal: m.refusal,
+        history: m.history,
+        transcript: m.transcript.as_deref(),
+        interrupted: m.interrupted,
+        links: m.links.as_deref(),
+        rev: m.rev,
+        same: m.same.as_deref(),
+        alert: m.alert,
+        page: m.page.as_deref(),
+        timer: m.timer.as_ref().map(|t| WebTimer {
+            id: &t.id,
+            ends_ms: t.ends_ms,
+            state: t.state,
+        }),
+        anchor: m.anchor.as_deref(),
+        refs: m.refs.as_deref(),
+        origin: m.origin.as_ref(),
+        marks: m.marks.as_deref(),
+        marked: m.marked.as_ref().map(|list| list.iter().collect()),
+        spoken: m.spoken.as_deref(),
+    }
+}
+
+fn topic(t: &Topic) -> Value {
+    let mut o = json!({
+        "id": t.id, "title": t.title, "state": t.state.name(), "master": t.master, "manager": t.manager,
+        "read": t.read, "createdMs": t.created_ms, "muted": t.muted, "kept": t.kept, "reloadPending": t.reload_pending,
+    });
+    let map = o.as_object_mut().expect("an object");
+    let mut set = |k: &str, v: Value| {
+        if !v.is_null() {
+            map.insert(k.to_owned(), v);
+        }
+    };
+    set("group", json!(t.group));
+    set("managedBy", json!(t.managed_by));
+    set("deletesMs", json!(t.deletes_ms));
+    set("machine", json!(t.machine));
+    set("declared", json!(t.declared));
+    set("shared", json!(t.shared));
+    set(
+        "avatar",
+        match &t.picture {
+            Some(Picture::Emoji(e)) => json!({ "emoji": e }),
+            Some(Picture::Image(i)) => json!({ "image": i }),
+            None => Value::Null,
+        },
+    );
+    if !t.tools.is_empty() {
+        let tools: Vec<Value> = t
+            .tools
+            .iter()
+            .map(|c| {
+                let mut call = json!({ "name": c.name });
+                if let Some(detail) = &c.detail {
+                    call["detail"] = json!(detail);
+                }
+                if c.done {
+                    call["done"] = json!(true);
+                }
+                call
+            })
+            .collect();
+        set("tools", tools.into());
+    }
+    if !t.pins.is_empty() {
+        set("pins", json!(t.pins));
+    }
+    if !t.shares.is_empty() && t.shared.is_none() {
+        set("shares", json!(t.shares));
+    }
+    o
+}
+
+fn effect(e: Effect) -> Value {
+    match e {
+        Effect::Pass(index) => json!({ "kind": "pass", "index": index }),
+        Effect::ProjectFiles(index) => json!({ "kind": "project_files", "index": index }),
+        Effect::Paired { device, token } => {
+            json!({ "kind": "paired", "device": device, "token": token })
+        }
+        Effect::Connected => json!({ "kind": "connected" }),
+        Effect::Resynced => json!({ "kind": "resynced" }),
+        Effect::Sent { client_id, id } => {
+            json!({ "kind": "sent", "clientId": client_id, "id": id })
+        }
+        Effect::SendFailed { client_id, message } => {
+            json!({ "kind": "send_failed", "clientId": client_id, "message": message })
+        }
+        Effect::Incoming { topic, id } => json!({ "kind": "incoming", "topic": topic, "id": id }),
+        Effect::Alerted { topic, id } => json!({ "kind": "alerted", "topic": topic, "id": id }),
+        Effect::GetMessage { topic, id } => {
+            json!({ "kind": "get_message", "topic": topic, "id": id })
+        }
+        Effect::Unshared { topic, project, by } => {
+            json!({ "kind": "unshared", "topic": topic, "project": project, "by": by })
+        }
+    }
+}
+
+fn report(
+    chat: &mut Chat,
+    effects: Vec<Effect>,
+    everything: bool,
+    extra: Map<String, Value>,
+) -> String {
+    let mut changes = chat.take_changes();
+    let state = &chat.state;
+    if everything {
+        changes.topics = state.topics.keys().cloned().collect();
+        changes.groups = true;
+        changes.queues = true;
+        changes.dropped = true;
+        changes.messages = state
+            .messages
+            .iter()
+            .map(|(k, list)| {
+                let change = chat::ChatChange {
+                    reordered: true,
+                    updated: list.iter().map(|m| m.id.clone()).collect(),
+                    ..Default::default()
+                };
+                (k.clone(), change)
+            })
+            .collect();
+    }
+    let f = &state.features;
+    let mut out = extra;
+    out.insert("effects".into(), effects.into_iter().map(effect).collect());
+    out.insert(
+        "scalars".into(),
+        json!({
+            "epoch": state.epoch, "seq": state.seq, "rootRead": state.root_read, "device": state.device,
+            "personalHub": f.personal_hub, "narration": f.narration, "narrationRewrite": f.narration_rewrite,
+            "transcription": f.transcription, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
+            "admin": f.admin, "providersVersion": f.providers_version, "awaitingCopies": state.awaiting.len(),
+        }),
+    );
+    let (mut topics, mut removed) = (vec![], vec![]);
+    for id in &changes.topics {
+        match state.topics.get(id) {
+            Some(t) => topics.push(topic(t)),
+            None => removed.push(Value::from(id.clone())),
+        }
+    }
+    out.insert("topics".into(), topics.into());
+    out.insert("removedTopics".into(), removed.into());
+    if changes.groups {
+        let groups: Vec<Value> = state
+            .groups
+            .values()
+            .map(|g| {
+                let mut group = json!({ "id": g.id, "name": g.name });
+                if let Some(by) = &g.shared_by {
+                    group["sharedBy"] = json!(by);
+                }
+                if let Some(machine) = &g.machine {
+                    group["machine"] = json!(machine);
+                }
+                group
+            })
+            .collect();
+        out.insert("groups".into(), groups.into());
+    }
+    if changes.queues {
+        out.insert("queues".into(), json!(state.queues));
+    }
+    if changes.dropped {
+        out.insert("dropped".into(), json!(state.dropped));
+    }
+    let chats: Vec<Value> = changes
+        .messages
+        .iter()
+        .map(|(k, change)| match change.report(state, k) {
+            ChatReport::Gone => json!({ "key": k, "gone": true }),
+            ChatReport::Reordered { order, changed } => json!({
+                "key": k,
+                "order": order.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+                "changed": changed.into_iter().map(message).collect::<Vec<_>>(),
+            }),
+            ChatReport::InPlace { updated, appended } => json!({
+                "key": k,
+                "updated": updated.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+                "changed": updated.iter().map(|(_, m)| message(m)).chain(appended.iter().map(message)).collect::<Vec<_>>(),
+                "appended": appended.len(),
+            }),
+        })
+        .collect();
+    out.insert("chats".into(), chats.into());
+    serde_json::to_string(&out).unwrap_or_default()
+}
+
+/// The store's one chat engine. Every call answers with a report, as JSON:
+/// `{effects, scalars, topics, removedTopics, groups?, queues?, dropped?,
+/// chats: [{key, gone?, order?, changed, updated?, appended?}]}`.
+#[wasm_bindgen(js_name = ChatEngine)]
+pub struct WebChatEngine {
+    chat: Chat,
+}
+
+impl Default for WebChatEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen(js_class = ChatEngine)]
+impl WebChatEngine {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> WebChatEngine {
+        WebChatEngine { chat: Chat::new() }
+    }
+
+    /// Applies a frame as the server sent it, in JSON.
+    pub fn apply(&mut self, frame: &str) -> String {
+        let value: Value = serde_json::from_str(frame).unwrap_or_default();
+        let effects = self.chat.apply(&value);
+        report(&mut self.chat, effects, false, Map::new())
+    }
+
+    /// Everything held, as a report of every part.
+    pub fn everything(&mut self) -> String {
+        report(&mut self.chat, vec![], true, Map::new())
+    }
+
+    /// A local placeholder for a send: a wire message's sending fields in JSON.
+    #[wasm_bindgen(js_name = addOutgoing)]
+    pub fn add_outgoing(&mut self, client_id: &str, outgoing: &str) -> String {
+        let value: Value = serde_json::from_str(outgoing).unwrap_or_default();
+        self.chat.add_outgoing(client_id, &value);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.
+    #[wasm_bindgen(js_name = failUnconfirmed)]
+    pub fn fail_unconfirmed(&mut self) -> String {
+        let failed = self.chat.fail_unconfirmed();
+        let mut extra = Map::new();
+        extra.insert("failed".into(), json!(failed));
+        report(&mut self.chat, vec![], false, extra)
+    }
+
+    pub fn remove(&mut self, topic: Option<String>, ids: Vec<String>) -> String {
+        self.chat.remove(topic.as_deref(), &ids);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    pub fn discard(&mut self, client_id: &str) -> String {
+        self.chat.discard(client_id);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    #[wasm_bindgen(js_name = markRead)]
+    pub fn mark_read(&mut self, topic: Option<String>, upto: f64) -> String {
+        self.chat.mark_read(topic.as_deref(), upto as u64);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Marks a chat read to its newest message; the report's `upto` is the marker to send, if it advanced.
+    #[wasm_bindgen(js_name = markAllRead)]
+    pub fn mark_all_read(&mut self, topic: Option<String>) -> String {
+        let upto = self.chat.mark_all_read(topic.as_deref());
+        let mut extra = Map::new();
+        extra.insert("upto".into(), json!(upto));
+        report(&mut self.chat, vec![], false, extra)
+    }
+
+    #[wasm_bindgen(js_name = forgetDropped)]
+    pub fn forget_dropped(&mut self, topic: &str) -> String {
+        self.chat.forget_dropped(topic);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    #[wasm_bindgen(js_name = saveMeta)]
+    pub fn save_meta(&self) -> String {
+        self.chat.save_meta()
+    }
+
+    #[wasm_bindgen(js_name = saveChat)]
+    pub fn save_chat(&self, key: &str) -> String {
+        self.chat.save_chat(key)
+    }
+
+    /// The chats holding messages, by key.
+    pub fn chats(&self) -> Vec<String> {
+        self.chat.state.messages.keys().cloned().collect()
+    }
+
+    #[wasm_bindgen(js_name = loadMeta)]
+    pub fn load_meta(&mut self, json: &str) -> bool {
+        self.chat.load_meta(json)
+    }
+
+    #[wasm_bindgen(js_name = loadChat)]
+    pub fn load_chat(&mut self, key: &str, json: &str) -> bool {
+        self.chat.load_chat(key, json)
+    }
+}

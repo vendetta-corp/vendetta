@@ -136,7 +136,7 @@ describe("chat state", () => {
     expect(state.messages.t1.at(-1)?.delivery).toBe("delivered");
     state = step(state, { type: "outcome", seq: 8, topic: "t1", id: "400", outcome: "accepted" });
     expect(state.messages.t1.at(-1)?.delivery).toBe("accepted");
-    state = chat.upsert(state, fromWire(echo));
+    state = step(state, { type: "messages", seq: 9, topic: "t1", messages: [echo] });
     expect(state.messages.t1.at(-1)?.delivery).toBe("accepted");
     expect(state.messages.t1.filter((m) => m.from === "owner")).toHaveLength(1);
   });
@@ -150,10 +150,11 @@ describe("chat state", () => {
     expect(state.messages.t1.at(-1)?.reason).toBeUndefined();
     state = step(state, { type: "outcome", seq: 8, topic: "t1", id: "410", outcome: "rejected", reason: "The agent is busy.\nIt exited." });
     expect(state.messages.t1.at(-1)).toMatchObject({ delivery: "rejected", reason: "The agent is busy.\nIt exited." });
-    // A reason-less refusal after it, or an edit, keeps it.
-    state = step(state, { type: "outcome", seq: 9, topic: "t1", id: "410", outcome: "rejected" });
-    state = step(state, { type: "edit", seq: 10, message: { ...sent, outcome: "rejected" } });
+    // An edit keeps it; each outcome replaces it, as on iOS.
+    state = step(state, { type: "edit", seq: 9, message: { ...sent, outcome: "rejected" } });
     expect(state.messages.t1.at(-1)?.reason).toBe("The agent is busy.\nIt exited.");
+    state = step(state, { type: "outcome", seq: 10, topic: "t1", id: "410", outcome: "rejected" });
+    expect(state.messages.t1.at(-1)?.reason).toBeUndefined();
     state = step(state, { type: "outcome", seq: 11, topic: "t1", id: "410", outcome: "accepted" });
     expect(state.messages.t1.at(-1)).toMatchObject({ delivery: "accepted" });
     expect(state.messages.t1.at(-1)?.reason).toBeUndefined();
@@ -261,17 +262,16 @@ describe("chat state", () => {
   it("survives a JSON round trip, and starts over from a state saved in another format", () => {
     let state = loaded();
     state = chat.addOutgoing(state, { clientId: "c9", text: "root", kind: "text", blobs: [] });
-    const saved = JSON.parse(JSON.stringify({ ...state, version: chat.STATE_VERSION }));
-    expect(chat.restoreState(saved)).toEqual({ ...state, version: chat.STATE_VERSION });
-    expect(chat.restoreState({ ...saved, version: undefined })).toEqual(chat.emptyState());
+    const saved = JSON.parse(JSON.stringify(chat.saveState(state)));
+    expect(chat.restoreState(saved)).toEqual(state);
+    expect(chat.restoreState({ ...saved, version: 2 })).toEqual(chat.emptyState());
   });
 
   it("reports paired, refused, and refused requests", () => {
-    const empty = chat.emptyState();
-    expect(chat.apply(empty, { type: "paired", device: "d", token: "tok" })[1]).toEqual([{ type: "paired", device: "d", token: "tok" }]);
-    expect(chat.apply(empty, { type: "error", code: "unauthorized", message: "revoked" })[1]).toEqual([{ type: "rejected", code: "unauthorized", message: "revoked" }]);
-    expect(chat.apply(empty, { type: "error", code: "request", request: "tasks", message: "no" })[1]).toEqual([{ type: "requestFailed", request: "tasks", message: "no" }]);
-    expect(chat.apply(empty, { type: "agents_result", request: "r1", action: "history", ok: true, value: { entries: [] } })[1]).toEqual([
+    expect(chat.apply(chat.emptyState(), { type: "paired", device: "d", token: "tok" })[1]).toEqual([{ type: "paired", device: "d", token: "tok" }]);
+    expect(chat.apply(chat.emptyState(), { type: "error", code: "unauthorized", message: "revoked" })[1]).toEqual([{ type: "rejected", code: "unauthorized", message: "revoked" }]);
+    expect(chat.apply(chat.emptyState(), { type: "error", code: "request", request: "tasks", message: "no" })[1]).toEqual([{ type: "requestFailed", request: "tasks", message: "no" }]);
+    expect(chat.apply(chat.emptyState(), { type: "agents_result", request: "r1", action: "history", ok: true, value: { entries: [] } })[1]).toEqual([
       { type: "result", result: { request: "r1", ok: true, value: { entries: [] }, message: undefined, uncertain: false } },
     ]);
   });
@@ -281,25 +281,25 @@ describe("chat state", () => {
     const [same, effects] = chat.apply(empty, { type: "narration_part", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" });
     expect(same).toBe(empty);
     expect(effects).toEqual([{ type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" }]);
-    expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 1, data: "AAA=" })[1]).toEqual([{ type: "narrationPart", request: "n1", index: 1, mime: "audio/mpeg", data: "AAA=" }]);
-    expect(chat.apply(empty, { type: "narration_part", request: "n1", data: "AAA=" })[1]).toEqual([]);
-    expect(chat.apply(empty, { type: "narration_part", index: 0, data: "AAA=" })[1]).toEqual([]);
+    expect(chat.apply(chat.emptyState(), { type: "narration_part", request: "n1", index: 1, data: "AAA=" })[1]).toEqual([{ type: "narrationPart", request: "n1", index: 1, mime: "audio/mpeg", data: "AAA=" }]);
+    expect(chat.apply(chat.emptyState(), { type: "narration_part", request: "n1", data: "AAA=" })[1]).toEqual([]);
+    expect(chat.apply(chat.emptyState(), { type: "narration_part", index: 0, data: "AAA=" })[1]).toEqual([]);
     // Each piece carries the server's estimate of the whole reading's seconds; a missing or unusable one is left out.
-    expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=", length: 361.5 })[1]).toStrictEqual([
+    expect(chat.apply(chat.emptyState(), { type: "narration_part", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=", length: 361.5 })[1]).toStrictEqual([
       { type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=", length: 361.5 },
     ]);
     for (const length of [0, -3, "12", null, Number.NaN]) {
-      expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 0, data: "AAA=", length })[1]).toStrictEqual([
+      expect(chat.apply(chat.emptyState(), { type: "narration_part", request: "n1", index: 0, data: "AAA=", length })[1]).toStrictEqual([
         { type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" },
       ]);
     }
     const granted = { type: "media_result", request: "m1", ok: true, url: "/media/t/a.mp3", expires_ms: 5 };
-    expect(chat.apply(empty, granted)[1]).toEqual([{ type: "result", result: { request: "m1", ok: true, value: granted, message: undefined, uncertain: false } }]);
+    expect(chat.apply(chat.emptyState(), granted)[1]).toEqual([{ type: "result", result: { request: "m1", ok: true, value: granted, message: undefined, uncertain: false } }]);
     const gone = { type: "media_result", request: "m2", ok: false, gone: true, message: "This media is no longer kept" };
-    expect(chat.apply(empty, gone)[1]).toEqual([{ type: "result", result: { request: "m2", ok: true, value: gone, message: undefined, uncertain: false } }]);
+    expect(chat.apply(chat.emptyState(), gone)[1]).toEqual([{ type: "result", result: { request: "m2", ok: true, value: gone, message: undefined, uncertain: false } }]);
     const done = { type: "narration_result", request: "n1", ok: true, parts: 2 };
-    expect(chat.apply(empty, done)[1]).toEqual([{ type: "result", result: { request: "n1", ok: true, value: done, message: undefined, uncertain: false } }]);
-    expect(chat.apply(empty, { type: "narration_result", request: "n1", ok: false, message: "Voice service failed" })[1]).toEqual([
+    expect(chat.apply(chat.emptyState(), done)[1]).toEqual([{ type: "result", result: { request: "n1", ok: true, value: done, message: undefined, uncertain: false } }]);
+    expect(chat.apply(chat.emptyState(), { type: "narration_result", request: "n1", ok: false, message: "Voice service failed" })[1]).toEqual([
       { type: "result", result: { request: "n1", ok: false, value: expect.anything(), message: "Voice service failed", uncertain: false } },
     ]);
   });
@@ -520,13 +520,14 @@ describe("reusing and on-demand schedules", () => {
 
 describe("projects and mentions", () => {
   it("applies the server's task change events once, and replies always", () => {
-    const state = { ...chat.emptyState(), seq: 5 };
+    const [state] = chat.apply(chat.emptyState(), { type: "read", seq: 5, upto: "0" });
     const frame = { type: "tasks", available: true, timezone: "UTC", tasks: [{ id: "x", hash: "h", title: "Call" }] };
     const [next, effects] = chat.apply(state, { ...frame, seq: 6 });
     expect(next.seq).toBe(6);
     expect(effects).toHaveLength(1);
-    expect(chat.apply(next, { ...frame, seq: 6 })[1]).toEqual([]);
-    const [replied, replyEffects] = chat.apply(next, frame);
+    const [again, repeated] = chat.apply(next, { ...frame, seq: 6 });
+    expect(repeated).toEqual([]);
+    const [replied, replyEffects] = chat.apply(again, frame);
     expect(replied.seq).toBe(6);
     expect(replyEffects).toHaveLength(1);
   });

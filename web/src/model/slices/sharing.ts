@@ -1,5 +1,6 @@
 // People, shares, jobs, instances, container projects, providers, and the Claude login.
 
+import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
 import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseClaudeLogin, parseContainerProjects, parseInstances, parseMachinesShared, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
@@ -45,7 +46,7 @@ export class SharingSlice {
   async refreshPeople(this: AppStore): Promise<void> {
     const outcome = await this.call("people", "list", undefined, 20);
     if (outcome.kind !== "done") return;
-    this.state = { ...this.state, people: parsePeople(outcome.value) };
+    this.state = chat.withLists(this.state, { people: parsePeople(outcome.value) });
     this.changed();
   }
 
@@ -55,7 +56,7 @@ export class SharingSlice {
     const outcome = await this.call("jobs", "list", undefined, 20);
     // A jobs event or a started job since it was asked for is newer than this reply.
     if (outcome.kind !== "done" || this.state.jobs !== before) return;
-    this.state = { ...this.state, jobs: parseJobs(outcome.value) };
+    this.state = chat.withLists(this.state, { jobs: parseJobs(outcome.value) });
     this.changed();
   }
 
@@ -65,7 +66,7 @@ export class SharingSlice {
     // A shares event since it was asked for is newer than this reply.
     if (outcome.kind !== "done" || this.sharesEvents !== asked) return;
     const before = this.state.shares;
-    this.state = { ...this.state, shares: parseShares(outcome.value) };
+    this.state = chat.withLists(this.state, { shares: parseShares(outcome.value) });
     this.sharesChanged(before);
     this.changed();
   }
@@ -138,7 +139,7 @@ export class SharingSlice {
       this.changed();
       return;
     }
-    this.state = { ...this.state, providers: parsed.providers };
+    this.state = chat.withLists(this.state, { providers: parsed.providers });
     this.changed();
   }
 
@@ -205,7 +206,7 @@ function trackJob(store: AppStore, value: unknown) {
   const [parsed] = parseJobs({ jobs: [job] });
   if (!parsed) return;
   const others = (store.state.jobs ?? []).filter((j) => j.id !== parsed.id);
-  store.state = { ...store.state, jobs: [parsed, ...others] };
+  store.state = chat.withLists(store.state, { jobs: [parsed, ...others] });
 }
 
 function announceEnded(store: AppStore, list: EndedShare[]) {

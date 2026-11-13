@@ -49,15 +49,14 @@ describe("timers", () => {
     expect(elapsed(t, 10_000, 10_000)).toBe(1);
   });
 
-  it("is quiet until it rings: no news, nothing unread", () => {
+  it("is news as it starts, as on iOS, and sounds only once it rings", () => {
     const ends = Date.now() + 60_000;
     const [state, effects] = chat.apply(loaded(), { type: "message", seq: 2, message: timer("running", ends) });
-    expect(effects).toEqual([]);
-    expect(chat.unread(state, "t1")).toBe(0);
+    expect(effects).toMatchObject([{ type: "incoming", message: { id: "50" } }]);
+    expect(chat.unread(state, "t1")).toBe(1);
     expect(isQuiet(state.messages.t1[0].timer)).toBe(true);
-    const [cancelled, quiet] = chat.apply(state, { type: "edit", seq: 3, message: timer("cancelled", ends) });
+    const [, quiet] = chat.apply(state, { type: "edit", seq: 3, message: timer("cancelled", ends) });
     expect(quiet).toEqual([]);
-    expect(chat.unread(cancelled, "t1")).toBe(0);
   });
 
   it("rings once, when the edit that marks it done first brings its alert", () => {

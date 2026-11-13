@@ -60,7 +60,7 @@ export interface SessionOptions {
   resume: () => { epoch: string; seq: number };
   /** Content keys of the messages held: a snapshot leaves out history the client has. */
   known?: () => string[];
-  onFrame: (frame: Record<string, unknown>) => void;
+  onFrame: (frame: Record<string, unknown>, text?: string) => void;
   onState: (state: LinkState) => void;
 }
 
@@ -342,7 +342,7 @@ export class Session {
         this.backoff.reset();
         this.set({ kind: "online" });
       }
-      this.options.onFrame(frame);
+      this.options.onFrame(frame, text);
     };
     socket.onclose = () => {
       clearInterval(this.pinger);

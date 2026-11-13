@@ -136,7 +136,7 @@ describe("groups", () => {
 describe("events", () => {
   test("people, shares, and jobs events replace their lists; the admin feature is kept", () => {
     let state = chat.emptyState();
-    [state] = chat.apply(state, { type: "welcome", epoch: "e", seq: 0, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, admin: true } });
+    [state] = chat.apply(state, { type: "welcome", epoch: "e", seq: 0, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, admin: true } });
     expect(state.admin).toBe(true);
     [state] = chat.apply(state, { type: "people", seq: 1, people: [{ name: "ana", display_name: "Ana", admin: false, me: false, state: "linked" }, { name: "georgi", display_name: "Georgi", admin: true, me: true, state: "linked" }] });
     expect(shareable(state.people!).map((p) => p.name)).toEqual(["ana"]);
