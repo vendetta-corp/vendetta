@@ -119,9 +119,9 @@ struct FormatBar: View {
 }
 
 /// A full-screen editor: the bar `top` gives, the text filling the screen with
-/// the keyboard up, the attachments, the format bar, then a row of attach,
-/// `middle` (the new chat's choices), and voice, or the `actions` a non-empty
-/// text or an attachment shows in its place.
+/// the keyboard up, the attachments, the `middle` row (the new chat's choices),
+/// the format bar, then attach and voice, or the `actions` a non-empty text or
+/// an attachment shows in its place.
 struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
@@ -132,7 +132,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     /// A finished voice note; nil offers none.
     var voice: ((OutgoingAttachment) -> Void)?
     @ViewBuilder var top: () -> Top
-    /// Beside attach in the bottom row, as the new chat's choices.
+    /// A row of its own above the format bar, as the new chat's choices.
     @ViewBuilder var middle: () -> Middle
     @ViewBuilder var actions: (_ canSend: Bool) -> Actions
     @State private var editor = RichEditor()
@@ -162,6 +162,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            middle()
             Hairline()
             FormatBar(editor: editor)
                 .padding(.horizontal, 4)
@@ -174,8 +175,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     if attaches { AttachButton(attachments: $attachments) }
-                    middle()
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 0)
                 }
                 if let voice, !canSend || recorder.active, model.listing.transcription {
                     VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
@@ -264,7 +264,7 @@ struct ExpandedComposer: View {
             .frame(minHeight: 52)
             Hairline()
         } middle: {
-            Spacer()
+            EmptyView()
         } actions: { canSend in
             SendArrow(enabled: canSend) {
                 send()
