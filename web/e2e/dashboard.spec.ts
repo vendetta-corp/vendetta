@@ -400,7 +400,7 @@ test.describe("many agents", () => {
     console.log(line("idle with 120+ cards", idle));
     console.log(line("lane move with 120+ cards", move));
     test.info().annotations.push({ type: "frames", description: `${line("idle", idle)}; ${line("move", move)}` });
-    const p95 = move.p95;
-    expect(p95).toBeLessThan(50);
+    // Against the page's own idle frames, so a busy machine fails neither.
+    expect(move.p95).toBeLessThanOrEqual(Math.max(34, idle.p95 * 1.5));
   });
 });
