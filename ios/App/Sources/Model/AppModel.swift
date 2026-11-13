@@ -235,16 +235,16 @@ final class AppModel {
         return false
     }
     var toast: Toast?
-    private(set) var tasks: TaskList?
-    private(set) var tasksLoading = false
-    private(set) var history: [HistoryEntry] = []
-    private(set) var historyError: String?
-    private(set) var overview: Overview?
-    private(set) var overviewError: String?
+    var tasks: TaskList?
+    var tasksLoading = false
+    var history: [HistoryEntry] = []
+    var historyError: String?
+    var overview: Overview?
+    var overviewError: String?
     /// Every project's muxscope.toml, as the server last listed or pushed them.
-    private(set) var projectFiles = ProjectFiles()
+    var projectFiles = ProjectFiles()
     /// Project files and declared agents with a trust, approval, or start on its way.
-    private(set) var projectBusy: Set<String> = []
+    var projectBusy: Set<String> = []
     /// The people on this computer, the shares, and the jobs, as last read or
     /// pushed: apart from `state`, so a change redraws only what shows them.
     private(set) var people: People?
@@ -278,18 +278,18 @@ final class AppModel {
     @ObservationIgnored var leftShares: Set<String> = []
     /// Why the worker refused each request it refused, by request ID, until read.
     @ObservationIgnored var refusals: [String: WireRefusal] = [:]
-    private(set) var canvas: Board?
-    private(set) var canvasError: String?
+    var canvas: Board?
+    var canvasError: String?
     /// Canvas reads finished, whatever came of them, so a board just opened knows when one has come since.
-    private(set) var canvasReads = 0
+    var canvasReads = 0
     /// The window heights the canvas was last laid out with, as `sizes` sent them.
-    private(set) var canvasLaidOut: [WireCanvasSize]?
+    var canvasLaidOut: [WireCanvasSize]?
     /// Windows dropped on this device, shown where they went until the reread that follows their move.
-    private var heldMoves: [String: (cell: CanvasCell, drop: UUID)] = [:]
-    @ObservationIgnored private var canvasRead: Task<Void, Never>?
+    var heldMoves: [String: (cell: CanvasCell, drop: UUID)] = [:]
+    @ObservationIgnored var canvasRead: Task<Void, Never>?
     /// When the home list last read the board for its project colours.
-    @ObservationIgnored private var colorsRead: Date?
-    @ObservationIgnored private var canvasStale = false
+    @ObservationIgnored var colorsRead: Date?
+    @ObservationIgnored var canvasStale = false
     /// The terminal screens the canvas shows, each window watching its own.
     @ObservationIgnored let screens = ScreenFeed()
     /// Canvas windows' bodies kept as pictures while the board zooms.
@@ -297,7 +297,7 @@ final class AppModel {
     /// Every recent ended agent on the board, not only those that started live
     /// ones; kept on this device, off at first, and said with every canvas
     /// read, move, and tidy.
-    private(set) var canvasExited = UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey)
+    var canvasExited = UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey)
     static let canvasExitedKey = "canvasExited"
     /// Simple mode: chats grouped by project and what a person needs to talk
     /// to them, without models, managers, history, the board, tasks, or
@@ -308,60 +308,60 @@ final class AppModel {
     static let simpleKey = "simpleMode"
     /// The heights, in rows, this device draws canvas windows at, by key; sent
     /// with every canvas read and move.
-    @ObservationIgnored private(set) var canvasRows: [String: Int] = [:]
-    @ObservationIgnored private var proposedRows: Task<Void, Never>?
+    @ObservationIgnored var canvasRows: [String: Int] = [:]
+    @ObservationIgnored var proposedRows: Task<Void, Never>?
     static let rowsSettle: UInt64 = 300_000_000
     /// Chats of just-resumed conversations, empty until their history arrives.
-    private(set) var awaitingHistory: Set<String> = []
+    var awaitingHistory: Set<String> = []
     /// Conversations resumed from this device, by conversation key and chat,
     /// shown as starting until the server lists them live or a minute passes.
-    private(set) var resumingConversations: Set<String> = []
-    private(set) var resumingTopics: Set<String> = []
+    var resumingConversations: Set<String> = []
+    var resumingTopics: Set<String> = []
     /// History entries being planned for deletion or deleted, by history ID.
-    private(set) var deletingHistory: Set<String> = []
+    var deletingHistory: Set<String> = []
     /// Agents started from this device, until their chats appear.
-    private(set) var launches = Launches()
+    var launches = Launches()
     /// Agents started from this device whose chats have yet to appear.
     var pendingAgents: [PendingAgent] { launches.waiting }
     /// Chats being renamed, until the server answers.
-    private(set) var renaming: Set<String> = []
+    var renaming: Set<String> = []
     /// Chats whose agent is being stopped, until the server answers.
-    private(set) var stopping: Set<String> = []
+    var stopping: Set<String> = []
     /// Chats whose agent's turn is being interrupted, until the server answers.
-    private(set) var interrupting: Set<String> = []
+    var interrupting: Set<String> = []
     /// Turns this device interrupted, by chat: when. The server adds nothing
     /// to the chat; it shows the mark until a message newer than that comes.
-    private(set) var interrupted: [String: Date] = [:]
+    var interrupted: [String: Date] = [:]
     /// Chats being muted or unmuted, until the server answers.
-    private(set) var muting: Set<String> = []
+    var muting: Set<String> = []
     /// Chats, or history entries without one by conversation key, being kept
     /// or no longer, until the server answers.
-    private(set) var keeping: Set<String> = []
+    var keeping: Set<String> = []
     /// A reply a reference link opened, for its chat to scroll to and
     /// highlight once.
-    private(set) var referenceTarget: ReferenceTarget?
-    private(set) var projects: [ProjectSession] = []
+    var referenceTarget: ReferenceTarget?
+    var projects: [ProjectSession] = []
     /// The server answered for its projects at least once, so an empty list is
     /// none rather than not yet known.
-    private(set) var projectsLoaded = false
+    var projectsLoaded = false
     /// Why the last read of the projects failed; nil once one succeeds.
-    private(set) var projectsError: String?
+    var projectsError: String?
     /// What a new agent can run with; nil until the server lists it.
-    private(set) var launchOptions: LaunchOptions?
+    var launchOptions: LaunchOptions?
     /// Pinned projects and chats, kept on this device.
-    private(set) var pins: Pins = {
+    var pins: Pins = {
         guard let data = UserDefaults.standard.object(forKey: AppModel.pinsKey) as? Data,
             let pins = try? JSONDecoder().decode(Pins.self, from: data)
         else { return Pins() }
         return pins
     }()
-    private(set) var schedules: SchedulerStatus?
-    private(set) var schedulesError: String?
-    private(set) var schedulesLoading = false
+    var schedules: SchedulerStatus?
+    var schedulesError: String?
+    var schedulesLoading = false
     private(set) var lastIncoming: Message?
     /// Each chat's slash commands, fetched the first time its composer starts
     /// with `/`; a new connection fetches them again.
-    private var commandLists: [String: SlashCommands] = [:]
+    var commandLists: [String: SlashCommands] = [:]
     var pairingError: String?
 
     @ObservationIgnored let blobs: BlobCache
@@ -412,6 +412,16 @@ final class AppModel {
     @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
     /// Narrations being read, by request: where each piece's audio goes.
     @ObservationIgnored private var narrations: [String: @MainActor (Data, TimeInterval?) -> Void] = [:]
+
+    /// Pages being pinned or unpinned, by blob, until the server answers.
+    var pinning: Set<String> = []
+    /// Agent pages open full screen, which hide the chat behind them.
+    var pagesOpen = 0
+    /// Timers being cancelled, by ID, until the server answers.
+    var cancellingTimers: Set<String> = []
+    var inspection: Inspection?
+    /// Commands and terminal snapshots shown in a sheet, kept out of the chat.
+    @ObservationIgnored var suppressed: Set<String> = []
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()
@@ -798,6 +808,33 @@ final class AppModel {
         guard state != before else { return }
         updateBadge()
         scheduleSave()
+    }
+
+    private func applySuppression(_ events: [JSON]) {
+        guard !suppressed.isEmpty else { return }
+        // Only chats a frame brought messages to can hold a hidden one again;
+        // a snapshot can bring any.
+        var chats: Set<String>? = []
+        for event in events {
+            switch event["type"].string {
+            case "message", "edit": chats?.insert(ChatState.key(event["message"]["topic"].string))
+            case "messages": (event["messages"].array ?? []).forEach { chats?.insert(ChatState.key($0["topic"].string)) }
+            case "snapshot": chats = nil
+            default: break
+            }
+        }
+        if chats?.isEmpty == true { return }
+        let hidden = suppressed
+        let matches = { (message: Message) in
+            hidden.contains(message.id) || (message.clientId.map(hidden.contains) ?? false)
+        }
+        // Mutate only topics that hold one, so other frames do not redraw every view.
+        for key in [nil] + Array(state.topics.keys)
+        where chats?.contains(ChatState.key(key)) ?? true
+            && state.messages[ChatState.key(key)]?.contains(where: matches) == true
+        {
+            state.remove(key, where: matches)
+        }
     }
 
     private func scheduleSave() {
@@ -1191,117 +1228,6 @@ final class AppModel {
         }
     }
 
-    // MARK: Inspection
-
-    /// A read-only router command whose reply the app shows in a sheet.
-    struct Inspection: Identifiable, Equatable {
-        enum Kind: Equatable {
-            case status, terminal
-
-            var command: String {
-                switch self {
-                case .status: return "/status"
-                case .terminal: return "/read"
-                }
-            }
-        }
-
-        /// One sheet per agent and kind; a refresh keeps it open.
-        var id: String { "\(kind)-\(topic ?? "")" }
-        /// This request, to ignore timeouts of earlier ones.
-        let token = UUID()
-        let kind: Kind
-        let topic: String?
-        var clientId = UUID().uuidString
-        /// The server ID of the command; its reply follows it.
-        var command: UInt64?
-        var reply: Message?
-        var failed: String?
-    }
-
-    static let terminalPrefix = "Terminal snapshot"
-    static let inspectionTimeout: UInt64 = 15_000_000_000
-    var inspection: Inspection?
-    /// Commands and terminal snapshots shown in a sheet, kept out of the chat.
-    @ObservationIgnored private var suppressed: Set<String> = []
-
-    func inspect(_ kind: Inspection.Kind, topic: String?) {
-        let request = Inspection(kind: kind, topic: topic)
-        inspection = request
-        // The request and its reply belong to the sheet, never the chat.
-        suppressed.insert(request.clientId)
-        let frame: JSON = [
-            "type": "send", "client_id": .string(request.clientId), "topic": topic.map(JSON.string) ?? .null,
-            "text": .string(kind.command),
-        ]
-        let task = send(frame)
-        Task { [weak self] in
-            if await task.value == false {
-                self?.inspectionFailed(request.token, "Offline")
-                return
-            }
-            try? await Task.sleep(nanoseconds: Self.inspectionTimeout)
-            self?.inspectionFailed(request.token, "No reply from Muxscope")
-        }
-    }
-
-    private func inspectionFailed(_ token: UUID, _ message: String) {
-        guard inspection?.token == token, inspection?.reply == nil else { return }
-        inspection?.failed = message
-    }
-
-    /// Captures the router's reply to a pending inspection.
-    private func observeInspection(_ frame: JSON) {
-        guard var request = inspection, request.reply == nil, request.failed == nil else { return }
-        switch frame["type"].string {
-        case "sent" where frame["client_id"].string == request.clientId:
-            request.command = frame["id"].id.flatMap(UInt64.init)
-        case "send_failed" where frame["client_id"].string == request.clientId:
-            request.failed = frame["message"].string ?? "Not sent"
-        case "message":
-            guard let command = request.command, let message = Message(json: frame["message"]),
-                message.from == .agent, message.topic == request.topic, message.numericId > command,
-                !message.isBlank
-            else { return }
-            if request.kind == .terminal {
-                // Only the exact snapshot reply; anything else stays an ordinary message.
-                guard message.text.hasPrefix(Self.terminalPrefix) else { return }
-            }
-            suppressed.insert(message.id)
-            request.reply = message
-        default:
-            return
-        }
-        inspection = request
-    }
-
-    private func applySuppression(_ events: [JSON]) {
-        guard !suppressed.isEmpty else { return }
-        // Only chats a frame brought messages to can hold a hidden one again;
-        // a snapshot can bring any.
-        var chats: Set<String>? = []
-        for event in events {
-            switch event["type"].string {
-            case "message", "edit": chats?.insert(ChatState.key(event["message"]["topic"].string))
-            case "messages": (event["messages"].array ?? []).forEach { chats?.insert(ChatState.key($0["topic"].string)) }
-            case "snapshot": chats = nil
-            default: break
-            }
-        }
-        if chats?.isEmpty == true { return }
-        let hidden = suppressed
-        let matches = { (message: Message) in
-            hidden.contains(message.id) || (message.clientId.map(hidden.contains) ?? false)
-        }
-        // Mutate only topics that hold one, so other frames do not redraw every view.
-        for key in [nil] + Array(state.topics.keys)
-        where chats?.contains(ChatState.key(key)) ?? true
-            && state.messages[ChatState.key(key)]?.contains(where: matches) == true
-        {
-            state.remove(key, where: matches)
-        }
-    }
-
     // MARK: Collapsed messages
 
     static let collapsedKey = "collapsed"
@@ -1428,888 +1354,6 @@ final class AppModel {
         blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: nil) }
     }
 
-    func refreshTasks() {
-        tasksLoading = true
-        let task = send(["type": "tasks"])
-        Task { [weak self] in
-            if await task.value == false {
-                self?.tasksLoading = false
-                if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
-            }
-        }
-    }
-
-    // MARK: Agents
-
-    static let pinsKey = "pins"
-
-    func updatePins(_ change: (inout Pins) -> Void) {
-        change(&pins)
-        if let data = try? JSONEncoder().encode(pins) { UserDefaults.standard.set(data, forKey: Self.pinsKey) }
-    }
-
-    /// Live and exited conversations, as Muxscope's activity history lists them.
-    @discardableResult
-    func refreshHistory(timeout: Double = 45) async -> Bool {
-        switch await request("agents", "history", timeout: timeout) {
-        case .done(let value):
-            history = HistoryEntry.list(value)
-            historyError = nil
-            return true
-        case .failed(let message), .uncertain(let message):
-            historyError = message
-            return false
-        }
-    }
-
-    /// The server's overview; a failure keeps the last one shown.
-    func refreshOverview() async {
-        switch await request("agents", "overview") {
-        case .done(let value):
-            if let parsed = Overview.parse(value) {
-                overview = parsed
-                overviewError = nil
-            } else {
-                overviewError = "The server sent an overview this app cannot read"
-            }
-        case .failed(let message), .uncertain(let message):
-            overviewError = message
-        }
-    }
-
-    // MARK: Project files
-
-    /// Every project's muxscope.toml and its agents' states.
-    func refreshProjectFiles() async {
-        if case .done(let value) = await request("agents", "project_files") {
-            // Not through the state: a read changes nothing the chats show.
-            let files = ProjectFiles(json: value)
-            if files != projectFiles { projectFiles = files }
-        }
-    }
-
-    /// Trusts or untrusts a project file's folder as the owner was shown it.
-    func trust(_ file: ProjectFile, _ trusted: Bool = true) async {
-        await decide(file.folder, "trust_project", file.trust(trusted), done: trusted ? "Trusted \(file.project)" : "No longer trusting \(file.project)")
-    }
-
-    /// Approves an agent or schedule the trusted file added, as the owner was shown it.
-    func approve(_ item: ProjectFile.Pending, in file: ProjectFile) async {
-        await decide(file.folder + "#" + item.kind + ":" + item.id, "approve_project_item", file.approve(item), done: "Approved \(item.id)")
-    }
-
-    /// Starts a paused or failed declared agent.
-    func startDeclared(folder: String, id: String) async {
-        await decide(folder + "#" + id, "start_declared", ProjectFile.start(folder: folder, id: id), done: "Starting \(id)")
-    }
-
-    /// One owner decision about a project file at a time each; one refused
-    /// because the file changed reads the files again and says so.
-    private func decide(_ key: String, _ action: String, _ args: JSON, done: String) async {
-        guard projectBusy.insert(key).inserted else { return }
-        defer { projectBusy.remove(key) }
-        switch await request("agents", action, args, timeout: 30) {
-        case .done:
-            Haptics.success()
-            toast = Toast(text: done)
-            await refreshProjectFiles()
-        case .failed(let message):
-            Haptics.error()
-            if ProjectFile.changed(message) {
-                toast = Toast(text: ProjectFile.changedMessage, isError: true)
-                await refreshProjectFiles()
-            } else {
-                toast = Toast(text: message, isError: true)
-            }
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            await refreshProjectFiles()
-        }
-    }
-
-    // MARK: The canvas
-
-    /// The board as the server last sent it, with this device's drops where they went.
-    var shownCanvas: Board? {
-        canvas?.moving(heldMoves.mapValues(\.cell))
-    }
-
-    /// What an ended window offers: its chat, when it has one here, and its
-    /// conversation to resume, when history has it.
-    func endedChoices(_ window: WireCanvasWindow) -> (chat: String?, resume: HistoryEntry?) {
-        (window.topic.flatMap { state.topics[$0] != nil ? $0 : nil },
-         history.first { $0.exited && $0.conversationKey == window.conversation_key })
-    }
-
-    /// Rereads the canvas; asked again while a read is out, it reads once more
-    /// after it, and both callers wait for that. A failure keeps the last one shown.
-    func refreshCanvas() async {
-        if let canvasRead {
-            canvasStale = true
-            return await canvasRead.value
-        }
-        let read = Task { @MainActor [weak self] in
-            guard let self else { return }
-            repeat {
-                canvasStale = false
-                let args = canvasArgs(sizes: true)
-                let sizes = WireCanvasSize.list(canvasRows)
-                switch await request("agents", "canvas", args.isEmpty ? .null : .object(args), timeout: 20) {
-                case .done(let value):
-                    if let parsed = Board.parse(value) {
-                        canvas = parsed
-                        canvasLaidOut = sizes
-                        canvasError = nil
-                        screens.keep(Set(parsed.windows.compactMap(\.topic)))
-                    } else {
-                        canvasError = "The server sent a canvas this app cannot read"
-                    }
-                case .failed(let message), .uncertain(let message):
-                    canvasError = message
-                }
-                canvasReads += 1
-            } while canvasStale
-            canvasRead = nil
-        }
-        canvasRead = read
-        await read.value
-    }
-
-    /// Saves where windows were dropped. They show there at once and stay
-    /// there until the reread that follows; a refused move puts them back.
-    /// Nothing is sent again, whatever the outcome. The task tells whether it was saved.
-    @discardableResult
-    func moveWindows(_ moves: [WireCanvasMove]) -> Task<Bool, Never> {
-        guard !moves.isEmpty else { return Task { true } }
-        let drop = UUID()
-        for move in moves { heldMoves[move.key] = (CanvasCell(x: Int(move.x), y: Int(move.y)), drop) }
-        return Task { [weak self] in
-            guard let self else { return false }
-            var args = canvasArgs(sizes: true)
-            args["moves"] = .array(moves.map(\.json))
-            let outcome = await request("agents", "canvas_move", .object(args), timeout: 20)
-            switch outcome {
-            case .done: break
-            case .failed(let message):
-                Haptics.error()
-                toast = Toast(text: message, isError: true)
-            case .uncertain(let message):
-                Haptics.error()
-                toast = Toast(text: "\(message) The windows may have moved.", isError: true)
-            }
-            await refreshCanvas()
-            // A later drop of the same window keeps its own place.
-            for move in moves where heldMoves[move.key]?.drop == drop { heldMoves[move.key] = nil }
-            if case .done = outcome { return true }
-            return false
-        }
-    }
-
-    /// What every canvas request says of this device: with `sizes`, the
-    /// heights its windows are drawn at, unless every one is a terminal's; and
-    /// whether it shows every recent ended agent.
-    private func canvasArgs(sizes: Bool) -> [String: JSON] {
-        var args: [String: JSON] = [:]
-        let rows = WireCanvasSize.list(canvasRows)
-        if sizes, !rows.isEmpty { args["sizes"] = .array(rows.map(\.json)) }
-        if canvasExited { args["exited"] = true }
-        return args
-    }
-
-    /// Shows every recent ended agent on the board, or only those that started live ones, then rereads it.
-    func setCanvasExited(_ on: Bool) async {
-        canvasExited = on
-        UserDefaults.standard.set(on, forKey: Self.canvasExitedKey)
-        await refreshCanvas()
-    }
-
-    /// The heights the board draws its windows at, as they settle: once they
-    /// have held for a moment and differ from those sent, the board is read
-    /// again with them, so the worker makes room.
-    func proposeCanvasRows(_ rows: [String: Int]) {
-        proposedRows?.cancel()
-        proposedRows = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.rowsSettle)
-            guard let self, !Task.isCancelled else { return }
-            let kept = rows.filter { $0.value != CanvasLayout.terminalRows }
-            guard kept != canvasRows.filter({ $0.value != CanvasLayout.terminalRows }) else { return }
-            canvasRows = rows
-            await refreshCanvas()
-        }
-    }
-
-    /// Gives a project another of the 12 colors for every app, then rereads the board.
-    @discardableResult
-    func setProjectColor(_ project: String, color: UInt32) async -> Bool {
-        let outcome = await request(
-            "agents", "canvas_color", ["project": .string(project), "color": .number(Double(color))], timeout: 20)
-        switch outcome {
-        case .done: Haptics.select()
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) Its color may have changed.", isError: true)
-        }
-        await refreshCanvas()
-        if case .done = outcome { return true }
-        return false
-    }
-
-    /// Lays every window out again, then rereads the board.
-    @discardableResult
-    func tidyCanvas() async -> Bool {
-        let args = canvasArgs(sizes: false)
-        let outcome = await request("agents", "canvas_tidy", args.isEmpty ? .null : .object(args), timeout: 20)
-        switch outcome {
-        case .done: Haptics.success()
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) The board may have been tidied.", isError: true)
-        }
-        await refreshCanvas()
-        if case .done = outcome { return true }
-        return false
-    }
-
-    /// Reads these chats' terminal screens, sending each hash last read so
-    /// unchanged ones come back without lines. Screens are only ever shown.
-    func readScreens(_ topics: [String]) async {
-        guard isOnline, !topics.isEmpty else { return }
-        if case .done(let value) = await request("agents", "screens", screens.request(topics), timeout: 10),
-            let list = Screen.list(value)
-        {
-            screens.apply(list)
-        }
-    }
-
-    /// A reply a reference link names, in the chat it opened.
-    struct ReferenceTarget: Equatable {
-        let id = UUID()
-        var topic: String
-        /// The message to scroll to, the newest carrying the reply's anchor;
-        /// nil for the chat's end.
-        var message: String?
-    }
-
-    /// Opens what a reference link names: its chat, as the linking message's
-    /// `refs` say or else the history entry whose conversation key hashes to
-    /// it, and with an anchor the newest reply carrying it, which the chat
-    /// scrolls to and highlights. A reply it cannot find opens the chat at its
-    /// end; a chat it cannot find opens nothing. Either says so in a toast.
-    /// `from` is the chat the link was tapped in: another chat opens over it,
-    /// so going back returns there.
-    func openReference(_ reference: Reference, refs: [WireRef]? = nil, from: String? = nil) async {
-        guard let topic = await chat(for: reference, refs: refs) else { return }
-        var target = ReferenceTarget(topic: topic, message: nil)
-        if let anchor = reference.anchor {
-            target.message = state.reply(anchored: anchor, in: topic)?.id
-            if target.message == nil {
-                toast = Toast(text: "Couldn't find that reply; showing the latest.", isError: true)
-            }
-        }
-        referenceTarget = target
-        if case .topic(topic)? = current { return }
-        if let from, case .topic(from)? = current { push(.topic(topic)) } else { show(.topic(topic)) }
-    }
-
-    /// The chat a reference link names, or nil with a toast saying why.
-    private func chat(for reference: Reference, refs: [WireRef]?) async -> String? {
-        if let topic = state.topic(for: reference, linkedFrom: refs) { return topic }
-        let hash = reference.hash
-        func named(_ entry: HistoryEntry) -> Bool {
-            !entry.conversationKey.isEmpty && SHA256Hex.of(entry.conversationKey).prefix(32) == hash
-        }
-        func chat() -> String? {
-            history.first(where: named)?.topic.flatMap { state.topics[$0] != nil ? $0 : nil }
-        }
-        // History already loaded usually names it, with no round trip.
-        if let topic = chat() { return topic }
-        // A tap often wakes the app before its connection is back, so a
-        // failed request is retried; only a loaded history decides it's gone.
-        let deadline = Date().addingTimeInterval(30)
-        var loaded = false
-        while !loaded, Date() < deadline {
-            if isOnline {
-                loaded = await refreshHistory(timeout: 8)
-            }
-            if !loaded { try? await Task.sleep(nanoseconds: 500_000_000) }
-        }
-        if let topic = chat() { return topic }
-        if !loaded {
-            toast = .init(text: "Couldn't reach Muxscope to open that conversation", isError: true)
-        } else {
-            toast = .init(
-                text: history.contains(where: named)
-                    ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope's history",
-                isError: true)
-        }
-        return nil
-    }
-
-    /// The chat scrolled to the reply a reference opened.
-    func reachedReference(_ id: UUID) {
-        if referenceTarget?.id == id { referenceTarget = nil }
-    }
-
-    /// Agents and open tasks the message box can @mention. History supplies
-    /// each chat's provider.
-    func mentions() -> [Mention] {
-        let tree = state.tree(filter: "")
-        let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
-        var found: [Mention] = []
-        if let master = tree.master {
-            let entry = entries[master.id]
-            found.append(.agent(topic: master.id, name: "Master", project: nil, provider: entry?.provider))
-        }
-        for section in tree.sections {
-            for topic in section.topics {
-                let entry = entries[topic.id]
-                found.append(
-                    .agent(
-                        topic: topic.id, name: state.displayName(topic.id), project: state.projectName(topic),
-                        provider: entry?.provider))
-            }
-        }
-        found += (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }.map(Mention.task)
-        return found
-    }
-
-    /// The projects a new agent can start in, and what it can run with.
-    func refreshProjects() async {
-        async let options: Void = refreshLaunchOptions()
-        switch await request("agents", "projects") {
-        case .done(let value):
-            projects = ProjectSession.list(value)
-            projectsLoaded = true
-            projectsError = nil
-        case .failed(let message), .uncertain(let message):
-            projectsError = message
-        }
-        await options
-    }
-
-    /// What a new agent can run with, and what a manager's agents run with
-    /// unless it chose.
-    func refreshLaunchOptions() async {
-        if case .done(let value) = await request("agents", "options"), let options = LaunchOptions(value) {
-            launchOptions = options
-        }
-    }
-
-    /// Starts an agent in a project's Agents window; its chat appears once
-    /// Muxscope sees it. A manager starts with `members` as its team and is
-    /// briefed with `task`; Muxscope answers once it took its brief, which can
-    /// take minutes, so it shows as starting from the moment it is asked for.
-    /// A model or effort left out is the provider's own. A manager's `team`
-    /// is what the agents it creates of its provider run with; a part left
-    /// out is the config's. An agent's `prompt` is its first message, sent
-    /// once it takes input.
-    @discardableResult
-    func startAgent(
-        in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
-        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = ""
-    ) async -> Bool {
-        var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
-        // A received shared project starts it at its sharer's, by its group.
-        if let group = project.group {
-            args["group"] = .string(group)
-        } else if let shared = listing.groups.values.first(where: { $0.name == project.name && $0.sharedBy != nil }) {
-            args["group"] = .string(shared.id)
-        }
-        if let provider { args["provider"] = .string(provider) }
-        if let model = pick.model { args["model"] = .string(model) }
-        if let effort = pick.effort { args["effort"] = .string(effort) }
-        let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !manager && !prompt.isEmpty { args["prompt"] = .string(prompt) }
-        if manager {
-            args["manager"] = true
-            if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
-            if !task.isEmpty { args["task"] = .string(task) }
-            if let named = provider ?? launchOptions?.defaultProvider, let team = TeamChoices.create(provider: named, team) {
-                args["team"] = team
-            }
-        }
-        // Its chat opens once it appears; a manager shows as starting at once.
-        let pending = launches.start(
-            project: project.name, provider: provider, manager: manager, chats: state.topics.keys, opens: chatsOpened,
-            shown: manager || !prompt.isEmpty)
-        // Its chat appears once the agent names its conversation, if ever.
-        func expire(after seconds: UInt64) {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-                self?.launches.remove(pending)
-            }
-        }
-        switch await request("agents", "create", .object(args), timeout: manager ? 210 : prompt.isEmpty ? 90 : 120) {
-        case .done(let value):
-            Haptics.success()
-            if manager, value["briefed"].bool == false {
-                let reason = value["brief_error"].string ?? "it did not take input in time"
-                toast = Toast(text: "The manager started in \(project.name) without its brief: \(reason)", isWarning: true)
-            } else if !manager, !prompt.isEmpty, value["prompted"].bool == false {
-                let reason = value["prompt_error"].string ?? "it did not take input in time"
-                toast = Toast(text: "The agent started in \(project.name) without your message: \(reason)", isWarning: true)
-            } else {
-                toast = Toast(text: manager ? "Started a manager in \(project.name)" : "Starting an agent in \(project.name)")
-            }
-            launches.show(pending)
-            expire(after: 120)
-            return true
-        case .failed(let message):
-            Haptics.error()
-            launches.remove(pending)
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            // Its chat still opens if it started after all.
-            expire(after: 120)
-            toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
-        }
-        return false
-    }
-
-    /// What the agents of the manager behind a chat run with, by provider.
-    func teamChoices(topic: String) async -> Result<TeamChoices, AgentInfoFailure> {
-        switch await request("agents", "team_choices", ["topic": .string(topic)]) {
-        case .done(let value):
-            guard let choices = TeamChoices(value) else {
-                return .failure(AgentInfoFailure(message: "Muxscope's answer could not be read."))
-            }
-            return .success(choices)
-        case .failed(let message), .uncertain(let message):
-            return .failure(AgentInfoFailure(message: message))
-        }
-    }
-
-    /// Sets what the agents of the manager behind a chat run with for one
-    /// provider, the whole pair: a part left out is the config's. The answer
-    /// is every provider's choice; a refusal or an unknown outcome says so in
-    /// a toast and gives nil, `uncertain` saying it may have changed. Never resent.
-    func setTeamChoice(topic: String, provider: String, _ pick: LaunchPick) async -> (TeamChoices?, uncertain: Bool) {
-        let name = NewAgentSheet.providerName(provider)
-        switch await request("agents", "set_team_choice", TeamChoices.set(topic: topic, provider: provider, pick), timeout: 20) {
-        case .done(let value):
-            guard let choices = TeamChoices(value) else {
-                Haptics.error()
-                toast = Toast(text: "Muxscope's answer could not be read; the choices may have changed.", isError: true)
-                return (nil, true)
-            }
-            Haptics.success()
-            let fallback = launchOptions?.choices(for: provider)?.team
-            toast = Toast(text: "\(state.displayName(topic))'s \(name) agents run on \(choices.summary(provider, fallback: fallback))")
-            return (choices, false)
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            return (nil, false)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have changed.", isError: true)
-            return (nil, true)
-        }
-    }
-
-    /// Puts agents in a manager's team, moving them from any other; Muxscope
-    /// tells the manager. True once the team changed, told or not.
-    @discardableResult
-    func assign(_ members: [String], to manager: String) async -> Bool {
-        let args: [String: JSON] = ["manager": .string(manager), "members": .array(members.map(JSON.string))]
-        switch await request("agents", "assign", .object(args)) {
-        case .done(let value):
-            Haptics.success()
-            let name = state.displayName(manager)
-            if value["notified"].bool == false {
-                let reason = value["notice_error"].string ?? "it did not take the message"
-                toast = Toast(text: "Added to \(name)'s team, but \(name) was not told: \(reason)", isWarning: true)
-            } else {
-                toast = Toast(text: members.count == 1 ? "Added to \(name)'s team" : "Added \(members.count) agents to \(name)'s team")
-            }
-            return true
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            return false
-        }
-    }
-
-    /// Takes members out of their teams and ends the teams of managers among
-    /// `topics`; Muxscope tells their managers. True once done, told or not.
-    @discardableResult
-    func release(_ topics: [String]) async -> Bool {
-        switch await request("agents", "release", ["topics": .array(topics.map(JSON.string))]) {
-        case .done(let value):
-            Haptics.success()
-            let dismissed = value["dismissed"].array?.count ?? 0
-            if value["notified"].bool == false {
-                let reason = value["notice_error"].string ?? "it did not take the message"
-                toast = Toast(text: "Done, but a manager was not told: \(reason)", isWarning: true)
-            } else {
-                toast = Toast(text: dismissed > 0 ? "Stopped managing" : "Removed from manager")
-            }
-            return true
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            return false
-        }
-    }
-
-    /// Names a chat's agent for every app; an empty name restores its own
-    /// title. The new title arrives with the chat's next topic event.
-    func rename(topic: String, to name: String) async {
-        renaming.insert(topic)
-        defer { renaming.remove(topic) }
-        switch await request("agents", "rename", ["topic": .string(topic), "name": .string(name)]) {
-        case .done:
-            Haptics.success()
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        }
-    }
-
-    /// Ends a chat's agent process with the provider's signal; nothing is typed
-    /// to the agent or added to the chat. Its conversation stays and resumes
-    /// with the next prompt.
-    func stop(topic: String) async {
-        stopping.insert(topic)
-        defer { stopping.remove(topic) }
-        switch await request("agents", "stop", ["topic": .string(topic)]) {
-        case .done:
-            Haptics.success()
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        }
-    }
-
-    /// Ends a chat's agent's current turn, as Escape does in its terminal; the
-    /// agent keeps running and nothing is added to the chat. Its topic event
-    /// then shows it ready. One request at a time per chat.
-    func interrupt(topic: String) async {
-        guard interrupting.insert(topic).inserted else { return }
-        defer { interrupting.remove(topic) }
-        switch await request("agents", "interrupt", ["topic": .string(topic)]) {
-        case .done:
-            Haptics.success()
-            interrupted[topic] = Date()
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        }
-    }
-
-    /// Mutes or unmutes a chat's agent for every app: a muted agent's chat
-    /// still updates and counts unread, but notifies no one except for its
-    /// alerts. The chat's topic event brings the change.
-    func setMuted(topic: String, _ muted: Bool) async {
-        guard muting.insert(topic).inserted else { return }
-        defer { muting.remove(topic) }
-        switch await request("agents", "mute", ["topic": .string(topic), "muted": .bool(muted)]) {
-        case .done:
-            Haptics.success()
-            toast = Toast(text: muted ? "Muted \(state.displayName(topic))" : "Unmuted \(state.displayName(topic))")
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have changed; the chat shows which.", isError: true)
-        }
-    }
-
-    /// Keeps a chat's conversation from auto-delete, or no longer, for every
-    /// app. The chat's topic event brings the change; history is read again
-    /// for its entries. Never resent.
-    func setKept(topic: String, _ kept: Bool) async {
-        await keep(key: topic, args: ["topic": .string(topic), "kept": .bool(kept)], name: state.displayName(topic), kept, where: "the chat")
-    }
-
-    /// Keeps a history entry's conversation from auto-delete, or no longer: by
-    /// its chat when it has one here, otherwise by its conversation key.
-    func setKept(_ entry: HistoryEntry, _ kept: Bool) async {
-        if let topic = entry.topic, state.topics[topic] != nil { return await setKept(topic: topic, kept) }
-        guard !entry.conversationKey.isEmpty else { return }
-        await keep(
-            key: entry.conversationKey, args: ["conversation_key": .string(entry.conversationKey), "kept": .bool(kept)],
-            name: entry.title, kept, where: "History")
-    }
-
-    private func keep(key: String, args: [String: JSON], name: String, _ kept: Bool, where shown: String) async {
-        guard keeping.insert(key).inserted else { return }
-        let outcome = await request("agents", "keep", .object(args), timeout: 20)
-        keeping.remove(key)
-        switch outcome {
-        case .done:
-            Haptics.success()
-            toast = Toast(text: kept ? "Keeping \(name)" : "No longer keeping \(name)")
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have changed; \(shown) shows which.", isError: true)
-        }
-        if case .failed = outcome { return }
-        if !history.isEmpty { await refreshHistory() }
-    }
-
-    /// Gives a chat a picture for every app: an emoji, a square JPEG, or
-    /// neither to remove it. The chat's topic event brings it back.
-    @discardableResult
-    func setPicture(topic: String, emoji: String? = nil, image: Data? = nil) async -> Bool {
-        var args: [String: JSON] = ["topic": .string(topic)]
-        if let emoji { args["emoji"] = .string(emoji) }
-        if let image {
-            args["image"] = .string(image.base64EncodedString())
-            args["mime"] = "image/jpeg"
-            // Named by its content, as the server names it, so it shows without a download.
-            blobs.store(id: "avatar-" + SHA256Hex.of(image), data: image, mime: "image/jpeg")
-        }
-        switch await request("agents", "avatar", .object(args)) {
-        case .done:
-            Haptics.success()
-            return true
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            return false
-        }
-    }
-
-    /// What a chat's agent records about its model, context, and usage, or why
-    /// it could not be read.
-    func agentInfo(topic: String) async -> Result<AgentInfo, AgentInfoFailure> {
-        switch await request("agents", "info", ["topic": .string(topic)]) {
-        case .done(let value):
-            guard let info = try? value.decode(AgentInfo.self) else {
-                return .failure(AgentInfoFailure(message: "Muxscope's answer could not be read."))
-            }
-            return .success(info)
-        case .failed(let message), .uncertain(let message):
-            return .failure(AgentInfoFailure(message: message))
-        }
-    }
-
-    struct AgentInfoFailure: Error {
-        var message: String
-    }
-
-    enum SlashCommands: Equatable {
-        case loading
-        case loaded([SlashCommand], at: Date)
-        case failed(at: Date)
-    }
-
-    /// A chat's slash commands while fresh: ten minutes once loaded, a
-    /// minute after a failure; nil when they are to be fetched again.
-    func slashCommands(topic: String) -> SlashCommands? {
-        switch commandLists[topic] {
-        case .loaded(_, let at) where Date().timeIntervalSince(at) < 600: commandLists[topic]
-        case .failed(let at) where Date().timeIntervalSince(at) < 60: commandLists[topic]
-        case .loading: .loading
-        default: nil
-        }
-    }
-
-    /// Fetches a chat's slash commands unless fresh ones are at hand.
-    func loadSlashCommands(topic: String) {
-        guard slashCommands(topic: topic) == nil else { return }
-        commandLists[topic] = .loading
-        Task { @MainActor in
-            switch await request("agents", "commands", ["topic": .string(topic)]) {
-            case .done(let value):
-                commandLists[topic] = (try? value.decode(SlashCommandList.self))
-                    .map { .loaded($0.commands, at: Date()) } ?? .failed(at: Date())
-            case .failed, .uncertain:
-                commandLists[topic] = .failed(at: Date())
-            }
-        }
-    }
-
-    /// Resumes an exited conversation from history; nothing is retried.
-    @discardableResult
-    func resume(_ entry: HistoryEntry) async -> Bool {
-        resumingConversations.insert(entry.conversationKey)
-        if let topic = entry.topic { resumingTopics.insert(topic) }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-            self?.resumed(entry)
-        }
-        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: 90) {
-        case .done:
-            Haptics.success()
-            toast = Toast(text: "Resuming \(entry.title)")
-            if let topic = entry.topic, state.messages[ChatState.key(topic)]?.isEmpty ?? true {
-                awaitingHistory.insert(topic)
-                // History may never come, such as for providers without transcripts.
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
-                    self?.awaitingHistory.remove(topic)
-                }
-            }
-            await refreshHistory()
-            return true
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have resumed; check before trying again.", isError: true)
-        }
-        resumed(entry)
-        await refreshHistory()
-        return false
-    }
-
-    /// What deleting an exited conversation deletes, for the owner to confirm.
-    func planDeletion(_ entry: HistoryEntry) async -> HistoryDeletion? {
-        deletingHistory.insert(entry.id)
-        defer { deletingHistory.remove(entry.id) }
-        switch await request("agents", "delete_plan", ["id": .string(entry.id)]) {
-        case .done(let value):
-            if let plan = HistoryDeletion(value, entry: entry) { return plan }
-            toast = Toast(text: "The server sent a deletion this app cannot read", isError: true)
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            await refreshHistory()
-        }
-        return nil
-    }
-
-    /// Deletes an exited conversation as confirmed: its topics and chats go,
-    /// its files stay. Nothing is retried.
-    @discardableResult
-    func delete(_ deletion: HistoryDeletion) async -> Bool {
-        deletingHistory.insert(deletion.id)
-        defer { deletingHistory.remove(deletion.id) }
-        switch await request("agents", "delete", ["plan": .string(deletion.plan)], timeout: 60) {
-        case .done:
-            Haptics.success()
-            history.removeAll { $0.id == deletion.id }
-            toast = Toast(text: "Deleted \(deletion.title)")
-            await refreshHistory()
-            return true
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have been deleted; check before trying again.", isError: true)
-        }
-        await refreshHistory()
-        return false
-    }
-
-    private func resumed(_ entry: HistoryEntry) {
-        resumingConversations.remove(entry.conversationKey)
-        if let topic = entry.topic { resumingTopics.remove(topic) }
-    }
-
-    /// A chat's state as this device shows it: one it just resumed is starting.
-    func shownState(_ topic: Topic) -> AgentState {
-        topic.state == .exited && resumingTopics.contains(topic.id) ? .starting : topic.state
-    }
-
-    /// A history entry as its chat's newer topic events and this device's
-    /// resuming show it: kept or not, and when auto-delete removes it.
-    func shown(_ entry: HistoryEntry) -> HistoryEntry {
-        entry.following(
-            entry.topic.flatMap { listing.topics[$0] }, resuming: resumingConversations.contains(entry.conversationKey))
-    }
-
-    /// What `keeping` holds while a history entry is being kept: its chat, or its conversation key.
-    func keepKey(_ entry: HistoryEntry) -> String {
-        entry.topic.flatMap { listing.topics[$0] != nil ? $0 : nil } ?? entry.conversationKey
-    }
-
-    func shownState(_ entry: HistoryEntry) -> AgentState {
-        entry.exited && resumingConversations.contains(entry.conversationKey) ? .starting : entry.state
-    }
-
-    /// New agents still without a chat in a project.
-    func startingAgents(in project: String) -> [PendingAgent] {
-        launches.starting(in: project)
-    }
-
-    /// Gives new chats to the agents this device started, and opens the
-    /// first, unless the owner opened another chat since starting it.
-    private func arriveLaunches() {
-        var next = launches
-        let open = next.arrive(state.launchChats, opens: chatsOpened)
-        if next != launches { launches = next }
-        guard let open else { return }
-        // Over a project's screen, so going back returns to it.
-        if case .topic = current { show(.topic(open)) } else { push(.topic(open)) }
-    }
-
-    // MARK: Pages
-
-    /// Pages being pinned or unpinned, by blob, until the server answers.
-    private(set) var pinning: Set<String> = []
-    /// Agent pages open full screen, which hide the chat behind them.
-    var pagesOpen = 0
-
-    /// One `page` request: a pin, or a page's saved state.
-    func pageRequest(_ action: PageAction, timeout: Double = 30) async -> RequestOutcome {
-        await request(action.fields, timeout: timeout)
-    }
-
-    /// Pins a page to its chat for every device; the chat's topic event brings the pin.
-    @discardableResult
-    func pin(_ page: PageRef, topic: String) async -> Bool {
-        await changePin(page.blob, .pin(topic: topic, blob: page.blob))
-    }
-
-    @discardableResult
-    func unpin(_ pin: PagePin, topic: String) async -> Bool {
-        await changePin(pin.blob, .unpin(topic: topic, page: pin.page))
-    }
-
-    private func changePin(_ blob: String, _ action: PageAction) async -> Bool {
-        pinning.insert(blob)
-        defer { pinning.remove(blob) }
-        switch await pageRequest(action) {
-        case .done:
-            Haptics.success()
-            return true
-        case .failed(let message), .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-            return false
-        }
-    }
-
-    // MARK: Timers
-
-    /// Timers being cancelled, by ID, until the server answers.
-    private(set) var cancellingTimers: Set<String> = []
-
-    /// Cancels an agent's running timer; its edit then marks it cancelled.
-    /// Nothing is retried.
-    func cancelTimer(_ id: String) async {
-        cancellingTimers.insert(id)
-        defer { cancellingTimers.remove(id) }
-        switch await request(TimerAction.cancel(id: id).fields) {
-        case .done:
-            Haptics.success()
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) It may have been cancelled.", isError: true)
-        }
-    }
-
     // MARK: Alerts
 
     /// An agent's alert over a screen that hides its chat.
@@ -2414,55 +1458,6 @@ final class AppModel {
         requests.removeValue(forKey: id)?.resume(returning: outcome)
     }
 
-    // MARK: Schedules
-
-    func refreshSchedules() {
-        schedulesLoading = true
-        Task {
-            let outcome = await request("schedule", "list")
-            schedulesLoading = false
-            switch outcome {
-            case .done(let value):
-                schedules = SchedulerStatus(json: value)
-                schedulesError = nil
-            case .failed(let message), .uncertain(let message):
-                schedulesError = message
-            }
-        }
-    }
-
-    /// A schedule change; the list is reread afterwards whatever happened.
-    @discardableResult
-    /// Checks a draft's timing with the scheduler: its next run and cron in
-    /// words, or why it is invalid.
-    func previewSchedule(_ args: JSON) async -> Result<TimingPreview, PreviewProblem> {
-        switch await request("schedule", "preview", args, timeout: 10) {
-        case .done(let value): return .success(TimingPreview(json: value))
-        case .failed(let message), .uncertain(let message): return .failure(PreviewProblem(message: message))
-        }
-    }
-
-    struct PreviewProblem: Error, Equatable {
-        var message: String
-    }
-
-    func changeSchedule(_ action: String, _ args: JSON, success: String? = nil) async -> RequestOutcome {
-        let outcome = await request("schedule", action, args, timeout: action == "run" ? 200 : 45)
-        switch outcome {
-        case .done:
-            Haptics.success()
-            if let success { toast = Toast(text: success) }
-        case .failed(let message):
-            Haptics.error()
-            toast = Toast(text: message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) Check the schedule's history before trying again.", isError: true)
-        }
-        refreshSchedules()
-        return outcome
-    }
-
     // MARK: Queued messages
 
     /// One change to a chat's queue; the server's `queue` event updates the view.
@@ -2493,33 +1488,6 @@ final class AppModel {
         Task {
             for item in items { await queue("add", topic: topic, text: item.text) }
         }
-    }
-
-    // MARK: Personal tasks
-
-    /// Applies one task edit and returns the hub's result, which holds the
-    /// task's new `hash`. A conflict means the task changed elsewhere; either
-    /// way the list is reread rather than the edit retried.
-    @discardableResult
-    func changeTask(_ change: TaskChange, success: String? = nil) async -> JSON? {
-        let outcome = await request("task", "mutate", change.args)
-        var applied: JSON?
-        switch outcome {
-        case .done(let value):
-            Haptics.success()
-            applied = value
-            if let success { toast = Toast(text: success) }
-        case .failed(let message):
-            Haptics.error()
-            let conflict = message.contains("expected_hash") || message.contains("conflict")
-            toast = Toast(
-                text: conflict ? "This task changed elsewhere. Showing the latest version." : message, isError: true)
-        case .uncertain(let message):
-            Haptics.error()
-            toast = Toast(text: "\(message) The change may or may not be saved; showing the latest.", isError: true)
-        }
-        refreshTasks()
-        return applied
     }
 
     // MARK: Push
@@ -2571,45 +1539,5 @@ final class SystemPathSource: PathSource {
         }
         monitor.start(queue: DispatchQueue(label: "dev.gngeorgiev.muxscope.path"))
         self.monitor = monitor
-    }
-}
-
-// MARK: Colour that means a project or a manager
-
-extension AppModel {
-    /// Each project's board colour, 0 to 11, from the board's last read, by
-    /// project name; a project shared with the owner by `project@person`.
-    var projectColors: [String: UInt32] {
-        var colors: [String: UInt32] = [:]
-        for frame in canvas?.frames ?? [] {
-            colors[frame.person.map { "\(frame.project)@\($0)" } ?? frame.project] = frame.color
-        }
-        return colors
-    }
-
-    /// The project's colour, or nil while the board has given it none.
-    func projectColor(_ project: String) -> UInt32? { projectColors[project] }
-
-    /// A manager's own colour, the same on every device: from its chat id,
-    /// which the server gives the conversation once and keeps across resumes.
-    func managerColor(_ topic: Topic) -> UInt32? {
-        guard topic.manager else { return nil }
-        return ManagerColor.index(key: topic.id, projectColor: projectColor(listing.projectName(topic)))
-    }
-
-    /// The colour of the manager `id`, for a member's reference and the team rail.
-    func managerColor(id: String?) -> UInt32? {
-        id.flatMap { listing.topics[$0] }.flatMap(managerColor)
-    }
-
-    /// Reads the board for the home list's colours when one of `projects` has
-    /// none yet, at most once a minute; the board keeps its own rereads.
-    func readColors(for projects: [String]) async {
-        guard link == .online else { return }
-        let colors = projectColors
-        guard canvas == nil || projects.contains(where: { colors[$0] == nil }) else { return }
-        if let read = colorsRead, Date.now.timeIntervalSince(read) < 60 { return }
-        colorsRead = .now
-        await refreshCanvas()
     }
 }
