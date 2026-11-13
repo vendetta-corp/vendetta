@@ -502,16 +502,18 @@ describe("reusing and on-demand schedules", () => {
     expect(scheduleConfig(exact)).not.toHaveProperty("on_demand");
   });
 
-  it("names the webhook a run came from and the agent a reuse run replaced", () => {
+  it("names the trigger a run came from and the agent a reuse run replaced", () => {
     const runs = parseRuns({
       history: [
         { id: "standup", status: "submitted", started_ms: 1, occurrence: "webhook:deploy:run-7" },
         { id: "standup", status: "submitted", started_ms: 2, occurrence: "minute:9", receipt: { replaced: { session_id: "s-0", reason: "deleted" } } },
+        { id: "standup", status: "submitted", started_ms: 3, occurrence: "mail:inbox:m-1" },
       ],
     });
-    expect(runs.map((r) => [r.webhook, r.manual, r.replaced])).toEqual([
+    expect(runs.map((r) => [r.trigger, r.manual, r.replaced])).toEqual([
+      ["mail inbox", false, undefined],
       [undefined, false, { sessionId: "s-0", reason: "deleted" }],
-      ["deploy", false, undefined],
+      ["webhook deploy", false, undefined],
     ]);
   });
 });

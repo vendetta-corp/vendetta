@@ -209,9 +209,11 @@ pub struct Run {
     pub finished_ms: Option<i64>,
     pub error: Option<String>,
     pub tmux_session: Option<String>,
-    /// Run by hand: not at its time, nor by a webhook.
+    /// Run by hand: not at its time, nor by a trigger.
     pub manual: bool,
-    pub webhook: Option<String>,
+    /// What triggered it, from its `SOURCE:NAME:RUN` occurrence: the source
+    /// and name, such as `webhook deploy`.
+    pub trigger: Option<String>,
     pub topic: Option<String>,
     /// The agent a reusing schedule's run found gone: its session, why
     /// (`deleted` or `missing`), and that in words.
@@ -226,9 +228,10 @@ fn run(json: &Value) -> Option<Run> {
     let started_ms = ms(&json["started_ms"])?;
     let occurrence = s(&json["occurrence"]).unwrap_or_default();
     let parts: Vec<&str> = occurrence.splitn(3, ':').collect();
-    let webhook = (parts.len() == 3 && parts[0] == "webhook").then(|| parts[1].to_owned());
+    let trigger = (parts.len() == 3 && !["at", "minute", "manual"].contains(&parts[0]))
+        .then(|| format!("{} {}", parts[0], parts[1]));
     let manual =
-        webhook.is_none() && !occurrence.starts_with("minute:") && !occurrence.starts_with("at:");
+        trigger.is_none() && !occurrence.starts_with("minute:") && !occurrence.starts_with("at:");
     let replaced = &json["receipt"]["replaced"];
     let replaced_id = s(&replaced["session_id"]);
     let reason = replaced_id
@@ -256,7 +259,7 @@ fn run(json: &Value) -> Option<Run> {
         status,
         started_ms,
         manual,
-        webhook,
+        trigger,
     })
 }
 

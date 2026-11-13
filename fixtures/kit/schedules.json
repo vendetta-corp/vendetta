@@ -49,6 +49,12 @@
     "status": "suppressed"
    },
    {
+    "id": "s",
+    "occurrence": "mail:inbox:m-42",
+    "started_ms": 7000,
+    "status": "submitted"
+   },
+   {
     "started_ms": 1,
     "status": "failed"
    }
@@ -267,6 +273,21 @@
   {
    "error": null,
    "finishedMs": null,
+   "label": "Prompt sent",
+   "manual": false,
+   "occurrence": "mail:inbox:m-42",
+   "replaced": null,
+   "replacedReason": null,
+   "schedule": "s",
+   "startedMs": 7000,
+   "tmuxSession": null,
+   "topic": null,
+   "trigger": "mail inbox",
+   "troubled": false
+  },
+  {
+   "error": null,
+   "finishedMs": null,
    "label": "Skipped",
    "manual": true,
    "occurrence": "webhook:only",
@@ -276,8 +297,8 @@
    "startedMs": 6000,
    "tmuxSession": null,
    "topic": null,
-   "troubled": false,
-   "webhook": null
+   "trigger": null,
+   "troubled": false
   },
   {
    "error": null,
@@ -291,8 +312,8 @@
    "startedMs": 5000,
    "tmuxSession": null,
    "topic": null,
-   "troubled": false,
-   "webhook": null
+   "trigger": null,
+   "troubled": false
   },
   {
    "error": null,
@@ -306,8 +327,8 @@
    "startedMs": 4000,
    "tmuxSession": null,
    "topic": null,
-   "troubled": true,
-   "webhook": null
+   "trigger": null,
+   "troubled": true
   },
   {
    "error": "boom",
@@ -321,8 +342,8 @@
    "startedMs": 3000,
    "tmuxSession": null,
    "topic": "7",
-   "troubled": true,
-   "webhook": "hook1"
+   "trigger": "webhook hook1",
+   "troubled": true
   },
   {
    "error": null,
@@ -336,8 +357,8 @@
    "startedMs": 1000,
    "tmuxSession": "t",
    "topic": null,
-   "troubled": false,
-   "webhook": null
+   "trigger": null,
+   "troubled": false
   }
  ],
  "schedules": [

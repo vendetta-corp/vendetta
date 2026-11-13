@@ -97,7 +97,7 @@ test("a schedule goes to the same agent each time or runs only on demand, and op
   await page.getByRole("dialog").getByRole("button", { name: "Run now" }).click();
   await expect(page.locator(".toast")).toHaveText("Prompt sent", { timeout: 8000 });
   // A webhook's run and one that replaced a deleted agent say so.
-  await expect(detail.locator(".runs")).toContainText("Webhook deploy");
+  await expect(detail.locator(".runs")).toContainText("Run by webhook deploy");
   await expect(detail.locator(".runs")).toContainText("Started a new agent: the last one was deleted");
   await detail.getByRole("link", { name: "Product photos" }).click();
   await expect(page.getByRole("main", { name: "Product photos" })).toBeVisible();

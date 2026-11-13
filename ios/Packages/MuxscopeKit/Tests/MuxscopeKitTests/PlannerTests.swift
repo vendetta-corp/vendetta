@@ -220,7 +220,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(ScheduleTarget.reuse.label, "Same agent each time")
     }
 
-    func testARunSaysWhichWebhookRanItAndWhichAgentItReplaced() {
+    func testARunSaysWhatTriggeredItAndWhichAgentItReplaced() {
         let runs = ScheduleRun.list([
             "history": [
                 ["id": "standup", "occurrence": "webhook:deploy:run-1", "status": "submitted", "started_ms": 1000,
@@ -229,11 +229,11 @@ final class PlannerTests: XCTestCase {
                  "receipt": ["replaced": ["session_id": "s2", "reason": "missing"]]],
             ]
         ])
-        XCTAssertEqual(runs[1].webhook, "deploy")
+        XCTAssertEqual(runs[1].trigger, "webhook deploy")
         XCTAssertFalse(runs[1].manual)
         XCTAssertEqual(runs[1].replaced?.sessionId, "s1")
         XCTAssertEqual(runs[1].replacedReason, "it was deleted from the history")
-        XCTAssertNil(runs[0].webhook)
+        XCTAssertNil(runs[0].trigger)
         XCTAssertTrue(runs[0].manual)
         XCTAssertEqual(runs[0].replacedReason, "its provider no longer has it")
     }

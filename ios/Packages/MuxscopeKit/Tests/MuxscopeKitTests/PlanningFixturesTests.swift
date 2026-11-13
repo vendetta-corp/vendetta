@@ -54,7 +54,7 @@ final class PlanningFixturesTests: XCTestCase {
              "file": sc.file.map { f in ["folder": .string(f.folder), "id": .string(f.id), "agent": s(f.agent)] } ?? .null]
         })
         out["runs"] = .array(ScheduleRun.list(input["runs"]).map { r in
-            ["schedule": .string(r.schedule), "occurrence": .string(r.occurrence), "label": .string(r.status.label), "troubled": .bool(r.status.troubled), "startedMs": ms(r.started), "finishedMs": ms(r.finished), "error": s(r.error), "tmuxSession": s(r.tmuxSession), "manual": .bool(r.manual), "webhook": s(r.webhook), "topic": s(r.topic), "replaced": s(r.replaced?.sessionId), "replacedReason": s(r.replacedReason)]
+            ["schedule": .string(r.schedule), "occurrence": .string(r.occurrence), "label": .string(r.status.label), "troubled": .bool(r.status.troubled), "startedMs": ms(r.started), "finishedMs": ms(r.finished), "error": s(r.error), "tmuxSession": s(r.tmuxSession), "manual": .bool(r.manual), "trigger": s(r.trigger), "topic": s(r.topic), "replaced": s(r.replaced?.sessionId), "replacedReason": s(r.replacedReason)]
         })
         out["targets"] = .array(ScheduleTarget.allCases.map { ["target": .string($0.rawValue), "label": .string($0.label), "providers": .array($0.providers.map(JSON.string))] })
         let list = TaskList(frame: ["available": true, "tasks": input["tasks"], "timezone": "UTC"])

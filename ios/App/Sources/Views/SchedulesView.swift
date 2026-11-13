@@ -643,7 +643,7 @@ struct RunRow: View {
                     .foregroundStyle(Quiet.faint)
             }
             .font(Quiet.Fonts.rowSecondary)
-            MetaLine(run.manual ? "Run by hand" : nil, run.webhook.map { "Run by webhook \($0)" }, run.tmuxSession)
+            MetaLine(run.manual ? "Run by hand" : nil, run.trigger.map { "Run by \($0)" }, run.tmuxSession)
             if let reason = run.replacedReason {
                 Text("Started a new agent: the last one was gone, as \(reason).")
                     .font(Quiet.Fonts.meta).foregroundStyle(Quiet.ask)
