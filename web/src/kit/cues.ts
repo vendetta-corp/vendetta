@@ -1,6 +1,7 @@
 // Cue edits into marks, the checks Muxscope makes before it takes them, and
 // the rough length a new wording takes. The same as the iOS Kit's CueMarks.
-import { type Cue, before, roleWords, trackTitle, trimLines, trimSpaces } from "./vtt";
+import * as kit from "./rust";
+import { type Cue, before, trackTitle } from "./vtt";
 import type * as Wire from "./wire";
 
 export type CueEdit = Wire.CueEdit;
@@ -25,7 +26,7 @@ export const MAX_BYTES = 48 * 1024;
 
 /** Wording as Muxscope compares it: each line trimmed, outer blank lines gone. */
 export function normalized(text: string): string {
-  return trimLines(text.replaceAll("\r\n", "\n").split("\n").map(trimSpaces).join("\n"));
+  return kit.subtitleNormalized(text);
 }
 
 /** Whether a mark is on a subtitle cue. */
@@ -41,15 +42,11 @@ export function isCueMark(mark: Wire.Mark): boolean {
 export function cueMark(args: { video: string; track: string; cue: Cue; edit?: Exclude<CueEdit, "add">; text?: string; note?: string; spoken?: boolean }): Wire.Mark | undefined {
   const { video, track, cue, edit } = args;
   const note = args.note ?? "";
-  const hasNote = note.trim() !== "" || !!args.spoken;
+  const change = kit.subtitleCueChange(edit, cue.text, args.text ?? "", note, !!args.spoken);
+  if (!change) return undefined;
+  const [kind, suggest] = change;
   const base: Wire.Mark = { number: 0, blob: video, note, start_ms: cue.startMs, end_ms: cue.endMs, track, cue: cue.number };
-  if (edit === "change") {
-    const suggested = normalized(args.text ?? "");
-    if (suggested === normalized(cue.text) || suggested === "") return hasNote ? base : undefined;
-    return { ...base, cue_edit: "change", suggest: suggested };
-  }
-  if (edit === "remove") return { ...base, cue_edit: "remove" };
-  return hasNote ? base : undefined;
+  return kind ? { ...base, cue_edit: kind as CueEdit, ...(suggest ? { suggest } : {}) } : base;
 }
 
 /**
@@ -76,68 +73,18 @@ export function cueTable(media: Wire.BlobRef[], loaded: Record<string, Cue[] | u
   return table;
 }
 
-/** A suggestion as Muxscope takes it. */
-function suggestionProblem(text: string | undefined, number: number): string | undefined {
-  if (!text) return `Mark ${number} needs the suggested wording.`;
-  if (scalars(text) > MAX_NOTE) return `Mark ${number}'s wording is longer than ${MAX_NOTE} characters.`;
-  if (text.split("\n").length > MAX_LINES) return `Mark ${number}'s wording is more than ${MAX_LINES} lines.`;
-  if (hasControl(text)) return `Mark ${number}'s wording has a control character.`;
-  return undefined;
-}
-
 /**
  * One cue mark against its video and that track's cues (undefined while
  * loading). `spoken` is whether it carries a spoken note.
  */
 export function cueProblem(mark: Wire.Mark, blob: Wire.BlobRef | undefined, cues: Cue[] | undefined, spoken = false): string | undefined {
-  const number = mark.number;
-  if (!blob) return `Mark ${number} is on media that is gone.`;
-  const note = mark.note ?? "";
-  if (scalars(note) > MAX_NOTE) return `Mark ${number}'s note is longer than ${MAX_NOTE} characters.`;
-  if (hasControl(note)) return `Mark ${number}'s note has a control character.`;
-  const kept = blob.mime.startsWith("video/") && (blob.subtitles ?? []).some((track) => track.id === mark.track && track.cues > 0);
-  if (!kept || mark.cue === undefined) return `Mark ${number} is on subtitles that are gone.`;
-  if (mark.rect || mark.stroke) return `Mark ${number}: a cue mark has no place on the picture.`;
-  if (!cues) return `Mark ${number}'s subtitles haven't loaded yet.`;
-  if (mark.cue_edit === "add") {
-    if (mark.cue < 0 || mark.cue > cues.length || mark.at_ms === undefined || mark.start_ms !== undefined || mark.end_ms !== undefined) {
-      return `Mark ${number} adds a cue at no time.`;
-    }
-    const earliest = mark.cue === 0 ? 0 : cues[mark.cue - 1].startMs;
-    if (mark.at_ms < earliest || mark.at_ms > (blob.duration_ms ?? Infinity)) return `Mark ${number} adds a cue outside the video.`;
-    return suggestionProblem(mark.suggest, number);
-  }
-  if (mark.cue < 1 || mark.cue > cues.length) return `Mark ${number} is on a cue that isn't there.`;
-  const cue = cues[mark.cue - 1];
-  if (mark.at_ms !== undefined || mark.start_ms !== cue.startMs || mark.end_ms !== cue.endMs) return `Mark ${number} has its cue's times wrong.`;
-  switch (mark.cue_edit) {
-    case "change": {
-      const problem = suggestionProblem(mark.suggest, number);
-      if (problem) return problem;
-      // Muxscope compares exactly; the app sends wording trimmed as it compares.
-      if (mark.suggest === cue.text || normalized(mark.suggest ?? "") === normalized(cue.text)) return `Mark ${number}: that cue already says this.`;
-      return undefined;
-    }
-    case "remove":
-      return mark.suggest !== undefined ? `Mark ${number} removes a cue and suggests wording.` : undefined;
-    default:
-      if (mark.suggest !== undefined) return `Mark ${number} suggests wording but says nothing to do with it.`;
-      if (note.trim() === "" && !spoken) return `Mark ${number} needs a note.`;
-      return undefined;
-  }
+  if (!blob) return `Mark ${mark.number} is on media that is gone.`;
+  return kit.subtitleCueProblem(JSON.stringify(mark), JSON.stringify(blob), cues && JSON.stringify(cues), spoken);
 }
 
 /** Across the send: one change, remove, or note per video, track and cue, and the size Muxscope takes. */
 export function cueSendProblem(marks: Wire.Mark[], media: Wire.BlobRef[], cues: Record<string, Cue[]>): string | undefined {
-  const seen = new Set<string>();
-  for (const mark of marks) {
-    if (!isCueMark(mark) || mark.cue_edit === "add") continue;
-    const key = `${mark.blob} ${mark.track} ${mark.cue}`;
-    if (seen.has(key)) return `Mark ${mark.number} is a second mark on the same cue.`;
-    seen.add(key);
-  }
-  if (renderedBytes(marks, media, cues) > MAX_BYTES) return "Too much for one message; send fewer marks.";
-  return undefined;
+  return kit.subtitleSendProblem(JSON.stringify(marks), JSON.stringify(media), JSON.stringify(cues));
 }
 
 /**
@@ -149,6 +96,9 @@ export function cueMarksProblem(marks: Wire.Mark[], media: Wire.BlobRef[], cues:
   if (marks.length > MAX_MARKS) return `At most ${MAX_MARKS} marks.`;
   for (const mark of marks) {
     if (!isCueMark(mark)) continue;
+    // As the whole draft checks every mark's note first.
+    if (scalars(mark.note ?? "") > MAX_NOTE) return `Mark ${mark.number}'s note is longer than ${MAX_NOTE} characters.`;
+    if (hasControl(mark.note ?? "")) return `Mark ${mark.number}'s note has a control character.`;
     const problem = cueProblem(
       mark,
       media.find((blob) => blob.id === mark.blob),
@@ -160,44 +110,13 @@ export function cueMarksProblem(marks: Wire.Mark[], media: Wire.BlobRef[], cues:
   return cueSendProblem(marks, media, cues);
 }
 
-/** A string's bytes as a JSON string, as Swift's encoder writes it (`/` escaped), and a margin. */
-function quoted(text: string): number {
-  return new TextEncoder().encode(JSON.stringify(text)).length + (text.match(/\//g)?.length ?? 0) + 16;
-}
-
-function utf8(text: string | undefined): number {
-  return text ? new TextEncoder().encode(text).length : 0;
-}
-
 /**
  * A generous estimate of the marks block Muxscope renders from the typed
  * parts: each mark's line and notes, a cue's current and suggested text as
  * JSON strings, and each item's and track's header.
  */
 export function renderedBytes(marks: Wire.Mark[], media: Wire.BlobRef[], cues: Record<string, Cue[]>): number {
-  const subtitle = (id: string) => {
-    for (const blob of media) {
-      const found = blob.subtitles?.find((track) => track.id === id);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  let bytes = 700;
-  for (const blob of new Set(marks.map((mark) => mark.blob))) bytes += 400 + utf8(media.find((b) => b.id === blob)?.file_name) * 2;
-  for (const track of new Set(marks.flatMap((mark) => (mark.track !== undefined && mark.cue !== undefined ? [mark.track] : [])))) {
-    const found = subtitle(track);
-    bytes += 500 + (utf8(found?.label) + utf8(found?.file_name)) * 3;
-  }
-  for (const mark of marks) {
-    bytes += 260 + quoted(mark.note ?? "");
-    if (mark.track === undefined || mark.cue === undefined) continue;
-    const found = subtitle(mark.track);
-    bytes += (utf8(found?.label) + utf8(found?.file_name)) * 2;
-    if (mark.suggest !== undefined) bytes += quoted(mark.suggest);
-    const text = mark.cue_edit !== "add" ? cues[mark.track]?.find((cue) => cue.number === mark.cue)?.text : undefined;
-    if (text !== undefined) bytes += quoted(text);
-  }
-  return bytes;
+  return kit.subtitleRenderedBytes(JSON.stringify(marks), JSON.stringify(media), JSON.stringify(cues));
 }
 
 // MARK: The editor's marks
@@ -220,40 +139,29 @@ export interface LengthHint {
   own?: number;
   /** Longer than the cue has room for: past its length × 1.2 + 0.3 s. */
   long: boolean;
-}
-
-/** Scalars per second of a cue; undefined when it has no length or text. */
-function rate(cue: Cue): number | undefined {
-  const duration = cue.endMs - cue.startMs;
-  const count = scalars(cue.text);
-  return duration > 0 && count > 0 ? count / (duration / 1000) : undefined;
+  /** "≈ 3.4 s / 2.7 s", or "≈ 1.2 s" for an added cue. */
+  text: string;
 }
 
 /** For a changed cue: its rate applied to the new text. */
 export function lengthHint(cue: Cue, text: string): LengthHint | undefined {
-  const r = rate(cue);
-  if (r === undefined) return undefined;
-  const own = (cue.endMs - cue.startMs) / 1000;
-  const estimate = scalars(text) / r;
-  return { estimate, own, long: estimate > own * 1.2 + 0.3 + 1e-9 };
+  return readHint(kit.subtitleHint(JSON.stringify(cue), text));
 }
 
 /** For an added cue: the track's median rate; never long. */
 export function addedHint(text: string, cues: Cue[]): LengthHint | undefined {
-  const rates = cues
-    .map(rate)
-    .filter((r): r is number => r !== undefined)
-    .sort((a, b) => a - b);
-  if (!rates.length) return undefined;
-  const half = Math.floor(rates.length / 2);
-  const median = rates.length % 2 === 1 ? rates[half] : (rates[half - 1] + rates[half]) / 2;
-  return { estimate: scalars(text) / median, long: false };
+  return readHint(kit.subtitleAddedHint(text, JSON.stringify(cues)));
+}
+
+function readHint(json: string | undefined): LengthHint | undefined {
+  if (json === undefined) return undefined;
+  const { estimate, own, long, text } = JSON.parse(json) as { estimate: number; own: number | null; long: boolean; text: string };
+  return { estimate, ...(own !== null ? { own } : {}), long, text };
 }
 
 /** "≈ 3.4 s / 2.7 s", or "≈ 1.2 s" for an added cue. */
 export function hintText(hint: LengthHint): string {
-  const estimate = `≈ ${hint.estimate.toFixed(1)} s`;
-  return hint.own !== undefined ? `${estimate} / ${hint.own.toFixed(1)} s` : estimate;
+  return hint.text;
 }
 
 // MARK: How a sent cue mark reads
@@ -269,41 +177,13 @@ export function markTime(ms: number): string {
 
 /** "Change narration cue 3", "New narration cue after 3, at 0:11.5", "Note on narration cue 2", then " · Narration". */
 export function cueHeading(mark: Wire.Mark, track: Wire.Subtitle | undefined): string {
-  const role = roleWords(track?.role);
-  const cue = mark.cue ?? 0;
-  let heading: string;
-  switch (mark.cue_edit) {
-    case "change":
-      heading = `Change ${role} cue ${cue}`;
-      break;
-    case "remove":
-      heading = `Remove ${role} cue ${cue}`;
-      break;
-    case "add": {
-      const at = mark.at_ms !== undefined ? `, at ${markTime(mark.at_ms)}` : "";
-      heading = cue === 0 ? `New ${role} cue first${at}` : `New ${role} cue after ${cue}${at}`;
-      break;
-    }
-    default:
-      heading = `Note on ${role} cue ${cue}`;
-  }
+  const heading = kit.subtitleCueHeading(mark.cue_edit, mark.cue ?? 0, track?.role, mark.cue_edit === "add" ? mark.at_ms : undefined);
   return track ? `${heading} · ${trackTitle(track)}` : heading;
 }
 
 /** The cue's words now and the suggestion: "“now” → “then”"; a new cue's words; a removed or noted cue's words. */
 export function cueWords(mark: Wire.Mark, current: string | undefined): string | undefined {
-  const quote = (text: string) => `“${text}”`;
-  const now = mark.cue_edit === "add" ? undefined : current;
-  switch (mark.cue_edit) {
-    case "change": {
-      const words = [now, mark.suggest].filter((text): text is string => text !== undefined).map(quote);
-      return words.length ? words.join(" → ") : undefined;
-    }
-    case "add":
-      return mark.suggest !== undefined ? quote(mark.suggest) : undefined;
-    default:
-      return now !== undefined ? quote(now) : undefined;
-  }
+  return kit.subtitleCueWords(mark.cue_edit, mark.cue_edit === "add" ? undefined : current, mark.suggest) || undefined;
 }
 
 // MARK: The edit sheet

@@ -10,6 +10,8 @@ import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 import { elapsedText, originLabel } from "./models";
 import { countdown } from "./timers";
+import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
+import { parseVtt, roleWords, trackTitle } from "./vtt";
 import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
@@ -131,5 +133,31 @@ describe("the shared kit's cases", () => {
       expect(targetName(target, (n) => (n === "ana" ? "Ana B" : n))).toBe(t.title);
     }
     for (const { count, text } of people.tokens) expect(tokens(count)).toBe(text);
+  });
+  it("reads tracks, hints, and cue marks", () => {
+    const subs = fixture("subtitles");
+    for (const { text, cues } of subs.vtt) expect(parseVtt(text) ?? null, JSON.stringify(text)).toEqual(cues);
+    for (const { text, normalized: n } of subs.normalized) expect(normalized(text)).toBe(n);
+    const close = (got: { estimate: number; text: string; long: boolean } | undefined, want: { estimate: number; text: string; long: boolean } | null) => {
+      if (!want) return expect(got).toBeUndefined();
+      expect(got?.estimate).toBeCloseTo(want.estimate, 9);
+      expect([got?.text, got?.long]).toEqual([want.text, want.long]);
+    };
+    for (const { cue, text, hint } of subs.hints) close(lengthHint(cue, text), hint);
+    for (const { track, text, hint } of subs.added) close(addedHint(text, track), hint);
+    for (const t of subs.titles) {
+      expect(trackTitle({ id: "", file_name: "", role: t.role, label: t.label, cues: 1, ...(t.language ? { language: t.language } : {}) })).toBe(t.title);
+      expect(roleWords(t.role)).toBe(t.words);
+    }
+    const cue = { number: 2, startMs: 1000, endMs: 2000, text: "same words" };
+    for (const { case: c, mark } of subs.changes) {
+      const made = cueMark({ video: "m-v", track: "m-t", cue, edit: c.edit ?? undefined, text: c.text, note: c.note, spoken: c.spoken });
+      expect(made ? { ...made, number: 1 } : null, JSON.stringify(c)).toEqual(mark && { ...mark, number: 1 });
+    }
+    for (const { mark, blob, cues, spoken, problem } of subs.problems) expect(cueProblem(mark, blob, cues ?? undefined, spoken) ?? null, JSON.stringify(mark)).toBe(problem);
+    for (const { marks, problem, bytes } of subs.sends) {
+      expect(cueSendProblem(marks, subs.media, subs.table) ?? null).toBe(problem);
+      expect(renderedBytes(marks, subs.media, subs.table)).toBe(bytes);
+    }
   });
 });

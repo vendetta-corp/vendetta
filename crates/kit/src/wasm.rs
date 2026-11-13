@@ -826,3 +826,119 @@ pub fn words_ago(ms: f64, now_ms: f64) -> String {
 pub fn words_deletes_in(deletes_ms: f64, now_ms: f64) -> String {
     crate::words::deletes_in(deletes_ms as i64, now_ms as i64)
 }
+
+/// The track's cues (`subtitles::Cue`s) as JSON; none when it is not WebVTT.
+#[wasm_bindgen(js_name = subtitleParse)]
+pub fn subtitle_parse(text: &str) -> Option<String> {
+    crate::subtitles::parse_vtt(text).and_then(|cues| serde_json::to_string(&cues).ok())
+}
+
+fn hint_json(hint: crate::subtitles::Hint) -> String {
+    serde_json::json!({
+        "estimate": hint.estimate,
+        "own": hint.own,
+        "long": hint.long,
+        "text": crate::subtitles::hint_text(&hint),
+    })
+    .to_string()
+}
+
+/// A changed cue's hint as JSON: `{estimate, own, long, text}`.
+#[wasm_bindgen(js_name = subtitleHint)]
+pub fn subtitle_hint(cue: &str, text: &str) -> Option<String> {
+    let cue = serde_json::from_str(cue).ok()?;
+    crate::subtitles::hint(&cue, text).map(hint_json)
+}
+
+#[wasm_bindgen(js_name = subtitleAddedHint)]
+pub fn subtitle_added_hint(text: &str, cues: &str) -> Option<String> {
+    let cues: Vec<crate::subtitles::Cue> = serde_json::from_str(cues).ok()?;
+    crate::subtitles::added_hint(text, &cues).map(hint_json)
+}
+
+#[wasm_bindgen(js_name = subtitleNormalized)]
+pub fn subtitle_normalized(text: &str) -> String {
+    crate::subtitles::normalized(text)
+}
+
+#[wasm_bindgen(js_name = subtitleTrackTitle)]
+pub fn subtitle_track_title(label: &str, language: Option<String>) -> String {
+    crate::subtitles::track_title(label, language.as_deref())
+}
+
+fn cue_edit(edit: Option<String>) -> Option<muxscope_app_wire::CueEdit> {
+    serde_json::from_value(serde_json::Value::from(edit?)).ok()
+}
+
+/// `[edit, suggest]` (empty for none), or none when it changes nothing.
+#[wasm_bindgen(js_name = subtitleCueChange)]
+pub fn subtitle_cue_change(
+    edit: Option<String>,
+    cue_text: &str,
+    text: &str,
+    note: &str,
+    spoken: bool,
+) -> Option<Vec<String>> {
+    crate::subtitles::cue_change(cue_edit(edit), cue_text, text, note, spoken).map(|change| {
+        let edit = change
+            .edit
+            .and_then(|edit| serde_json::to_value(edit).ok())
+            .and_then(|v| v.as_str().map(str::to_owned));
+        vec![edit.unwrap_or_default(), change.suggest.unwrap_or_default()]
+    })
+}
+
+#[wasm_bindgen(js_name = subtitleCueProblem)]
+pub fn subtitle_cue_problem(
+    mark: &str,
+    blob: &str,
+    cues: Option<String>,
+    spoken: bool,
+) -> Option<String> {
+    let mark = serde_json::from_str(mark).ok()?;
+    let blob = serde_json::from_str(blob).ok()?;
+    let cues: Option<Vec<crate::subtitles::Cue>> = match cues {
+        Some(cues) => Some(serde_json::from_str(&cues).ok()?),
+        None => None,
+    };
+    crate::subtitles::cue_problem(&mark, &blob, cues.as_deref(), spoken)
+}
+
+#[wasm_bindgen(js_name = subtitleSendProblem)]
+pub fn subtitle_send_problem(marks: &str, media: &str, cues: &str) -> Option<String> {
+    let (marks, media, cues) = crate::subtitles::read_send(marks, media, cues)?;
+    crate::subtitles::send_problem(&marks, &media, &cues)
+}
+
+#[wasm_bindgen(js_name = subtitleRenderedBytes)]
+pub fn subtitle_rendered_bytes(marks: &str, media: &str, cues: &str) -> u32 {
+    crate::subtitles::read_send(marks, media, cues).map_or(0, |(marks, media, cues)| {
+        crate::subtitles::rendered_bytes(&marks, &media, &cues) as u32
+    })
+}
+
+#[wasm_bindgen(js_name = subtitleCueHeading)]
+pub fn subtitle_cue_heading(
+    edit: Option<String>,
+    cue: u32,
+    role: Option<String>,
+    at_ms: Option<f64>,
+) -> String {
+    let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
+    crate::subtitles::cue_heading(cue_edit(edit), cue, role, at_ms.map(|ms| ms as i64))
+}
+
+#[wasm_bindgen(js_name = subtitleCueWords)]
+pub fn subtitle_cue_words(
+    edit: Option<String>,
+    current: Option<String>,
+    suggest: Option<String>,
+) -> Option<String> {
+    crate::subtitles::cue_words(cue_edit(edit), current.as_deref(), suggest.as_deref())
+}
+
+#[wasm_bindgen(js_name = subtitleRoleWords)]
+pub fn subtitle_role_words(role: Option<String>) -> String {
+    let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
+    crate::subtitles::role_words(role).to_owned()
+}

@@ -687,6 +687,66 @@ RustBuffer uniffi_muxscope_kit_fn_func_slash_typing(RustBuffer text, RustCallSta
 RustBuffer uniffi_muxscope_kit_fn_func_speakable(RustBuffer markdown, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ADDED_HINT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ADDED_HINT
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_added_hint(RustBuffer text, RustBuffer cues, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_CHANGE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_CHANGE
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_cue_change(RustBuffer edit, RustBuffer cue_text, RustBuffer text, RustBuffer note, int8_t spoken, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_HEADING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_HEADING
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_cue_heading(RustBuffer edit, uint32_t cue, RustBuffer role, RustBuffer at_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_PROBLEM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_PROBLEM
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_cue_problem(RustBuffer mark, RustBuffer blob, RustBuffer cues, int8_t spoken, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_CUE_WORDS
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_cue_words(RustBuffer edit, RustBuffer current, RustBuffer suggest, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_HINT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_HINT
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_hint(RustBuffer cue, RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_NORMALIZED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_NORMALIZED
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_normalized(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_PARSE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_PARSE
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_parse(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_RENDERED_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_RENDERED_BYTES
+uint32_t uniffi_muxscope_kit_fn_func_subtitle_rendered_bytes(RustBuffer marks, RustBuffer media, RustBuffer cues, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ROLE_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ROLE_WORDS
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_role_words(RustBuffer role, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_SEND_PROBLEM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_SEND_PROBLEM
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_send_problem(RustBuffer marks, RustBuffer media, RustBuffer cues, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_TRACK_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_TRACK_TITLE
+RustBuffer uniffi_muxscope_kit_fn_func_subtitle_track_title(RustBuffer label, RustBuffer language, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
 RustBuffer uniffi_muxscope_kit_fn_func_timer_clock(int64_t seconds, RustCallStatus *_Nonnull out_status
@@ -1551,6 +1611,78 @@ uint16_t uniffi_muxscope_kit_checksum_func_slash_typing(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
 uint16_t uniffi_muxscope_kit_checksum_func_speakable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_ADDED_HINT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_ADDED_HINT
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_added_hint(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_CHANGE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_CHANGE
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_cue_change(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_HEADING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_HEADING
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_cue_heading(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_PROBLEM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_PROBLEM
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_cue_problem(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_CUE_WORDS
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_cue_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_HINT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_HINT
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_hint(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_NORMALIZED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_NORMALIZED
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_normalized(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_PARSE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_PARSE
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_parse(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_RENDERED_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_RENDERED_BYTES
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_rendered_bytes(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_ROLE_WORDS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_ROLE_WORDS
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_role_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_SEND_PROBLEM
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_SEND_PROBLEM
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_send_problem(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_TRACK_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_TRACK_TITLE
+uint16_t uniffi_muxscope_kit_checksum_func_subtitle_track_title(void
     
 );
 #endif

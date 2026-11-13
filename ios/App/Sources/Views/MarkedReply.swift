@@ -310,25 +310,12 @@ struct CueMarkText: View {
 
     /// "Change narration cue 3", "New narration cue after 3, at 0:11.5", "Note on narration cue 2".
     static func heading(_ cue: CueMark, role: Subtitle.Role?, atMs: Int?) -> String {
-        let role = role?.words ?? "subtitle"
-        switch cue.edit {
-        case .change?: return "Change \(role) cue \(cue.cue)"
-        case .remove?: return "Remove \(role) cue \(cue.cue)"
-        case .add?:
-            let at = atMs.map { ", at \(MarkFormat.time($0))" } ?? ""
-            return cue.cue == 0 ? "New \(role) cue first\(at)" : "New \(role) cue after \(cue.cue)\(at)"
-        case nil: return "Note on \(role) cue \(cue.cue)"
-        }
+        subtitleCueHeading(edit: cue.edit?.rawValue, cue: UInt32(max(0, cue.cue)), role: role?.rawValue, atMs: atMs.map(Int64.init))
     }
 
     /// The cue's words now and the suggestion: "“now” → “then”".
     static func words(_ cue: CueMark, current: String?) -> String? {
-        let quoted = { (text: String) in "\u{201C}\(text)\u{201D}" }
-        switch cue.edit {
-        case .change?: return [current.map(quoted), cue.suggest.map(quoted)].compactMap { $0 }.joined(separator: " \u{2192} ")
-        case .add?: return cue.suggest.map(quoted)
-        default: return current.map(quoted)
-        }
+        subtitleCueWords(edit: cue.edit?.rawValue, current: current, suggest: cue.suggest)
     }
 
     var body: some View {

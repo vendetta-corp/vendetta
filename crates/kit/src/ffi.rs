@@ -989,3 +989,170 @@ pub fn words_ago(ms: i64, now_ms: i64) -> String {
 pub fn words_deletes_in(deletes_ms: i64, now_ms: i64) -> String {
     crate::words::deletes_in(deletes_ms, now_ms)
 }
+
+/// One timed line of a subtitle track.
+#[derive(uniffi::Record)]
+pub struct KitCue {
+    pub number: u32,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
+impl From<KitCue> for crate::subtitles::Cue {
+    fn from(c: KitCue) -> Self {
+        crate::subtitles::Cue {
+            number: c.number,
+            start_ms: c.start_ms,
+            end_ms: c.end_ms,
+            text: c.text,
+        }
+    }
+}
+
+/// A rough length for new wording: seconds it takes, the cue's own, and whether it is long.
+#[derive(uniffi::Record)]
+pub struct KitHint {
+    pub estimate: f64,
+    pub own: Option<f64>,
+    pub long: bool,
+    pub text: String,
+}
+
+fn kit_hint(hint: crate::subtitles::Hint) -> KitHint {
+    KitHint {
+        text: crate::subtitles::hint_text(&hint),
+        estimate: hint.estimate,
+        own: hint.own,
+        long: hint.long,
+    }
+}
+
+#[uniffi::export]
+pub fn subtitle_parse(text: String) -> Option<Vec<KitCue>> {
+    crate::subtitles::parse_vtt(&text).map(|cues| {
+        cues.into_iter()
+            .map(|c| KitCue {
+                number: c.number,
+                start_ms: c.start_ms,
+                end_ms: c.end_ms,
+                text: c.text,
+            })
+            .collect()
+    })
+}
+
+#[uniffi::export]
+pub fn subtitle_hint(cue: KitCue, text: String) -> Option<KitHint> {
+    crate::subtitles::hint(&cue.into(), &text).map(kit_hint)
+}
+
+#[uniffi::export]
+pub fn subtitle_added_hint(text: String, cues: Vec<KitCue>) -> Option<KitHint> {
+    let cues: Vec<crate::subtitles::Cue> = cues.into_iter().map(Into::into).collect();
+    crate::subtitles::added_hint(&text, &cues).map(kit_hint)
+}
+
+#[uniffi::export]
+pub fn subtitle_normalized(text: String) -> String {
+    crate::subtitles::normalized(&text)
+}
+
+#[uniffi::export]
+pub fn subtitle_track_title(label: String, language: Option<String>) -> String {
+    crate::subtitles::track_title(&label, language.as_deref())
+}
+
+fn cue_edit(edit: Option<&str>) -> Option<muxscope_app_wire::CueEdit> {
+    serde_json::from_value(serde_json::Value::from(edit?)).ok()
+}
+
+fn edit_name(edit: Option<muxscope_app_wire::CueEdit>) -> Option<String> {
+    serde_json::to_value(edit?)
+        .ok()?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// What a cue mark does: `change`, `remove`, or none for a note alone, and its wording.
+#[derive(uniffi::Record)]
+pub struct KitCueChange {
+    pub edit: Option<String>,
+    pub suggest: Option<String>,
+}
+
+#[uniffi::export]
+pub fn subtitle_cue_change(
+    edit: Option<String>,
+    cue_text: String,
+    text: String,
+    note: String,
+    spoken: bool,
+) -> Option<KitCueChange> {
+    crate::subtitles::cue_change(cue_edit(edit.as_deref()), &cue_text, &text, &note, spoken).map(
+        |change| KitCueChange {
+            edit: edit_name(change.edit),
+            suggest: change.suggest,
+        },
+    )
+}
+
+/// One cue mark's problem: the mark and its video as the wire has them, in JSON.
+#[uniffi::export]
+pub fn subtitle_cue_problem(
+    mark: String,
+    blob: String,
+    cues: Option<Vec<KitCue>>,
+    spoken: bool,
+) -> Option<String> {
+    let mark = serde_json::from_str(&mark).ok()?;
+    let blob = serde_json::from_str(&blob).ok()?;
+    let cues: Option<Vec<crate::subtitles::Cue>> =
+        cues.map(|list| list.into_iter().map(Into::into).collect());
+    crate::subtitles::cue_problem(&mark, &blob, cues.as_deref(), spoken)
+}
+
+/// Across the send: the marks and media as the wire has them, and the loaded
+/// cues by track (`subtitles::Cue`s), in JSON.
+#[uniffi::export]
+pub fn subtitle_send_problem(marks: String, media: String, cues: String) -> Option<String> {
+    let (marks, media, cues) = crate::subtitles::read_send(&marks, &media, &cues)?;
+    crate::subtitles::send_problem(&marks, &media, &cues)
+}
+
+#[uniffi::export]
+pub fn subtitle_rendered_bytes(marks: String, media: String, cues: String) -> u32 {
+    crate::subtitles::read_send(&marks, &media, &cues).map_or(0, |(marks, media, cues)| {
+        crate::subtitles::rendered_bytes(&marks, &media, &cues) as u32
+    })
+}
+
+#[uniffi::export]
+pub fn subtitle_cue_heading(
+    edit: Option<String>,
+    cue: u32,
+    role: Option<String>,
+    at_ms: Option<i64>,
+) -> String {
+    let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
+    crate::subtitles::cue_heading(cue_edit(edit.as_deref()), cue, role, at_ms)
+}
+
+#[uniffi::export]
+pub fn subtitle_cue_words(
+    edit: Option<String>,
+    current: Option<String>,
+    suggest: Option<String>,
+) -> Option<String> {
+    crate::subtitles::cue_words(
+        cue_edit(edit.as_deref()),
+        current.as_deref(),
+        suggest.as_deref(),
+    )
+}
+
+#[uniffi::export]
+pub fn subtitle_role_words(role: Option<String>) -> String {
+    let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
+    crate::subtitles::role_words(role).to_owned()
+}

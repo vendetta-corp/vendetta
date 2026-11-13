@@ -833,6 +833,168 @@ public func FfiConverterTypeKitConfirm_lower(_ value: KitConfirm) -> RustBuffer 
 }
 
 
+/**
+ * One timed line of a subtitle track.
+ */
+public struct KitCue {
+    public var number: UInt32
+    public var startMs: Int64
+    public var endMs: Int64
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, startMs: Int64, endMs: Int64, text: String) {
+        self.number = number
+        self.startMs = startMs
+        self.endMs = endMs
+        self.text = text
+    }
+}
+
+#if compiler(>=6)
+extension KitCue: Sendable {}
+#endif
+
+
+extension KitCue: Equatable, Hashable {
+    public static func ==(lhs: KitCue, rhs: KitCue) -> Bool {
+        if lhs.number != rhs.number {
+            return false
+        }
+        if lhs.startMs != rhs.startMs {
+            return false
+        }
+        if lhs.endMs != rhs.endMs {
+            return false
+        }
+        if lhs.text != rhs.text {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(number)
+        hasher.combine(startMs)
+        hasher.combine(endMs)
+        hasher.combine(text)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitCue: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitCue {
+        return
+            try KitCue(
+                number: FfiConverterUInt32.read(from: &buf), 
+                startMs: FfiConverterInt64.read(from: &buf), 
+                endMs: FfiConverterInt64.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitCue, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterInt64.write(value.startMs, into: &buf)
+        FfiConverterInt64.write(value.endMs, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCue_lift(_ buf: RustBuffer) throws -> KitCue {
+    return try FfiConverterTypeKitCue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCue_lower(_ value: KitCue) -> RustBuffer {
+    return FfiConverterTypeKitCue.lower(value)
+}
+
+
+/**
+ * What a cue mark does: `change`, `remove`, or none for a note alone, and its wording.
+ */
+public struct KitCueChange {
+    public var edit: String?
+    public var suggest: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(edit: String?, suggest: String?) {
+        self.edit = edit
+        self.suggest = suggest
+    }
+}
+
+#if compiler(>=6)
+extension KitCueChange: Sendable {}
+#endif
+
+
+extension KitCueChange: Equatable, Hashable {
+    public static func ==(lhs: KitCueChange, rhs: KitCueChange) -> Bool {
+        if lhs.edit != rhs.edit {
+            return false
+        }
+        if lhs.suggest != rhs.suggest {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(edit)
+        hasher.combine(suggest)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitCueChange: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitCueChange {
+        return
+            try KitCueChange(
+                edit: FfiConverterOptionString.read(from: &buf), 
+                suggest: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitCueChange, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.edit, into: &buf)
+        FfiConverterOptionString.write(value.suggest, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCueChange_lift(_ buf: RustBuffer) throws -> KitCueChange {
+    return try FfiConverterTypeKitCueChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCueChange_lower(_ value: KitCueChange) -> RustBuffer {
+    return FfiConverterTypeKitCueChange.lower(value)
+}
+
+
 public struct KitCurve {
     public var from: KitPoint
     public var control1: KitPoint
@@ -1177,6 +1339,95 @@ public func FfiConverterTypeKitGlide_lift(_ buf: RustBuffer) throws -> KitGlide 
 #endif
 public func FfiConverterTypeKitGlide_lower(_ value: KitGlide) -> RustBuffer {
     return FfiConverterTypeKitGlide.lower(value)
+}
+
+
+/**
+ * A rough length for new wording: seconds it takes, the cue's own, and whether it is long.
+ */
+public struct KitHint {
+    public var estimate: Double
+    public var own: Double?
+    public var long: Bool
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(estimate: Double, own: Double?, long: Bool, text: String) {
+        self.estimate = estimate
+        self.own = own
+        self.long = long
+        self.text = text
+    }
+}
+
+#if compiler(>=6)
+extension KitHint: Sendable {}
+#endif
+
+
+extension KitHint: Equatable, Hashable {
+    public static func ==(lhs: KitHint, rhs: KitHint) -> Bool {
+        if lhs.estimate != rhs.estimate {
+            return false
+        }
+        if lhs.own != rhs.own {
+            return false
+        }
+        if lhs.long != rhs.long {
+            return false
+        }
+        if lhs.text != rhs.text {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(estimate)
+        hasher.combine(own)
+        hasher.combine(long)
+        hasher.combine(text)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitHint: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitHint {
+        return
+            try KitHint(
+                estimate: FfiConverterDouble.read(from: &buf), 
+                own: FfiConverterOptionDouble.read(from: &buf), 
+                long: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitHint, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.estimate, into: &buf)
+        FfiConverterOptionDouble.write(value.own, into: &buf)
+        FfiConverterBool.write(value.long, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitHint_lift(_ buf: RustBuffer) throws -> KitHint {
+    return try FfiConverterTypeKitHint.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitHint_lower(_ value: KitHint) -> RustBuffer {
+    return FfiConverterTypeKitHint.lower(value)
 }
 
 
@@ -2049,6 +2300,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitCueChange: FfiConverterRustBuffer {
+    typealias SwiftType = KitCueChange?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitCueChange.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitCueChange.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitGlide: FfiConverterRustBuffer {
     typealias SwiftType = KitGlide?
 
@@ -2065,6 +2340,30 @@ fileprivate struct FfiConverterOptionTypeKitGlide: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitGlide.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitHint: FfiConverterRustBuffer {
+    typealias SwiftType = KitHint?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitHint.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitHint.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2137,6 +2436,30 @@ fileprivate struct FfiConverterOptionTypeKitRect: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitRect.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeKitCue: FfiConverterRustBuffer {
+    typealias SwiftType = [KitCue]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeKitCue.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeKitCue.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2287,6 +2610,31 @@ fileprivate struct FfiConverterSequenceTypeKitCommand: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitCommand.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitCue: FfiConverterRustBuffer {
+    typealias SwiftType = [KitCue]
+
+    public static func write(_ value: [KitCue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitCue.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitCue] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitCue]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitCue.read(from: &buf))
         }
         return seq
     }
@@ -3232,6 +3580,116 @@ public func speakable(markdown: String) -> String  {
     )
 })
 }
+public func subtitleAddedHint(text: String, cues: [KitCue]) -> KitHint?  {
+    return try!  FfiConverterOptionTypeKitHint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_added_hint(
+        FfiConverterString.lower(text),
+        FfiConverterSequenceTypeKitCue.lower(cues),$0
+    )
+})
+}
+public func subtitleCueChange(edit: String?, cueText: String, text: String, note: String, spoken: Bool) -> KitCueChange?  {
+    return try!  FfiConverterOptionTypeKitCueChange.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_cue_change(
+        FfiConverterOptionString.lower(edit),
+        FfiConverterString.lower(cueText),
+        FfiConverterString.lower(text),
+        FfiConverterString.lower(note),
+        FfiConverterBool.lower(spoken),$0
+    )
+})
+}
+public func subtitleCueHeading(edit: String?, cue: UInt32, role: String?, atMs: Int64?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_cue_heading(
+        FfiConverterOptionString.lower(edit),
+        FfiConverterUInt32.lower(cue),
+        FfiConverterOptionString.lower(role),
+        FfiConverterOptionInt64.lower(atMs),$0
+    )
+})
+}
+/**
+ * One cue mark's problem: the mark and its video as the wire has them, in JSON.
+ */
+public func subtitleCueProblem(mark: String, blob: String, cues: [KitCue]?, spoken: Bool) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_cue_problem(
+        FfiConverterString.lower(mark),
+        FfiConverterString.lower(blob),
+        FfiConverterOptionSequenceTypeKitCue.lower(cues),
+        FfiConverterBool.lower(spoken),$0
+    )
+})
+}
+public func subtitleCueWords(edit: String?, current: String?, suggest: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_cue_words(
+        FfiConverterOptionString.lower(edit),
+        FfiConverterOptionString.lower(current),
+        FfiConverterOptionString.lower(suggest),$0
+    )
+})
+}
+public func subtitleHint(cue: KitCue, text: String) -> KitHint?  {
+    return try!  FfiConverterOptionTypeKitHint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_hint(
+        FfiConverterTypeKitCue_lower(cue),
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+public func subtitleNormalized(text: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_normalized(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+public func subtitleParse(text: String) -> [KitCue]?  {
+    return try!  FfiConverterOptionSequenceTypeKitCue.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_parse(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+public func subtitleRenderedBytes(marks: String, media: String, cues: String) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_rendered_bytes(
+        FfiConverterString.lower(marks),
+        FfiConverterString.lower(media),
+        FfiConverterString.lower(cues),$0
+    )
+})
+}
+public func subtitleRoleWords(role: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_role_words(
+        FfiConverterOptionString.lower(role),$0
+    )
+})
+}
+/**
+ * Across the send: the marks and media as the wire has them, and the loaded
+ * cues by track (`subtitles::Cue`s), in JSON.
+ */
+public func subtitleSendProblem(marks: String, media: String, cues: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_send_problem(
+        FfiConverterString.lower(marks),
+        FfiConverterString.lower(media),
+        FfiConverterString.lower(cues),$0
+    )
+})
+}
+public func subtitleTrackTitle(label: String, language: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_subtitle_track_title(
+        FfiConverterString.lower(label),
+        FfiConverterOptionString.lower(language),$0
+    )
+})
+}
 public func timerClock(seconds: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_timer_clock(
@@ -3616,6 +4074,42 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_speakable() != 24278) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_added_hint() != 56698) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_cue_change() != 21278) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_cue_heading() != 35663) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_cue_problem() != 32882) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_cue_words() != 29768) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_hint() != 45462) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_normalized() != 12307) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_parse() != 54401) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_rendered_bytes() != 51095) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_role_words() != 50934) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_send_problem() != 909) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_subtitle_track_title() != 45718) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_timer_clock() != 3548) {
