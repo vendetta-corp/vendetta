@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { type SlashCommand, matchCommands, slashQuery, sourceBadge } from "./commands";
 import { blocks } from "./markdown";
+import * as kit from "./rust";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "./mentions";
 import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
@@ -60,6 +61,23 @@ describe("the shared kit's cases", () => {
     for (const { text, mentions, named } of cases.references) {
       const list = (mentions as { kind: Mention["kind"]; id: string; name: string }[]).map((m) => mention(m.name, [], m.kind, m.id));
       expect(mentionRefs(text, list)).toEqual(named);
+    }
+  });
+
+  it("shows an owner message without the references block, each name it lists a link", () => {
+    for (const { text, shown } of fixture("mentions").shown) {
+      const got = kit.mentionShown(text);
+      expect(got === undefined || got === null ? null : JSON.parse(got), text).toEqual(shown);
+      // The chat engine shows an owner's message so, and an agent's as it came.
+      let state = chat.emptyState();
+      for (const [index, from] of (["owner", "agent"] as const).entries()) {
+        const message = { id: String(index + 1), topic: "t", from, ts: 1, kind: "text", format: "plain", text, rev: 0 };
+        state = chat.apply(state, { type: "message", seq: index + 1, message })[0];
+      }
+      const [owner, agent] = state.messages["t"] ?? [];
+      expect(owner.text).toBe(shown?.text ?? text);
+      expect(owner.mentions ?? []).toEqual(shown?.mentions ?? []);
+      expect([agent.text, agent.mentions]).toEqual([text, undefined]);
     }
   });
 

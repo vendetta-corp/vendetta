@@ -125,6 +125,16 @@ enum Linkify {
         }
     }
 
+    /// Plain text whose `@Name`s link to the agents and tasks they name.
+    static func mentioned(_ text: String, _ mentions: [MentionLink]) -> AttributedString {
+        var value = AttributedString(text)
+        for (range, url) in MentionLink.ranges(in: text, mentions) {
+            if let range = Range(range, in: value) { value[range].link = url }
+        }
+        apply(&value)
+        return value
+    }
+
     static func plain(_ text: String) -> AttributedString {
         if let hit = cache.object(forKey: text as NSString) { return hit.value }
         var value = AttributedString(text)

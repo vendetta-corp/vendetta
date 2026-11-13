@@ -877,6 +877,13 @@ fn history_shows_owner_prompts_as_written() {
     );
     let captioned = format!("What is this?\n\n{photo}");
     assert_eq!(shown(&captioned).as_deref(), Some("What is this?"));
+    // The references block stays, for the apps to show its names as links;
+    // the photo's delivery note does not.
+    let references = "Ask @Helper\n\nMuxscope references:\n- @Helper: Muxscope agent in project muxscope (claude), conversation_key k1";
+    assert_eq!(
+        shown(&format!("{references}\n\n{photo}")).as_deref(),
+        Some(references)
+    );
     let reply = "Replied-to voice message (transcribed, quoted context):\n\"call me\"\n\nCurrent message:\nDone?";
     assert_eq!(shown(reply).as_deref(), Some("Done?"));
     let quoted = "Replied-to message from the agent (quoted context):\n\"Fixed\\nit\"\n\nCurrent message:\nWhy?";

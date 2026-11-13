@@ -424,6 +424,14 @@ extension MockSocket {
                 ["link": .string(goneLink), "topic": "t-running", "anchor": "00000000000000aa"],
              ]]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
+        // An owner message naming an agent and a task: the agent got the
+        // references block, the chat shows each name as a link.
+        messages.append(message(
+            27, "t-lead", "owner", 3,
+            "@Fix flaky tests is idle with no prompt. Then @Write standup notes."
+                + "\n\nMuxscope references:\n- @Fix flaky tests: Muxscope agent in project muxscope (claude), conversation_key "
+                + Self.conversationKey("t-running")
+                + "\n- @Write standup notes: personal hub task task-standup in project muxscope"))
         // Docs pass ended after starting Refactor.
         messages.append(message(19, "t-docs", "owner", -2_880, "Go through the docs and fix anything out of date."))
         messages.append(message(25, "t-grocery", "owner", 7.5, "Add oat milk and eggs to the list."))

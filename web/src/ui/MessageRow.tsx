@@ -11,7 +11,7 @@ import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { UNCONFIRMED, store, useApp } from "../model/store";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu, StepTimeline } from "./common";
-import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
+import { type LinkHandler, linkified, Markdown, mentionLinked, mentionMarkdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { MarkedReply } from "./MarkedReply";
 import { resendMarked } from "./markResend";
@@ -358,6 +358,8 @@ function VoiceTranscript({ text, collapsed, onToggle }: { text: string; collapse
 export function MessageContent({ message, active, collapsed, onToggle, gallery, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; gallery: ViewerItem[]; onLink?: LinkHandler }) {
   const pages = message.blobs.filter(isPage);
   const files = message.blobs.filter((b) => !isPage(b) && !isVisual(b));
+  // Each agent or task an owner message names opens that chat or task.
+  const linked = (t: string) => (message.mentions?.length ? mentionLinked(t, message.mentions, onLink) : linkified(t, onLink));
   const text = () => {
     switch (message.format) {
       case "markdown":
@@ -369,9 +371,9 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       case "question":
         return questionCard(message) ? null : <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linkified(t, onLink)}</p>}</Long>;
       default:
-        // The owner writes rich text, sent as Markdown: it shows styled as written. What a page sent is the page's.
-        if (message.from === "owner" && !message.page) return <Markdown text={message.text} limit={EXCERPT} collapsed={collapsed} onToggle={onToggle} onLink={onLink} />;
-        return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linkified(t, onLink)}</p>}</Long>;
+        // The owner writes rich text, sent as Markdown: it shows styled as written, each agent or task it names a link. What a page sent is the page's.
+        if (message.from === "owner" && !message.page) return <Markdown text={message.mentions?.length ? mentionMarkdown(message.text, message.mentions) : message.text} limit={EXCERPT} collapsed={collapsed} onToggle={onToggle} onLink={onLink} />;
+        return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linked(t)}</p>}</Long>;
     }
   };
   return (
@@ -382,7 +384,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
-      {message.text && (message.kind === "text" ? text() : <p className="plain">{linkified(message.text, onLink)}</p>)}
+      {message.text && (message.kind === "text" ? text() : <p className="plain">{linked(message.text)}</p>)}
       {/* A history copy of a reply carries its photos and videos under its text. */}
       {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {/* The owner's marks, drawn over the media they mark, then their notes. */}
