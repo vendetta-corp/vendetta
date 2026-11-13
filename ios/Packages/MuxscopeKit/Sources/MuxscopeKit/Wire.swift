@@ -1753,7 +1753,7 @@ public enum WireUploadKind: String, Codable, Equatable, Sendable {
 	case photo
 	case voice
 	case document
-	/// A video uploaded in pieces first, named by `upload`.
+	/// A video, uploaded in pieces first and named by `upload`.
 	case video
 }
 
@@ -1762,9 +1762,9 @@ public enum WireUploadKind: String, Codable, Equatable, Sendable {
 public struct WireUpload: Codable, Equatable, Sendable {
 	public let kind: WireUploadKind
 	public let mime: String
-	/// The file, base64; absent for a video.
+	/// The file, base64; absent for an uploaded one.
 	public let data: String?
-	/// A video's complete upload (`upload_start`).
+	/// A video's or large document's complete upload (`upload_start`).
 	public let upload: String?
 	public let file_name: String?
 	/// A voice note's length in seconds, as the device measured it; the
@@ -1781,16 +1781,19 @@ public struct WireUpload: Codable, Equatable, Sendable {
 	}
 }
 
-/// Starts or resumes the upload of an owner's video.
+/// Starts or resumes the upload of an owner's video or document.
 public struct WireUploadStart: Codable, Equatable, Sendable {
 	/// The client's ID for it, unique on the device.
 	public let upload: String
+	/// `video` or `document`.
+	public let kind: WireUploadKind
 	public let mime: String
 	public let size: UInt32
 	public let file_name: String?
 
-	public init(upload: String, mime: String, size: UInt32, file_name: String?) {
+	public init(upload: String, kind: WireUploadKind, mime: String, size: UInt32, file_name: String?) {
 		self.upload = upload
+		self.kind = kind
 		self.mime = mime
 		self.size = size
 		self.file_name = file_name
