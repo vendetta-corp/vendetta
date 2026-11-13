@@ -154,7 +154,7 @@ final class DashboardTests: XCTestCase {
             "solo": Topic(id: "solo", title: "Solo"),
         ]
         XCTAssertEqual(filter.following(topics).teams, ["a": ["lead"]])
-        XCTAssertEqual(DashboardFilter().following(topics).teams, [:], "no team picked, nothing to follow")
+        XCTAssertEqual(DashboardFilter().following(topics).teams, ["a": ["lead"]], "the team menu's managers come from them too")
         // Kept per device: the picks, not the search or the teams.
         let kept = try JSONDecoder().decode(DashboardFilter.self, from: JSONEncoder().encode(filter.following(topics).kept))
         XCTAssertEqual(kept, DashboardFilter(projects: ["a", "b"], providers: ["omp"], managers: ["lead"]))
