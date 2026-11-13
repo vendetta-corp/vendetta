@@ -949,6 +949,8 @@ fn serve(
                     Ok(json!({}))
                 }
                 "test_notification" => Ok(test_notification(hub, stop)),
+                // Read and apply config.toml now, as when it changes.
+                "config_reload" => crate::config_reload::ask(),
                 "deliver_notifications" => {
                     deliver_notifications(hub, supervision.plugin(peer_pid), connection)
                 }

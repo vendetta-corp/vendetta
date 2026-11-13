@@ -6,7 +6,7 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
-    sync::{LazyLock, OnceLock},
+    sync::LazyLock,
 };
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -18,13 +18,12 @@ pub struct Settings {
     pub host: String,
 }
 
-static CONFIGURATION: OnceLock<Settings> = OnceLock::new();
+static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
-pub(crate) fn configure(settings: &Settings) -> Result<()> {
-    CONFIGURATION
-        .set(settings.clone())
-        .map_err(|_| anyhow::anyhow!("Launch configuration was already initialized"))
+/// Set at startup, and again when the worker reloads its config.
+pub(crate) fn configure(settings: &Settings) {
+    CONFIGURATION.set(settings.clone());
 }
 
 fn settings() -> &'static Settings {

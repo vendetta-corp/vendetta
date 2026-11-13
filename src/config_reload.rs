@@ -1,0 +1,389 @@
+//! The worker's config reload: watches `config.toml`, reads a changed file
+//! whole, and says what applying it changes. An invalid file changes nothing.
+//! `notifications::run` applies the plan; `muxscope config reload` asks for a
+//! pass through the control socket (`config_reload`).
+
+use crate::config::Config;
+use anyhow::{Context, Result};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        mpsc::{self, Receiver, Sender, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// A burst of writes ends when the file stays quiet this long.
+const DEBOUNCE: Duration = Duration::from_secs(1);
+/// A burst that never goes quiet is still read after this long.
+const LONGEST_BURST: Duration = Duration::from_secs(5);
+/// The file is compared at least this often: a change inotify does not see,
+/// such as an edit through a symlink to another directory, is found by then.
+const BACKSTOP: Duration = Duration::from_secs(5);
+/// How long `config_reload` waits for the worker's loop to apply the file.
+pub(crate) const ASKED_WAIT: Duration = Duration::from_secs(30);
+/// Sections every plugin may read besides its own table: a change to one
+/// restarts them all.
+const SHARED: [&str; 2] = ["master", "icons"];
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// Parse and validate the config file without applying it.
+    Check,
+    /// Have the worker read and apply the config file now; it also does
+    /// whenever the file changes.
+    Reload,
+}
+
+pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+    match command {
+        Command::Check => {
+            let path = match config {
+                Some(path) => path,
+                None => crate::config::default_path(),
+            };
+            Loaded::read(&path)?;
+            println!("{} is valid", path.display());
+            Ok(())
+        }
+        Command::Reload => {
+            let reply = muxscope_protocol::Client::connect(
+                &muxscope_protocol::socket_path()?,
+                "config-reload",
+            )
+            .context("The worker applies the config; start it with `muxscope notify start`")?
+            .call_timeout(
+                "config_reload",
+                json!({}),
+                ASKED_WAIT + Duration::from_secs(5),
+            )?;
+            println!("{}", reply["summary"].as_str().unwrap_or("Config reloaded"));
+            Ok(())
+        }
+    }
+}
+
+/// The config file as read: parsed and validated, and its tables as written.
+pub(crate) struct Loaded {
+    pub config: Config,
+    pub raw: toml::Table,
+}
+
+impl Loaded {
+    /// The file at `path`, or the defaults while there is none.
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    config: Config::default(),
+                    raw: toml::Table::new(),
+                });
+            }
+            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
+        };
+        let config = Config::parse(&text, path)?;
+        let raw = text
+            .parse::<toml::Table>()
+            .with_context(|| format!("Parse {}", path.display()))?;
+        Ok(Self { config, raw })
+    }
+}
+
+/// What applying a new config changes, section by section.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Plan {
+    /// Why only a restart of the worker applies it, when that is so.
+    pub restart: Option<String>,
+    /// A section every plugin reads changed: they all restart.
+    pub shared: bool,
+    pub notifications: bool,
+    pub master: bool,
+    pub harnesses: bool,
+    pub launch: bool,
+    /// Every top-level section that changed, as written.
+    pub sections: BTreeSet<String>,
+}
+
+impl Plan {
+    pub(crate) fn new(old: &Loaded, new: &Loaded) -> Self {
+        let sections: BTreeSet<String> = old
+            .raw
+            .keys()
+            .chain(new.raw.keys())
+            .filter(|key| old.raw.get(*key) != new.raw.get(*key))
+            .cloned()
+            .collect();
+        let changed = |section: &str| sections.contains(section);
+        let restart = if old.config.tmux_socket() != new.config.tmux_socket() {
+            Some("plugins.host-tmux.socket changed".to_owned())
+        } else if changed("person") {
+            Some("[person] changed".to_owned())
+        } else {
+            None
+        };
+        Self {
+            restart,
+            shared: SHARED.iter().any(|section| changed(section)),
+            notifications: changed("notifications"),
+            master: changed("master"),
+            harnesses: changed("harnesses"),
+            launch: changed("launch"),
+            sections,
+        }
+    }
+}
+
+/// What a reload did, for the log and for `muxscope config reload`.
+#[derive(Debug, Default)]
+pub(crate) struct Outcome {
+    pub sections: BTreeSet<String>,
+    pub plugins: crate::plugins::Changes,
+    /// Plugins that could not be started or restarted.
+    pub errors: Vec<String>,
+    /// Why the worker restarts to apply it.
+    pub restart: Option<String>,
+}
+
+impl Outcome {
+    pub(crate) fn summary(&self) -> String {
+        if self.sections.is_empty() {
+            return "Config unchanged".to_owned();
+        }
+        let mut parts = vec![format!(
+            "changed {}",
+            self.sections.iter().cloned().collect::<Vec<_>>().join(", ")
+        )];
+        for (what, names) in [
+            ("started", &self.plugins.started),
+            ("stopped", &self.plugins.stopped),
+            ("restarted", &self.plugins.restarted),
+        ] {
+            if !names.is_empty() {
+                parts.push(format!("{what} {}", names.join(", ")));
+            }
+        }
+        if !self.errors.is_empty() {
+            parts.push(format!("failed: {}", self.errors.join("; ")));
+        }
+        if let Some(reason) = &self.restart {
+            parts.push(format!("{reason}: the worker restarts"));
+        }
+        format!("Config reloaded: {}", parts.join("; "))
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            "changed": self.sections,
+            "started": self.plugins.started,
+            "stopped": self.plugins.stopped,
+            "restarted": self.plugins.restarted,
+            "errors": self.errors,
+            "restart": self.restart,
+            "summary": self.summary(),
+        })
+    }
+}
+
+/// The owner's alert text for a file that was not applied: one line, short
+/// enough for an alert.
+pub(crate) fn alert_text(error: &anyhow::Error) -> String {
+    let flat = format!("{error:#}")
+        .split(|character: char| character.is_whitespace() || character.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = format!("config.toml was not applied, the worker keeps the last good one: {flat}");
+    if text.chars().count() <= 280 {
+        return text;
+    }
+    text.chars().take(279).chain(['…']).collect()
+}
+
+/// Why the worker's loop reads the file again.
+pub(crate) enum Trigger {
+    /// The file changed and then stayed quiet.
+    Changed,
+    /// `config_reload` asked; the reply is the outcome or the error.
+    Asked(SyncSender<Result<Value, String>>),
+}
+
+static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
+
+/// Watches `path` and takes `config_reload` requests; the loop receives both.
+pub(crate) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
+    let (sender, receiver) = mpsc::channel();
+    *ASKS.lock().unwrap() = Some(sender.clone());
+    thread::Builder::new()
+        .name("config-watch".into())
+        .spawn(move || watch(&path, &sender))?;
+    Ok(receiver)
+}
+
+/// `config_reload`: has the worker's loop read and apply the file now.
+pub(crate) fn ask() -> Result<Value> {
+    let sender = ASKS
+        .lock()
+        .unwrap()
+        .clone()
+        .context("This worker does not reload its config")?;
+    let (reply, answer) = mpsc::sync_channel(1);
+    sender
+        .send(Trigger::Asked(reply))
+        .ok()
+        .context("The worker's loop has ended")?;
+    answer
+        .recv_timeout(ASKED_WAIT)
+        .context("The worker did not apply its config in time")?
+        .map_err(|error| anyhow::anyhow!(error))
+}
+
+fn watch(path: &Path, sender: &Sender<Trigger>) {
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_owned();
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut wake = crate::file_wake::Wake::named(&name);
+    let mut last = std::fs::read(path).ok();
+    loop {
+        wake.watch(&HashSet::from([directory.clone()]));
+        if wake.sleep(Instant::now(), Instant::now() + BACKSTOP) {
+            // A burst of writes, an editor's temporary file and rename, is one
+            // change: read once the file stayed quiet a whole DEBOUNCE.
+            let longest = Instant::now() + LONGEST_BURST;
+            let mut quiet = Instant::now() + DEBOUNCE;
+            while Instant::now() < quiet.min(longest) {
+                if wake.sleep(Instant::now(), quiet.min(longest)) {
+                    quiet = Instant::now() + DEBOUNCE;
+                }
+            }
+        }
+        let now = std::fs::read(path).ok();
+        if now != last {
+            last = now;
+            if sender.send(Trigger::Changed).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded(text: &str) -> Loaded {
+        let directory = crate::test_support::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        Loaded::read(&path).unwrap()
+    }
+
+    #[test]
+    fn a_plan_names_what_changed_and_what_needs_a_restart() {
+        let old = loaded("view = 'all'\n[notifications]\ndesktop = true\n[plugins.hud]\n");
+        let same = Plan::new(&old, &old);
+        assert_eq!(same, Plan::default());
+
+        let new = loaded(
+            "view = 'agents'\n[notifications]\ndesktop = false\n\
+             [plugins.hud]\nenabled = false\n[harnesses]\ndefault = 'codex'\n",
+        );
+        let plan = Plan::new(&old, &new);
+        assert_eq!(
+            plan.sections,
+            BTreeSet::from(["harnesses", "notifications", "plugins", "view"].map(str::to_owned))
+        );
+        assert!(plan.notifications && plan.harnesses);
+        assert!(!plan.master && !plan.launch && !plan.shared);
+        assert_eq!(plan.restart, None);
+
+        let plan = Plan::new(
+            &old,
+            &loaded(
+                "view = 'all'\n[master]\nproject = 'm'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
+            ),
+        );
+        assert!(plan.master && plan.shared);
+
+        let socket = loaded("[plugins.host-tmux]\nsocket = '/tmp/another.sock'\n");
+        assert!(Plan::new(&old, &socket).restart.is_some());
+        let person = loaded("[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n");
+        assert!(Plan::new(&loaded(""), &person).restart.is_some());
+    }
+
+    #[test]
+    fn turning_the_master_off_and_on_applies_live() {
+        let on = loaded("[master]\nproject = 'master'\n");
+        let off = loaded("[master]\nproject = ''\nkept = 'master'\n");
+        for (from, to) in [(&on, &off), (&off, &on)] {
+            let plan = Plan::new(from, to);
+            assert!(plan.master && plan.shared && plan.restart.is_none());
+            // What the worker's reload does with it: the only test that sets it.
+            crate::master_start::configure(&to.config.master, None, None).unwrap();
+            assert_eq!(
+                crate::master_start::project_name(),
+                Some(to.config.master.project.clone()).filter(|project| !project.is_empty())
+            );
+            assert_eq!(
+                crate::master_start::kept_project(),
+                Some(to.config.master.kept.clone()).filter(|project| !project.is_empty())
+            );
+        }
+    }
+
+    #[test]
+    fn an_invalid_file_is_an_error_and_a_missing_one_the_defaults() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        assert!(Loaded::read(&path).unwrap().raw.is_empty());
+        for invalid in ["refresh_ms = 1", "[plugins.hud\n", "typo = 1"] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(Loaded::read(&path).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn an_alert_is_one_short_line() {
+        let error = anyhow::anyhow!("line one\nline\ttwo {}", "x".repeat(400));
+        let text = alert_text(&error);
+        assert!(text.chars().count() <= 280);
+        assert!(crate::alerts::text(&text).is_ok());
+        assert!(text.contains("line one line two"));
+    }
+
+    #[test]
+    fn a_burst_of_writes_is_one_change_and_an_untouched_file_none() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, "view = 'all'\n").unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let watched = path.clone();
+        thread::spawn(move || watch(&watched, &sender));
+        thread::sleep(Duration::from_millis(200));
+        for index in 0..5 {
+            // An editor's atomic save: a temporary file renamed over it.
+            let temporary = directory.path().join(".config.toml.tmp");
+            std::fs::write(&temporary, format!("view = 'all'\n# {index}\n")).unwrap();
+            std::fs::rename(&temporary, &path).unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(4)),
+            Ok(Trigger::Changed)
+        ));
+        assert!(receiver.recv_timeout(Duration::from_millis(1500)).is_err());
+        // Touching it alone is no change.
+        std::fs::write(&path, "view = 'all'\n# 4\n").unwrap();
+        assert!(receiver.recv_timeout(Duration::from_millis(2500)).is_err());
+    }
+}

@@ -12,9 +12,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// Loaded once from the CLI-selected configuration before any managed workers
-/// or controls are created. Socket scope is explicit; names on other servers
-/// are ordinary projects.
+/// Loaded from the CLI-selected configuration before any managed workers or
+/// controls are created, and again when the worker reloads it. Socket scope is
+/// explicit; names on other servers are ordinary projects.
 struct Configuration {
     socket: Option<PathBuf>,
     project: String,
@@ -35,7 +35,7 @@ impl Configuration {
     }
 }
 
-static CONFIGURATION: std::sync::OnceLock<Configuration> = std::sync::OnceLock::new();
+static CONFIGURATION: crate::config::Live<Configuration> = crate::config::Live::new();
 
 /// `socket` is the tmux server set in `[plugins.host-tmux]`; the Master's project
 /// is the Master only there.
@@ -46,15 +46,14 @@ pub(crate) fn configure(
 ) -> Result<()> {
     let socket = socket.map(absolute).transpose()?;
     let path = path.as_deref().map(absolute).transpose()?;
-    CONFIGURATION
-        .set(Configuration {
-            socket,
-            project: settings.project.clone(),
-            kept: settings.kept.clone(),
-            start: settings.start.clone(),
-            path,
-        })
-        .map_err(|_| anyhow::anyhow!("Master configuration was already initialized"))
+    CONFIGURATION.set(Configuration {
+        socket,
+        project: settings.project.clone(),
+        kept: settings.kept.clone(),
+        start: settings.start.clone(),
+        path,
+    });
+    Ok(())
 }
 
 pub(crate) fn config_path() -> Option<&'static Path> {

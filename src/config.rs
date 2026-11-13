@@ -3,7 +3,26 @@
 use anyhow::{Context, Result, ensure};
 use muxscope_protocol::Provider;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::RwLock};
+
+/// Settings the worker swaps when its config is reloaded. A reader gets the
+/// value current when it asked, for as long as it runs: each replaced value
+/// stays allocated, which a reload's few hundred bytes allow.
+pub(crate) struct Live<T: 'static>(RwLock<Option<&'static T>>);
+
+impl<T> Live<T> {
+    pub(crate) const fn new() -> Self {
+        Self(RwLock::new(None))
+    }
+
+    pub(crate) fn set(&self, value: T) {
+        *self.0.write().unwrap() = Some(Box::leak(Box::new(value)));
+    }
+
+    pub(crate) fn get(&self) -> Option<&'static T> {
+        *self.0.read().unwrap()
+    }
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -270,7 +289,7 @@ impl Default for Config {
     }
 }
 
-fn default_path() -> PathBuf {
+pub(crate) fn default_path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -310,8 +329,13 @@ impl Config {
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
+        Self::parse(&raw, &path)
+    }
+
+    /// The configuration `raw`, read from `path`, parsed and validated whole.
+    pub(crate) fn parse(raw: &str, path: &std::path::Path) -> Result<Self> {
         let config: Self =
-            toml::from_str(&raw).with_context(|| format!("Parse {}", path.display()))?;
+            toml::from_str(raw).with_context(|| format!("Parse {}", path.display()))?;
         ensure!(
             (250..=60_000).contains(&config.refresh_ms),
             "refresh_ms must be 250..60000"

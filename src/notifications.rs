@@ -117,7 +117,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             muxscope_protocol::exit_on_panic();
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
-            run(&paths, settings, crate::config::path(config)?, startup_id)
+            run(&paths, crate::config::path(config)?, startup_id)
         }
         Command::Test => {
             let config = Config::load(config)?;
@@ -446,13 +446,15 @@ fn status(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn run(
-    paths: &Paths,
-    config: Config,
-    config_path: Option<PathBuf>,
-    startup_id: Option<String>,
-) -> Result<()> {
-    let settings = config.notifications.clone();
+fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) -> Result<()> {
+    // The file it watches: the one it loaded, else where one would be.
+    let watched = match &config_path {
+        Some(path) => path.clone(),
+        None => std::path::absolute(crate::config::default_path())?,
+    };
+    let mut current = crate::config_reload::Loaded::read(&watched)?;
+    let triggers = crate::config_reload::start(watched.clone())?;
+    let config = current.config.clone();
     // Detached startup already holds this gate in its parent. Foreground startup
     // takes it itself, so start/stop cannot observe stale state during initialization.
     let mut launch = if startup_id.is_none() {
@@ -478,11 +480,11 @@ fn run(
         pid: std::process::id(),
         started_ms: chrono::Utc::now().timestamp_millis(),
         ready: false,
-        desktop: settings.desktop,
+        desktop: config.notifications.desktop,
         plugins: BTreeMap::new(),
     };
     paths.save("status.json", &state)?;
-    let dispatcher = Dispatcher::new(&settings)?;
+    let mut dispatcher = Dispatcher::new(&config.notifications)?;
     let supervision = Supervision::default();
     let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
@@ -513,15 +515,20 @@ fn run(
             None
         }
     };
-    let supervisor = match control.as_ref().filter(|_| plugins_enabled) {
+    // Plugins a reload turns on later start here too.
+    let mut supervisor = match control.as_ref() {
         Some(server) => Some(Supervisor::start(
             &config,
+            &current.raw,
             server.path(),
             config_path.as_deref(),
             &supervision,
         )?),
         None => None,
     };
+    let owner_alert = control.as_ref().map(Server::owner_alert);
+    let mut reported: Option<String> = None;
+    let mut restart = None;
     let mut scanner = Scanner::new(state.started_ms);
     let mut transitions = Transitions::default();
     let mut machine_budget = MachineBudget::default();
@@ -553,9 +560,46 @@ fn run(
         {
             break;
         }
+        for trigger in triggers.try_iter() {
+            let asked = match trigger {
+                crate::config_reload::Trigger::Changed => None,
+                crate::config_reload::Trigger::Asked(reply) => Some(reply),
+            };
+            let result = reload(&watched, &mut current, &mut dispatcher, supervisor.as_mut());
+            match &result {
+                Ok(outcome) => {
+                    eprintln!("{}", outcome.summary());
+                    reported = None;
+                    state.desktop = current.config.notifications.desktop;
+                    if restart.is_none() {
+                        restart.clone_from(&outcome.restart);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Config {} not applied: {error:#}", watched.display());
+                    let text = crate::config_reload::alert_text(error);
+                    if reported.as_deref() != Some(text.as_str()) {
+                        if let Some(alert) = &owner_alert {
+                            alert("Muxscope config", &text);
+                        }
+                        reported = Some(text);
+                    }
+                }
+            }
+            if let Some(reply) = asked {
+                let _ = reply.try_send(
+                    result
+                        .map(|outcome| outcome.json())
+                        .map_err(|error| format!("{error:#}")),
+                );
+            }
+        }
+        if restart.is_some() {
+            break;
+        }
         let router = Router {
-            settings: &settings,
-            master: &config.master.project,
+            settings: &current.config.notifications,
+            master: &current.config.master.project,
             control: control.as_ref(),
             relay: relay.as_ref(),
         };
@@ -659,7 +703,83 @@ fn run(
     drop(supervisor);
     drop(control);
     drop(guard);
+    if let Some(reason) = restart {
+        restart_worker(&reason)?;
+    }
     Ok(())
+}
+
+/// Reads the config file and applies it, or, when it is invalid or cannot be
+/// applied, changes nothing. A change only a restart applies is left to it.
+fn reload(
+    watched: &Path,
+    current: &mut crate::config_reload::Loaded,
+    dispatcher: &mut Dispatcher,
+    supervisor: Option<&mut Supervisor>,
+) -> Result<crate::config_reload::Outcome> {
+    let new = crate::config_reload::Loaded::read(watched)?;
+    let plan = crate::config_reload::Plan::new(current, &new);
+    let mut outcome = crate::config_reload::Outcome {
+        sections: plan.sections.clone(),
+        restart: plan.restart.clone(),
+        ..Default::default()
+    };
+    if plan.sections.is_empty() || plan.restart.is_some() {
+        return Ok(outcome);
+    }
+    // What can fail comes first, so a failure leaves everything as it was.
+    let replacement = plan
+        .notifications
+        .then(|| Dispatcher::new(&new.config.notifications))
+        .transpose()?;
+    if plan.master {
+        crate::master_start::configure(
+            &new.config.master,
+            new.config.host_tmux().socket.as_deref(),
+            crate::master_start::config_path().map(Path::to_path_buf),
+        )?;
+    }
+    if plan.harnesses {
+        crate::harnesses::configure(&new.config.harnesses);
+    }
+    if plan.launch {
+        crate::terminal::configure(&new.config.launch);
+    }
+    if let Some(replacement) = replacement {
+        *dispatcher = replacement;
+    }
+    if plan.shared || plan.sections.contains("plugins") {
+        match supervisor {
+            Some(supervisor) => {
+                (outcome.plugins, outcome.errors) =
+                    supervisor.apply(&new.config, &new.raw, plan.shared);
+            }
+            None if crate::plugins::enabled_plugins(&new.config)
+                .next()
+                .is_some() =>
+            {
+                outcome
+                    .errors
+                    .push("plugins need the control socket, which is unavailable".into())
+            }
+            None => {}
+        }
+    }
+    *current = new;
+    Ok(outcome)
+}
+
+/// Replaces this worker with a fresh one, same executable and arguments, once
+/// it has stopped its plugins and released its socket and lock.
+fn restart_worker(reason: &str) -> Result<()> {
+    eprintln!("Config changed ({reason}); the worker restarts to apply it");
+    let current = std::env::current_exe()?;
+    let text = current.to_string_lossy();
+    let current = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
+    let error = Process::new(&current)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    Err(error).context("Restart the worker")
 }
 
 #[derive(Hash, PartialEq, Eq)]

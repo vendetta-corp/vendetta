@@ -252,53 +252,177 @@ struct Slot {
     running: bool,
 }
 
+/// One supervised plugin: what starts it, and the flags that end or restart it.
 struct Entry {
     name: String,
+    /// Its `[plugins.NAME]` table as loaded, to tell when it changes.
+    table: Option<toml::Value>,
+    launch: Arc<Mutex<Launch>>,
+    stop: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
     slot: Arc<Mutex<Slot>>,
     thread: JoinHandle<()>,
 }
 
+/// What a reload changed among the plugins.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    pub started: Vec<String>,
+    pub stopped: Vec<String>,
+    pub restarted: Vec<String>,
+}
+
 /// Runs every enabled plugin: restarts it with backoff, tells the control
-/// server which live processes it spawned, and ends it with the worker.
+/// server which live processes it spawned, starts, stops, and restarts each
+/// as a reloaded config says, and ends them with the worker.
 pub(crate) struct Supervisor {
     stop: Arc<AtomicBool>,
     supervision: Supervision,
+    control: PathBuf,
+    config: Option<PathBuf>,
     plugins: Vec<Entry>,
+    /// Plugins a reload turned off, still ending.
+    retiring: Vec<(String, JoinHandle<()>)>,
 }
 
 impl Supervisor {
     pub(crate) fn start(
         config: &Config,
+        raw: &toml::Table,
         control: &Path,
         config_path: Option<&Path>,
         supervision: &Supervision,
     ) -> Result<Self> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut plugins = Vec::new();
-        for (name, plugin) in enabled_plugins(config) {
-            let launch = Launch {
-                name: name.clone(),
-                manifest: plugin.manifest(name),
-                argv: plugin.argv(name)?,
-                control: control.to_owned(),
-                config: config_path.map(Path::to_owned),
-            };
-            let slot = Arc::new(Mutex::new(Slot::default()));
-            let (stopping, shared, supervision) = (stop.clone(), slot.clone(), supervision.clone());
-            let thread = thread::Builder::new()
-                .name(format!("plugin-{name}"))
-                .spawn(move || supervise(&launch, &supervision, &shared, &stopping))?;
-            plugins.push(Entry {
-                name: name.clone(),
-                slot,
-                thread,
-            });
-        }
-        Ok(Self {
-            stop,
+        let mut supervisor = Self {
+            stop: Arc::new(AtomicBool::new(false)),
             supervision: supervision.clone(),
-            plugins,
+            control: control.to_owned(),
+            config: config_path.map(Path::to_owned),
+            plugins: Vec::new(),
+            retiring: Vec::new(),
+        };
+        for (name, plugin) in enabled_plugins(config) {
+            supervisor.add(name, plugin, table(raw, name))?;
+        }
+        Ok(supervisor)
+    }
+
+    fn launch(&self, name: &str, plugin: &Plugin) -> Result<Launch> {
+        Ok(Launch {
+            name: name.to_owned(),
+            manifest: plugin.manifest(name),
+            argv: plugin.argv(name)?,
+            control: self.control.clone(),
+            config: self.config.clone(),
         })
+    }
+
+    fn add(&mut self, name: &str, plugin: &Plugin, table: Option<toml::Value>) -> Result<()> {
+        let launch = Arc::new(Mutex::new(self.launch(name, plugin)?));
+        // A plugin turned off and on again starts once its last run ended.
+        let previous = self
+            .retiring
+            .iter()
+            .position(|(retiring, _)| retiring == name)
+            .map(|index| self.retiring.remove(index).1);
+        let slot = Arc::new(Mutex::new(Slot::default()));
+        let (stop, restart) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let run = Run {
+            launch: launch.clone(),
+            supervision: self.supervision.clone(),
+            slot: slot.clone(),
+            stop: [self.stop.clone(), stop.clone()],
+            restart: restart.clone(),
+        };
+        let thread = thread::Builder::new()
+            .name(format!("plugin-{name}"))
+            .spawn(move || {
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+                supervise(&run);
+            })?;
+        self.plugins.push(Entry {
+            name: name.to_owned(),
+            table,
+            launch,
+            stop,
+            restart,
+            slot,
+            thread,
+        });
+        Ok(())
+    }
+
+    /// Brings the plugins in line with `config`: starts those turned on,
+    /// stops those turned off or removed, and restarts those whose table in
+    /// `raw` changed, or every one when `shared` (sections all plugins read)
+    /// changed. A plugin that cannot be started is left out and reported.
+    pub(crate) fn apply(
+        &mut self,
+        config: &Config,
+        raw: &toml::Table,
+        shared: bool,
+    ) -> (Changes, Vec<String>) {
+        let mut changes = Changes::default();
+        let mut errors = Vec::new();
+        self.reap();
+        let mut index = 0;
+        while index < self.plugins.len() {
+            let name = self.plugins[index].name.clone();
+            let Some(plugin) = config.plugins.get(&name).filter(|plugin| plugin.enabled) else {
+                let entry = self.plugins.remove(index);
+                entry.stop.store(true, Ordering::Release);
+                self.retiring.push((name.clone(), entry.thread));
+                changes.stopped.push(name);
+                continue;
+            };
+            let table = table(raw, &name);
+            if shared || self.plugins[index].table != table {
+                match self.launch(&name, plugin) {
+                    Ok(launch) => {
+                        let entry = &mut self.plugins[index];
+                        *entry.launch.lock().unwrap() = launch;
+                        entry.table = table;
+                        entry.restart.store(true, Ordering::Release);
+                        changes.restarted.push(name);
+                    }
+                    Err(error) => errors.push(format!("plugins.{name}: {error:#}")),
+                }
+            }
+            index += 1;
+        }
+        for (name, plugin) in enabled_plugins(config) {
+            if self.plugins.iter().any(|entry| &entry.name == name) {
+                continue;
+            }
+            match self.add(name, plugin, table(raw, name)) {
+                Ok(()) => changes.started.push(name.clone()),
+                Err(error) => errors.push(format!("plugins.{name}: {error:#}")),
+            }
+        }
+        for names in [
+            &mut changes.started,
+            &mut changes.stopped,
+            &mut changes.restarted,
+        ] {
+            names.sort();
+        }
+        (changes, errors)
+    }
+
+    /// Forgets plugins that finished ending.
+    fn reap(&mut self) {
+        let (ended, running) = std::mem::take(&mut self.retiring)
+            .into_iter()
+            .partition(|(_, thread)| thread.is_finished());
+        self.retiring = running;
+        for (_, thread) in ended {
+            let _ = thread.join();
+        }
     }
 
     /// `starting` until the plugin reports, then what it reported; a plugin
@@ -323,15 +447,24 @@ impl Supervisor {
     }
 }
 
+/// The `[plugins.NAME]` table in `raw`, as written.
+fn table(raw: &toml::Table, name: &str) -> Option<toml::Value> {
+    raw.get("plugins")?.get(name).cloned()
+}
+
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         for plugin in self.plugins.drain(..) {
             let _ = plugin.thread.join();
         }
+        for (_, thread) in self.retiring.drain(..) {
+            let _ = thread.join();
+        }
     }
 }
 
+#[derive(Clone)]
 struct Launch {
     name: String,
     manifest: Manifest,
@@ -340,35 +473,61 @@ struct Launch {
     config: Option<PathBuf>,
 }
 
-fn supervise(launch: &Launch, supervision: &Supervision, slot: &Mutex<Slot>, stop: &AtomicBool) {
+/// What one plugin's supervising thread holds.
+struct Run {
+    launch: Arc<Mutex<Launch>>,
+    supervision: Supervision,
+    slot: Arc<Mutex<Slot>>,
+    /// The worker's stop, and this plugin's own.
+    stop: [Arc<AtomicBool>; 2],
+    restart: Arc<AtomicBool>,
+}
+
+impl Run {
+    fn stopping(&self) -> bool {
+        self.stop.iter().any(|stop| stop.load(Ordering::Acquire))
+    }
+}
+
+fn supervise(run: &Run) {
     let mut delay = FIRST_RESTART;
-    while !stop.load(Ordering::Acquire) {
+    while !run.stopping() {
         let started = Instant::now();
-        match spawn(launch, supervision) {
+        let launch = run.launch.lock().unwrap().clone();
+        let supervision = &run.supervision;
+        match spawn(&launch, supervision) {
             Ok((mut child, stdin, pid, start)) => {
                 {
-                    let mut slot = slot.lock().unwrap();
+                    let mut slot = run.slot.lock().unwrap();
                     slot.spawned = true;
                     slot.running = true;
                 }
-                let deliberate = wait(&mut child, stdin, stop);
+                let deliberate = wait(&mut child, stdin, || {
+                    run.stopping() || run.restart.load(Ordering::Acquire)
+                });
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
-                slot.lock().unwrap().running = false;
+                run.slot.lock().unwrap().running = false;
                 if !deliberate {
                     eprintln!("Plugin {} exited; restarting", launch.name);
                 }
             }
             Err(error) => {
-                slot.lock().unwrap().spawned = true;
+                run.slot.lock().unwrap().spawned = true;
                 eprintln!("Plugin {} did not start: {error:#}", launch.name);
             }
+        }
+        // A restart the config asked for starts it again at once, with its backoff over.
+        if run.restart.swap(false, Ordering::AcqRel) {
+            eprintln!("Plugin {}: config changed; restarted", launch.name);
+            delay = FIRST_RESTART;
+            continue;
         }
         if started.elapsed() >= STABLE {
             delay = FIRST_RESTART;
         }
         let until = Instant::now() + delay;
-        while Instant::now() < until && !stop.load(Ordering::Acquire) {
+        while Instant::now() < until && !run.stopping() && !run.restart.load(Ordering::Acquire) {
             thread::sleep(POLL);
         }
         delay = (delay * 2).min(LAST_RESTART);
@@ -413,12 +572,12 @@ fn spawn(launch: &Launch, supervision: &Supervision) -> Result<(Child, ChildStdi
 /// Wait for the plugin to exit. On shutdown, close its stdin, ask it to
 /// terminate, and kill it only after the grace period. Returns whether the
 /// plugin was stopped on purpose.
-fn wait(child: &mut Child, stdin: ChildStdin, stop: &AtomicBool) -> bool {
+fn wait(child: &mut Child, stdin: ChildStdin, stop: impl Fn() -> bool) -> bool {
     loop {
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
             return false;
         }
-        if stop.load(Ordering::Acquire) {
+        if stop() {
             break;
         }
         thread::sleep(POLL);
@@ -591,8 +750,14 @@ mod tests {
         let supervision = Supervision::default();
         let control = directory.path().join("control.sock");
         let config_file = directory.path().join("config.toml");
-        let supervisor =
-            Supervisor::start(&config, &control, Some(&config_file), &supervision).unwrap();
+        let supervisor = Supervisor::start(
+            &config,
+            &toml::Table::new(),
+            &control,
+            Some(&config_file),
+            &supervision,
+        )
+        .unwrap();
         assert_eq!(supervisor.states()["fake"], "starting");
         wait_for("plugin did not start", || record.exists());
         let pid: u32 = fs::read_to_string(record.with_extension("pid"))
@@ -622,6 +787,7 @@ mod tests {
         let supervision = Supervision::default();
         let supervisor = Supervisor::start(
             &config,
+            &toml::Table::new(),
             &directory.path().join("control.sock"),
             None,
             &supervision,
@@ -649,6 +815,7 @@ mod tests {
         let supervision = Supervision::default();
         let supervisor = Supervisor::start(
             &config,
+            &toml::Table::new(),
             &directory.path().join("control.sock"),
             None,
             &supervision,
@@ -658,6 +825,71 @@ mod tests {
             supervisor.states()["fake"] == "unavailable"
         });
         assert_eq!(supervision.health("fake"), None);
+    }
+
+    #[test]
+    fn a_reload_starts_stops_and_restarts_only_the_plugins_it_changed() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let runs = directory.path().join("runs");
+        let source = |plugin: &str, enabled: bool, setting: u32| {
+            format!(
+                "[plugins.{plugin}]\ncommand = ['/bin/sh', '-c', 'echo $0 >> {}; cat >/dev/null', '{plugin}']\n\
+                 enabled = {enabled}\nsetting = {setting}\n",
+                runs.display()
+            )
+        };
+        let parsed = |text: &str| (load(text).unwrap(), text.parse::<toml::Table>().unwrap());
+        let count = |plugin: &str| {
+            fs::read_to_string(&runs)
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| *line == plugin)
+                .count()
+        };
+        let (config, raw) = parsed(&(source("one", true, 1) + &source("two", true, 1)));
+        let supervision = Supervision::default();
+        let mut supervisor = Supervisor::start(
+            &config,
+            &raw,
+            &directory.path().join("control.sock"),
+            None,
+            &supervision,
+        )
+        .unwrap();
+        wait_for("plugins did not start", || {
+            count("one") == 1 && count("two") == 1
+        });
+
+        // The same file again changes nothing.
+        let (changes, errors) = supervisor.apply(&config, &raw, false);
+        assert_eq!(changes, Changes::default());
+        assert!(errors.is_empty());
+
+        // One plugin's table changed: only it restarts.
+        let (config, raw) = parsed(&(source("one", true, 2) + &source("two", true, 1)));
+        let (changes, _) = supervisor.apply(&config, &raw, false);
+        assert_eq!(changes.restarted, ["one"]);
+        assert!(changes.started.is_empty() && changes.stopped.is_empty());
+        wait_for("plugin one did not restart", || count("one") == 2);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(count("two"), 1);
+
+        // Turned off: it stops; turned on again: it starts.
+        let (config, raw) = parsed(&(source("one", false, 2) + &source("two", true, 1)));
+        let (changes, _) = supervisor.apply(&config, &raw, false);
+        assert_eq!(changes.stopped, ["one"]);
+        assert!(!supervisor.states().contains_key("one"));
+        let (config, raw) = parsed(&(source("one", true, 2) + &source("two", true, 1)));
+        let (changes, _) = supervisor.apply(&config, &raw, false);
+        assert_eq!(changes.started, ["one"]);
+        wait_for("plugin one did not start again", || count("one") == 3);
+
+        // A section every plugin reads restarts them all.
+        let (changes, _) = supervisor.apply(&config, &raw, true);
+        assert_eq!(changes.restarted, ["one", "two"]);
+        wait_for("plugins did not restart", || {
+            count("one") == 4 && count("two") == 2
+        });
     }
 
     #[test]
