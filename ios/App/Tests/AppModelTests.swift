@@ -1123,14 +1123,14 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(refusedKept)
         XCTAssertEqual(model.toast?.text, "It is kept; stop keeping it first. Nothing was deleted.")
         // Several at once: those that may go go, and the toast says what did not.
-        let several = await model.delete([.chat("t-media", title: "Site intro"), .chat("t-running", title: "Fix flaky tests")])
+        let several = await model.delete([.chat("t-tax", title: "Tax rules"), .chat("t-notes", title: "Release notes")])
         XCTAssertFalse(several)
         XCTAssertEqual(
             model.toast?.text,
             "Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.")
-        let mediaGone = await wait { model.state.topics["t-media"] == nil }
-        XCTAssertTrue(mediaGone)
-        XCTAssertNotNil(model.state.topics["t-running"])
+        let taxGone = await wait { model.state.topics["t-tax"] == nil }
+        XCTAssertTrue(taxGone)
+        XCTAssertNotNil(model.state.topics["t-notes"])
         // A history entry without a chat goes by its conversation.
         let tesla = try XCTUnwrap(model.history.first { $0.id == "h-4" })
         let entry = await model.delete([AgentDeletion(entry: tesla)])
