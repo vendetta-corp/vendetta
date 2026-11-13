@@ -46,6 +46,8 @@
   margin: 0 auto;
   padding: var(--space-md) var(--space-lg) var(--space-2xl);
   display: grid;
+  /* One column no wider than the screen: no card or row widens the page past it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
 }
 .shortcuts-row {
@@ -87,6 +89,7 @@
 /* A project page's groups under quiet section labels: a small semibold label, its count in mono, a hairline. */
 .project-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2xs);
 }
 .project-group h2 {
@@ -586,4 +589,10 @@ button.task__body:hover {
 .entry__meta .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+/* The narrowest phones keep the project's name over its tile: the title still wears the project's colour. */
+@media (max-width: 359px) {
+  .screen--project .screen__tile {
+    display: none;
+  }
 }
