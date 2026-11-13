@@ -130,9 +130,11 @@ pub struct Topic {
     pub pins: Vec<wire::Pin>,
     pub muted: bool,
     pub kept: bool,
+    /// It goes once idle for the server's `ephemeral_after_ms`.
+    pub ephemeral: bool,
     /// Live state, never saved.
     pub reload_pending: bool,
-    /// Only while it is exited and not kept.
+    /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
     pub declared: Option<wire::Declared>,
@@ -165,10 +167,11 @@ impl Topic {
             pins: topic.pins,
             muted: topic.muted,
             kept: topic.kept,
+            ephemeral: topic.ephemeral,
             reload_pending: topic.reload_pending,
             deletes_ms: topic
                 .deletes_ms
-                .filter(|_| state == AgentState::Exited && !topic.kept),
+                .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),
             machine: topic.machine,
             declared: topic.declared,
             shared: topic.shared,

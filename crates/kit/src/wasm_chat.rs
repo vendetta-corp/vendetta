@@ -209,7 +209,7 @@ fn message(m: &Message) -> WebMessage<'_> {
 fn topic(t: &Topic) -> Value {
     let mut o = json!({
         "id": t.id, "title": t.title, "state": t.state.name(), "master": t.master, "manager": t.manager,
-        "read": t.read, "createdMs": t.created_ms, "muted": t.muted, "kept": t.kept, "reloadPending": t.reload_pending,
+        "read": t.read, "createdMs": t.created_ms, "muted": t.muted, "kept": t.kept, "ephemeral": t.ephemeral, "reloadPending": t.reload_pending,
     });
     let map = o.as_object_mut().expect("an object");
     let mut set = |k: &str, v: Value| {
