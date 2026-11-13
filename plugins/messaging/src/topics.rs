@@ -819,14 +819,19 @@ impl Router {
         {
             self.report_shown(agent);
         }
-        // A throttled progress edit still needs later ticks to publish.
+        // A throttled or retrying progress edit still needs later ticks to publish.
         if due
             && streaming.is_ok()
             && matches!(drained, Ok(true))
             && !self
                 .live_text
                 .get(&agent.conversation_key)
-                .is_some_and(|live| live.next_edit.is_some_and(|at| Instant::now() < at))
+                .is_some_and(|live| {
+                    live.next_edit
+                        .into_iter()
+                        .chain(live.retry_at)
+                        .any(|at| Instant::now() < at)
+                })
         {
             self.reads_complete(&agent.process_key);
         }

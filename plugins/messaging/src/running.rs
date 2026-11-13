@@ -188,12 +188,15 @@ impl Router {
                 }
             }
         }
+        // A failed send or edit waits out its backoff; final delivery never does.
+        if live.retry_at.is_some_and(|at| Instant::now() < at) {
+            return Ok(());
+        }
         if let Some(running) = &self.state.topics[index].running
             && running.uncertain
         {
-            // An uncertain edit is never replayed. Once its turn is over, nothing more
-            // will be written to that message, so its receipt retires and the next
-            // turn starts a new one; until then, final delivery stays independent.
+            // Once its turn is over, nothing more will be written to an uncertain
+            // message, so its receipt retires and the next turn starts a new one.
             // Questions and approvals pause a turn; only an idle agent has finished it.
             let finished = match agent.state {
                 AgentState::Idle => true,
@@ -206,11 +209,13 @@ impl Router {
                     .turn_id
                     .as_ref()
                     .is_some_and(|turn| running.turn_id.as_ref() != Some(turn));
-            if !over {
-                return Ok(());
+            // A send without a receipt may have shown a message no edit can reach:
+            // progress continues in a new one. An uncertain edit of a known receipt
+            // is overwritten by the next edit, which only replaces what it shows.
+            if over || running.message_id.is_none() {
+                self.state.topics[index].running = None;
+                self.save()?;
             }
-            self.state.topics[index].running = None;
-            self.save()?;
         }
         let topic = &self.state.topics[index];
         let observed_start =
@@ -341,6 +346,7 @@ impl Router {
             let rendered = rendered.get(page).or(resolved.as_ref()).unwrap();
             let running = self.state.topics[index].running.as_mut().unwrap();
             running.turn_id = live.turn_id.clone();
+            let was_uncertain = running.uncertain;
             running.uncertain = true;
             self.save()?;
             self.active()?;
@@ -351,16 +357,18 @@ impl Router {
                 running.additional_message_ids.get(page - 1)
             };
             if let Some(id) = message_id {
-                self.transport
-                    .edit(&destination, id, rendered)
-                    .map_err(|_| anyhow::anyhow!("Running-message edit outcome is uncertain"))?;
+                if let Err(error) = self.transport.edit(&destination, id, rendered) {
+                    return self.progress_failed(index, live, was_uncertain, error);
+                }
             } else {
                 // A quiet turn's progress notifies no one.
                 self.transport.set_quiet(agent.quiet);
                 let sent = self.transport.send_tracked(&destination, rendered);
                 self.transport.set_quiet(false);
-                let id =
-                    sent.map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
+                let id = match sent {
+                    Ok(id) => id,
+                    Err(error) => return self.progress_failed(index, live, was_uncertain, error),
+                };
                 let running = self.state.topics[index].running.as_mut().unwrap();
                 ensure!(
                     bounded(&id, 256)
@@ -384,6 +392,52 @@ impl Router {
         live.shown = live.text.len();
         live.todo_dirty = false;
         live.next_edit = Some(Instant::now() + Duration::from_secs(2));
+        live.retry_at = None;
+        if live.failures > 0 {
+            live.failures = 0;
+            eprintln!("{} progress delivery recovered", self.transport.platform());
+        }
+        Ok(())
+    }
+
+    /// A progress send or edit that failed settles what it can and retries later.
+    /// A refusal delivered nothing; a message gone or too long for its edit starts
+    /// a new one; anything else stays uncertain until a later edit overwrites it or
+    /// its turn ends. Progress is display only: one topic's failure never fails the
+    /// tick, and owner input is never involved.
+    fn progress_failed(
+        &mut self,
+        index: usize,
+        live: &mut LiveText,
+        was_uncertain: bool,
+        error: anyhow::Error,
+    ) -> Result<()> {
+        let (refused, gone) = progress_failure(&error);
+        let topic = &mut self.state.topics[index];
+        let running = topic.running.as_mut().unwrap();
+        if gone || (refused.is_some() && running.message_id.is_none()) {
+            topic.running = None;
+        } else if refused.is_some() {
+            running.uncertain = was_uncertain;
+        }
+        self.save()?;
+        live.failures = live.failures.saturating_add(1);
+        let backoff = PROGRESS_RETRY
+            .saturating_mul(1 << live.failures.saturating_sub(1).min(8))
+            .min(PROGRESS_RETRY_MAX);
+        let delay = refused
+            .flatten()
+            .map_or(backoff, |after| after.max(backoff));
+        live.retry_at = Some(Instant::now() + delay);
+        // Unsent text stays unshown, so the retry carries it.
+        live.sent = None;
+        if live.failures == 1 {
+            eprintln!(
+                "{} progress delivery failed ({}); retrying with backoff",
+                self.transport.platform(),
+                crate::diagnostic(&error)
+            );
+        }
         Ok(())
     }
 
@@ -749,4 +803,31 @@ impl Router {
         }
         Ok(false)
     }
+}
+
+/// The first wait after a failed progress delivery; it doubles up to the cap.
+const PROGRESS_RETRY: Duration = Duration::from_secs(2);
+const PROGRESS_RETRY_MAX: Duration = Duration::from_secs(300);
+
+/// Whether the platform refused the request (with its retry delay, if any),
+/// and whether the message to edit is gone. Anything else may have landed.
+fn progress_failure(error: &anyhow::Error) -> (Option<Option<Duration>>, bool) {
+    if error.downcast_ref::<crate::MessageGone>().is_some() {
+        return (None, true);
+    }
+    if let Some(refused) = error.downcast_ref::<crate::Refused>() {
+        return (Some(refused.retry_after), false);
+    }
+    if let Some(limited) = error.downcast_ref::<crate::discord::RateLimited>() {
+        return (Some(Some(limited.0)), false);
+    }
+    // Discord answers 404 for a deleted message and 403 for a lost channel; a
+    // new message reaches a live channel and is refused by a lost one.
+    if error
+        .downcast_ref::<crate::discord::RejectedScope>()
+        .is_some()
+    {
+        return (None, true);
+    }
+    (None, false)
 }

@@ -334,11 +334,23 @@ impl Telegram {
                     .filter(|c| c.is_ascii_graphic() || *c == ' ')
                     .take(120)
                     .collect();
-                return Err(
-                    anyhow::Error::new(super::Refused { retry_after: None }).context(format!(
-                        "Telegram {method} refused ({status}): {description}"
-                    )),
-                );
+                let refused = if method == "editMessageText"
+                    && status == 400
+                    && [
+                        "Bad Request: message to edit not found",
+                        "Bad Request: message can't be edited",
+                        "Bad Request: MESSAGE_TOO_LONG",
+                        "Bad Request: message is too long",
+                    ]
+                    .contains(&description.as_str())
+                {
+                    anyhow::Error::new(super::MessageGone)
+                } else {
+                    anyhow::Error::new(super::Refused { retry_after: None })
+                };
+                return Err(refused.context(format!(
+                    "Telegram {method} refused ({status}): {description}"
+                )));
             }
             ensure!(
                 (200..300).contains(&status),

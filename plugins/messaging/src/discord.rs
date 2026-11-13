@@ -47,7 +47,7 @@ const MAX_DIRTY: usize = 64;
 const VIEW_CHANNEL: u64 = 1 << 10;
 
 #[derive(Debug)]
-struct RejectedScope(&'static str);
+pub(crate) struct RejectedScope(&'static str);
 
 impl std::fmt::Display for RejectedScope {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -58,7 +58,7 @@ impl std::fmt::Display for RejectedScope {
 impl std::error::Error for RejectedScope {}
 
 #[derive(Debug)]
-struct RateLimited(Duration);
+pub(crate) struct RateLimited(pub(crate) Duration);
 
 impl std::fmt::Display for RateLimited {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

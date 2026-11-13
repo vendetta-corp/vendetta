@@ -324,6 +324,10 @@ struct LiveText {
     text: String,
     sent: Option<String>,
     next_edit: Option<Instant>,
+    /// A failed progress send or edit waits until then before trying again.
+    retry_at: Option<Instant>,
+    /// Progress deliveries failed in a row, for the backoff and one journal line.
+    failures: u32,
     fresh_start: bool,
     todos: Option<TodoPlan>,
     todos_baselined: bool,
@@ -1865,13 +1869,11 @@ impl Router {
             || session_cleanup_failed
             || discovery.is_err()
             || !self.state.notices.is_empty()
-            || self.state.topics.iter().any(|topic| {
-                topic.pending.is_some()
-                    || topic
-                        .running
-                        .as_ref()
-                        .is_some_and(|running| running.uncertain)
-            });
+            || self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.pending.is_some());
         if let Ok(agents) = &discovery {
             if self.reconcile(agents).is_err() {
                 failed = true;
