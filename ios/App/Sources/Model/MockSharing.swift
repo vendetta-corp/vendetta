@@ -267,8 +267,7 @@ final class MockSharing: @unchecked Sendable {
             "given": .array(given.map(JSON.object)),
             "received": .array(received.map { share in
                 var share = share
-                let person = share.removeValue(forKey: "person")?.string ?? ""
-                share["state"] = .string(stateOf(person))
+                share["state"] = .string(stateOf(share["person"]?.string ?? ""))
                 return .object(share)
             }),
         ]

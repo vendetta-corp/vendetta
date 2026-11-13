@@ -949,13 +949,15 @@ struct ProjectColorMenu: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     var project: String
+    /// Another person's shared project: their person name, which `canvas_color` takes.
+    var person: String? = nil
 
     var body: some View {
         Menu {
-            let current = model.projectColor(project)
+            let current = model.projectColors[person.map { "\(project)@\($0)" } ?? project]
             ForEach(ProjectColor.all, id: \.self) { color in
                 Button {
-                    Task { await model.setProjectColor(project, color: color) }
+                    Task { await model.setProjectColor(project, person: person, color: color) }
                 } label: {
                     Label {
                         Text(ProjectColor.name(color))

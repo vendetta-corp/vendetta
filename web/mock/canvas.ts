@@ -36,9 +36,17 @@ const FRAME_GAP_Y = 10;
 const COLOR_ORDER = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
 /** Each project's color, kept once given, as the worker keeps them. */
 export let colors: Record<string, number> = {};
+/** Shared projects' colours, by person and project, as the worker keeps them apart from the owner's own. */
+let sharedColors: Record<string, { project: string; person: string; color: number }> = {};
+/** Gives a project its colour: the owner's own, or with `person` another person's shared one. */
+export function setColor(project: string, color: number, person?: string) {
+  if (person) sharedColors[`${person}/${project}`] = { project, person, color };
+  else colors[project] = color;
+}
 /** Forgets every project's colour, as a reset does. */
 export function clearColors() {
   colors = {};
+  sharedColors = {};
 }
 /** The owner's drags, as offsets from the layout: a project's, which all its windows share, and each window's own. */
 let projectOffsets: Record<string, { x: number; y: number }> = {};
@@ -341,7 +349,7 @@ export function canvas(args?: J): J {
     frames: projects.map((p) => ({ ...frameOf(p, items.filter((w) => w.project === p)), color: colors[p], ...(p !== MASTER_PROJECT && { parent: MASTER_PROJECT }) })),
     notes: items.filter((w) => w.note).map(({ key, kind, id, title, detail, project, x, y, w, h }) => ({ key, kind, id, title, detail, project, x, y, w, h })),
     // Every kept colour, live or not.
-    colors: Object.entries(colors).map(([project, color]) => ({ project, color })),
+    colors: [...Object.entries(colors).map(([project, color]) => ({ project, color })), ...Object.values(sharedColors)],
   };
 }
 

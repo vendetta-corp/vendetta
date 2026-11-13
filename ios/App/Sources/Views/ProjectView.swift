@@ -123,7 +123,7 @@ struct ProjectView: View {
         .toolbar {
             // The title in the project's colour, as its row's tile shows it.
             ToolbarItem(placement: .principal) {
-                let color = model.projectColor(project)
+                let color = model.projectColor(project, group: group?.id)
                 HStack(spacing: 8) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 12, weight: .medium))
@@ -149,11 +149,11 @@ struct ProjectView: View {
             }
             }
             // Its Color, and in Simple mode otherwise only what a container project has: Share and its Machine.
-            if model.colorable(project) || offersSharing {
+            if colorTarget != nil || offersSharing {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        if model.colorable(project) {
-                            ProjectColorMenu(project: project)
+                        if let target = colorTarget {
+                            ProjectColorMenu(project: target.project, person: target.person)
                         }
                         if !offersSharing {
                             EmptyView()
@@ -252,6 +252,7 @@ struct ProjectView: View {
     private var group: ProjectGroup? { model.listing.groups.values.first { $0.name == project } }
     /// Leave, Share, Machine, or Run in a Container: none for the Master's project, nor in Simple mode outside a container.
     private var offersSharing: Bool { !isMaster && !(model.simple && group?.sharedBy == nil && group?.machine == nil) }
+    private var colorTarget: (project: String, person: String?)? { model.colorTarget(project, group: group?.id) }
     private var isMaster: Bool { model.listing.topics.values.contains { $0.master && model.listing.projectName($0) == project } }
     private var receivedProjectShare: WireReceivedShare? {
         model.shares?.received(group: group?.id)

@@ -722,7 +722,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                           "message": "canvas_color needs a project and a color from 0 to 11"])
                     return
                 }
-                if !project.isEmpty { Self.projectColors[project] = UInt32(color) }
+                // A shared project's apart from the owner's own of that name, as `project@person`.
+                let person = frame["args"]["person"].string
+                if !project.isEmpty { Self.projectColors[person.map { "\(project)@\($0)" } ?? project] = UInt32(color) }
                 value = [:]
             case "canvas_tidy":
                 Self.exitedSent["canvas_tidy"] = frame["args"]["exited"] == true

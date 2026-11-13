@@ -346,7 +346,12 @@ extension MockSocket {
             }),
             "frames": .array(frames),
             // Every kept colour, live or not.
-            "colors": .array(colors.sorted { $0.key < $1.key }.map { ["project": .string($0.key), "color": .number(Double($0.value))] }),
+            "colors": .array(colors.sorted { $0.key < $1.key }.map { key, color in
+                let parts = key.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                var kept: [String: JSON] = ["project": .string(parts[0]), "color": .number(Double(color))]
+                if parts.count == 2 { kept["person"] = .string(parts[1]) }
+                return .object(kept)
+            }),
         ]
     }
 

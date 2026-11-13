@@ -341,7 +341,7 @@ export function createSharing(d: SharingDeps) {
 
   const sharesValue = () => ({
     given: given.map((s) => ({ ...s })),
-    received: received.map(({ person, ...s }) => ({ ...s, state: stateOf(person) })),
+    received: received.map((s) => ({ ...s, state: stateOf(s.person) })),
   });
   /** This person's own chats in a container project's machine. */
   const projectChats = (name: string) => Object.keys(d.machines).filter((id) => d.machines[id].name === name && d.topics[id] && !sharedTopics[id]);

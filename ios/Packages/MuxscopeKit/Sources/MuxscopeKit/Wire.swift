@@ -750,13 +750,16 @@ public struct WireReceivedShare: Codable, Equatable, Sendable {
 	public let group: String?
 	/// The sharer's display name.
 	public let by: String
+	/// The sharer's person name, which `canvas_color` takes with the project.
+	public let person: String
 	public let state: WirePeerState
 
-	public init(id: String, project: String, group: String?, by: String, state: WirePeerState) {
+	public init(id: String, project: String, group: String?, by: String, person: String, state: WirePeerState) {
 		self.id = id
 		self.project = project
 		self.group = group
 		self.by = by
+		self.person = person
 		self.state = state
 	}
 }

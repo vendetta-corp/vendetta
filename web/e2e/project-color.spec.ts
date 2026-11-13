@@ -3,6 +3,8 @@
 import { type Page, expect, test } from "@playwright/test";
 import { agentsSent, open } from "./helpers";
 
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+
 test.use({ viewport: { width: 390, height: 844 } });
 
 const context = (page: Page) => page.evaluate(() => document.documentElement.dataset.context ?? null);
@@ -63,4 +65,36 @@ test("a team's manager colour moves off its project's new colour", async ({ page
     await page.evaluate(() => (location.hash = "#/"));
     await expect.poll(() => context(page)).toBeNull();
   }
+});
+
+test.describe("shared", () => {
+  test.afterAll(async () => {
+    await fetch(`${MOCK}/sharing?off`);
+  });
+
+  test("a project another person shares takes a colour named with their person, its own same-named one untouched", async ({ page }) => {
+    await fetch(`${MOCK}/reset`);
+    await fetch(`${MOCK}/sharing?on`);
+    const picks = agentsSent(page, "canvas_color");
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.reload();
+    await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+    const title = "recipes · Ana";
+    const grey = await barColor(page, title);
+    await page.getByRole("button", { name: `Actions for ${title}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "Color" }).click();
+    await page.getByRole("menuitemradio", { name: "Violet" }).click();
+    await expect.poll(() => picks.length).toBe(1);
+    expect(picks[0]).toEqual({ project: "recipes", color: 8, person: "ana" });
+    await expect.poll(() => barColor(page, title)).not.toBe(grey);
+    await page.screenshot({ path: "test-results/project-color-shared-list.png" });
+
+    // Its page offers it too, the new one checked.
+    await page.evaluate((t) => (location.hash = `#/project/${encodeURIComponent(t)}`), title);
+    await expect.poll(() => context(page)).not.toBeNull();
+    await page.getByRole("button", { name: "Color" }).click();
+    await expect(page.getByRole("menuitemradio", { name: "Violet" })).toHaveAttribute("aria-checked", "true");
+    await page.screenshot({ path: "test-results/project-color-shared-page.png" });
+  });
 });
