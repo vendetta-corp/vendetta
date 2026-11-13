@@ -102,7 +102,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         socket = tmux("display-message", "-p", "#{socket_path}")
         # The chooser finds agents through an owned worker serving this server.
         worker_config = temp / "worker.toml"
-        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n[master]\nproject = "z-custom-master"\n')
+        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n[master]\nproject = "z-custom-master"\n'
+                                 + owned_worker.TMUX_KEYS)
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
         # The Master is called Master wherever it is listed, and keeps that name.
         rpc = owned_worker.Control(ENV)
