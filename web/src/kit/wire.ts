@@ -1107,9 +1107,9 @@ export type UploadKind = "photo" | "voice" | "document" | "video";
 export interface Upload {
 	kind: UploadKind;
 	mime: string;
-	/** The file, base64; absent for a video. */
+	/** The file, base64; absent for an uploaded one. */
 	data?: string;
-	/** A video's complete upload (`upload_start`). */
+	/** A video's or large document's complete upload (`upload_start`). */
 	upload?: string;
 	file_name?: string;
 	/**
@@ -1119,10 +1119,12 @@ export interface Upload {
 	duration?: number;
 }
 
-/** Starts or resumes the upload of an owner's video. */
+/** Starts or resumes the upload of an owner's video or document. */
 export interface UploadStart {
 	/** The client's ID for it, unique on the device. */
 	upload: string;
+	/** `video` or `document`. */
+	kind: UploadKind;
 	mime: string;
 	size: number;
 	file_name?: string;

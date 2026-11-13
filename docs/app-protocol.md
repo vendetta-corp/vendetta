@@ -260,7 +260,7 @@ the client sends).
 | Request | Reply |
 |---|---|
 | `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
-| `upload_start {upload, mime, size, file_name?}` | `upload_status` (see [Owner videos](#owner-videos)) |
+| `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
 | `press {topic, message, data}` | later `toast {text}` and router output |
@@ -292,7 +292,8 @@ agent's to its chat as the [reference](#references) to its
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
 notes are AAC `.m4a`, WAV, MP3, Ogg Opus, or WebM Opus up to 32 MiB and must be
-sent alone; documents are up to 20 MiB; videos are [uploaded first](#owner-videos).
+sent alone; documents are up to 20 MiB inline, or 256 MiB [uploaded first](#uploads), as videos
+always are.
 The server measures each recording, and
 its length is what the message's blob `duration` shows, whatever the client
 declared. A voice note is never refused for its length: past
@@ -308,40 +309,44 @@ and one to any other text gives the agent up to 2,000 characters of that text as
 quoted context. A `reply_to` the server no longer holds fails the send, except
 with [marks](#marks).
 
-### Owner videos
+### Uploads
 
-A video the owner sends is uploaded in pieces first, then named by a `send` or an
-[`agents create`](#a-new-agents-first-message) attachment
-`{kind:"video", mime, upload, file_name?}`, which carries no `data`. It must be what an
-agent's video may be: `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio or
-none, up to 256 MiB. Clients convert anything else before uploading it.
+A video the owner sends, and a document too large to send inline, is uploaded in
+pieces first, then named by a `send` or [`agents create`](#a-new-agents-first-message)
+attachment `{kind, mime, upload, file_name?}` (`kind` `video` or `document`), which
+carries no `data`. Either is up to 256 MiB. A video must be what an agent's video may
+be: `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio or none; clients
+convert anything else before uploading it, or send it as a document.
 
-- `upload_start {upload, mime, size, file_name?}` starts or resumes one. `upload` is
-  the client's ID for it (1 to 64 characters, unique on that device), `size` its bytes.
+- `upload_start {upload, kind, mime, size, file_name?}` starts or resumes one. `upload`
+  is the client's ID for it (1 to 64 characters, unique on that device), `size` its bytes.
+  The same ID with another `kind`, `mime`, or `size` starts over.
 - `upload_chunk {upload, offset, data}` adds `data` (base64, at most 4 MiB decoded) at
   `offset`, which must be what the server holds so far; any other offset adds nothing.
 - Both reply `upload_status {upload, received, size, chunk, complete?, message?}`:
   `received` the bytes held, from which the client continues, and `chunk` the piece
-  size to send. Once `received` reaches `size` the server checks the video and replies
-  `complete: true`, or `message` saying why it was refused. A `message` (an unknown
-  upload's chunk, a refused or evicted upload) means the server no longer holds it: the
-  client starts it again from 0 or gives up and says why.
+  size to send. Once `received` reaches `size` the server checks it (a video as above)
+  and replies `complete: true`, or `message` saying why it was refused. A `message` (an
+  unknown upload's chunk, a refused or evicted upload) means the server no longer holds
+  it: the client starts it again from 0 or gives up and says why.
 - `upload_cancel {upload}` removes it. Clients cancel an upload when the owner removes
-  the video, once the message that named it is `accepted`, and once an `agents create`
+  the file, once the message that named it is `accepted`, and once an `agents create`
   naming it replied.
 
-A `send` naming an upload that is not `complete` fails. A complete upload stays until
-cancelled, so a failed send is sent again without uploading again. Uploads are held per
-device, privately, at most 4 on a device (starting a fifth removes its least recently
-used) and 1 GiB in all; one untouched for 24 hours is removed, and none survive a
-plugin restart. A connection that drops mid-upload resumes with `upload_start`.
+A `send` naming an upload that is not `complete`, or of another `kind`, fails. A
+complete upload stays until cancelled, so a failed send is sent again without uploading
+again. Uploads are held per device, privately, at most 4 on a device (starting a fifth
+removes its least recently used) and 1 GiB in all; one untouched for 24 hours is
+removed, and none survive a plugin restart. A connection that drops mid-upload resumes
+with `upload_start`. A send's uploads are at most 1 GiB together.
 
-The video is kept like an agent's (a private copy named by its hash), and the owner's
-message shows it as a `video` message (an `album` with its other attachments), played and
-[marked](#marks) like an agent's. The agent gets it as a private local file the
-prompt names with its quoted metadata, kept 24 hours, as documents; a project
-[machine](machines.md)'s agent cannot take one yet. A send's videos are at most 1 GiB
-together.
+An uploaded file is kept like an agent's media, a private copy named by its hash, its
+blob an `m-` ID that `media` streams. A video shows as a `video` message (an `album`
+with its other attachments), played and [marked](#marks) like an agent's. A document
+shows as a `document` message; its URL always answers as a download
+(`application/octet-stream`, `Content-Disposition: attachment`). The agent gets each as a
+private local file the prompt names with its quoted metadata, kept 24 hours, as inline
+documents; a project [machine](machines.md)'s agent cannot take one yet.
 
 A Claude Code session's main-loop permission dialog comes as a message naming the
 call, `Approval needed`, with `Allow` and `Deny` buttons bound to that dialog of that

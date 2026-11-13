@@ -1777,7 +1777,7 @@ pub enum UploadKind {
     Photo,
     Voice,
     Document,
-    /// A video uploaded in pieces first, named by `upload`.
+    /// A video, uploaded in pieces first and named by `upload`.
     Video,
 }
 
@@ -1788,10 +1788,10 @@ pub enum UploadKind {
 pub struct Upload {
     pub kind: UploadKind,
     pub mime: String,
-    /// The file, base64; absent for a video.
+    /// The file, base64; absent for an uploaded one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
-    /// A video's complete upload (`upload_start`).
+    /// A video's or large document's complete upload (`upload_start`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1802,12 +1802,14 @@ pub struct Upload {
     pub duration: Option<u32>,
 }
 
-/// Starts or resumes the upload of an owner's video.
+/// Starts or resumes the upload of an owner's video or document.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UploadStart {
     /// The client's ID for it, unique on the device.
     pub upload: String,
+    /// `video` or `document`.
+    pub kind: UploadKind,
     pub mime: String,
     pub size: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
