@@ -718,13 +718,20 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     // Players open several media streams; they never take the app's slots.
     if crate::app_media::is_media(&stream)? {
         let Some(_slot) = Slot::take(&shared.media_active, crate::app_media::CONNECTIONS) else {
-            return Ok(());
+            return crate::app_media::busy(stream);
         };
-        return crate::app_media::serve(
+        let served = crate::app_media::serve(
             stream,
             |token| media_lookup(shared, token),
             |token| media_granted(shared, token),
         );
+        // A player cancelling a request closes its connection: only the rest is news.
+        if let Err(error) = &served
+            && !crate::app_media::reader_left(error)
+        {
+            eprintln!("app media response ended early: {error:#}");
+        }
+        return served;
     }
     let Some(_slot) = Slot::take(&shared.app_active, MAX_CONNECTIONS) else {
         return Ok(());

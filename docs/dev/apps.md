@@ -31,6 +31,9 @@ synthetic loopback model traffic link a photo, a video, audio files, and a video
 tracks, streams their ranges, sends marks and cue suggestions and checks the exact prompt, and
 checks the history copies after a restart;
 then spoken marks through a stand-in `[plugins.speech.transcription] command`, a failing and a slow clip.
+Media serving changes also run `python3 tests/app_media_link.py`, which streams an 8 MiB
+owner photo from the real plugin to readers that pause, through a throttling relay that cuts
+connections, and in a burst of 20 at once, and checks every byte arrives.
 Job changes in messaging also run `python3 tests/app_jobs.py`, which has the real plugin carry a
 stand-in worker's just-started `instance_add` to a device, listed and through its events.
 Changes to how chats sync or questions show also run `python3 tests/app_question.py`, which has

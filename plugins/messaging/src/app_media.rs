@@ -16,27 +16,50 @@ use std::{
 use crate::media_store::Meta;
 
 pub(crate) const PREFIX: &str = "/media/";
-/// Media connections at once, apart from the app's own.
-pub(crate) const CONNECTIONS: usize = 8;
+/// Media connections at once, apart from the app's own: players open several
+/// streams each, a proxy pools its own, and kept-copy downloads run beside them.
+pub(crate) const CONNECTIONS: usize = 32;
 const URL_LIFETIME_MS: i64 = 60 * 60 * 1000;
 const URLS_PER_DEVICE: usize = 64;
 const MAX_HEAD: usize = 8 * 1024;
 const HEAD_DEADLINE: Duration = Duration::from_secs(5);
-const IDLE: Duration = Duration::from_secs(15);
-/// A write that moves nothing for this long ends the connection.
-const STALL: Duration = Duration::from_secs(15);
-const LIFETIME: Duration = Duration::from_secs(10 * 60);
 const MAX_REQUESTS: usize = 100;
-/// How often a response being sent rechecks its URL, so revoking the device
-/// ends it.
-#[cfg(not(test))]
-const REVALIDATE: Duration = Duration::from_secs(1);
-#[cfg(test)]
-const REVALIDATE: Duration = Duration::ZERO;
+
+/// How long a connection waits, and for what.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bounds {
+    /// Between requests on a kept-alive connection.
+    pub idle: Duration,
+    /// A response whose reader takes nothing for this long ends: a paused
+    /// player stops reading once its buffer is full, and reads on when it plays.
+    pub stall: Duration,
+    /// A connection this old takes no further request; a response under way
+    /// goes on, bounded by its URL's hour and by `stall`.
+    pub lifetime: Duration,
+    /// How often a response being sent, or waiting on its reader, rechecks
+    /// its URL, so revoking the device ends it.
+    pub revalidate: Duration,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            idle: Duration::from_secs(15),
+            stall: Duration::from_secs(5 * 60),
+            lifetime: Duration::from_secs(10 * 60),
+            // Every chunk in tests, so a revocation lands within one.
+            revalidate: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                Duration::from_secs(1)
+            },
+        }
+    }
+}
 
 /// What answering a connection's requests needs.
 struct Serving<'a> {
-    born: Instant,
+    bounds: Bounds,
     lookup: &'a dyn Fn(&str) -> Found,
     /// Whether a token still grants its copy, rechecked while a response is sent.
     granted: &'a dyn Fn(&str) -> bool,
@@ -261,8 +284,9 @@ fn range(header: Option<&str>, size: u64) -> Range {
     let Some(spec) = header.and_then(|value| value.trim().strip_prefix("bytes=")) else {
         return Range::Whole;
     };
+    // Several ranges: answered whole, as RFC 9110 lets a server.
     if spec.contains(',') {
-        return Range::Unsatisfiable;
+        return Range::Whole;
     }
     let Some((start, end)) = spec.trim().split_once('-') else {
         return Range::Whole;
@@ -301,20 +325,34 @@ pub(crate) fn serve(
     lookup: impl Fn(&str) -> Found,
     granted: impl Fn(&str) -> bool,
 ) -> Result<()> {
+    serve_within(stream, Bounds::default(), lookup, granted)
+}
+
+pub(crate) fn serve_within(
+    stream: TcpStream,
+    bounds: Bounds,
+    lookup: impl Fn(&str) -> Found,
+    granted: impl Fn(&str) -> bool,
+) -> Result<()> {
     let born = Instant::now();
     let serving = Serving {
-        born,
+        bounds,
         lookup: &lookup,
         granted: &granted,
     };
-    stream.set_write_timeout(Some(STALL))?;
+    // Short, so a reader that waits still has its URL checked.
+    stream.set_write_timeout(Some(bounds.revalidate.max(Duration::from_millis(10))))?;
     let mut heads = Heads {
         stream: stream.try_clone()?,
         buffer: Vec::new(),
     };
     let mut out = stream;
     for count in 1..=MAX_REQUESTS {
-        let wait = if count == 1 { HEAD_DEADLINE } else { IDLE };
+        let wait = if count == 1 {
+            HEAD_DEADLINE
+        } else {
+            bounds.idle
+        };
         let Some(head) = heads.next(wait)? else {
             return Ok(());
         };
@@ -341,7 +379,7 @@ pub(crate) fn serve(
             || header(&headers, "connection")
                 .is_some_and(|value| value.eq_ignore_ascii_case("close"))
             || count == MAX_REQUESTS
-            || born.elapsed() >= LIFETIME;
+            || born.elapsed() >= bounds.lifetime;
         answer(&mut out, method, target, &headers, close, &serving)?;
         if close {
             return Ok(());
@@ -358,8 +396,9 @@ fn answer(
     close: bool,
     serving: &Serving,
 ) -> Result<()> {
+    let stall = serving.bounds.stall;
     let plain = |out: &mut TcpStream, status: &str, extra: &[(&str, String)]| {
-        respond(out, status, extra, 0, close)
+        respond(out, status, extra, 0, close, stall)
     };
     if method != "GET" && method != "HEAD" {
         return plain(
@@ -421,7 +460,7 @@ fn answer(
             );
         }
     };
-    respond(out, status, &fields, length, close)?;
+    respond(out, status, &fields, length, close, stall)?;
     if method == "HEAD" {
         return Ok(());
     }
@@ -429,24 +468,89 @@ fn answer(
     let mut left = length;
     let mut buffer = vec![0; CHUNK];
     let mut checked = Instant::now();
-    while left > 0 {
-        if serving.born.elapsed() >= LIFETIME {
-            bail!("Media connection outlived its bound");
-        }
-        if checked.elapsed() >= REVALIDATE {
+    let mut still_granted = || {
+        if checked.elapsed() >= serving.bounds.revalidate {
             if !(serving.granted)(token) {
                 bail!("The media URL was revoked while being sent");
             }
             checked = Instant::now();
         }
+        Ok(())
+    };
+    while left > 0 {
+        still_granted()?;
         let want = left.min(CHUNK as u64) as usize;
         file.read_exact(&mut buffer[..want])
             .context("The media copy changed while being sent")?;
-        out.write_all(&buffer[..want])?;
+        send_all(
+            out,
+            &buffer[..want],
+            serving.bounds.stall,
+            &mut still_granted,
+        )?;
         left -= want as u64;
     }
     out.flush()?;
     Ok(())
+}
+
+/// Writes all of `bytes` while the reader takes some within `stall`,
+/// rechecking the URL with `still_granted` while it waits.
+fn send_all(
+    out: &mut TcpStream,
+    mut bytes: &[u8],
+    stall: Duration,
+    still_granted: &mut dyn FnMut() -> Result<()>,
+) -> Result<()> {
+    let mut moved = Instant::now();
+    while !bytes.is_empty() {
+        match out.write(bytes) {
+            Ok(0) => bail!("The media connection closed"),
+            Ok(written) => {
+                bytes = &bytes[written..];
+                moved = Instant::now();
+            }
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if moved.elapsed() >= stall {
+                    bail!("The media reader took nothing for {}s", stall.as_secs());
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+        still_granted()?;
+    }
+    Ok(())
+}
+
+/// Refuses a media connection over the limit with 503, so a player or proxy
+/// sees why instead of a closed connection.
+pub(crate) fn busy(mut stream: TcpStream) -> Result<()> {
+    respond(
+        &mut stream,
+        "503 Service Unavailable",
+        &[("Retry-After", "1".into())],
+        0,
+        true,
+        HEAD_DEADLINE,
+    )?;
+    // Its unread head would turn the close into a reset that loses the answer.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let mut drain = [0; MAX_HEAD];
+    let _ = stream.read(&mut drain);
+    Ok(())
+}
+
+/// Whether a response ended because its reader closed the connection, as a
+/// player does on every seek.
+pub(crate) fn reader_left(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+        matches!(
+            error.kind(),
+            ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+        )
+    }) || error.to_string() == "The media connection closed"
 }
 
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -462,6 +566,7 @@ fn respond(
     headers: &[(&str, String)],
     length: u64,
     close: bool,
+    stall: Duration,
 ) -> Result<()> {
     let mut text = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n",
@@ -471,7 +576,7 @@ fn respond(
         text.push_str(&format!("{name}: {value}\r\n"));
     }
     text.push_str("\r\n");
-    out.write_all(text.as_bytes())?;
+    send_all(out, text.as_bytes(), stall, &mut || Ok(()))?;
     out.flush()?;
     Ok(())
 }
