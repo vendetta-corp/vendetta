@@ -33,7 +33,8 @@ Stop any other poller for the same bot.
 **New conversations.** Message an unbound topic to open a picker, then:
 
 1. Choose a project (recently active first) or type a project name or path.
-2. Choose omp or Claude and a profile, then press **Start**.
+2. Choose a provider the worker launches (`[harnesses]`), and for omp or Claude a
+   profile, then press **Start**. It starts on the worker's launch host (`[launch] host`).
 3. Once the agent is identified, choose whether your first message becomes its
    prompt.
 
