@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import { MOCK, open } from "./helpers";
 
-for (const width of [1500, 1600, 1920, 2200]) {
+for (const width of [1280, 1440, 1600, 1920, 2200]) {
   test(`the inspector fits at ${width} pixels`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await open(page, "#/topic/t1");
@@ -29,3 +29,25 @@ for (const width of [1500, 1600, 1920, 2200]) {
     if (process.env.COMPOSER_SHOTS) await page.screenshot({ path: `${process.env.COMPOSER_SHOTS}/inspector-${width}.png` });
   });
 }
+
+test("from 1280 pixels the inspector shows beside a chat, hides and shows again from its header, and stays as left", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, "#/topic/t1");
+  const inspector = page.getByRole("complementary", { name: /^About / });
+  const head = page.getByRole("main", { name: "Web client parity" }).locator(".chat__head");
+  await expect(inspector).toBeVisible();
+  await head.getByRole("button", { name: "Hide details" }).click();
+  await expect(inspector).toHaveCount(0);
+  // Hidden, the header offers Status and Terminal itself again.
+  await expect(head.getByRole("button", { name: "Check status" })).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await expect(head.getByRole("button", { name: "Show details" })).toBeVisible();
+  await expect(inspector).toHaveCount(0);
+  await head.getByRole("button", { name: "Show details" }).click();
+  await expect(inspector).toBeVisible();
+  // Narrower, there is no room: no inspector and no toggle.
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(inspector).toHaveCount(0);
+  await expect(head.getByRole("button", { name: /details$/ })).toHaveCount(0);
+});

@@ -348,6 +348,8 @@ export class AppStore {
   deleting: ReadonlySet<string> = new Set();
   pairingError?: string;
   inspection?: Inspection;
+  /** The inspector beside a chat, where there is room for it: shown unless the owner hid it, remembered. */
+  inspectorOpen: boolean = readLocal<unknown>("inspectorOpen", true) !== false;
   /** The inspector's view beside a chat, kept across chats and reloads. */
   inspectorView: InspectorView | undefined = (["status", "terminal", "team"] as const).find((v) => v === readLocal<unknown>("inspectorView", null));
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
@@ -1445,6 +1447,13 @@ export class AppStore {
     this.inspection = undefined;
     if (this.inspectorView !== "team") this.inspectorView = undefined;
     writeLocal("inspectorView", this.inspectorView ?? null);
+    this.changed();
+  }
+
+  /** Shows or hides the inspector beside a chat, remembered. */
+  toggleInspector(open = !this.inspectorOpen) {
+    this.inspectorOpen = open;
+    writeLocal("inspectorOpen", open);
     this.changed();
   }
 
