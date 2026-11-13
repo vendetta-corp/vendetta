@@ -1,5 +1,5 @@
-//! `muxscope agent` and `muxscope hub`: what an agent, or a person, uses to
-//! control other agents. A client of the worker's control socket, like the
+//! `muxscope agent` and `muxscope service`: what an agent, or a person, uses
+//! to control other agents and call plugins' services. A client of the worker's control socket, like the
 //! chooser and the apps; the core performs every check.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -339,14 +339,17 @@ pub(crate) enum Command {
     },
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum HubOperation {
-    Snapshot,
-    Mutate,
-    Resolve,
-    Context,
-    RecordChange,
-    ValidateReminder,
+#[derive(clap::Subcommand)]
+pub(crate) enum ServiceCommand {
+    /// Every service, its plugin, and who may call each method.
+    List,
+    /// Calls METHOD of SERVICE; ARGS is a JSON object, "-" reads it from stdin.
+    /// The worker checks the method lets this process call it.
+    Call {
+        service: String,
+        method: String,
+        args: Option<String>,
+    },
 }
 
 /// Which agents a reference may name.
@@ -372,25 +375,22 @@ pub(crate) fn command(command: Command) -> Result<()> {
     finish(result)
 }
 
-/// `muxscope hub OPERATION [REQUEST]`: the Personal Hub plugin's service
-/// through the worker, which checks the caller is the configured Master.
-pub(crate) fn hub(operation: HubOperation, request: Option<String>) -> Result<()> {
-    let method = match operation {
-        HubOperation::Snapshot => "snapshot",
-        HubOperation::Mutate => "mutate",
-        HubOperation::Resolve => "resolve",
-        HubOperation::Context => "context",
-        HubOperation::RecordChange => "record_change",
-        HubOperation::ValidateReminder => "validate_reminder",
+/// `muxscope service`: the services plugins serve, through the worker.
+pub(crate) fn service(command: ServiceCommand) -> Result<()> {
+    let result = match command {
+        ServiceCommand::List => worker().and_then(|client| client.call("services", json!({}))),
+        ServiceCommand::Call {
+            service,
+            method,
+            args,
+        } => json_argument(args.as_deref(), "{}").and_then(|args| {
+            ensure!(args.is_object(), "ARGS must be a JSON object");
+            worker()?.call(
+                "service_call",
+                json!({"service": service, "method": method, "args": args}),
+            )
+        }),
     };
-    let result = json_argument(request.as_deref(), "{}").and_then(|request| {
-        ensure!(request.is_object(), "The request must be a JSON object");
-        worker()?.call(
-            "service_call",
-            serde_json::json!({"service": "personal-hub",
-                "method": method, "args": request}),
-        )
-    });
     finish(result)
 }
 

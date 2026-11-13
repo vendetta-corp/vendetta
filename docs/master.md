@@ -42,7 +42,8 @@ unless another one is set.
 | `notify` | A manager flags its reply to a team update as needing you, so it alerts. |
 
 `muxscope schedule`, `muxscope alert`, and `muxscope timer` set up work for later, and
-`muxscope hub OPERATION [REQUEST]` reaches the [Personal Hub](tasks.md) for the Master.
+`muxscope service call SERVICE METHOD [ARGS]` calls a plugin's [service](protocol.md#services),
+such as the [Personal Hub](tasks.md)'s for the Master.
 
 Limits that keep it safe:
 

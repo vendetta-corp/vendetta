@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private Hub authorization from real `muxscope hub` children in isolated tmux panes:
+"""Private Hub authorization from real `muxscope service call personal-hub` children in isolated tmux panes:
 the owned worker supervises the real `muxscope-personal-hub` plugin, whose service
 only the configured Master's descendants may call."""
 import ctypes
@@ -50,7 +50,8 @@ def agent(root, role, socket, binary):
             if response.exists():
                 continue
             # The agent runs the CLI, as its shell would.
-            done = subprocess.run([str(binary), 'hub', json.loads(request.read_text())['operation']],
+            done = subprocess.run([str(binary), 'service', 'call', 'personal-hub',
+                                   json.loads(request.read_text())['operation']],
                                   capture_output=True, text=True, timeout=30)
             atomic_json(response, {'code': done.returncode, 'stdout': done.stdout, 'stderr': done.stderr})
         time.sleep(.02)

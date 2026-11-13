@@ -315,7 +315,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # conversation; ambiguity never starts a new one, and resuming needs master.start.command.
 # They cannot be edited; pausing, running now, and deleting work. A run whose outcome
 # is uncertain is never replayed; consumed one-time intents never return.
-# Submission is not delivery. `muxscope hub` task operations require configured master
+# Submission is not delivery. The hub's task operations (`muxscope service call
+# personal-hub METHOD`) require configured master
 # process ancestry. Same-user processes are not an OS security boundary; context/change
 # tools expose project knowledge only.
 # The adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.

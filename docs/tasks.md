@@ -40,7 +40,7 @@ How it works:
 - In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
   open. See [Tasks in the chooser](#tasks-in-the-chooser).
 - The [HUD's to-do section](hud.md#desktop-hud) keeps them on screen.
-- Only the Master can use `muxscope hub snapshot`, `mutate`, and `resolve`: the
+- Only the Master can use `muxscope service call personal-hub snapshot`, `mutate`, and `resolve`: the
   worker checks that the Master runs the command.
 - Reminders and captures are the plugin's schedules. The schedules screen shows them;
   they can be paused, run now, or deleted, never edited.

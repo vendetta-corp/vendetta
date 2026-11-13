@@ -146,12 +146,10 @@ enum Action {
         #[command(subcommand)]
         command: agent_cli::Command,
     },
-    /// The Personal Hub, for the configured Master: REQUEST is a JSON object,
-    /// "-" reads it from stdin.
-    Hub {
-        #[arg(value_enum)]
-        operation: agent_cli::HubOperation,
-        request: Option<String>,
+    /// Services plugins serve: list them, or call one's method through the worker.
+    Service {
+        #[command(subcommand)]
+        command: agent_cli::ServiceCommand,
     },
     /// Start the configured Master through the shared guarded managed launcher.
     MasterStart,
@@ -381,8 +379,8 @@ fn main() -> Result<()> {
     if let Some(Action::Agent { command }) = cli.command {
         return agent_cli::command(command);
     }
-    if let Some(Action::Hub { operation, request }) = cli.command {
-        return agent_cli::hub(operation, request);
+    if let Some(Action::Service { command }) = cli.command {
+        return agent_cli::service(command);
     }
     if let Some(Action::Hook { provider }) = &cli.command {
         let _ = hooks::record(*provider);
