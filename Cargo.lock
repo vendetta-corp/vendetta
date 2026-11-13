@@ -2473,10 +2473,12 @@ name = "muxscope-voice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "muxscope-credentials",
  "muxscope-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "ureq",
 ]
 

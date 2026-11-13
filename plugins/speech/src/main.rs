@@ -48,18 +48,20 @@ struct Settings {
     narration: Option<NarrationSettings>,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum VoiceProvider {
-    ElevenLabs,
+/// `[plugins.speech.narration]`: `provider` picks the voice, the other keys are its.
+#[derive(Deserialize)]
+#[serde(tag = "provider", rename_all = "lowercase")]
+enum NarrationSettings {
+    /// A local program, such as Piper: text on stdin, MP3 out.
+    Command(muxscope_voice::CommandSettings),
+    ElevenLabs(ElevenLabsTable),
 }
 
-/// `[plugins.speech.narration]`.
+/// `provider = "elevenlabs"`.
 // No Debug: the credential command may name sensitive references.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NarrationSettings {
-    provider: VoiceProvider,
+struct ElevenLabsTable {
     token: TokenSource,
     /// The provider's voice ID.
     voice: String,
@@ -97,18 +99,24 @@ fn build(settings: Settings) -> Result<speech::Speech> {
         .transpose()?;
     let narration = settings
         .narration
-        .map(|table| -> Result<_> {
-            let VoiceProvider::ElevenLabs = table.provider;
-            let voice = muxscope_voice::ElevenLabsSettings {
-                token: table.token,
-                voice: table.voice,
-                model: table.model,
-                timeout_seconds: table.timeout_seconds,
-            };
-            voice.validate().context("plugins.speech.narration")?;
-            let endpoint = muxscope_voice::endpoint(table.endpoint.as_deref())?;
-            Ok(Box::new(muxscope_voice::ElevenLabs::new(&voice, &endpoint))
-                as Box<dyn muxscope_voice::Voice>)
+        .map(|table| -> Result<Box<dyn muxscope_voice::Voice>> {
+            match table {
+                NarrationSettings::Command(command) => {
+                    command.validate().context("plugins.speech.narration")?;
+                    Ok(Box::new(muxscope_voice::Command::new(&command)))
+                }
+                NarrationSettings::ElevenLabs(table) => {
+                    let voice = muxscope_voice::ElevenLabsSettings {
+                        token: table.token,
+                        voice: table.voice,
+                        model: table.model,
+                        timeout_seconds: table.timeout_seconds,
+                    };
+                    voice.validate().context("plugins.speech.narration")?;
+                    let endpoint = muxscope_voice::endpoint(table.endpoint.as_deref())?;
+                    Ok(Box::new(muxscope_voice::ElevenLabs::new(&voice, &endpoint)))
+                }
+            }
         })
         .transpose()?;
     Ok(speech::Speech::new(transcriber, narration))
@@ -222,7 +230,14 @@ mod tests {
             .unwrap();
         assert_eq!(offer["transcription"], "command");
         assert_eq!(offer["narration"], true);
+        let piper = "[plugins.speech.narration]\nprovider = 'command'\n\
+            command = ['/usr/local/bin/speak', '{output}']\ntimeout_seconds = 20\n";
+        assert!(parse(piper).is_ok());
         for bad in [
+            "[plugins.speech.narration]\nprovider = 'command'\ncommand = []\n",
+            "[plugins.speech.narration]\nprovider = 'command'\ncommand = ['x']\nvoice = 'abc'\n",
+            "[plugins.speech.narration]\nprovider = 'command'\ncommand = ['x']\ntimeout_seconds = 900\n",
+            "[plugins.speech.narration]\nprovider = 'piper'\ncommand = ['x']\n",
             "[plugins.speech]\nunknown = 1\n",
             "[plugins.speech.transcription]\nprovider = 'openai'\n",
             "[plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'a b'\n",

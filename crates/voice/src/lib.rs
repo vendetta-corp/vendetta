@@ -1,7 +1,13 @@
-//! Reading text aloud through a voice service, one piece at a time, each piece
-//! carrying on from those before it. Each provider is an adapter behind
-//! [`Voice`]; ElevenLabs is the first. Credentials come from their source at
-//! the start of each reading, are held only while it lasts, and never stored.
+//! Reading text aloud through a voice, one piece at a time. Each provider is
+//! an adapter behind [`Voice`]: a local program ([`Command`], such as Piper),
+//! or ElevenLabs, whose pieces carry on from those before them. Credentials
+//! come from their source at the start of each reading, are held only while
+//! it lasts, and never stored.
+mod command;
+pub mod mp3;
+
+pub use command::{Command, CommandSettings, OUTPUT};
+
 use anyhow::{Result, anyhow, ensure};
 use muxscope_credentials::TokenSource;
 use std::{
