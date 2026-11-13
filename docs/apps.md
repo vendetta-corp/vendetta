@@ -244,7 +244,7 @@ buttons, extracts links and the prose to read aloud, sorts history, checks
 schedule times, expands @-mentions, and tells clients which transcript history
 repeats a live message. The clients only render.
 
-The message types are Rust structs in `plugins/messaging/src/app_wire.rs`;
+The message types are Rust structs in `crates/app-wire/src/lib.rs`;
 typeshare generates `web/src/kit/wire.ts` and the iOS kit's `Wire.swift` from
 them. `fixtures/app/` holds frame sequences the server builds, with the state a
 client must reach; both clients' tests replay them.

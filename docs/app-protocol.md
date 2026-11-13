@@ -4,7 +4,7 @@ The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
 loopback address. A private proxy (for example `tailscale serve`) provides TLS.
 Every frame is a JSON text message. IDs are decimal strings. The message,
 topic, and other payload types are defined in
-`plugins/messaging/src/app_wire.rs`, which generates the web client's
+`crates/app-wire/src/lib.rs`, which generates the web client's
 `web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 
 Plain HTTP `GET` and `HEAD` requests on the same port serve the built web

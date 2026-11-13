@@ -1945,6 +1945,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-app-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "typeshare",
+ "typeshare-core",
+]
+
+[[package]]
 name = "muxscope-claude-proxy"
 version = "0.1.0"
 dependencies = [
@@ -2170,6 +2180,7 @@ dependencies = [
  "image-webp",
  "imagesize",
  "libc",
+ "muxscope-app-wire",
  "muxscope-credentials",
  "muxscope-http",
  "muxscope-media",

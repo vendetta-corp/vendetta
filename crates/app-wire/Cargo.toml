@@ -1,0 +1,17 @@
+[package]
+name = "muxscope-app-wire"
+version = "0.1.0"
+edition = "2024"
+description = "The Muxscope app protocol's wire types"
+license = "AGPL-3.0-only"
+
+[lib]
+name = "muxscope_app_wire"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+typeshare.workspace = true
+
+[dev-dependencies]
+typeshare-core.workspace = true

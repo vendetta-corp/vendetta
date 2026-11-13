@@ -246,7 +246,7 @@ needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
-paths = ["plugins/messaging/src/app*.rs", "plugins/messaging/src/app/**", "plugins/messaging/src/app_server/**"]
+paths = ["plugins/messaging/src/app*.rs", "plugins/messaging/src/app/**", "plugins/messaging/src/app_server/**", "crates/app-wire/**"]
 before = ["release"]
 
 [[test]]
@@ -263,7 +263,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/app_jobs.py"
-paths = ["plugins/messaging/src/app_server.rs", "plugins/messaging/src/app_wire.rs"]
+paths = ["plugins/messaging/src/app_server.rs", "crates/app-wire/**"]
 before = ["release"]
 
 [[test]]

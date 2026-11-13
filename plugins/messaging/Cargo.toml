@@ -31,6 +31,7 @@ toml.workspace = true
 tungstenite.workspace = true
 typeshare.workspace = true
 ureq.workspace = true
+muxscope-app-wire = { path = "../../crates/app-wire" }
 muxscope-credentials = { path = "../../crates/credentials" }
 muxscope-http = { path = "../../crates/http" }
 muxscope-media = { path = "../../crates/media" }
