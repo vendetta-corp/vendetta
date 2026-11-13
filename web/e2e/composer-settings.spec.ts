@@ -170,7 +170,9 @@ test("opens a project with all its agents from its header", async ({ page }) => 
   await expect(page).toHaveURL(/#\/project\/acme-art\.shop$/);
   const screen = page.getByRole("main", { name: "acme-art.shop" });
   await expect(screen.locator(".screen__head h1")).toHaveText("acme-art.shop");
-  await expect(screen.getByRole("region", { name: "Agents" }).locator(".row")).toHaveCount(6);
+  // As on iOS, its chats whose manager runs elsewhere are listed too.
+  await expect(screen.getByRole("region", { name: "Agents" }).locator(".row")).toHaveCount(7);
+  await expect(screen.getByRole("region", { name: "Agents" }).locator(".row", { hasText: "Changelog sweep" })).toHaveCount(1);
   await expect(screen.getByRole("region", { name: "Resume" })).toContainText("Old pricing experiment");
   await expect(screen.getByRole("link", { name: /Tasks 1/ })).toBeVisible();
   await screen.getByRole("button", { name: "Pin project" }).click();
