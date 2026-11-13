@@ -72,10 +72,10 @@ public struct DashboardFilter: Codable, Equatable, Hashable, Sendable {
         topics.compactMapValues { $0.managers.isEmpty ? nil : $0.managers }
     }
 
-    /// This filter following the chats' teams.
+    /// This filter following the chats' teams, which also name the managers the team menu offers.
     public func following(_ topics: [String: Topic]) -> DashboardFilter {
         var filter = self
-        filter.teams = managers.isEmpty ? [:] : Self.teams(topics)
+        filter.teams = Self.teams(topics)
         return filter
     }
 
