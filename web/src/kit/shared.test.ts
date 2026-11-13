@@ -10,7 +10,8 @@ import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
 import { parseRuns } from "./schedules";
-import { elapsedText, originLabel, withoutTools } from "./models";
+import { type Message, displayed, elapsedText, fromWire, originLabel, rowsFrom, windowStart, withoutTools } from "./models";
+import type * as Wire from "./wire";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
 import { parseVtt, roleWords, trackTitle } from "./vtt";
@@ -235,5 +236,15 @@ describe("the shared kit's cases", () => {
         });
       }
     }
+  });
+});
+
+describe("a chat's window", () => {
+  it("starts and counts rows as iOS does", () => {
+    const { messages, windows, counts } = fixture("window");
+    const list = (messages as Wire.Message[]).map(fromWire);
+    const show = (thinking: boolean) => (m: Message) => displayed(m, thinking, true);
+    for (const c of windows) expect(windowStart(list, c.rows, show(c.showThinking), c.folding), JSON.stringify(c)).toBe(c.start);
+    for (const c of counts) expect(rowsFrom(list, c.from, show(c.showThinking), c.folding), JSON.stringify(c)).toBe(c.count);
   });
 });
