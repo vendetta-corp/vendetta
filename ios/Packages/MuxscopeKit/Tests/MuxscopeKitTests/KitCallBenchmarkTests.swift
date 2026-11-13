@@ -16,13 +16,6 @@ final class KitCallBenchmarkTests: XCTestCase {
     func testBenchmarkKitCalls() {
         let n = 100_000
         KitBenchmarkTests.each("kit call: kitVersion (string out)", count: n) { for _ in 0..<n { keep(kitVersion()) } }
-        KitBenchmarkTests.each("kit call: canvasDotSpacing (f64 in, f64 out)", count: n) {
-            for i in 0..<n { keep(canvasDotSpacing(zoom: Double(i % 100) / 50)) }
-        }
-        let point = KitPoint(x: 1800, y: -900)
-        KitBenchmarkTests.each("kit call: canvasGlideTravel (record in, record out)", count: n) {
-            for i in 0..<n { keep(canvasGlideTravel(velocity: point, t: Double(i) / Double(n))) }
-        }
         for size in [16, 512, 5_500] {
             let text = String(repeating: "deploy the cache ", count: size / 17 + 1).prefix(size)
             let string = String(text)

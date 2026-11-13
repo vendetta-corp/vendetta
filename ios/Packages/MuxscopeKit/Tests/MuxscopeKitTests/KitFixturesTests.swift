@@ -209,61 +209,12 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
-    // MARK: Canvas and strokes, through the kit's plain C calls
+    // MARK: Strokes, through the kit's plain C calls
 
     func nums(_ value: JSON) -> [Double] { (value.array ?? []).compactMap(\.number) }
-    func point(_ value: JSON) -> CanvasPoint { let v = nums(value); return CanvasPoint(x: v[0], y: v[1]) }
-    func camera(_ value: JSON) -> CanvasCamera { let v = nums(value); return CanvasCamera(x: v[0], y: v[1], zoom: v[2]) }
-    func rect(_ value: JSON) -> CanvasRect { let v = nums(value); return CanvasRect(x: v[0], y: v[1], w: v[2], h: v[3]) }
     func close(_ got: [Double], _ expected: [Double], _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(got.count, expected.count, label, file: file, line: line)
         for (a, b) in zip(got, expected) { XCTAssertEqual(a, b, accuracy: 1e-9, label, file: file, line: line) }
-    }
-
-    func testCanvasMath() throws {
-        let c = try fixture("canvas")
-        for item in c["between"].array ?? [] {
-            let got = CanvasCamera.between(
-                camera(item["from"]), camera(item["to"]), anchor: point(item["anchor"]), progress: item["progress"].number ?? 0)
-            close([got.x, got.y, got.zoom], nums(item["result"]), "between")
-        }
-        for item in c["zoomed_by"].array ?? [] {
-            let got = camera(item["camera"]).zoomed(by: item["factor"].number ?? 0, keeping: point(item["kept"]), at: point(item["at"]))
-            close([got.x, got.y, got.zoom], nums(item["result"]), "zoomed_by")
-        }
-        for item in c["glide"].array ?? [] {
-            let v = nums(item["viewport"])
-            let glide = CanvasGlide(
-                velocity: point(item["velocity"]), camera: camera(item["camera"]),
-                content: item["content"].array == nil ? nil : rect(item["content"]), viewport: CanvasSize(w: v[0], h: v[1]))
-            guard case .object = item["glide"] else {
-                XCTAssertNil(glide, "\(item)")
-                continue
-            }
-            let expected = item["glide"]
-            let got = try XCTUnwrap(glide, "\(item)")
-            close([got.velocity.x, got.velocity.y, got.duration, got.distance.x, got.distance.y],
-                nums(expected["velocity"]) + [expected["duration"].number ?? 0] + nums(expected["distance"]), "glide")
-            let travel = [0, 0.05, 0.2, 1, 10].flatMap { t -> [Double] in
-                let p = got.travel(at: t)
-                return [p.x, p.y]
-            }
-            close(travel, (expected["travel"].array ?? []).flatMap(nums), "travel")
-        }
-        for item in c["edge_route"].array ?? [] {
-            let route = EdgeRoute(parent: rect(item["parent"]), child: rect(item["child"]))
-            close([route.from, route.control1, route.control2, route.to].flatMap { [$0.x, $0.y] },
-                (item["curve"].array ?? []).flatMap(nums), "edge route")
-        }
-        let layout = c["layout"]
-        for item in layout["picture_zoom"].array ?? [] {
-            XCTAssertEqual(CanvasLayout.pictureZoom(item["zoom"].number ?? 0), item["picture"].number, "\(item)")
-        }
-        for item in layout["detail_region"].array ?? [] {
-            let region = CanvasLayout.detailRegion(
-                current: item["current"].array == nil ? nil : rect(item["current"]), visible: rect(item["visible"]))
-            close(region.map { [$0.x, $0.y, $0.w, $0.h] } ?? [], item["region"].array == nil ? [] : nums(item["region"]), "detail region")
-        }
     }
 
     func testStrokes() throws {
