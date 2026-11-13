@@ -259,7 +259,7 @@ struct FileMark: View {
 
     var body: some View {
         if file != nil {
-            Chip("muxscope.toml")
+            TagLabel("muxscope.toml")
                 .accessibilityLabel("From muxscope.toml, read-only")
                 .accessibilityIdentifier("file-mark")
         }

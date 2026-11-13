@@ -287,3 +287,65 @@ describe("network changes", () => {
     expect(pathReconnects({ online: false, via: "" }, { online: true, via: "wifi" })).toBe(false);
   });
 });
+
+describe("a frame this client cannot apply", () => {
+  beforeEach(() => {
+    FakeSocket.all = [];
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** A session whose frame handler throws on snapshots, as on a state an older build saved. */
+  function failing() {
+    const errors: unknown[] = [];
+    const s = new Session({
+      url: "ws://test",
+      credentials: { kind: "token", token: "t" },
+      pingInterval: 1000,
+      resume: () => ({ epoch: "", seq: 0 }),
+      onFrame: (frame) => {
+        if (frame.type === "snapshot") throw new Error("unreadable state");
+      },
+      onState: () => {},
+      onFrameError: (error) => errors.push(error),
+    });
+    return { s, errors };
+  }
+
+  it("is said, and the link stays open: no closing and reopening in a loop", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { s, errors } = failing();
+    s.start();
+    const socket = latest();
+    socket.readyState = FakeSocket.OPEN;
+    socket.onopen?.();
+    socket.frame({ type: "snapshot", epoch: "e", seq: 1 });
+    expect(errors).toHaveLength(1);
+    expect(socket.readyState).toBe(FakeSocket.OPEN);
+    vi.advanceTimersByTime(5000);
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it("deflated, it is said too, and the link stays open", async () => {
+    vi.useRealTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { s, errors } = failing();
+    s.start();
+    const socket = latest();
+    socket.readyState = FakeSocket.OPEN;
+    socket.onopen?.();
+    const deflated = await new Response(new Blob([JSON.stringify({ type: "snapshot", epoch: "e", seq: 1 })]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer();
+    socket.onmessage?.({ data: deflated });
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(socket.readyState).toBe(FakeSocket.OPEN);
+    // Garbage that cannot be inflated is skipped the same way.
+    socket.onmessage?.({ data: new Uint8Array([1, 2, 3]).buffer });
+    await vi.waitFor(() => expect(errors).toHaveLength(2));
+    expect(socket.readyState).toBe(FakeSocket.OPEN);
+    s.stop();
+  });
+});

@@ -18,9 +18,6 @@ struct SharedMark: View {
             }
             .font(.caption2.weight(.medium))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 0.5))
             .opacity(shared.state == .linked ? 1 : 0.55)
             .fixedSize()
             .accessibilityElement(children: .ignore)

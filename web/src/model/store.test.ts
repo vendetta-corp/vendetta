@@ -830,3 +830,26 @@ describe("routes", () => {
     expect(appLink("https://example.com")).toBeUndefined();
   });
 });
+
+describe("a frame the client cannot apply", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
+  it("drops the state held and has the server send everything again, once; then says so and keeps the link", async () => {
+    const { store, receive } = connected();
+    let resyncs = 0;
+    Object.assign((store as unknown as { session: Record<string, unknown> }).session, { resync: () => void resyncs++ });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    receive({ type: "snapshot", epoch: "e", seq: 5, device: "d", features, groups: [], topics: [{ id: "t1", title: "One", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false }], messages: [], root_read: "0", queues: [] });
+    expect(store.state.seq).toBe(5);
+    // The same build is served: not a stale page.
+    vi.stubGlobal("fetch", async () => new Response("<html></html>"));
+    store.frameFailed(new Error("unreadable"), { type: "snapshot" });
+    await vi.waitFor(() => expect(resyncs).toBe(1));
+    expect(store.state.seq).toBe(0);
+    expect(Object.keys(store.state.topics)).toEqual([]);
+    // Again soon after: said, and no loop.
+    store.frameFailed(new Error("still unreadable"), { type: "snapshot" });
+    expect(resyncs).toBe(1);
+    expect(store.toast).toMatchObject({ error: true, text: "Couldn’t read a snapshot update from Muxscope: still unreadable" });
+    vi.unstubAllGlobals();
+  });
+});
