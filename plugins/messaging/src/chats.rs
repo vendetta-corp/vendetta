@@ -37,7 +37,9 @@ pub(super) struct Chats {
 pub(super) struct Flags {
     pub muted: bool,
     pub kept: bool,
-    /// When auto-delete will remove the stopped conversation.
+    /// It goes once idle.
+    pub ephemeral: bool,
+    /// When auto-delete will remove the conversation.
     pub deletes_ms: Option<i64>,
     /// The project machine it runs in.
     pub machine: Option<crate::app_wire::AgentMachine>,
@@ -190,6 +192,7 @@ impl Router {
                 |agent| Flags {
                     muted: agent.muted,
                     kept: agent.kept,
+                    ephemeral: agent.ephemeral,
                     deletes_ms: agent.deletes_ms,
                     machine: agent
                         .machine
@@ -216,6 +219,8 @@ impl Router {
                 conversation_key: key.clone(),
                 muted,
                 kept,
+                // Keeping ends being ephemeral.
+                ephemeral: listed.ephemeral && !kept,
                 // A kept conversation is never auto-deleted.
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
                 machine: listed.machine,

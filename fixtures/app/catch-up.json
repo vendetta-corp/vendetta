@@ -75,6 +75,7 @@
       "topics": [
         {
           "created_ms": 1700000000000,
+          "ephemeral": false,
           "group": "g1",
           "id": "t1",
           "kept": false,
@@ -135,6 +136,7 @@
           "seq": 14,
           "topic": {
             "created_ms": 1700000000000,
+            "ephemeral": false,
             "group": "g1",
             "id": "t1",
             "kept": false,

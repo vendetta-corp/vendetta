@@ -6,7 +6,7 @@ use crate::app_devices::Store;
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use muxscope_protocol::rpc::teams::{KeepAgents, MuteAgents, Teams};
+use muxscope_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
@@ -1429,6 +1429,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     )?;
                     return Ok(None);
                 }
+                if kind == "agents" && action == "ephemeral" {
+                    let arguments = ephemeral_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| ephemeral(worker, arguments),
+                    )?;
+                    return Ok(None);
+                }
                 if kind == "agents" && action == "keep" {
                     let arguments = keep_args(shared, &value["args"])?;
                     spawn_request(
@@ -1899,16 +1911,7 @@ fn mute(shared: &Shared, arguments: MuteAgents) -> Result<Value> {
 /// `history` lists.
 fn keep_args(shared: &Shared, args: &Value) -> Result<KeepAgents> {
     let kept = args["kept"].as_bool().context("Missing kept")?;
-    let conversation = match args["topic"].as_str() {
-        Some(topic) => chat_binding(shared, topic)
-            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
-            .context("That chat has no conversation to keep")?,
-        None => args["conversation_key"]
-            .as_str()
-            .filter(|key| !key.is_empty())
-            .context("Missing chat")?
-            .to_owned(),
-    };
+    let conversation = chat_or_key(shared, args, "keep")?;
     Ok(KeepAgents {
         agents: vec![conversation],
         kept,
@@ -1926,6 +1929,42 @@ fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
         .next()
         .context("Invalid keep receipt")?;
     Ok(json!({"conversation_key": conversation, "kept": reply.kept}))
+}
+
+/// The conversation behind a chat, or the one `history` lists by its key.
+fn chat_or_key(shared: &Shared, args: &Value, what: &str) -> Result<String> {
+    match args["topic"].as_str() {
+        Some(topic) => chat_binding(shared, topic)
+            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+            .with_context(|| format!("That chat has no conversation to {what}")),
+        None => Ok(args["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .context("Missing chat")?
+            .to_owned()),
+    }
+}
+
+/// The worker's `ephemeral_agents` for the conversation behind a chat, or
+/// one `history` lists.
+fn ephemeral_args(shared: &Shared, args: &Value) -> Result<EphemeralAgents> {
+    let ephemeral = args["ephemeral"].as_bool().context("Missing ephemeral")?;
+    Ok(EphemeralAgents {
+        agents: vec![chat_or_key(shared, args, "make ephemeral")?],
+        ephemeral,
+    })
+}
+
+/// Makes a conversation ephemeral, or no longer; every device gets the
+/// chat's `topic` event once the router hears of it from the worker.
+fn ephemeral(shared: &Shared, arguments: EphemeralAgents) -> Result<Value> {
+    let reply = client(shared)?.request_timeout(&arguments, CALL_TIMEOUT)?;
+    let conversation = reply
+        .agents
+        .into_iter()
+        .next()
+        .context("Invalid ephemeral receipt")?;
+    Ok(json!({"conversation_key": conversation, "ephemeral": reply.ephemeral}))
 }
 
 /// The conversations behind app chats, in order, for the team actions.

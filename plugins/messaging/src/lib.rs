@@ -669,7 +669,9 @@ pub(crate) struct Chat {
     pub muted: bool,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
-    /// When auto-delete will remove the stopped conversation.
+    /// It goes once idle, stopped first while live.
+    pub ephemeral: bool,
+    /// When auto-delete will remove the conversation.
     pub deletes_ms: Option<i64>,
     /// The project machine its agent runs in.
     pub machine: Option<crate::app_wire::AgentMachine>,

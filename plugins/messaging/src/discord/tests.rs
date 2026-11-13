@@ -486,6 +486,7 @@ fn messages_into_a_muted_agents_channel_suppress_notifications() {
         conversation_key: "conversation-a".into(),
         muted: true,
         kept: false,
+        ephemeral: false,
         deletes_ms: None,
         machine: None,
         declared: None,

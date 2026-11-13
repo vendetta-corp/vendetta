@@ -263,6 +263,7 @@ enabled = false
 after = "72h"          # 1m to 6d: 3d, 72h, 1d12h, 90m
 projects = []          # regexes over project names; empty means every project
 skip_projects = []     # regexes; a match is never auto-deleted, whatever projects says
+ephemeral_after = "30m" # 1m to 6d; ephemeral conversations, even with enabled = false
 ```
 
 A pattern matches anywhere in the name unless anchored: `"^coach$"` is that project
@@ -274,3 +275,14 @@ the history as before, its topics and chats untouched. `muxscope agent auto-dele
 would delete and why each other stopped conversation stays, even while auto-delete
 is off. The worker rereads the setting and runs a pass soon after it changes, then
 every ten minutes; `muxscope agent keep` and `unkeep` take conversation keys.
+
+An ephemeral conversation goes once it has been idle for `ephemeral_after`, whether
+auto-delete is on or not and whatever `projects` says: a live one is stopped first,
+then deleted as above. Idle means no turn running, no question or approval open, and
+no prompt sent or waiting for that long. The apps make a new chat ephemeral with the
+timer button, or an existing one from its menu; `muxscope agent create --ephemeral`
+and `muxscope agent ephemeral KEY` (`--off` to clear) do the same. Keeping a
+conversation ends its being ephemeral, and making it ephemeral stops keeping it. The
+Master, a manager whose team has members, a member while its manager runs, a declared
+agent, and a schedule's conversation never go this way. The worker checks every
+minute, so one goes within two minutes of its time.

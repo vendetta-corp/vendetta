@@ -112,6 +112,7 @@
       "topics": [
         {
           "created_ms": 1700000000000,
+          "ephemeral": false,
           "group": "g1",
           "id": "t1",
           "kept": false,
@@ -222,6 +223,7 @@
       "topics": [
         {
           "created_ms": 1700000000000,
+          "ephemeral": false,
           "group": "g1",
           "id": "t1",
           "kept": false,

@@ -1,7 +1,8 @@
-//! Kept conversations: the owner's list of conversations auto-delete never
-//! deletes. Kept like mutes and teams: by conversation key, the process key
-//! until the provider names one, across restarts and resumes. A key leaves
-//! only when the owner unkeeps it or deletes its conversation by hand.
+//! Kept conversations, which auto-delete never deletes, and ephemeral ones,
+//! which it deletes once idle: the owner's two sets, each kept like mutes
+//! and teams, by conversation key, the process key until the provider names
+//! one, across restarts and resumes. A key leaves only when the owner
+//! changes it, sets the other, or deletes its conversation by hand.
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeSet,
@@ -13,8 +14,6 @@ use std::{
     time::SystemTime,
 };
 
-const FILE: &str = "kept.json";
-const LOCK: &str = "kept.lock";
 /// The most kept conversations the store holds.
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -65,99 +64,156 @@ fn directory() -> PathBuf {
     muxscope_protocol::state_directory()
 }
 
-/// When the saved kept conversations last changed, as far as the file tells.
-pub fn stamp() -> Option<(SystemTime, u64)> {
-    let meta = fs::metadata(directory().join(FILE)).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Kept>, String>)>;
+
+/// A saved set of conversation keys in the state directory.
+pub struct Store {
+    file: &'static str,
+    lock: &'static str,
+    /// What the set holds, for errors.
+    what: &'static str,
+    cache: Mutex<Cache>,
 }
 
-/// Every kept key, reread only when the file changes. Unreadable is none:
-/// for showing only; auto-delete reads `checked`.
-pub fn current() -> Arc<Kept> {
-    checked().unwrap_or_default()
-}
+/// The owner's kept conversations, `kept.json`.
+pub static KEPT: Store = Store::new("kept.json", "kept.lock", "kept conversations");
+/// The owner's ephemeral conversations, `ephemeral.json`: each goes once
+/// idle for `[auto_delete] ephemeral_after`.
+pub static EPHEMERAL: Store = Store::new(
+    "ephemeral.json",
+    "ephemeral.lock",
+    "ephemeral conversations",
+);
 
-/// Every kept key, or why the saved ones cannot be read; auto-delete deletes
-/// nothing then.
-pub fn checked() -> Result<Arc<Kept>, String> {
-    type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Kept>, String>)>;
-    static CACHE: Mutex<Cache> = Mutex::new(None);
-    let stamp = stamp();
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached, kept)) = cache.as_ref()
-        && *cached == stamp
-    {
-        return kept.clone();
-    }
-    let kept = read(&directory())
-        .map(Arc::new)
-        .map_err(|error| format!("{error:#}"));
-    *cache = Some((stamp, kept.clone()));
-    kept
-}
-
-/// Changes the saved kept conversations under their lock; saves only what `change`
-/// accepted, and only when it changed something.
-pub fn update<T>(change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
-    update_in(&directory(), change)
-}
-
-fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, LOCK, true)?;
-    lock.lock()?;
-    let before = read(dir)?;
-    let mut kept = before.clone();
-    let result = change(&mut kept)?;
-    if kept != before {
-        write(dir, &kept)?;
-    }
-    Ok(result)
-}
-
-fn read(dir: &Path) -> Result<Kept> {
-    let file = match muxscope_protocol::open_state_file(dir, FILE, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Kept::new());
+impl Store {
+    const fn new(file: &'static str, lock: &'static str, what: &'static str) -> Self {
+        Self {
+            file,
+            lock,
+            what,
+            cache: Mutex::new(None),
         }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_BYTES,
-        "Saved kept conversations exceed their size limit"
-    );
-    serde_json::from_slice(&raw).context("Invalid saved kept conversations")
+    }
+
+    /// When the saved set last changed, as far as the file tells.
+    pub fn stamp(&self) -> Option<(SystemTime, u64)> {
+        let meta = fs::metadata(directory().join(self.file)).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    /// Every key, reread only when the file changes. Unreadable is none:
+    /// for showing only; auto-delete reads `checked`.
+    pub fn current(&self) -> Arc<Kept> {
+        self.checked().unwrap_or_default()
+    }
+
+    /// Every key, or why the saved ones cannot be read; auto-delete deletes
+    /// nothing then.
+    pub fn checked(&self) -> Result<Arc<Kept>, String> {
+        let stamp = self.stamp();
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached, kept)) = cache.as_ref()
+            && *cached == stamp
+        {
+            return kept.clone();
+        }
+        let kept = self
+            .read(&directory())
+            .map(Arc::new)
+            .map_err(|error| format!("{error:#}"));
+        *cache = Some((stamp, kept.clone()));
+        kept
+    }
+
+    /// Changes the saved set under its lock; saves only what `change`
+    /// accepted, and only when it changed something.
+    pub fn update<T>(&self, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+        self.update_in(&directory(), change)
+    }
+
+    fn update_in<T>(&self, dir: &Path, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+        muxscope_protocol::private_state_directory(dir)?;
+        let lock = muxscope_protocol::open_state_file(dir, self.lock, true)?;
+        lock.lock()?;
+        let before = self.read(dir)?;
+        let mut kept = before.clone();
+        let result = change(&mut kept)?;
+        if kept != before {
+            self.write(dir, &kept)?;
+        }
+        Ok(result)
+    }
+
+    fn read(&self, dir: &Path) -> Result<Kept> {
+        let file = match muxscope_protocol::open_state_file(dir, self.file, false) {
+            Ok(file) => file,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(Kept::new());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut raw = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
+        ensure!(
+            raw.len() as u64 <= MAX_BYTES,
+            "Saved {} exceed their size limit",
+            self.what
+        );
+        serde_json::from_slice(&raw).with_context(|| format!("Invalid saved {}", self.what))
+    }
+
+    fn write(&self, dir: &Path, kept: &Kept) -> Result<()> {
+        let raw = serde_json::to_vec(kept)?;
+        let temporary = dir.join(format!(
+            "{}.{}.tmp",
+            muxscope_protocol::process::uuid()?,
+            self.lock.trim_end_matches(".lock")
+        ));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temporary)?;
+        let result = (|| -> Result<()> {
+            file.write_all(&raw)?;
+            file.sync_all()?;
+            fs::rename(&temporary, dir.join(self.file))?;
+            File::open(dir)?.sync_all()?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result
+    }
 }
 
-fn write(dir: &Path, kept: &Kept) -> Result<()> {
-    let raw = serde_json::to_vec(kept)?;
-    let temporary = dir.join(format!("{}.kept.tmp", muxscope_protocol::process::uuid()?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, dir.join(FILE))?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+/// When the saved kept conversations last changed.
+pub fn stamp() -> Option<(SystemTime, u64)> {
+    KEPT.stamp()
+}
+
+/// Every kept key; see [`Store::current`].
+pub fn current() -> Arc<Kept> {
+    KEPT.current()
+}
+
+/// Every kept key, or why they cannot be read.
+pub fn checked() -> Result<Arc<Kept>, String> {
+    KEPT.checked()
+}
+
+/// Changes the saved kept conversations; see [`Store::update`].
+pub fn update<T>(change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+    KEPT.update(change)
 }
 
 #[cfg(test)]
@@ -187,11 +243,27 @@ mod tests {
     fn the_store_is_private_and_saves_only_accepted_changes() {
         let temp = tempfile::tempdir().unwrap();
         let dir = &temp.path().join("state");
-        update_in(dir, |kept| set(kept, &keys(&["a"]), true)).unwrap();
-        assert!(update_in(dir, |kept| set(kept, &keys(&["b", ""]), true)).is_err());
-        assert_eq!(read(dir).unwrap(), Kept::from(["a".to_owned()]));
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(dir.join(FILE)).unwrap().permissions().mode();
-        assert_eq!(mode & 0o077, 0);
+        for store in [&KEPT, &EPHEMERAL] {
+            store
+                .update_in(dir, |kept| set(kept, &keys(&["a"]), true))
+                .unwrap();
+            assert!(
+                store
+                    .update_in(dir, |kept| set(kept, &keys(&["b", ""]), true))
+                    .is_err()
+            );
+            assert_eq!(store.read(dir).unwrap(), Kept::from(["a".to_owned()]));
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join(store.file))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        // Each set is its own file.
+        EPHEMERAL
+            .update_in(dir, |kept| set(kept, &keys(&["e"]), true))
+            .unwrap();
+        assert_eq!(KEPT.read(dir).unwrap(), Kept::from(["a".to_owned()]));
     }
 }

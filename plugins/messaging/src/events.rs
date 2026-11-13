@@ -64,6 +64,8 @@ pub(super) struct History {
     muted: HashSet<String>,
     /// The conversations the owner keeps from auto-delete.
     kept: HashSet<String>,
+    /// The conversations that go once idle.
+    ephemeral: HashSet<String>,
     /// When auto-delete will remove each stopped conversation it would.
     deletes: HashMap<String, i64>,
     /// The project machine of each conversation that ran in one.
@@ -203,6 +205,7 @@ impl Router {
             .muted
             .iter()
             .chain(&history.kept)
+            .chain(&history.ephemeral)
             .chain(history.deletes.keys())
             .chain(history.machines.keys())
             .chain(history.declared.keys())
@@ -213,6 +216,7 @@ impl Router {
                 let flags = Flags {
                     muted: history.muted.contains(key),
                     kept: history.kept.contains(key),
+                    ephemeral: history.ephemeral.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
                     machine: history.machines.get(key).cloned(),
                     declared: history.declared.get(key).cloned(),
@@ -250,6 +254,11 @@ impl Router {
                 kept: entries
                     .iter()
                     .filter(|entry| entry["kept"] == true)
+                    .filter_map(key)
+                    .collect(),
+                ephemeral: entries
+                    .iter()
+                    .filter(|entry| entry["ephemeral"] == true)
                     .filter_map(key)
                     .collect(),
                 deletes: entries

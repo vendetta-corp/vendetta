@@ -146,6 +146,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         args.prompt.is_none() || args.placement != Placement::Terminal,
         "A first message needs the project's Agents tab, not a terminal window"
     );
+    ensure!(
+        !args.ephemeral || args.placement != Placement::Terminal,
+        "An ephemeral agent starts in its project's Agents tab, not a terminal window"
+    );
+    ensure!(
+        !args.ephemeral || control.master_project() != Some(args.project.as_str()),
+        "The Master is never ephemeral"
+    );
     for (name, choice) in &args.team {
         let team_provider = crate::harnesses::launchable(Some(name))?;
         crate::harnesses::arguments(team_provider, choice)?;
@@ -294,6 +302,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             muted = crate::mutes::update(|mutes| crate::mutes::set(mutes, key, true)).is_ok();
         }
     }
+    // Ephemeral from its start, before anything it is sent.
+    let ephemeral = args.ephemeral
+        && match &started {
+            Ok(key) => crate::kept::EPHEMERAL
+                .update(|ephemeral| crate::kept::set(ephemeral, std::slice::from_ref(key), true))
+                .is_ok(),
+            Err(_) => false,
+        };
     // The caller's first message, once the agent takes input.
     if let Some(prompt) = args.prompt.as_deref() {
         prompted = Some(match &started {
@@ -320,6 +336,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "server_key":receipt.server_key,
         "placement":"managed",
         "muted":muted,
+        "ephemeral":ephemeral,
         "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
     });
     if let Some((conversation, sent)) = prompted {
