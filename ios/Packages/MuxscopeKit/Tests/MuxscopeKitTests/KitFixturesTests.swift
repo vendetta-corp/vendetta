@@ -95,6 +95,18 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    /// A queued message shows without its references block, and an edit of
+    /// that keeps the block's lines for the names it still has.
+    func testAnEditedQueuedMessageKeepsTheReferencesItStillNames() throws {
+        for item in try fixture("mentions")["edited"].array ?? [] {
+            let queued = MessageQueue.Item(id: "1", text: item["queued"].string ?? "")
+            let edit = item["edited"].string ?? ""
+            let sent = queued.edited(edit)
+            XCTAssertEqual(sent, item["text"].string, edit)
+            XCTAssertEqual(MessageQueue.Item(id: "1", text: sent).shown, edit)
+        }
+    }
+
     /// An owner message shows without the server's references block, each name
     /// it lists a link; an agent's text is left as it came.
     func testOwnerMessagesShowWithoutTheReferencesBlock() throws {

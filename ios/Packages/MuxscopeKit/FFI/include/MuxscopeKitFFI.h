@@ -648,6 +648,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_mark_voice_problem(RustBuffer seconds, Ru
 RustBuffer uniffi_muxscope_kit_fn_func_markdown_blocks(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_EDITED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_EDITED
+RustBuffer uniffi_muxscope_kit_fn_func_mention_edited(RustBuffer queued, RustBuffer edited, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_INSERTED
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MENTION_INSERTED
 RustBuffer uniffi_muxscope_kit_fn_func_mention_inserted(RustBuffer name, RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -1710,6 +1715,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_mark_voice_problem(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARKDOWN_BLOCKS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARKDOWN_BLOCKS
 uint16_t uniffi_muxscope_kit_checksum_func_markdown_blocks(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MENTION_EDITED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MENTION_EDITED
+uint16_t uniffi_muxscope_kit_checksum_func_mention_edited(void
     
 );
 #endif

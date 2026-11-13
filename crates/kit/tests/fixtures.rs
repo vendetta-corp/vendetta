@@ -120,6 +120,17 @@ fn owner_messages_show_without_the_references_block() {
 }
 
 #[test]
+fn an_edited_queued_message_keeps_the_references_it_still_names() {
+    for case in fixture("mentions")["edited"].as_array().unwrap() {
+        let edited = mentions::edited(str_of(&case["queued"]), str_of(&case["edited"]));
+        assert_eq!(edited, str_of(&case["text"]), "{case}");
+        // What the queue shows of it again is the edit.
+        let shown = mentions::shown(&edited).map_or(edited.clone(), |(text, _)| text);
+        assert_eq!(shown, str_of(&case["edited"]));
+    }
+}
+
+#[test]
 fn slash_commands_match_as_on_ios() {
     let cases = fixture("commands");
     for case in cases["typing"].as_array().unwrap() {

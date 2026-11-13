@@ -7877,6 +7877,18 @@ public func markdownBlocks(text: String) -> [Block]  {
     )
 })
 }
+/**
+ * A queued owner message with its shown text edited: the edit with the
+ * references block's lines for the names it still has.
+ */
+public func mentionEdited(queued: String, edited: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mention_edited(
+        FfiConverterString.lower(queued),
+        FfiConverterString.lower(edited),$0
+    )
+})
+}
 public func mentionInserted(name: String, text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_mention_inserted(
@@ -8815,6 +8827,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_markdown_blocks() != 38719) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mention_edited() != 6873) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_mention_inserted() != 63201) {

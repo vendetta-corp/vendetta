@@ -1,4 +1,31 @@
 {
+  "edited" : [
+    {
+      "edited" : "ask @plugins-h about @Ship v2 first",
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
+      "text" : "ask @plugins-h about @Ship v2 first\n\nMuxscope references:\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web"
+    },
+    {
+      "edited" : "just @plugins now",
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
+      "text" : "just @plugins now\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1"
+    },
+    {
+      "edited" : "nobody now",
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
+      "text" : "nobody now"
+    },
+    {
+      "edited" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again",
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
+      "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web"
+    },
+    {
+      "edited" : "Just @plugins text",
+      "queued" : "Just text",
+      "text" : "Just @plugins text"
+    }
+  ],
   "inserted" : [
     {
       "name" : "Refactor",
