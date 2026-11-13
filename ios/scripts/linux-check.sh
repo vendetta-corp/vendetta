@@ -73,13 +73,16 @@ swiftc -module-name MuxscopeKit -parse-as-library -wmo -enable-testing \
   -c -o "$out/MuxscopeKit.o" "${kit[@]}" || fail "MuxscopeKit"
 
 step "ShareQueue"
-swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing \
+swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing -application-extension \
   -emit-module -emit-module-path "$out/ShareQueue.swiftmodule" \
   -c -o "$out/ShareQueue.o" "$pkg/Sources/ShareQueue/"*.swift || fail "ShareQueue"
 
 step "MuxscopeShare (the share extension)"
 mapfile -t appex < <(sources "$ios/Share")
-swiftc -module-name MuxscopeShare -parse-as-library -wmo -D DEBUG -I "$out" \
+# Xcode refuses to archive an extension built without APPLICATION_EXTENSION_API_ONLY.
+grep -q 'APPLICATION_EXTENSION_API_ONLY = NO' "$ios/Muxscope.xcodeproj/project.pbxproj" \
+  && fail "an extension target sets APPLICATION_EXTENSION_API_ONLY = NO; Xcode refuses it"
+swiftc -module-name MuxscopeShare -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
   -c -o "$out/MuxscopeShare.o" "${appex[@]}" || fail "the share extension"
 
 step "Muxscope (the app)"

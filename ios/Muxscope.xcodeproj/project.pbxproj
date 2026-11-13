@@ -861,7 +861,7 @@
 		7FFFE4291ED827AFB5330015 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Share/MuxscopeShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = Share/Info.plist;
@@ -896,7 +896,7 @@
 		AFD1C2358F79A96022B2F86D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Share/MuxscopeShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = Share/Info.plist;
