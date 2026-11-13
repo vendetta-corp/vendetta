@@ -1,5 +1,5 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, Info, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -194,12 +194,10 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: topic.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: topic.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling, onSelect: () => void store.ephemeralAgent({ topic: topic.id }, !topic.ephemeral) };
       case "read":
         return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
-      case "status":
-        return { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) };
       case "usage":
         return { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) };
       case "terminal":
-        return { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) };
+        return { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(topic.id) };
       case "voiceMode":
         return { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) };
       case "rename":

@@ -10,8 +10,8 @@ for (const width of [1280, 1440, 1600, 1920, 2200]) {
     expect((await fetch(`${MOCK}/retitle?topic=t1&title=${encodeURIComponent("Identifying Code Suitable for Plugins across every package")}`)).ok).toBe(true);
     const inspector = page.getByRole("complementary", { name: /^About / });
     await expect(inspector).toBeVisible();
-    await inspector.getByRole("button", { name: "Status" }).click();
-    await expect(inspector.getByRole("heading", { name: "Status" })).toBeVisible();
+    await inspector.getByRole("button", { name: "Terminal" }).click();
+    await expect(inspector.getByRole("heading", { name: "Terminal" })).toBeVisible();
     await expect(inspector.getByRole("heading", { name: "Usage & Context" })).toBeVisible();
     await expect(inspector.getByRole("meter", { name: "Context used" })).toBeVisible({ timeout: 10_000 });
     const past = await inspector.evaluate((aside) => {
@@ -38,8 +38,8 @@ test("from 1280 pixels the inspector shows beside a chat, hides and shows again 
   await expect(inspector).toBeVisible();
   await head.getByRole("button", { name: "Hide details" }).click();
   await expect(inspector).toHaveCount(0);
-  // Hidden, the header offers Status and Terminal itself again.
-  await expect(head.getByRole("button", { name: "Check status" })).toBeVisible();
+  // Hidden, the header offers the terminal itself again.
+  await expect(head.getByRole("button", { name: "View terminal" })).toBeVisible();
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
   await expect(head.getByRole("button", { name: "Show details" })).toBeVisible();

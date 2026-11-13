@@ -190,7 +190,7 @@ for (const size of sizes) {
       expect(labels).toContain("Search in chat");
       // It works: Stop is there, as in the composer.
       expect(labels).toContain("Stop agent");
-      for (const gone of ["Interrupt", "Voice mode", "Check status", "Usage & Context", "View terminal", "Change picture…", "Keep", "Team model & effort…", "Remove from manager", "Refresh", "Show in-between responses"])
+      for (const gone of ["Interrupt", "Voice mode", "Usage & Context", "View terminal", "Change picture…", "Keep", "Team model & effort…", "Remove from manager", "Refresh", "Show in-between responses"])
         expect(labels).not.toContain(gone);
       await shot(page, "chat-menu");
     });
