@@ -944,9 +944,9 @@ export interface SearchHit {
   message: Message;
 }
 
-/** Text as a search compares it, ignoring case and diacritics, from the shared kit. */
+/** Text as a search compares it, ignoring case and diacritics, from the shared kit; text with nothing that folds further is only lowercased, without crossing into it. */
 export function fold(text: string): string {
-  return foldText(text);
+  return FOLDS.test(text) ? foldText(text) : text.toLowerCase();
 }
 
 /**

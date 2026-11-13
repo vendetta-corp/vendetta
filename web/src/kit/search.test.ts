@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as chat from "./chatState";
+import { foldText } from "./rust";
 import type { Message, Topic } from "./models";
 import { INITIAL_SCOPE, MESSAGE_SEARCH_DELAY, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages } from "./search";
 
@@ -91,6 +92,10 @@ describe("chat list search", () => {
     const state = stateWith(TEXTS);
     const queries = ["fix", "FiX", "checkout", "cafe", "café", "cafes", "strasse", "ss", "file", "kelvin", "istanbul", "software", "1 one", "日本", "résumé", "resume", "naive", "σίσυφος", "deploy ←", "zebra"];
     for (const query of queries) expect(chat.search(state, query).map((h) => h.message.id), query).toEqual(reference(state, query).map((h) => h.message.id));
+  });
+
+  it("folds as the kit does, lowercasing in place what nothing else changes", () => {
+    for (const text of [...TEXTS, "PLAIN ASCII Text", "Ще получите ОБАЖДАНЕ", "→ Deploy ✓ 🚀", "Zürich\nÅngström"]) expect(chat.fold(text), text).toBe(foldText(text));
   });
 
   it("only lowercases the characters it searches in place", () => {
