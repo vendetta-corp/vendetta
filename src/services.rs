@@ -468,8 +468,6 @@ pub fn call(
 }
 
 /// The worker's own call, on behalf of `on_behalf` if given.
-// Voice for people forwards through it once speech is a plugin's service.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn call_as_worker(
     service: &str,
     method: &str,
