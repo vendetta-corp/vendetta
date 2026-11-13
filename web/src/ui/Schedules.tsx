@@ -152,7 +152,7 @@ function RunRow({ run }: { run: ScheduleRun }) {
       </span>
       <span className="run__meta muted small">
         {run.manual && <span>Run by hand</span>}
-        {run.webhook && <span>Webhook {run.webhook}</span>}
+        {run.trigger && <span>Run by {run.trigger}</span>}
         {run.tmuxSession && <span>{run.tmuxSession}</span>}
       </span>
       {run.replaced && (

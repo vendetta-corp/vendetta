@@ -250,10 +250,10 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
     public var finished: Date?
     public var error: String?
     public var tmuxSession: String?
-    /// Run by hand: not at its time, nor by a webhook.
+    /// Run by hand: not at its time, nor by a trigger.
     public var manual: Bool
-    /// The webhook that ran it.
-    public var webhook: String?
+    /// What triggered it: its source and name, such as `webhook deploy`.
+    public var trigger: String?
     /// The app chat of the conversation this run started or resumed.
     public var topic: String?
     /// A reusing schedule's agent this run found gone, and so replaced with a new one.
@@ -280,7 +280,7 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
         error = json["error"].string
         tmuxSession = json["tmuxSession"].string
         topic = json["topic"].string
-        webhook = json["webhook"].string
+        trigger = json["trigger"].string
         manual = json["manual"].bool ?? false
         replacedReason = json["replacedReason"].string
         replaced = json["replaced"].string.map { ($0, json["replacedCause"].string ?? "missing") }

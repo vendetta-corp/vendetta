@@ -8,6 +8,7 @@ import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention
 import { glide, glideOffset } from "./inertia";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { speakable } from "./rust";
+import { parseRuns } from "./schedules";
 import { elapsedText, originLabel } from "./models";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
@@ -25,6 +26,13 @@ function close(actual: number[], expected: number[]) {
 }
 
 describe("the shared kit's cases", () => {
+  it("reads schedule runs and what triggered each", () => {
+    const { history, runs } = fixture("schedules") as { history: unknown; runs: { occurrence: string; manual: boolean; trigger: string | null; replaced: string | null }[] };
+    expect(parseRuns(history).map((r) => ({ occurrence: r.occurrence, manual: r.manual, trigger: r.trigger ?? null, replaced: r.replaced?.sessionId ?? null }))).toEqual(
+      runs.map((r) => ({ occurrence: r.occurrence, manual: r.manual, trigger: r.trigger, replaced: r.replaced })),
+    );
+  });
+
   it("reads replies aloud", () => {
     const cases: { text: string; spoken: string }[] = fixture("speakable");
     expect(cases.length).toBeGreaterThan(0);
