@@ -113,8 +113,8 @@ struct Teams {
     live: HashMap<(Provider, u32), String>,
     /// Conversations that manage a team.
     managers: HashSet<String>,
-    /// Each member's manager, by conversation.
-    managed_by: HashMap<String, String>,
+    /// Each member's managers, oldest first, by conversation.
+    managed_by: HashMap<String, Vec<String>>,
     /// Each listed conversation's name: its title, else its provider.
     names: HashMap<String, String>,
     /// Conversations the owner or their manager muted.
@@ -161,8 +161,16 @@ impl Teams {
             if let Some(at) = value["deletes_ms"].as_i64() {
                 teams.deletes.insert(key.to_owned(), at);
             }
-            if let Some(manager) = value["managed_by"].as_str() {
-                teams.managed_by.insert(key.to_owned(), manager.to_owned());
+            let managers: Vec<String> = value["managers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|manager| manager.as_str())
+                .filter(|manager| !manager.is_empty() && *manager != key)
+                .map(str::to_owned)
+                .collect();
+            if !managers.is_empty() {
+                teams.managed_by.entry(key.to_owned()).or_insert(managers);
             }
             if let Some(mark) = crate::project_file_ui::mark(value) {
                 teams.declared.insert(key.to_owned(), mark);
@@ -193,49 +201,44 @@ impl Teams {
                 teams.live.insert((provider, pid), key.to_owned());
             }
         }
-        // A team that loops, which the worker never makes, nests nowhere.
-        let looping: Vec<String> = teams
+        // A link on a loop, which the worker never makes, nests nowhere.
+        let looping: Vec<(String, String)> = teams
             .managed_by
-            .keys()
-            .filter(|key| teams.loops(key))
-            .cloned()
+            .iter()
+            .flat_map(|(key, managers)| managers.iter().map(move |m| (key.clone(), m.clone())))
+            .filter(|(key, manager)| teams.under(manager, key))
             .collect();
-        for key in looping {
-            teams.managed_by.remove(&key);
+        for (key, manager) in looping {
+            if let Some(managers) = teams.managed_by.get_mut(&key) {
+                managers.retain(|other| *other != manager);
+                if managers.is_empty() {
+                    teams.managed_by.remove(&key);
+                }
+            }
         }
         teams
-    }
-
-    /// Whether following `key`'s managers comes back to it.
-    fn loops(&self, key: &str) -> bool {
-        let mut seen = HashSet::new();
-        let mut current = key;
-        while let Some(manager) = self.managed_by.get(current) {
-            if manager == key {
-                return true;
-            }
-            if !seen.insert(manager.as_str()) {
-                return false;
-            }
-            current = manager;
-        }
-        false
     }
 
     /// Whether the conversation `key` is in `manager`'s team at any depth.
     fn under(&self, key: &str, manager: &str) -> bool {
         let mut seen = HashSet::new();
-        let mut current = key;
-        while let Some(above) = self.managed_by.get(current) {
-            if above == manager {
-                return true;
+        let mut stack = vec![key];
+        while let Some(current) = stack.pop() {
+            for above in self.managed_by.get(current).into_iter().flatten() {
+                if above == manager {
+                    return true;
+                }
+                if seen.insert(above.as_str()) {
+                    stack.push(above);
+                }
             }
-            if !seen.insert(above.as_str()) {
-                return false;
-            }
-            current = above;
         }
         false
+    }
+
+    /// The managers of the conversation `key`, oldest first.
+    fn managers_of(&self, key: &str) -> &[String] {
+        self.managed_by.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// A live agent's conversation.
@@ -245,9 +248,9 @@ impl Teams {
             .map(String::as_str)
     }
 
-    /// The manager of a live agent, when it is a member of a team.
-    fn manager_of(&self, agent: &crate::codex::Agent) -> Option<&str> {
-        self.managed_by.get(self.key(agent)?).map(String::as_str)
+    /// The managers of a live agent, oldest first; none in no team.
+    fn agent_managers(&self, agent: &crate::codex::Agent) -> &[String] {
+        self.key(agent).map_or(&[], |key| self.managers_of(key))
     }
 
     fn manages(&self, agent: &crate::codex::Agent) -> bool {
@@ -263,18 +266,32 @@ impl Teams {
             .unwrap_or_else(|| "an agent no longer listed".into())
     }
 
-    /// The member tag of the conversation `key`: `↳` and its manager's name,
-    /// none when it is in no team or its manager is not listed.
+    /// The listed names of these managers, shortened as tags show them.
+    fn manager_names<'a>(&self, managers: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+        managers
+            .into_iter()
+            .filter_map(|manager| team::manager_name(self.names.get(manager)?))
+            .collect()
+    }
+
+    /// The member tag of the conversation `key`: `↳` and its managers'
+    /// names, none when it is in no team or none of them is listed.
     fn member_tag(&self, key: &str) -> Option<String> {
-        let manager = self.managed_by.get(key)?;
-        team::manager_name(self.names.get(manager)?).map(|name| team::member_tag(&name))
+        team::managers_tag(&self.manager_names(self.managers_of(key)))
+    }
+
+    /// The mark of `key` drawn beneath `manager`: its other managers.
+    fn others_tag(&self, key: &str, manager: &str) -> Option<String> {
+        team::others_tag(
+            &self.manager_names(self.managers_of(key).iter().filter(|m| *m != manager)),
+        )
     }
 
     /// How many members a manager's team has.
     fn members(&self, manager: &str) -> usize {
         self.managed_by
             .values()
-            .filter(|key| *key == manager)
+            .filter(|managers| managers.iter().any(|key| key == manager))
             .count()
     }
 }
@@ -290,7 +307,8 @@ struct TeamAgent {
     provider: Option<Provider>,
     master: bool,
     manager: bool,
-    managed_by: Option<String>,
+    /// Its managers, oldest first.
+    managers: Vec<String>,
 }
 
 /// A team change's outcome: what happened and a warning, or why not.
@@ -2142,7 +2160,7 @@ impl App {
             provider: Some(agent.provider),
             master: self.is_master(project),
             manager: self.teams.managers.contains(&key),
-            managed_by: self.teams.managed_by.get(&key).cloned(),
+            managers: self.teams.managers_of(&key).to_vec(),
             key,
         })
     }
@@ -2166,7 +2184,7 @@ impl App {
             provider,
             master: self.is_master(&entry.project),
             manager: self.teams.managers.contains(&key),
-            managed_by: self.teams.managed_by.get(&key).cloned(),
+            managers: self.teams.managers_of(&key).to_vec(),
             key,
         }
     }
@@ -2260,23 +2278,27 @@ impl App {
         }
     }
 
-    /// The member tag a row shows: its manager's name, unless the row is
-    /// drawn beneath its manager's.
+    /// The member tag a row shows: its managers' names, or, drawn beneath
+    /// one of them, the others it has.
     fn row_member_tag(&self, row: &Row) -> Option<String> {
         let key = self.row_conversation(row)?;
-        let manager = self.teams.managed_by.get(&key)?;
+        let managers = self.teams.managers_of(&key);
+        if managers.is_empty() {
+            return None;
+        }
         let beneath = row
             .parent
             .as_deref()
             .and_then(|parent| self.rows.iter().find(|other| other.key == parent))
-            .is_some_and(|parent| {
+            .and_then(|parent| {
                 row_agents(parent, &self.panes, &self.unplaced)
-                    .any(|agent| self.teams.key(agent) == Some(manager.as_str()))
+                    .filter_map(|agent| self.teams.key(agent))
+                    .find(|above| managers.iter().any(|manager| manager == above))
+                    .map(str::to_owned)
             });
-        if beneath {
-            None
-        } else {
-            self.teams.member_tag(&key)
+        match beneath {
+            Some(manager) => self.teams.others_tag(&key, &manager),
+            None => self.teams.member_tag(&key),
         }
     }
 

@@ -60,10 +60,9 @@ impl<T: Target> Handles<T> {
 }
 
 /// Fields that hold keys in what a remote worker returns, wrapped on the way out.
-const KEY_FIELDS: [&str; 6] = [
+const KEY_FIELDS: [&str; 5] = [
     "process_key",
     "conversation_key",
-    "managed_by",
     "manager",
     "previous",
     "current",
@@ -101,7 +100,9 @@ impl Wrapping {
                         Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
                             *item = (self.key)(name, key).map_or(Value::Null, Value::String);
                         }
-                        Value::Array(keys) if field == "members" || field == "agents" => {
+                        Value::Array(keys)
+                            if field == "members" || field == "agents" || field == "managers" =>
+                        {
                             keys.retain_mut(|key| match key {
                                 Value::String(text) => match (self.key)(name, text) {
                                     Some(wrapped) => {

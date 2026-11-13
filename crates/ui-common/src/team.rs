@@ -65,29 +65,43 @@ pub fn member_tag(manager: &str) -> String {
     format!("↳ {manager}")
 }
 
+/// The member tag naming several managers, each shortened; none for none.
+pub fn managers_tag(managers: &[String]) -> Option<String> {
+    (!managers.is_empty()).then(|| member_tag(&managers.join(", ")))
+}
+
+/// The mark of a member drawn beneath one manager naming its others.
+pub fn others_tag(others: &[String]) -> Option<String> {
+    (!others.is_empty()).then(|| format!("↳ also {}", others.join(", ")))
+}
+
 /// Who manages whom, by conversation key, as the worker lists its agents
 /// and their history.
 #[derive(Clone, Debug, Default)]
 pub struct Roster {
     managers: HashSet<String>,
-    managed_by: HashMap<String, String>,
+    managed_by: HashMap<String, Vec<String>>,
     names: HashMap<String, String>,
 }
 
 impl Roster {
-    /// One listed conversation: whether it manages, whom it is managed by, and
-    /// its name as this surface shows it. The first name given for a
-    /// conversation stays: list live agents before history.
-    pub fn add(&mut self, key: &str, manager: bool, managed_by: Option<&str>, name: &str) {
+    /// One listed conversation: whether it manages, its managers oldest
+    /// first, and its name as this surface shows it. The first name given
+    /// for a conversation stays: list live agents before history.
+    pub fn add(&mut self, key: &str, manager: bool, managers: &[String], name: &str) {
         if key.is_empty() {
             return;
         }
         if manager {
             self.managers.insert(key.to_owned());
         }
-        if let Some(managed_by) = managed_by.filter(|key| !key.is_empty()) {
-            self.managed_by
-                .insert(key.to_owned(), managed_by.to_owned());
+        let managers: Vec<String> = managers
+            .iter()
+            .filter(|key| !key.is_empty())
+            .cloned()
+            .collect();
+        if !managers.is_empty() {
+            self.managed_by.insert(key.to_owned(), managers);
         }
         if let Some(name) = manager_name(name) {
             self.names.entry(key.to_owned()).or_insert(name);
@@ -110,10 +124,16 @@ impl Roster {
             .filter(|title| !title.trim().is_empty())
             .or(entry["tab"].as_str())
             .unwrap_or_default();
+        let managers: Vec<String> = entry["managers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|key| key.as_str().map(str::to_owned))
+            .collect();
         self.add(
             entry["conversation_key"].as_str().unwrap_or_default(),
             entry["manager"] == true,
-            entry["managed_by"].as_str(),
+            &managers,
             title,
         );
     }
@@ -122,17 +142,20 @@ impl Roster {
         self.managers.contains(key)
     }
 
-    /// The manager of the member `key`, if it has one.
-    pub fn manager_of(&self, key: &str) -> Option<&str> {
-        self.managed_by.get(key).map(String::as_str)
+    /// The managers of the member `key`, oldest first.
+    pub fn managers_of(&self, key: &str) -> &[String] {
+        self.managed_by.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// The member tag of `key`: none when it is in no team or its manager is
-    /// not listed here.
+    /// The member tag of `key`, naming each of its managers listed here:
+    /// none when it is in no team or none of them is.
     pub fn member_tag(&self, key: &str) -> Option<String> {
-        self.names
-            .get(self.manager_of(key)?)
-            .map(|name| member_tag(name))
+        let names: Vec<String> = self
+            .managers_of(key)
+            .iter()
+            .filter_map(|manager| self.names.get(manager).cloned())
+            .collect();
+        managers_tag(&names)
     }
 }
 
@@ -214,6 +237,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_member_tag_names_each_listed_manager() {
+        let mut roster = Roster::default();
+        roster.add("a", true, &[], "✳ Lead");
+        roster.add("b", true, &[], "QA");
+        roster.add(
+            "m",
+            false,
+            &["a".into(), "gone".into(), "b".into()],
+            "Member",
+        );
+        assert_eq!(roster.member_tag("m").as_deref(), Some("↳ Lead, QA"));
+        assert_eq!(roster.managers_of("m"), ["a", "gone", "b"]);
+        assert_eq!(roster.member_tag("a"), None);
+        assert_eq!(others_tag(&["QA".into()]).as_deref(), Some("↳ also QA"));
+        assert_eq!(others_tag(&[]), None);
+    }
+
+    #[test]
     fn a_manager_name_drops_status_glyphs_and_shortens() {
         assert_eq!(
             manager_name("✳ Fix the login").as_deref(),
@@ -264,9 +305,9 @@ mod tests {
     #[test]
     fn an_unknown_manager_gives_no_member_tag() {
         let mut roster = Roster::default();
-        roster.add("lead", true, None, "Lead");
-        roster.add("member", false, Some("lead"), "Member");
-        roster.add("stray", false, Some("gone"), "Stray");
+        roster.add("lead", true, &[], "Lead");
+        roster.add("member", false, &["lead".into()], "Member");
+        roster.add("stray", false, &["gone".into()], "Stray");
         assert!(roster.is_manager("lead"));
         assert_eq!(roster.member_tag("member").as_deref(), Some("↳ Lead"));
         assert_eq!(roster.member_tag("stray"), None);

@@ -1409,7 +1409,7 @@ impl App {
         };
         let agents: Vec<_> = chosen
             .into_iter()
-            .filter(|agent| agent.manager || agent.managed_by.is_some())
+            .filter(|agent| agent.manager || !agent.managers.is_empty())
             .collect();
         if agents.is_empty() {
             self.error = if self.tags.is_empty() {
@@ -1781,9 +1781,7 @@ fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Recei
                 }
                 if released > 0 || dismissed == 0 {
                     parts.push(format!(
-                        "{released} agent{} left {} manager{}",
-                        plural(released),
-                        if released == 1 { "its" } else { "their" },
+                        "{released} agent{} left every team",
                         plural(released)
                     ));
                 }

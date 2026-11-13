@@ -98,7 +98,8 @@ pub(crate) fn build(
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
                 "conversation_key":entry["conversation_key"],"muted":entry["muted"] == true,
-                "kept":entry["kept"] == true,"ephemeral":entry["ephemeral"] == true});
+                "kept":entry["kept"] == true,"ephemeral":entry["ephemeral"] == true,
+                "manager":entry["manager"] == true,"managers":managers(entry)});
             if let Some(at) = entry.get("deletes_ms") {
                 ended["deletes_ms"] = at.clone();
             }
@@ -135,6 +136,14 @@ pub(crate) fn build(
     })
 }
 
+/// An entry's managers, oldest first, as `list_agents` gives them.
+fn managers(entry: &Value) -> Value {
+    match &entry["managers"] {
+        Value::Array(managers) => Value::Array(managers.clone()),
+        _ => json!([]),
+    }
+}
+
 /// A live agent as the overview shows it; a waiting `input` is a question.
 pub(crate) fn agent(entry: &Value) -> Value {
     let state = match entry["state"].as_str().unwrap_or_default() {
@@ -156,7 +165,8 @@ pub(crate) fn agent(entry: &Value) -> Value {
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
         "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
         "muted":entry["muted"] == true,"kept":entry["kept"] == true,
-        "ephemeral":entry["ephemeral"] == true});
+        "ephemeral":entry["ephemeral"] == true,"manager":entry["manager"] == true,
+        "managers":managers(entry)});
     if let Some(at) = entry.get("deletes_ms") {
         agent["deletes_ms"] = at.clone();
     }

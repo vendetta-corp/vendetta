@@ -146,7 +146,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         | "agent_commands"
         | "rename_agent" => return by_id(control, &links, name, args),
         "mute_agents" => return keys_call(control, &links, name, args, &["agents"]),
-        "release_agents" => return keys_call(control, &links, name, args, &["agents"]),
+        "release_agents" => return keys_call(control, &links, name, args, &["agents", "manager"]),
+        "set_managers" => return keys_call(control, &links, name, args, &["agent", "managers"]),
         "assign_agents" => return keys_call(control, &links, name, args, &["members", "manager"]),
         "delete_member" => return keys_call(control, &links, name, args, &["agent"]),
         "team" => return keys_call(control, &links, name, args, &["manager"]),
@@ -398,7 +399,7 @@ fn keys_call(
     );
     if matches!(
         method,
-        "mute_agents" | "assign_agents" | "release_agents" | "delete_member"
+        "mute_agents" | "assign_agents" | "release_agents" | "delete_member" | "set_managers"
     ) && !control.owner_caller()
         && control.agent_caller()
     {
@@ -805,6 +806,23 @@ fn teams(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Valu
             {
                 ours.extend(theirs.iter().cloned());
             }
+            // Each machine member's managers, in the order its teams list.
+            for team in theirs["teams"].as_array().into_iter().flatten() {
+                let Some(manager) = team["manager"].as_str() else {
+                    continue;
+                };
+                for member in team["members"].as_array().into_iter().flatten() {
+                    let Some(member) = member.as_str() else {
+                        continue;
+                    };
+                    if let Some(managers) = listing["managers"].as_object_mut() {
+                        let list = managers.entry(member).or_insert_with(|| json!([]));
+                        if let Some(list) = list.as_array_mut() {
+                            list.push(json!(manager));
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(listing)
@@ -1179,7 +1197,7 @@ mod tests {
         let conversation = muxscope_protocol::conversation_key("b", "claude", 170, "9", "s");
         let mut value = json!({
             "agents": [{"process_key": process, "conversation_key": conversation,
-                "managed_by": conversation, "title": process}],
+                "managers": [conversation, "not a key"], "title": process}],
             "teams": [{"manager": conversation, "members": [process]}],
             "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "path": "/x"},
             "previous": process, "current": "not a key",
@@ -1191,7 +1209,10 @@ mod tests {
             value["agents"][0]["conversation_key"],
             wrapped(&conversation)
         );
-        assert_eq!(value["agents"][0]["managed_by"], wrapped(&conversation));
+        assert_eq!(
+            value["agents"][0]["managers"],
+            json!([wrapped(&conversation)])
+        );
         // Text that happens to look like a key stays as it is.
         assert_eq!(value["agents"][0]["title"], process);
         assert_eq!(value["teams"][0]["manager"], wrapped(&conversation));
@@ -1203,11 +1224,11 @@ mod tests {
         // anything else that is not one of its own keys.
         let other = machine_key("other", &process).unwrap();
         let mut nested = json!({"process_key": other, "conversation_key": "x",
-            "managed_by": other, "teams": [{"manager": other, "members": [other, process]}]});
+            "managers": [other], "teams": [{"manager": other, "members": [other, process]}]});
         wrap("groceries", &mut nested);
         assert_eq!(nested["process_key"], Value::Null);
         assert_eq!(nested["conversation_key"], Value::Null);
-        assert_eq!(nested["managed_by"], Value::Null);
+        assert_eq!(nested["managers"], json!([]));
         assert_eq!(nested["teams"][0]["manager"], Value::Null);
         assert_eq!(nested["teams"][0]["members"], json!([wrapped(&process)]));
         // Paths on the machine's side never reach the host.

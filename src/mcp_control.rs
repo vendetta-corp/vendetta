@@ -363,7 +363,7 @@ fn place(
     let process = value["process_key"].as_str().unwrap_or_default().to_owned();
     let muted = crate::mutes::muted(mutes, &key, &process);
     value["manager"] = json!(teams.is_manager(&key));
-    value["managed_by"] = json!(teams.manager_of(&key));
+    value["managers"] = json!(teams.managers_of(&key));
     value["muted"] = json!(muted);
     value["kept"] = json!(crate::kept::is_kept(kept, &key, &process));
 }
@@ -817,12 +817,19 @@ impl Control {
         known(keys, &live, &history)
     }
 
-    /// The manager whose team `key` is in, as a brief names it, and whether
-    /// `key` is muted: then its replies reach that manager, not the owner.
-    fn above(&mut self, key: &str) -> Option<(crate::teams::Listed, bool)> {
-        let manager = crate::teams::current().manager_of(key)?.to_owned();
+    /// The managers whose teams `key` is in, as a brief names them, and
+    /// whether `key` is muted: then its replies reach them, not the owner.
+    fn above(&mut self, key: &str) -> Option<(Vec<crate::teams::Listed>, bool)> {
+        let managers: Vec<String> = crate::teams::current()
+            .managers_of(key)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if managers.is_empty() {
+            return None;
+        }
         let muted = crate::mutes::current().contains(key);
-        Some((self.known(&[manager]).pop()?, muted))
+        Some((self.known(&managers), muted))
     }
 
     /// Refuses a team call that names too many agents, the same one twice,
@@ -993,18 +1000,17 @@ impl Control {
         }
     }
 
-    /// Notes final replies of a muted member its manager read, so the
-    /// relay does not tell the manager of them again.
+    /// Notes final replies of a muted member one of its managers read, so
+    /// the relay does not tell that manager of them again.
     fn read_by_manager(&mut self, member: &str, anchors: impl Iterator<Item = String>) {
-        let teams = crate::teams::current();
-        let Some(manager) = teams.manager_of(member) else {
-            return;
-        };
         if self.is_owner() || !crate::mutes::current().contains(member) {
             return;
         }
-        if self.launcher().as_deref() == Some(manager) {
-            crate::relay::read(manager, member, anchors);
+        let Some(caller) = self.launcher() else {
+            return;
+        };
+        if crate::teams::current().manages(&caller, member) {
+            crate::relay::read(&caller, member, anchors);
         }
     }
 
@@ -1102,7 +1108,9 @@ impl Control {
                 project,
                 &listed,
                 task,
-                above.as_ref().map(|(listed, muted)| (listed, *muted)),
+                above
+                    .as_ref()
+                    .map(|(listed, muted)| (listed.as_slice(), *muted)),
             )
         });
         let told = brief
@@ -1204,7 +1212,7 @@ impl Control {
                 .unwrap_or_else(|| {
                     json!({"conversation_key": key, "state": "unknown",
                         "manager": teams.is_manager(key),
-                        "managed_by": teams.manager_of(key),
+                        "managers": teams.managers_of(key),
                         "muted": crate::mutes::current().contains(key),
                         "kept": crate::kept::current().contains(key),
                         "ephemeral": crate::kept::EPHEMERAL.current().contains(key)})
@@ -1217,8 +1225,8 @@ impl Control {
         }))
     }
 
-    /// Puts `members` under `manager`, making it a manager if it is not one,
-    /// and tells it unless it asked itself.
+    /// Adds `manager` to each of `members`' managers, making it a manager if
+    /// it is not one, and tells it unless it asked itself.
     fn assign(&mut self, manager: &str, members: &[String], caller: Option<&str>) -> Result<Value> {
         ensure!(!members.is_empty(), "Name at least one agent to manage");
         ensure!(
@@ -1228,12 +1236,25 @@ impl Control {
         let mut everyone = vec![manager.to_owned()];
         everyone.extend(members.iter().cloned());
         self.check_team_call(&everyone)?;
-        let mut listed = self.listed(&everyone)?;
+        let listed = self.listed(&everyone)?;
         let change = crate::teams::update(|teams| teams.assign(manager, members))?;
+        self.joined(manager, listed, &change, caller)
+    }
+
+    /// Tells of `change`, `manager`'s team gaining members: each briefed
+    /// member that joined, and the manager, unless it asked itself.
+    /// `listed` is the manager then the members, as `listed` lists them.
+    fn joined(
+        &mut self,
+        manager: &str,
+        mut listed: Vec<crate::teams::Listed>,
+        change: &crate::teams::Change,
+        caller: Option<&str>,
+    ) -> Result<Value> {
         let lead = listed.remove(0);
         let joined: Vec<crate::teams::Listed> = listed
             .into_iter()
-            .filter(|member| change.joined.iter().any(|(key, _)| *key == member.key))
+            .filter(|member| change.joined.contains(&member.key))
             .collect();
         let mut result = json!({
             "manager": manager,
@@ -1242,8 +1263,9 @@ impl Control {
         });
         // A briefed manager that joined is told who leads it now.
         let keys: Vec<String> = joined.iter().map(|member| member.key.clone()).collect();
-        self.tell_members(&mut result, &keys, caller, |muted| {
-            crate::teams::joined(&lead, muted)
+        let teams = crate::teams::current();
+        self.tell_members(&mut result, &keys, caller, |key, muted| {
+            crate::teams::joined(&lead, muted, teams.managers_of(key).len() > 1)
         });
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
@@ -1259,7 +1281,9 @@ impl Control {
                 &project,
                 &self.known(&team),
                 None,
-                above.as_ref().map(|(listed, muted)| (listed, *muted)),
+                above
+                    .as_ref()
+                    .map(|(listed, muted)| (listed.as_slice(), *muted)),
             )
         };
         let told = if change.briefed {
@@ -1283,15 +1307,15 @@ impl Control {
     }
 
     /// Tells each of `keys` that manages a team and took its brief, but the
-    /// caller, of its own team change: `text` given whether it is muted.
-    /// Once each, through `send_message`'s guards; a refusal is reported in
-    /// `result`, never retried, and never undoes the change.
+    /// caller, of its own team change: `text` given its key and whether it
+    /// is muted. Once each, through `send_message`'s guards; a refusal is
+    /// reported in `result`, never retried, and never undoes the change.
     fn tell_members(
         &mut self,
         result: &mut Value,
         keys: &[String],
         caller: Option<&str>,
-        text: impl Fn(bool) -> String,
+        text: impl Fn(&str, bool) -> String,
     ) {
         let teams = crate::teams::current();
         let mutes = crate::mutes::current();
@@ -1302,7 +1326,7 @@ impl Control {
             if !briefed || caller == Some(key.as_str()) {
                 continue;
             }
-            match self.tell_manager(key, &text(mutes.contains(key))) {
+            match self.tell_manager(key, &text(key, mutes.contains(key))) {
                 None => told.push(key.clone()),
                 Some(reason) => errors.push(format!("{key}: {reason}")),
             }
@@ -1313,21 +1337,62 @@ impl Control {
         }
     }
 
-    /// Takes agents out of their teams and dismisses managers among them,
-    /// telling each manager that did not ask itself.
-    fn release(&mut self, keys: &[String], caller: Option<&str>) -> Result<Value> {
+    /// Takes agents out of `manager`'s team: an agent's own, unless the
+    /// owner names one. The owner naming none takes them out of every team
+    /// and dismisses managers among them in none. Tells each manager that
+    /// did not ask itself.
+    fn release(
+        &mut self,
+        keys: &[String],
+        manager: Option<&str>,
+        caller: Option<&str>,
+    ) -> Result<Value> {
         ensure!(!keys.is_empty(), "Name at least one agent");
         ensure!(
             keys.len() <= MAX_TEAM_CALL,
             "At most {MAX_TEAM_CALL} agents at once"
         );
-        let change = crate::teams::update(|teams| Ok(teams.release(keys)))?;
+        let owner = self.is_owner() || caller.is_none();
+        let manager = match (manager, caller) {
+            (Some(manager), Some(caller)) if !owner => {
+                ensure!(
+                    manager == caller,
+                    "An agent releases agents only from its own team"
+                );
+                Some(manager)
+            }
+            (None, Some(caller)) if !owner => Some(caller),
+            (manager, _) => manager,
+        };
+        let change = crate::teams::update(|teams| {
+            if !owner && let Some(manager) = manager {
+                for key in keys {
+                    ensure!(
+                        teams.manages(manager, key),
+                        "An agent releases only members of its own team"
+                    );
+                }
+            }
+            Ok(teams.release(keys, manager))
+        })?;
         let mut result = json!({
             "released": change.left.iter().map(|(key, _)| key).collect::<Vec<_>>(),
             "dismissed": change.dismissed,
             "notified": false,
         });
-        // A briefed manager that left a team is told it reports to the owner again.
+        self.left(&mut result, &change, caller)?;
+        Ok(result)
+    }
+
+    /// Tells of `change`, members leaving teams: each briefed member that
+    /// left, and each manager that did not ask itself, into `result`.
+    fn left(
+        &mut self,
+        result: &mut Value,
+        change: &crate::teams::Change,
+        caller: Option<&str>,
+    ) -> Result<()> {
+        // A briefed manager that left a team is told where it reports now.
         let teams = crate::teams::current();
         let mut formers: HashMap<String, crate::teams::Listed> = HashMap::new();
         for (key, former) in &change.left {
@@ -1339,9 +1404,10 @@ impl Control {
                 formers.insert(former.clone(), listed);
             }
             let former = formers[former].clone();
+            let others = !teams.managers_of(key).is_empty();
             let mut told = json!({});
-            self.tell_members(&mut told, std::slice::from_ref(key), caller, |muted| {
-                crate::teams::left(&former, muted)
+            self.tell_members(&mut told, std::slice::from_ref(key), caller, |_, muted| {
+                crate::teams::left(&former, muted, others)
             });
             for field in ["members_notified", "member_notice_error"] {
                 match (&mut result[field], told[field].take()) {
@@ -1358,14 +1424,15 @@ impl Control {
         if result["members_notified"].is_null() {
             result["members_notified"] = json!([]);
         }
-        let mut managers: Vec<&str> = change
-            .left
-            .iter()
-            .map(|(_, manager)| manager.as_str())
-            .filter(|manager| !change.dismissed.iter().any(|gone| gone == manager))
-            .filter(|manager| caller != Some(*manager))
-            .collect();
-        managers.dedup();
+        let mut managers: Vec<&str> = Vec::new();
+        for (_, manager) in &change.left {
+            if !change.dismissed.contains(manager)
+                && caller != Some(manager.as_str())
+                && !managers.contains(&manager.as_str())
+            {
+                managers.push(manager);
+            }
+        }
         let mut errors = Vec::new();
         let mut told = false;
         for manager in managers {
@@ -1382,6 +1449,92 @@ impl Control {
             }
         }
         result["notified"] = json!(told && errors.is_empty());
+        if !errors.is_empty() {
+            result["notice_error"] = json!(errors.join("; "));
+        }
+        Ok(())
+    }
+
+    /// The owner sets `agent`'s managers to exactly `managers`: those added
+    /// join in this order, those gone leave, and each is told as
+    /// `assign_agents` and `release_agents` tell them. All or nothing.
+    fn set_managers(&mut self, agent: &str, managers: &[String]) -> Result<Value> {
+        ensure!(
+            self.is_owner() || self.launcher().is_none(),
+            "Only the owner sets an agent's managers; a manager adopts or releases"
+        );
+        ensure!(
+            !managers.iter().any(|manager| manager == agent),
+            "An agent cannot manage itself"
+        );
+        let mut everyone = vec![agent.to_owned()];
+        everyone.extend(managers.iter().cloned());
+        self.check_team_call(&everyone)?;
+        let mut listed = self.listed(&everyone)?;
+        let member = listed.remove(0);
+        let agent = vec![agent.to_owned()];
+        let (added, removed, changes) = crate::teams::update(|teams| {
+            let had: Vec<String> = teams
+                .managers_of(&agent[0])
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let removed: Vec<String> = had
+                .iter()
+                .filter(|manager| !managers.contains(manager))
+                .cloned()
+                .collect();
+            let added: Vec<String> = managers
+                .iter()
+                .filter(|manager| !had.contains(manager))
+                .cloned()
+                .collect();
+            let mut left = crate::teams::Change::default();
+            for manager in &removed {
+                left.left.extend(teams.release(&agent, Some(manager)).left);
+            }
+            let mut changes = Vec::new();
+            for manager in &added {
+                changes.push((manager.clone(), teams.assign(manager, &agent)?));
+            }
+            Ok((added, removed, (left, changes)))
+        })?;
+        let (left, joined) = changes;
+        let mut result = json!({
+            "agent": agent[0],
+            "managers": crate::teams::current().managers_of(&agent[0]),
+            "added": added,
+            "removed": removed,
+            "notified": true,
+            "members_notified": [],
+        });
+        let mut errors = Vec::new();
+        let mut collect = |result: &mut Value, told: &Value| {
+            if told["notified"] == false && !told["notice_error"].is_null() {
+                result["notified"] = json!(false);
+                errors.push(told["notice_error"].as_str().unwrap_or_default().to_owned());
+            }
+            if let (Some(all), Some(more)) = (
+                result["members_notified"].as_array_mut(),
+                told["members_notified"].as_array(),
+            ) {
+                all.extend(more.iter().cloned());
+            }
+        };
+        if !left.left.is_empty() {
+            let mut told = json!({});
+            self.left(&mut told, &left, None)?;
+            collect(&mut result, &told);
+        }
+        for (manager, change) in &joined {
+            let lead = listed
+                .iter()
+                .find(|listed| &listed.key == manager)
+                .cloned()
+                .context("A manager went missing")?;
+            let told = self.joined(manager, vec![lead, member.clone()], change, None)?;
+            collect(&mut result, &told);
+        }
         if !errors.is_empty() {
             result["notice_error"] = json!(errors.join("; "));
         }
@@ -1416,7 +1569,7 @@ impl Control {
             let teams = crate::teams::current();
             for key in &conversations {
                 ensure!(
-                    teams.manager_of(key) == Some(caller.as_str()),
+                    teams.manages(&caller, key),
                     "An agent may mute or unmute only members of its own team"
                 );
             }
@@ -1449,8 +1602,13 @@ impl Control {
             .transpose()?
             .with_context(|| format!("Unknown agent {key}"))?;
         let teams = crate::teams::current();
-        if teams.manager_of(&conversation) != Some(caller.as_str()) {
+        if !teams.manages(&caller, &conversation) {
             return Ok(rejected("A manager deletes only members of its own team"));
+        }
+        if teams.managers_of(&conversation).len() > 1 {
+            return Ok(rejected(
+                "Another manager leads it too; release it from your team instead",
+            ));
         }
         if !teams.members(&conversation).is_empty() {
             return Ok(rejected(
@@ -2920,6 +3078,8 @@ impl Control {
                 "provider": entry.provider, "project": entry.project, "state": "exited",
                 "detail": "", "updated_ms": entry.updated_ms, "pane": "",
                 "conversation_key": wanted_key, "exited": true,
+                "manager": crate::teams::current().is_manager(&wanted_key),
+                "managers": crate::teams::current().managers_of(&wanted_key),
                 "muted": crate::mutes::current().contains(&wanted_key),
                 "kept": crate::kept::is_kept(&crate::kept::current(), &wanted_key, &process),
                 "ephemeral": crate::kept::is_kept(
@@ -2975,10 +3135,20 @@ impl Control {
                 }
                 Some(note)
             } else {
-                origin
-                    .agent
-                    .as_ref()
-                    .and_then(|launcher| keys.get(launcher).cloned())
+                // Beneath its first manager's window, else its launcher's.
+                let first = window["managers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .find_map(|manager| keys.get(manager).cloned());
+                first
+                    .or_else(|| {
+                        origin
+                            .agent
+                            .as_ref()
+                            .and_then(|launcher| keys.get(launcher).cloned())
+                    })
                     .filter(|parent| *parent != key)
             };
             if let Some(parent) = &parent {

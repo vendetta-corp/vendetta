@@ -87,8 +87,8 @@ fn lines(buffer: &Buffer) -> Vec<String> {
 #[test]
 fn windows_tag_managers_and_name_each_members_manager() {
     let mut teams = muxscope_ui_common::team::Roster::default();
-    teams.add("a", true, None, "Web app");
-    teams.add("b", false, Some("a"), "API");
+    teams.add("a", true, &[], "Web app");
+    teams.add("b", false, &["a".into()], "API");
     let (buffer, _) = render_teams(&canvas(), 220, 60, &HashMap::new(), &teams);
     let text = lines(&buffer);
     assert!(
@@ -101,7 +101,7 @@ fn windows_tag_managers_and_name_each_members_manager() {
     );
     // Without the manager listed, no member tag.
     let mut stray = muxscope_ui_common::team::Roster::default();
-    stray.add("b", false, Some("a"), "API");
+    stray.add("b", false, &["a".into()], "API");
     let (buffer, _) = render_teams(&canvas(), 220, 60, &HashMap::new(), &stray);
     assert!(!lines(&buffer).iter().any(|line| line.contains('↳')));
 }

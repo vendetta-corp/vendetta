@@ -1385,15 +1385,17 @@ impl Router<'_> {
         }
         let mutes = crate::mutes::current();
         let muted = crate::mutes::muted(&mutes, &happened.key, &happened.process);
-        let manager = muted
-            .then(|| {
-                let teams = crate::teams::current();
-                teams
-                    .manager_of(&happened.key)
-                    .or_else(|| teams.manager_of(&happened.process))
-                    .map(str::to_owned)
-            })
-            .flatten();
+        let managers: Vec<String> = if muted {
+            let teams = crate::teams::current();
+            let mut managers = teams.managers_of(&happened.key);
+            if managers.is_empty() {
+                managers = teams.managers_of(&happened.process);
+            }
+            managers.into_iter().map(str::to_owned).collect()
+        } else {
+            Vec::new()
+        };
+        let manager = (!managers.is_empty()).then_some(());
         // The owner hears of no exit, and of nothing a muted agent with no
         // manager does.
         if muted && manager.is_none() || exited && manager.is_none() {
@@ -1444,9 +1446,9 @@ impl Router<'_> {
             })
             .flatten();
         match (manager, self.relay) {
-            (Some(manager), Some(relay)) => {
+            (Some(()), Some(relay)) => {
                 let event = relay::Event {
-                    manager,
+                    managers,
                     member: happened.key.clone(),
                     process: happened.process.clone(),
                     title: if master { "Master" } else { happened.title }.to_owned(),

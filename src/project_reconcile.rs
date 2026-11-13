@@ -919,42 +919,50 @@ impl Reconciler {
                     })
                     .and_then(|agent| agent.key().map(str::to_owned))
             });
-            let current = teams.manager_of(&key).map(str::to_owned);
-            match manager_key {
-                Some(manager) if current.as_deref() != Some(manager.as_str()) => {
-                    let pair = (manager.clone(), key.clone());
-                    let run = self.runs.entry(run_key).or_default();
-                    if run.team_tried.as_ref() == Some(&pair) {
-                        continue;
-                    }
-                    run.team_tried = Some(pair);
-                    heartbeat.beat();
-                    let (control, _) = self.control()?;
-                    let note = place_in_team(control, &manager, &key)
-                        .err()
-                        .map(|error| format!("team: {error:#}"));
-                    self.runs
-                        .entry((declared.folder.clone(), declared.id.clone()))
-                        .or_default()
-                        .note = note;
+            let current: Vec<String> = teams
+                .managers_of(&key)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            // A declared manager the file no longer pairs it with: out of
+            // that team. Managers the owner added stay.
+            let dropped: Vec<String> = current
+                .iter()
+                .filter(|manager| Some(*manager) != manager_key.as_ref())
+                .filter(|manager| {
+                    store.agents.iter().any(|agent| {
+                        agent.folder == declared.folder && agent.active() && agent.names(manager)
+                    })
+                })
+                .cloned()
+                .collect();
+            if !dropped.is_empty() {
+                let (control, _) = self.control()?;
+                for manager in dropped {
+                    let _ = control.request(&muxscope_protocol::rpc::teams::ReleaseAgents {
+                        agents: vec![key.clone()],
+                        manager: Some(manager),
+                    });
                 }
-                None if spec.managed_by.is_none() => {
-                    // A pairing the file dropped: out of a declared manager's team.
-                    if let Some(manager) = &current
-                        && store.agents.iter().any(|agent| {
-                            agent.folder == declared.folder
-                                && agent.active()
-                                && agent.names(manager)
-                        })
-                    {
-                        let (control, _) = self.control()?;
-                        let _ = control.request(&muxscope_protocol::rpc::teams::ReleaseAgents {
-                            agents: vec![key.clone()],
-                            manager: None,
-                        });
-                    }
+            }
+            if let Some(manager) = manager_key
+                && !current.contains(&manager)
+            {
+                let pair = (manager.clone(), key.clone());
+                let run = self.runs.entry(run_key).or_default();
+                if run.team_tried.as_ref() == Some(&pair) {
+                    continue;
                 }
-                _ => {}
+                run.team_tried = Some(pair);
+                heartbeat.beat();
+                let (control, _) = self.control()?;
+                let note = place_in_team(control, &manager, &key)
+                    .err()
+                    .map(|error| format!("team: {error:#}"));
+                self.runs
+                    .entry((declared.folder.clone(), declared.id.clone()))
+                    .or_default()
+                    .note = note;
             }
         }
         Ok(())

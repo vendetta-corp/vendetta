@@ -3,7 +3,7 @@
 use super::*;
 use muxscope_protocol::rpc::teams::{
     AssignAgents, DeleteMember, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
-    SetTeamChoice, Team,
+    SetManagers, SetTeamChoice, Team,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -12,6 +12,7 @@ pub(super) const METHODS: &[Method] = &[
     ("set_team_choice", set_team_choice),
     ("assign_agents", assign_agents),
     ("release_agents", release_agents),
+    ("set_managers", set_managers),
     ("mute_agents", mute_agents),
     ("delete_member", delete_member),
     ("keep_agents", keep_agents),
@@ -23,11 +24,20 @@ fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> 
     // Listing first names each new conversation in its team.
     control.call("list_agents", json!({}))?;
     let teams = crate::teams::current();
-    Ok(
-        json!({"teams": teams.managers.iter().map(|(manager, team)| {
+    let mut managers = serde_json::Map::new();
+    for team in teams.managers.values() {
+        for member in &team.members {
+            if !managers.contains_key(member) {
+                managers.insert(member.clone(), json!(teams.managers_of(member)));
+            }
+        }
+    }
+    Ok(json!({
+        "teams": teams.managers.iter().map(|(manager, team)| {
             json!({"manager": manager, "members": team.members, "choices": team.choices})
-        }).collect::<Vec<_>>()}),
-    )
+        }).collect::<Vec<_>>(),
+        "managers": managers,
+    }))
 }
 
 fn team(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -85,7 +95,12 @@ fn assign_agents(control: &mut Control, _name: &str, arguments: Value) -> Result
 fn release_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReleaseAgents = serde_json::from_value(arguments)?;
     let caller = control.launcher();
-    control.release(&args.agents, caller.as_deref())
+    control.release(&args.agents, args.manager.as_deref(), caller.as_deref())
+}
+
+fn set_managers(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: SetManagers = serde_json::from_value(arguments)?;
+    control.set_managers(&args.agent, &args.managers)
 }
 
 fn mute_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

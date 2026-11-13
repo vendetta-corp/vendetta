@@ -1,10 +1,10 @@
 //! The manager relay. A muted team member's finished turns, questions,
-//! approvals, errors, and exit reach its manager instead of the owner: events
-//! close together go in one prompt per manager, through `send_message`'s
-//! guards, so the manager can tell the owner what matters. A notice the
-//! manager does not take hands its events back to be the owner's alerts; none
-//! is retried. A muted manager in another's team is a member like any: its
-//! events reach its own manager only, never one further up.
+//! approvals, errors, and exit reach every one of its managers instead of the
+//! owner: events close together go in one prompt per manager, through
+//! `send_message`'s guards, so the managers can tell the owner what matters.
+//! An event no manager takes goes back to be the owner's alert; none is
+//! retried. A muted manager in others' teams is a member like any: its events
+//! reach its own managers only, never one further up.
 use muxscope_protocol::reference;
 use std::{
     collections::HashMap,
@@ -36,9 +36,10 @@ pub(crate) enum Kind {
     Exited,
 }
 
-/// One member's event, and what the owner gets if the manager does not.
+/// One member's event, and what the owner gets if no manager takes it.
 pub(crate) struct Event<T> {
-    pub manager: String,
+    /// The member's managers, each told.
+    pub managers: Vec<String>,
     /// The member's conversation and process keys.
     pub member: String,
     pub process: String,
@@ -87,10 +88,25 @@ impl<T: Send + 'static> Relay<T> {
     }
 }
 
-struct Batch<T> {
+/// One manager's copy of an event: its fallback stays with the relay.
+struct Told {
+    /// The event's place in `Pending`.
+    id: u64,
+    event: Event<()>,
+}
+
+struct Batch {
     manager: String,
     first: Instant,
-    events: Vec<Event<T>>,
+    events: Vec<Told>,
+}
+
+/// An event's owner alert while its managers' notices are out: given back
+/// once the last of them is, unless one took it.
+struct Pending<T> {
+    fallback: Option<T>,
+    waiting: usize,
+    taken: bool,
 }
 
 fn run<T>(
@@ -100,7 +116,9 @@ fn run<T>(
 ) {
     let heartbeat = muxscope_protocol::Heartbeat::new("Manager relay", Duration::from_secs(120));
     let mut control: Option<crate::mcp_control::Control> = None;
-    let mut batches: Vec<Batch<T>> = Vec::new();
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
+    let mut next: u64 = 0;
     loop {
         heartbeat.beat();
         let now = Instant::now();
@@ -111,17 +129,37 @@ fn run<T>(
             .unwrap_or(Duration::from_secs(1))
             .min(Duration::from_secs(1));
         match incoming.recv_timeout(wait) {
-            Ok(event) => {
-                match batches
-                    .iter_mut()
-                    .find(|batch| batch.manager == event.manager)
-                {
-                    Some(batch) => batch.events.push(event),
-                    None => batches.push(Batch {
-                        manager: event.manager.clone(),
-                        first: Instant::now(),
-                        events: vec![event],
-                    }),
+            Ok(mut event) => {
+                let mut managers = std::mem::take(&mut event.managers);
+                managers.dedup();
+                if managers.is_empty() {
+                    if let Some(fallback) = event.fallback {
+                        let _ = giveback.send(fallback);
+                    }
+                    continue;
+                }
+                next += 1;
+                pending.insert(
+                    next,
+                    Pending {
+                        fallback: event.fallback.take(),
+                        waiting: managers.len(),
+                        taken: false,
+                    },
+                );
+                for manager in managers {
+                    let told = Told {
+                        id: next,
+                        event: event.copy(),
+                    };
+                    match batches.iter_mut().find(|batch| batch.manager == manager) {
+                        Some(batch) => batch.events.push(told),
+                        None => batches.push(Batch {
+                            manager,
+                            first: Instant::now(),
+                            events: vec![told],
+                        }),
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -133,40 +171,77 @@ fn run<T>(
             .partition(|batch| now >= batch.first + WINDOW);
         batches = waiting;
         for batch in due {
-            for fallback in deliver(tmux_socket, &mut control, batch) {
-                let _ = giveback.send(fallback);
+            let ids: Vec<u64> = batch.events.iter().map(|told| told.id).collect();
+            let taken = deliver(tmux_socket, &mut control, batch);
+            for id in ids {
+                let Some(entry) = pending.get_mut(&id) else {
+                    continue;
+                };
+                entry.taken |= taken.contains(&id);
+                entry.waiting = entry.waiting.saturating_sub(1);
+                if entry.waiting == 0 {
+                    let entry = pending.remove(&id).expect("listed");
+                    if !entry.taken
+                        && let Some(fallback) = entry.fallback
+                    {
+                        let _ = giveback.send(fallback);
+                    }
+                }
             }
         }
     }
 }
 
-/// Sends a manager its notice once; the owner's alerts for every event it
-/// did not take, or that left its team meanwhile.
-fn deliver<T>(
+impl<T> Event<T> {
+    /// The event without its fallback, for one manager's notice.
+    fn copy(&self) -> Event<()> {
+        Event {
+            managers: Vec::new(),
+            member: self.member.clone(),
+            process: self.process.clone(),
+            title: self.title.clone(),
+            provider: self.provider.clone(),
+            project: self.project.clone(),
+            kind: self.kind,
+            text: self.text.clone(),
+            anchor: self.anchor.clone(),
+            at_ms: self.at_ms,
+            fallback: None,
+        }
+    }
+}
+
+/// Sends a manager its notice once. The events it took: those it read
+/// already count as taken; those whose member left its team meanwhile, or
+/// in a notice it did not take, do not.
+fn deliver(
     tmux_socket: &std::path::Path,
     control: &mut Option<crate::mcp_control::Control>,
-    batch: Batch<T>,
-) -> Vec<T> {
+    batch: Batch,
+) -> Vec<u64> {
     let teams = crate::teams::current();
-    let (events, left): (Vec<_>, Vec<_>) = batch.events.into_iter().partition(|event| {
-        [&event.member, &event.process]
-            .iter()
-            .any(|key| teams.manager_of(key) == Some(batch.manager.as_str()))
-    });
-    let mut fallbacks: Vec<T> = left
+    let events: Vec<Told> = batch
+        .events
         .into_iter()
-        .filter_map(|event| event.fallback)
-        .collect();
-    // What the manager read already needs no notice.
-    let events: Vec<_> = events
-        .into_iter()
-        .filter(|event| {
-            event.kind != Kind::Finished
-                || !already_read(&batch.manager, &event.member, &event.anchor, event.at_ms)
+        .filter(|told| {
+            [&told.event.member, &told.event.process]
+                .iter()
+                .any(|key| teams.manages(&batch.manager, key))
         })
         .collect();
+    // What the manager read already needs no notice.
+    let (read, events): (Vec<Told>, Vec<Told>) = events.into_iter().partition(|told| {
+        told.event.kind == Kind::Finished
+            && already_read(
+                &batch.manager,
+                &told.event.member,
+                &told.event.anchor,
+                told.event.at_ms,
+            )
+    });
+    let mut taken: Vec<u64> = read.iter().map(|told| told.id).collect();
     if events.is_empty() {
-        return fallbacks;
+        return taken;
     }
     if control.is_none() {
         *control = crate::host::open(Some(tmux_socket.to_path_buf()))
@@ -177,21 +252,22 @@ fn deliver<T>(
                     .local_only()
             });
     }
-    // A muted sub-manager's flagged reply reaches the manager above it.
-    let above = teams.manager_of(&batch.manager).is_some()
+    // A muted sub-manager's flagged reply reaches the managers above it.
+    let above = !teams.managers_of(&batch.manager).is_empty()
         && crate::mutes::current().contains(&batch.manager);
+    let shown: Vec<Event<()>> = events.iter().map(|told| told.event.copy()).collect();
     let refused = match control.as_mut() {
-        Some(control) => control.tell_team_update(&batch.manager, &notice(&events, above)),
+        Some(control) => control.tell_team_update(&batch.manager, &notice(&shown, above)),
         None => Some("No terminal host".into()),
     };
-    if let Some(reason) = refused {
-        eprintln!(
-            "Manager relay: {} events go to the owner: {reason}",
+    match refused {
+        Some(reason) => eprintln!(
+            "Manager relay: {} events not taken by a manager: {reason}",
             events.len()
-        );
-        fallbacks.extend(events.into_iter().filter_map(|event| event.fallback));
+        ),
+        None => taken.extend(events.iter().map(|told| told.id)),
     }
-    fallbacks
+    taken
 }
 
 /// One line of an agent's text, without control characters, at most `limit`.
@@ -292,8 +368,8 @@ pub(crate) fn notice<T>(events: &[Event<T>], above: bool) -> String {
     }
     text.push_str(if above {
         "\n\nYour reply to this update reaches nobody unless you run `muxscope agent notify` \
-         in this turn, which sends it to your manager; do when your manager must know, grouped \
-         and summarized with these links."
+         in this turn, which sends it to your managers; do when they must know, grouped and \
+         summarized with these links."
     } else {
         "\n\nYour reply to this update alerts nobody unless you run `muxscope agent notify` \
          in this turn; do when the owner must know, grouped and summarized with these links."
@@ -458,7 +534,7 @@ mod tests {
 
     fn event(kind: Kind, title: &str, text: &str) -> Event<()> {
         Event {
-            manager: "m".into(),
+            managers: vec!["m".into()],
             member: "muxscope:conversation:v1/3:omp/1:a".into(),
             process: String::new(),
             title: title.into(),
@@ -521,7 +597,9 @@ mod tests {
         assert!(text.contains("when the owner must know"));
         // A sub-manager's flagged reply reaches its manager instead.
         let sub = notice(&many, true);
-        assert!(sub.contains("which sends it to your manager") && !sub.contains("owner must know"));
+        assert!(
+            sub.contains("which sends it to your managers") && !sub.contains("owner must know")
+        );
     }
 
     /// The apps read this prompt back (crates/kit/src/team.rs): the kit's

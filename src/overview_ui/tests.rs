@@ -51,8 +51,8 @@ fn the_side_panel_tags_managers_and_names_each_members_manager() {
     overview["running"][0]["conversation_key"] = "lead".into();
     overview["attention"][0]["conversation_key"] = "member".into();
     let mut teams = team::Roster::default();
-    teams.add("lead", true, None, "Work");
-    teams.add("member", false, Some("lead"), "Ask");
+    teams.add("lead", true, &[], "Work");
+    teams.add("member", false, &["lead".into()], "Ask");
     let icons = IconSet::detect(crate::config::Icons::Text);
     let (mut lines, mut places, mut index) = (Vec::new(), Vec::new(), 0);
     for key in ["attention", "running"] {

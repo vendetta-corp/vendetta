@@ -116,11 +116,18 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(Some(result))
         }
         "mute_agents" if names_peer(args, &["agents"]) => mute(control, args).map(Some),
-        "team" | "assign_agents" | "release_agents" | "delete_member" | "set_team_choice"
-        | "keep_agents" | "rename_agent"
+        "team" | "assign_agents" | "release_agents" | "set_managers" | "delete_member"
+        | "set_team_choice" | "keep_agents" | "rename_agent"
             if names_peer(
                 args,
-                &["manager", "members", "agents", "agent", "conversation_key"],
+                &[
+                    "manager",
+                    "managers",
+                    "members",
+                    "agents",
+                    "agent",
+                    "conversation_key",
+                ],
             ) =>
         {
             bail!("peer_unsupported: {name} is for your own agents, not ones shared with you")
@@ -691,7 +698,7 @@ mod tests {
     #[test]
     fn what_a_person_returns_names_only_their_own() {
         let mine = conversation("a");
-        let mut value = json!({"conversation_key": mine, "managed_by": "not a key",
+        let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
             "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
             "members": [mine, "junk"],
             "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "machine": "groceries"}});
@@ -700,7 +707,7 @@ mod tests {
             peer_identity(value["conversation_key"].as_str().unwrap()),
             Some(("georgi", mine.as_str()))
         );
-        assert!(value["managed_by"].is_null());
+        assert_eq!(value["managers"], json!([]));
         assert!(value.get("cwd").is_none());
         assert!(value.get("image_refs").is_none());
         assert_eq!(value["members"].as_array().unwrap().len(), 1);

@@ -32,7 +32,7 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
     place(&teams, &mutes, &kept, &mut member);
     assert_eq!(member["muted"], true);
     assert_eq!(member["kept"], false);
-    assert_eq!(member["managed_by"], "c1");
+    assert_eq!(member["managers"], json!(["c1"]));
     let mut manager = json!({"process_key": "p1", "conversation_key": "c1"});
     place(&teams, &mutes, &kept, &mut manager);
     assert_eq!(manager["muted"], false);
@@ -619,5 +619,5 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 79);
+    assert_eq!(seen.len(), 80);
 }
