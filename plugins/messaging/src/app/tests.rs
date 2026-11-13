@@ -808,7 +808,7 @@ fn history_arrives_as_one_frame() {
 }
 
 #[test]
-fn thinking_responses_are_marked_and_never_pushed() {
+fn thinking_and_tool_calls_are_marked_and_never_pushed() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let topic = destination.thread.clone();
@@ -834,14 +834,25 @@ fn thinking_responses_are_marked_and_never_pushed() {
     );
     assert_eq!(message["thinking"], json!([0, 2]));
     assert_eq!(message["same"].as_array().unwrap().len(), 4);
-    assert_eq!(
-        receiver.try_recv().unwrap().body,
-        "Looking now\n\n⏺ Bash(ls)"
-    );
+    // Tool calls are shown in the chat but never pushed.
+    assert_eq!(receiver.try_recv().unwrap().body, "Looking now");
     // Thinking alone is shown in the chat but pushes nothing.
     app.send_tracked(
         &destination,
         &rendered(json!({"text":"\u{2029}\u{FDD0}Only thinking\u{2029}","format":"progress"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().is_err());
+    // Nor do tool calls alone, in responses or as a turn's plain progress.
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"\u{2029}⏺ Read(src/a.rs)\n⏺ Bash(cargo test)\u{2029}\n\n\u{2029}\u{FDD0}Hmm\u{2029}","format":"progress"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().is_err());
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"⏺ Edit(src/a.rs)","format":"progress"})),
     )
     .unwrap();
     assert!(receiver.try_recv().is_err());

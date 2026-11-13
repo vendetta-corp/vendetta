@@ -64,6 +64,13 @@ describe("thinking", () => {
     expect(preview(displayed(turn)[0])).toBe("Thinking…");
   });
 
+  it("never previews tool calls, so a turn of only those previews nothing", () => {
+    const tools = fromWire(wire({ id: "10", from: "agent", format: "progress", responses: ["Reading it\n\n\u23FA Read(src/a.rs)", "\u23FA Bash(cargo test)"] }));
+    expect(preview(tools)).toBe("Reading it");
+    const only = fromWire(wire({ id: "11", from: "agent", format: "progress", responses: ["\u23FA Bash(cargo test)\n\u23FA Edit(src/a.rs)"] }));
+    expect(preview(only)).toBe("");
+  });
+
   it("says a turn that only thought is thinking only while the agent runs", () => {
     const onlyThinking = fromWire(wire({ id: "9", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0] }));
     expect(rowPreview(onlyThinking, "running")).toBe("Thinking…");
