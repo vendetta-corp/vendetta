@@ -492,6 +492,8 @@ impl Run {
 fn supervise(run: &Run) {
     let mut delay = FIRST_RESTART;
     while !run.stopping() {
+        // This run reads the launch as it is now, so any restart asked so far is in it.
+        run.restart.store(false, Ordering::Release);
         let started = Instant::now();
         let launch = run.launch.lock().unwrap().clone();
         let supervision = &run.supervision;
@@ -518,7 +520,7 @@ fn supervise(run: &Run) {
             }
         }
         // A restart the config asked for starts it again at once, with its backoff over.
-        if run.restart.swap(false, Ordering::AcqRel) {
+        if run.restart.load(Ordering::Acquire) {
             eprintln!("Plugin {}: config changed; restarted", launch.name);
             delay = FIRST_RESTART;
             continue;
@@ -890,6 +892,45 @@ mod tests {
         wait_for("plugins did not restart", || {
             count("one") == 4 && count("two") == 2
         });
+    }
+
+    #[test]
+    fn a_plugin_changed_while_it_waits_to_restart_runs_the_new_table() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let runs = directory.path().join("runs");
+        let source = |script: &str| {
+            format!(
+                "[plugins.one]\ncommand = ['/bin/sh', '-c', '{script}']\n",
+                script = script.replace("RUNS", &runs.display().to_string())
+            )
+        };
+        let parsed = |text: &str| (load(text).unwrap(), text.parse::<toml::Table>().unwrap());
+        let count = |word: &str| {
+            fs::read_to_string(&runs)
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| *line == word)
+                .count()
+        };
+        // It exits at once, so it waits out its backoff between runs.
+        let (config, raw) = parsed(&source("echo old >> RUNS"));
+        let supervision = Supervision::default();
+        let mut supervisor = Supervisor::start(
+            &config,
+            &raw,
+            &directory.path().join("control.sock"),
+            None,
+            &supervision,
+        )
+        .unwrap();
+        wait_for("plugin did not start", || count("old") >= 1);
+        let (config, raw) = parsed(&source("echo new >> RUNS; cat >/dev/null"));
+        assert_eq!(supervisor.apply(&config, &raw, false).0.restarted, ["one"]);
+        wait_for("the new table did not run", || count("new") == 1);
+        // The restart it was asked for ended no run of the new table.
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(count("new"), 1);
+        assert_eq!(supervisor.states()["one"], "starting");
     }
 
     #[test]
