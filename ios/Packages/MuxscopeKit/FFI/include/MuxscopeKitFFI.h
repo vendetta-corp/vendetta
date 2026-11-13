@@ -1048,6 +1048,11 @@ double uniffi_muxscope_kit_fn_func_video_frame_paused(double seconds, double dur
 double uniffi_muxscope_kit_fn_func_video_frame_play_start(double time, double duration, RustBuffer duration_ms, double fps, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WITHOUT_TOOL_CALLS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WITHOUT_TOOL_CALLS
+RustBuffer uniffi_muxscope_kit_fn_func_without_tool_calls(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_AGO
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_WORDS_AGO
 RustBuffer uniffi_muxscope_kit_fn_func_words_ago(int64_t ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -2195,6 +2200,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_video_frame_paused(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PLAY_START
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_VIDEO_FRAME_PLAY_START
 uint16_t uniffi_muxscope_kit_checksum_func_video_frame_play_start(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WITHOUT_TOOL_CALLS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_WITHOUT_TOOL_CALLS
+uint16_t uniffi_muxscope_kit_checksum_func_without_tool_calls(void
     
 );
 #endif

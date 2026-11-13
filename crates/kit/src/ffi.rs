@@ -12,6 +12,12 @@ pub fn speakable(markdown: String) -> String {
     crate::speakable::speakable(&markdown)
 }
 
+/// The text without its tool-call lines; empty when it held only those.
+#[uniffi::export]
+pub fn without_tool_calls(text: String) -> String {
+    markdown::without_tool_calls(&text)
+}
+
 #[uniffi::export]
 pub fn markdown_blocks(text: String) -> Vec<markdown::Block> {
     markdown::blocks(&text)

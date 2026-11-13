@@ -1,0 +1,30 @@
+[
+  {
+    "text" : "Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)",
+    "without" : "Ported the ranking. Now wiring the composer."
+  },
+  {
+    "text" : "⏺ Bash(ls)",
+    "without" : ""
+  },
+  {
+    "text" : "⏺ TodoWrite\n⏺ Read(src/auth/lease.rs)\n",
+    "without" : ""
+  },
+  {
+    "text" : "Before\n\n⏺ Read(a.rs)\n\nAfter",
+    "without" : "Before\n\nAfter"
+  },
+  {
+    "text" : "  ⏺ Grep(fn main)\nThen the fix.",
+    "without" : "Then the fix."
+  },
+  {
+    "text" : "Keep this:\n\n```\n⏺ Bash(ls)\n```",
+    "without" : "Keep this:\n\n```\n⏺ Bash(ls)\n```"
+  },
+  {
+    "text" : "Not one: ⏺ Bash(ls)\n\n⏺ not a tool line\n",
+    "without" : "Not one: ⏺ Bash(ls)\n\n⏺ not a tool line\n"
+  }
+]
