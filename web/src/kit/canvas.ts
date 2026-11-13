@@ -16,6 +16,7 @@ export type FrameState = Wire.FrameState;
 export type CanvasMove = Wire.CanvasMove;
 export type CanvasSize = Wire.CanvasSize;
 export type CanvasNote = Wire.CanvasNote;
+export type CanvasColor = Wire.CanvasColor;
 
 /** Board pixels per terminal cell: a cell is twice as tall as it is wide. */
 export const CELL_W = 8;
@@ -124,7 +125,18 @@ export function parseCanvas(value: unknown): Canvas | undefined {
     windows: v.windows.flatMap((w) => parseWindow(w) ?? []),
     frames: v.frames.flatMap((f) => parseFrame(f) ?? []),
     notes: arr(v.notes).flatMap((n) => parseNote(n) ?? []),
+    colors: arr(v.colors).flatMap((c) => parseKeptColor(c) ?? []),
   };
+}
+
+/** A kept project colour: a whole 0 to 11, else none. */
+function parseKeptColor(value: unknown): Wire.CanvasColor | undefined {
+  const v = obj(value);
+  const project = str(v.project);
+  const color = num(v.color);
+  const person = str(v.person);
+  if (project === undefined || color === undefined || !Number.isInteger(color) || color < 0 || color >= PROJECT_COLORS) return undefined;
+  return { project, color, ...(person !== undefined && { person }) };
 }
 
 /** What can be dragged on the board: its windows and its notes. */

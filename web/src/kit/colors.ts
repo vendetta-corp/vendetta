@@ -1,6 +1,6 @@
 // Colour that means something in the lists: each project's board colour, and
 // each manager's own, the same on every device (COLOR-DECISIONS.md).
-import type { Canvas } from "./canvas";
+import { type Canvas, colorTarget } from "./canvas";
 
 /** FNV-1a 32-bit of the text's UTF-8 bytes. */
 export function fnv1a32(text: string): number {
@@ -34,7 +34,26 @@ export function managerColor(chat: string, project?: number): number {
   return managerIndex(fnv1a32(chat), project);
 }
 
-/** Each project's board colour, by the name the lists give it; only projects with a frame on the board. */
+/**
+ * Each project's colour, by the name the lists give it: every colour the server keeps for the
+ * owner's own projects, with a frame or not, and each frame's, a shared project's included.
+ */
 export function boardColors(canvas?: Canvas): Map<string, number> {
-  return new Map((canvas?.frames ?? []).map((f) => [f.project, f.color]));
+  const colors = new Map<string, number>();
+  for (const kept of canvas?.colors ?? []) if (!kept.person) colors.set(kept.project, kept.color);
+  for (const f of canvas?.frames ?? []) colors.set(f.project, f.color);
+  return colors;
+}
+
+/**
+ * The board with a project's colour set as `canvas_color` keeps it, its frame and its kept colour,
+ * so everything drawn in it changes before the server answers; `person` for a shared project.
+ */
+export function recolored(canvas: Canvas, project: string, color: number, person?: string): Canvas {
+  const named = (target: { project: string; person?: string }) => target.project === project && target.person === person;
+  return {
+    ...canvas,
+    frames: canvas.frames.map((f) => (named(colorTarget(f)) ? { ...f, color } : f)),
+    colors: [...(canvas.colors ?? []).filter((c) => !named(c)), { project, color, ...(person && { person }) }],
+  };
 }

@@ -1,6 +1,7 @@
 // The canvas: the board, its windows' moves and sizes, project colours, and terminal screens.
 
 import { type CanvasMove, boardArgs, parseCanvas, sameSizes } from "../../kit/canvas";
+import { recolored } from "../../kit/colors";
 import { type Screen, parseScreens } from "../../kit/screen";
 import { writeLocal } from "../storage";
 import type { AppStore } from "../store";
@@ -84,8 +85,12 @@ export class CanvasSlice {
     void this.refreshCanvas();
   }
 
-  /** Gives a project another of the 12 colors, then rereads the board. */
+  /** Gives a project, live or not, another of the 12 colors, shown at once, then rereads the board. */
   async setProjectColor(this: AppStore, project: string, color: number, person?: string): Promise<boolean> {
+    if (this.canvas) {
+      this.canvas = recolored(this.canvas, project, color, person);
+      this.changed();
+    }
     const outcome = await this.call("agents", "canvas_color", { project, color, ...(person ? { person } : {}) }, 20);
     if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The color may have changed.` : outcome.message, true);
     await this.refreshCanvas();
