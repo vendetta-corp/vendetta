@@ -296,11 +296,11 @@ def main():
             # Release one member through the chooser.
             select_row('beta / Remote task')
             key('M')
-            wait_for(lambda: 'Release 1 agent from its manager?' in screen() and 'leaves Lead task' in screen(),
+            wait_for(lambda: 'Release 1 agent from every team?' in screen() and 'leaves Lead task' in screen(),
                      'M did not confirm releasing the member')
             key('Enter')
             wait_for(lambda: team() == {key_of['lead']: [key_of['one']]}, 'the member was not released')
-            wait_for(lambda: 'left its manager' in screen(), 'the release did not say what it did')
+            wait_for(lambda: 'left every team' in screen(), 'the release did not say what it did')
             wait_for(lambda: nested_under_lead('Worker one') and 'beta / Remote task' not in screen()
                      and line('Remote task', after='beta'),
                      'the released member did not return to its own project')
