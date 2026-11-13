@@ -59,13 +59,26 @@ and on the board. Its chat still updates and counts unread, but it notifies noth
 and leaves the app badge and the browser tab's count; its alerts still sound. Agents
 a manager starts begin muted, and the manager relays what you need.
 
-**New Agent** starts an agent, or a manager with your request, in any project: most
-recently used first, or searched by name and folder; opened from a project, it offers
-that project alone, where one press or Start starts it, and Another Project… lists the
-rest. A manager's list shows five projects until Show all. Choose its model and effort, or
-leave the provider's own. A new manager also takes its team's model and effort, what the
-agents it starts run on unless it picks others; change them later from the manager's
-chat. Left unset, they are `[harnesses.PROVIDER] team`'s. A manager's team folds under it (its team button on the
+**New Agent** opens a full-screen composer. What you write is the new agent's first
+message, with photos, files, or a voice note. The project menu at the top starts in
+`conversations` (in a project, that project; past ten projects, a searchable list).
+The flame beside it makes the chat ephemeral: it is deleted after it has been idle for
+`[auto_delete] ephemeral_after` (30 minutes by default). The chips beside Send pick
+Agent or Manager, the provider, the model, and the effort, or leave the provider's own.
+**To Master** sends the text to the Master's chat instead and opens it. A new
+manager's team runs on `[harnesses.PROVIDER] team`'s model and effort unless it picks
+others; change them from the manager's chat. Choosing chats and then New Manager opens
+the manager's sheet with them as its team. An ephemeral chat shows a flame by its name
+and, while idle, when it goes; **Make Ephemeral** or **Not Ephemeral** in its menu
+changes it, and keeping a chat ends it.
+
+The composer writes rich text: bold, italic, strikethrough, code, links, quotes,
+bulleted lists, and code blocks, from the text's Format menu (or Cmd+B, I, E, K and
+Shift+Cmd+X on a keyboard). They show styled as you write and go as Markdown; pasted
+Markdown comes in styled. Once a message runs past one line, the expand button at the
+composer's top right opens it full screen with a format bar.
+
+A manager's team folds under it (its team button on the
 iPhone, its chevron on the web), remembered on the device; folded, it marks any member
 waiting on a question or approval.
 
