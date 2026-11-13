@@ -127,10 +127,17 @@ enum Linkify {
 
     /// Plain text whose `@Name`s link to the agents and tasks they name.
     static func mentioned(_ text: String, _ mentions: [MentionLink]) -> AttributedString {
-        var value = AttributedString(text)
-        for (range, url) in MentionLink.ranges(in: text, mentions) {
-            if let range = Range(range, in: value) { value[range].link = url }
+        let string = text as NSString
+        var value = AttributedString()
+        var last = 0
+        for (range, url) in MentionLink.ranges(in: text, mentions) where range.location >= last {
+            value += AttributedString(string.substring(with: NSRange(location: last, length: range.location - last)))
+            var name = AttributedString(string.substring(with: range))
+            name.link = url
+            value += name
+            last = range.location + range.length
         }
+        value += AttributedString(string.substring(from: last))
         apply(&value)
         return value
     }
