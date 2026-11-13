@@ -221,12 +221,3 @@ test("shows why an interrupt was refused, and the turn goes on", async ({ page }
   await expect(page.locator(".toast--error")).toHaveText("The agent isn't working on a turn. Nothing was interrupted.", { timeout: 8000 });
   await expect(page.locator(".chat__title")).toContainText("Ready");
 });
-
-test("deletes an agent only after the router's confirmation", async ({ page }) => {
-  await open(page, "#/topic/t5");
-  await page.getByRole("button", { name: "More", exact: true }).last().click();
-  await page.getByRole("menuitem", { name: "Delete agent and chat" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Ask to delete" }).click();
-  await page.getByRole("button", { name: "Yes, delete" }).click();
-  await expect(row(page, "Product photos")).toHaveCount(0);
-});

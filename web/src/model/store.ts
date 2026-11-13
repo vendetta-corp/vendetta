@@ -334,8 +334,8 @@ export class AppStore {
   muting: ReadonlySet<string> = new Set();
   /** Chats, or history entries without one by conversation key, being kept or no longer, until Muxscope answers. */
   keeping: ReadonlySet<string> = new Set();
-  /** Exited conversations whose deletion is being planned or carried out, by the key `resumeKey` gives. */
-  deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
+  /** Chats and history entries being deleted, by chat or, without one, by conversation key. */
+  deleting: ReadonlySet<string> = new Set();
   pairingError?: string;
   inspection?: Inspection;
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */

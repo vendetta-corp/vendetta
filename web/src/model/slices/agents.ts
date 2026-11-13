@@ -4,7 +4,7 @@ import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
 import { obj, str } from "../../kit/models";
-import { type DeletionPlan, type HistoryEntry, LAUNCH_WAIT, type Launch, RESUME_WAIT, claimLaunches, launchedChat, launchesSeeing, parseDeletionPlan, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
+import { type HistoryEntry, LAUNCH_WAIT, type Launch, RESUME_WAIT, claimLaunches, launchedChat, launchesSeeing, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
@@ -461,30 +461,36 @@ export class AgentsSlice {
     return outcome;
   }
 
-  /** What deleting an exited conversation removes, for the owner to confirm; a failure is a toast. */
-  async planDeletion(this: AppStore, entry: HistoryEntry): Promise<DeletionPlan | undefined> {
-    markDeleting(this, entry, "planning");
-    const outcome = await this.call("agents", "delete_plan", { id: entry.id });
-    markDeleting(this, entry);
-    const plan = outcome.kind === "done" ? parseDeletionPlan(outcome.value) : undefined;
-    if (plan) return plan;
-    this.showToast(outcome.kind === "done" ? "The server sent a deletion this client cannot read" : outcome.message, true);
-    // A stale handle or a changed entry reads right after the next listing.
-    this.refreshHistory();
-    return undefined;
-  }
-
-  /** Deletes an exited conversation as the plan the owner confirmed says. Never resent. */
-  async deleteConversation(this: AppStore, entry: HistoryEntry, plan: DeletionPlan) {
-    markDeleting(this, entry, "deleting");
-    const outcome = await this.call("agents", "delete", { plan: plan.plan }, 60);
-    markDeleting(this, entry);
-    if (outcome.kind === "done") {
-      // Its row goes now; its app chat goes with the server's topic_deleted.
-      this.history = this.history?.filter((e) => e.id !== entry.id && !(entry.conversationKey && e.conversationKey === entry.conversationKey));
-      this.showToast(`Deleted ${plan.title || entry.title}`);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} It may have been deleted; check the list before trying again.`, true);
+  /**
+   * Deletes the agents the owner confirmed where they chose Delete, one at a time:
+   * each by its chat, or a history entry without one by its conversation key. The
+   * server stops a live idle agent first, then deletes its conversation and chats;
+   * a refusal changes nothing. Never resent. Says how it went in one toast.
+   */
+  async deleteAgents(this: AppStore, targets: DeleteTarget[]): Promise<void> {
+    const keyOf = (t: DeleteTarget) => t.topic ?? t.conversationKey ?? "";
+    this.deleting = new Set([...this.deleting, ...targets.map(keyOf)]);
+    this.changed();
+    let deleted = 0;
+    let firstError: string | undefined;
+    for (const target of targets) {
+      const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, 60);
+      const rest = new Set(this.deleting);
+      rest.delete(keyOf(target));
+      this.deleting = rest;
+      if (outcome.kind === "done") {
+        deleted++;
+        const key = str(obj(outcome.value).conversation_key) ?? target.conversationKey;
+        // Its entry goes now; its app chat goes with the server's topic_deleted.
+        this.history = this.history?.filter((e) => !(key && e.conversationKey === key) && !(target.topic && e.topic === target.topic));
+      } else firstError ??= outcome.kind === "failed" ? outcome.message : `${outcome.message} It may have been deleted; check the list before trying again.`;
+      this.changed();
+    }
+    if (targets.length === 1) {
+      if (firstError) this.showToast(firstError, true);
+      else this.showToast(`Deleted ${targets[0].title}`);
+    } else if (firstError) this.showToast(`Deleted ${deleted} of ${targets.length}; ${firstError}`, true);
+    else this.showToast(`Deleted ${targets.length} chats`);
     this.refreshHistory();
     if (this.overview) this.refreshOverview();
   }
@@ -570,10 +576,9 @@ function setCommands(store: AppStore, topic: string, entry: ChatCommands) {
   store.changed();
 }
 
-function markDeleting(store: AppStore, entry: HistoryEntry, phase?: "planning" | "deleting") {
-  const deleting = new Map(store.deleting);
-  if (phase) deleting.set(resumeKey(entry), phase);
-  else deleting.delete(resumeKey(entry));
-  store.deleting = deleting;
-  store.changed();
+/** What the owner chose to delete: a chat, or a history entry without one, and the name its toast says. */
+export interface DeleteTarget {
+  topic?: string;
+  conversationKey?: string;
+  title: string;
 }

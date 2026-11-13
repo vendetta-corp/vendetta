@@ -16,7 +16,7 @@ import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
-import { renameConfirmation, stopConfirmation } from "./chatActions";
+import { chatTarget, deleteConfirmation, renameConfirmation, stopConfirmation } from "./chatActions";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
@@ -174,6 +174,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const [confirm, setConfirm] = useState<Confirmation>();
+  const deletingThis = useApp((s) => !!topic && s.deleting.has(topic));
   const leave = useLeave();
   const [pending, setPending] = useState<Outgoing[]>([]);
   const [dropping, setDropping] = useState(false);
@@ -455,14 +456,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             label: "Delete agent and chat",
             icon: <Trash2 size={15} />,
             danger: true,
-            onSelect: () =>
-              setConfirm({
-                title: "Delete this agent?",
-                message: "Muxscope will ask you to confirm once more before ending the agent and removing this chat.",
-                confirm: "Ask to delete",
-                danger: true,
-                onConfirm: () => store.send("/delete", topic),
-              }),
+            disabled: deletingThis,
+            onSelect: () => setConfirm(deleteConfirmation([chatTarget(topic)])),
           },
             ]),
         ]

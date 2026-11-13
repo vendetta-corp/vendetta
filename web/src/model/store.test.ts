@@ -448,6 +448,38 @@ describe("managers and their teams", () => {
     expect(store.toast).toMatchObject({ text: "A member of a team cannot manage one", error: true });
   });
 
+  it("deletes a chat with the agents delete action, never /delete, and says how it went", async () => {
+    const { store, sent, receive } = synced();
+    const one = store.deleteAgents([{ topic: "a", title: "Alpha" }]);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "delete", args: { topic: "a" } });
+    expect(store.deleting.has("a")).toBe(true);
+    receive({ type: "agents_result", request: sent[0].request, action: "delete", ok: true, value: { conversation_key: "k-a" } });
+    await one;
+    expect(store.deleting.has("a")).toBe(false);
+    expect(store.toast?.text).toBe("Deleted Alpha");
+    expect(sent.some((f) => f.type === "send")).toBe(false);
+    // A history entry without a chat goes by its key; a refusal shows the server's words.
+    const kept = store.deleteAgents([{ conversationKey: "k-old", title: "Old" }]);
+    const second = sent.findLast((f) => f.action === "delete")!;
+    expect(second).toMatchObject({ args: { conversation_key: "k-old" } });
+    receive({ type: "agents_result", request: second.request, action: "delete", ok: false, uncertain: false, message: "It is kept; stop keeping it first. Nothing was deleted." });
+    await kept;
+    expect(store.toast).toMatchObject({ text: "It is kept; stop keeping it first. Nothing was deleted.", error: true });
+  });
+
+  it("deletes several chosen chats one at a time, in one toast", async () => {
+    const { store, sent, receive } = synced();
+    const done = store.deleteAgents([
+      { topic: "a", title: "Alpha" },
+      { topic: "c", title: "Charlie" },
+    ]);
+    receive({ type: "agents_result", request: sent[0].request, action: "delete", ok: true, value: { conversation_key: "k-a" } });
+    await expect.poll(() => sent.length).toBe(2);
+    receive({ type: "agents_result", request: sent[1].request, action: "delete", ok: false, uncertain: false, message: "It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted." });
+    await done;
+    expect(store.toast).toMatchObject({ text: "Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.", error: true });
+  });
+
   it("takes chats out of their teams and dissolves teams", async () => {
     const { store, sent, receive } = synced();
     const left = store.releaseAgents(["a"]);

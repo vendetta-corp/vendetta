@@ -330,7 +330,7 @@ export function createSharing(d: SharingDeps) {
     const topic = frame.args?.topic ?? frame.args?.id;
     const need: Record<string, "shared" | "never"> = {
       info: "shared", commands: "shared", interrupt: "shared", resume: "shared", mute: "shared",
-      stop: "never", delete: "never", delete_plan: "never", rename: "never", keep: "never", avatar: "never", assign: "never", release: "never",
+      stop: "never", delete: "never", rename: "never", keep: "never", avatar: "never", assign: "never", release: "never",
     };
     if (frame.action === "create" && frame.args?.group && on) {
       const share = received.find((s) => s.group === frame.args.group);

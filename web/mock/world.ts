@@ -546,6 +546,8 @@ export const teamChoices: Record<string, Record<string, J>> = structuredClone(IN
 export const teamChoiceSets: J[] = [];
 /** Each `managers` request's arguments, in order. */
 export const managerSets: J[] = [];
+/** Each `delete` request's arguments that went ahead, in order. */
+export const deleteRequests: J[] = [];
 /** Links only the server knows, by member: a manager without a chat here, which the cycle check still follows. */
 export const hiddenManagers: Record<string, string[]> = {};
 

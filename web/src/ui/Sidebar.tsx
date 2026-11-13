@@ -25,7 +25,7 @@ import { NewAgentDialog } from "./NewAgentDialog";
 import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { highlight, teamProps, TopicRow, LaunchRow } from "./TopicRow";
-import { removeFromManager, resumeConfirmation } from "./chatActions";
+import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
 
 type Tab = "chats" | "history";
 
@@ -611,6 +611,9 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
             Remove from Manager
           </Button>
         )}
+        <Button size="sm" variant="danger" icon={<Trash2 size={14} />} disabled={!ids.length} onClick={() => onConfirm(deleteChosen(ids))}>
+          Delete
+        </Button>
       </div>
     </div>
   );
@@ -1014,3 +1017,15 @@ export function Sidebar() {
 }
 
 export { Trash2 };
+
+/** The chosen chats, deleted once confirmed in one dialog; choosing ends then. */
+function deleteChosen(ids: string[]): Confirmation {
+  const asked = deleteConfirmation(ids.map(chatTarget));
+  return {
+    ...asked,
+    onConfirm: (value) => {
+      store.endSelecting();
+      return asked.onConfirm(value);
+    },
+  };
+}

@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers } from "./world";
+import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
 import { canvas, move, screens, setColor, tidy } from "./canvas";
 import { drainQueue, turns } from "./chat";
@@ -324,33 +324,28 @@ export function handleAgents(ws: any, frame: J) {
   const shareRefused = sharing.agentsRefusal(frame);
   if (shareRefused) return void setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, ...shareRefused })), 400);
   switch (frame.action) {
-    case "delete_plan": {
-      const entry = historyEntries().find((e) => e.id === frame.args?.id);
-      if (!entry) return fail("Unknown history handle; call list_history first");
-      if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
-      // A chat in the app has a Telegram topic too, as on a server with both.
-      const places = entry.topic ? [{ platform: "telegram", name: entry.title }, { platform: "app", name: entry.title }] : [];
-      return ok({ plan: JSON.stringify({ key: entry.conversation_key, topic: entry.topic ?? null }), title: entry.title, topics: places });
-    }
     case "delete": {
-      let plan: J = {};
-      try {
-        plan = JSON.parse(frame.args?.plan);
-      } catch {
-        return fail("Invalid deletion plan");
-      }
-      const entry = historyEntries().find((e) => e.conversation_key === plan.key);
-      if (!entry) return fail("This conversation is no longer in the history");
-      if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
-      if ((entry.topic ?? null) !== plan.topic) return fail("This conversation or its chats changed; review the deletion again");
-      deletedHistory.add(entry.conversation_key);
-      // A conversation deleted by hand loses its keep.
-      kept.delete(entry.conversation_key);
-      if (entry.topic) {
-        delete topics[entry.topic];
-        emit({ type: "topic_deleted", topic: entry.topic });
-      }
-      return ok({});
+      // The worker's delete_agent: by chat, or a history entry's conversation key; refused, changing nothing.
+      const args = frame.args ?? {};
+      const entry = historyEntries().find((e) => (args.topic ? e.topic === args.topic : e.conversation_key === args.conversation_key));
+      if (!entry) return fail(args.topic ? "That chat has no agent conversation. Nothing was deleted." : "No conversation has that key. Nothing was deleted.");
+      const topic = entry.topic ? topics[entry.topic] : undefined;
+      if (topic?.master) return fail("The Master is never deleted; stop it instead. Nothing was deleted.");
+      if (kept.has(entry.conversation_key)) return fail("It is kept; stop keeping it first. Nothing was deleted.");
+      if (topic?.manager && Object.values(topics).some((m) => managersOf(m).includes(topic.id))) return fail("It manages a team that still has members; delete or release them first. Nothing was deleted.");
+      if (["running", "starting", "question", "approval"].includes(entry.state)) return fail("It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.");
+      deleteRequests.push(structuredClone(args));
+      // A live idle agent is stopped first, which takes a moment.
+      const live = !!topic && topic.state !== "exited";
+      return later(() => {
+        deletedHistory.add(entry.conversation_key);
+        ephemeral.delete(entry.conversation_key);
+        if (entry.topic && topics[entry.topic]) {
+          delete topics[entry.topic];
+          emit({ type: "topic_deleted", topic: entry.topic });
+        }
+        out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value: { conversation_key: entry.conversation_key } }));
+      }, live ? 1500 : 400);
     }
     case "projects":
       // Most recently used first, as the chooser ranks them: never alphabetical.
