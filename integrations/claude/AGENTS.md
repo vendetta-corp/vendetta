@@ -30,6 +30,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   until then a band above Claude's prompt shows them, marked sent from Muxscope.
   The Mod reports each accepted prompt read once it joins or enters Claude's input, and
   dropped when Claude refuses it (after Escape), by its command id; never sent again.
+  A helper restart or a stale Mod is never activity: an unknown record keeps the
+  last known state's time, and the next helper of the same root carries it.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,
@@ -67,6 +69,9 @@ Bridge helper, native record, or `/proc` reading changes also run `python3 tests
 and the worker restarts (from an older build, given its release folder), after its helper is
 killed, and after its records could not be written for a while, as on a full disk, reading
 unknown meanwhile.
+Bridge helper or native record changes also run `python3 tests/claude_activity_time.py`, which
+checks an idle session keeps its activity time across a reinstall and worker restart and a killed
+helper, and that replaced helpers' records are removed.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a

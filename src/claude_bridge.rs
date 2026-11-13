@@ -23,6 +23,8 @@ use std::{
 };
 
 const FRESH: Duration = Duration::from_secs(5);
+/// How often a helper removes records its root's gone helpers left.
+const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
 const BODY_LIMIT: usize = 256 * 1024;
 const EXTERNAL_LIMIT: usize = 128 * 1024;
@@ -403,6 +405,101 @@ fn installation(link: &Path) -> &Path {
     link.to_str()
         .and_then(|link| link.strip_suffix(" (deleted)"))
         .map_or(link, Path::new)
+}
+
+/// A native record: the status the worker reads, and the last known state an
+/// `unknown` one stands in for, so the next helper of the same root carries its time.
+#[derive(Serialize, Deserialize)]
+struct NativeRecord {
+    #[serde(flatten)]
+    hook: HookState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    known: Option<Known>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Known {
+    state: State,
+    question: bool,
+}
+
+/// The records earlier helpers of this root left in `dir`, other than `own`,
+/// with whether that helper is gone.
+fn earlier_records(dir: &Path, root: u32, start: &str, own: &Path) -> Vec<(PathBuf, bool)> {
+    let prefix = format!("claude-native-{root}-{start}-");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?;
+            let (helper, helper_start) = name
+                .strip_prefix(&prefix)?
+                .strip_suffix(".json")?
+                .split_once('-')?;
+            let helper: u32 = helper.parse().ok()?;
+            if path == own || helper_start.is_empty() {
+                return None;
+            }
+            let meta = fs::symlink_metadata(&path).ok()?;
+            if !meta.is_file() || meta.uid() != uid() {
+                return None;
+            }
+            let gone = crate::codex::process_start(helper) != helper_start;
+            Some((path, gone))
+        })
+        .collect()
+}
+
+/// The last known state, its question, session, and time an earlier helper of
+/// this root recorded: a new helper is no activity.
+fn carried(
+    records: &[(PathBuf, bool)],
+    root: u32,
+    start: &str,
+) -> Option<(State, bool, String, i64)> {
+    records
+        .iter()
+        .filter_map(|(path, _)| {
+            let meta = fs::symlink_metadata(path).ok()?;
+            if !meta.is_file() || meta.len() > 64 * 1024 {
+                return None;
+            }
+            let record: NativeRecord = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            let hook = &record.hook;
+            if hook.provider != Provider::Claude || hook.pid != root || hook.process_start != start
+            {
+                return None;
+            }
+            Some(record)
+        })
+        .max_by_key(|record| record.hook.heartbeat_ms)
+        .and_then(|record| {
+            let known = match record.hook.state {
+                State::Unknown => record.known?,
+                state => Known {
+                    state,
+                    question: record.hook.question_pending.unwrap_or(false),
+                },
+            };
+            Some((
+                known.state,
+                known.question,
+                record.hook.session_id,
+                record.hook.updated_ms,
+            ))
+        })
+}
+
+/// Removes the records of this root's helpers that are gone; bounded to one root.
+fn prune(records: &[(PathBuf, bool)]) {
+    for (path, gone) in records {
+        if *gone {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 /// Native markers remain after helper death so classic Stop cannot resurrect Idle.
@@ -962,7 +1059,10 @@ impl Host {
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes.
+        // Unknown (a restarting helper or a stale Mod) is no activity: it keeps the
+        // last known state's time, and so does that state seen again.
         let updated_ms = match &self.observed {
+            Some((.., at)) if state == State::Unknown => *at,
             Some((was, asked, session, at))
                 if *was == state && *asked == question && *session == self.identity.session_id =>
             {
@@ -970,7 +1070,17 @@ impl Host {
             }
             _ => now,
         };
-        let record = HookState {
+        let known = self
+            .observed
+            .as_ref()
+            .filter(|(was, _, session, _)| {
+                *was != State::Unknown && *session == self.identity.session_id
+            })
+            .map(|(was, asked, ..)| Known {
+                state: *was,
+                question: *asked,
+            });
+        let hook = HookState {
             provider: Provider::Claude.to_string(),
             pid: self.identity.pid,
             process_start: self.identity.process_start.clone(),
@@ -982,6 +1092,12 @@ impl Host {
             updated_ms,
             heartbeat_ms: now,
         };
+        let known = if state == State::Unknown {
+            known
+        } else {
+            Some(Known { state, question })
+        };
+        let record = NativeRecord { hook, known };
         match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
             (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (),
             (Some((dev, ino)), Ok(meta))
@@ -1001,12 +1117,14 @@ impl Host {
         let meta = file.metadata()?;
         fs::rename(temporary, &self.hook)?;
         self.hook_inode = Some((meta.dev(), meta.ino()));
-        self.observed = Some((
-            state,
-            question,
-            self.identity.session_id.clone(),
-            updated_ms,
-        ));
+        if state != State::Unknown || self.observed.is_none() {
+            self.observed = Some((
+                state,
+                question,
+                self.identity.session_id.clone(),
+                updated_ms,
+            ));
+        }
         Ok(())
     }
     fn control(&mut self, path: &str, bytes: &[u8]) -> Result<Value> {
@@ -1497,7 +1615,11 @@ pub(crate) fn run() -> Result<()> {
         commands: None,
         deliveries: VecDeque::new(),
     };
+    let earlier = earlier_records(&hooks, root, &start, &host.hook);
+    host.observed = carried(&earlier, root, &start);
     host.persist()?;
+    prune(&earlier);
+    let mut prune_deadline = Instant::now() + PRUNE_EVERY;
     // A session named at launch keeps its name; the mod never retitles it.
     let named = muxscope_protocol::process::command_line(root).is_some_and(|args| named(&args));
     println!(
@@ -1515,6 +1637,11 @@ pub(crate) fn run() -> Result<()> {
                 return Ok(());
             }
             health_deadline = Instant::now() + Duration::from_secs(1);
+            // A helper this one replaced may still have been exiting at start.
+            if Instant::now() >= prune_deadline {
+                prune(&earlier_records(&hooks, root, &start, &host.hook));
+                prune_deadline = Instant::now() + PRUNE_EVERY;
+            }
         }
         if host.healthy.is_some() && !host.fresh() {
             host.invalidate();
