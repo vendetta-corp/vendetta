@@ -1738,6 +1738,55 @@ public struct WireTeamChoices: Codable, Equatable, Sendable {
 	}
 }
 
+/// What an owner's attachment is.
+public enum WireUploadKind: String, Codable, Equatable, Sendable {
+	case photo
+	case voice
+	case document
+}
+
+/// A photo, voice note, or document a request carries, as `agents create`
+/// takes them; `send`'s are these with `marks`.
+public struct WireUpload: Codable, Equatable, Sendable {
+	public let kind: WireUploadKind
+	public let mime: String
+	/// The file, base64.
+	public let data: String
+	public let file_name: String?
+	/// A voice note's length in seconds, as the device measured it; the
+	/// server measures it again.
+	public let duration: UInt32?
+
+	public init(kind: WireUploadKind, mime: String, data: String, file_name: String?, duration: UInt32?) {
+		self.kind = kind
+		self.mime = mime
+		self.data = data
+		self.file_name = file_name
+		self.duration = duration
+	}
+}
+
+/// `agents create`'s reply, as far as clients read it.
+public struct WireCreatedAgent: Codable, Equatable, Sendable {
+	/// Present once the agent's conversation is known.
+	public let conversation_key: String?
+	/// The new agent's chat, when a first message with attachments went to it.
+	public let topic: String?
+	public let ephemeral: Bool?
+	/// The first message was sent; absent when there was none.
+	public let prompted: Bool?
+	/// Why the first message was not sent; the agent runs either way.
+	public let prompt_error: String?
+
+	public init(conversation_key: String?, topic: String?, ephemeral: Bool?, prompted: Bool?, prompt_error: String?) {
+		self.conversation_key = conversation_key
+		self.topic = topic
+		self.ephemeral = ephemeral
+		self.prompted = prompted
+		self.prompt_error = prompt_error
+	}
+}
+
 /// `agents options`: the provider preselected for a new agent, and each
 /// launchable provider's choices.
 public struct WireLaunchOptions: Codable, Equatable, Sendable {

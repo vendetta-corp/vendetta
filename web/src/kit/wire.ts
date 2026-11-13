@@ -1088,6 +1088,39 @@ export interface TeamChoices {
 	choices: Record<string, LaunchChoice>;
 }
 
+/** What an owner's attachment is. */
+export type UploadKind = "photo" | "voice" | "document";
+
+/**
+ * A photo, voice note, or document a request carries, as `agents create`
+ * takes them; `send`'s are these with `marks`.
+ */
+export interface Upload {
+	kind: UploadKind;
+	mime: string;
+	/** The file, base64. */
+	data: string;
+	file_name?: string;
+	/**
+	 * A voice note's length in seconds, as the device measured it; the
+	 * server measures it again.
+	 */
+	duration?: number;
+}
+
+/** `agents create`'s reply, as far as clients read it. */
+export interface CreatedAgent {
+	/** Present once the agent's conversation is known. */
+	conversation_key?: string;
+	/** The new agent's chat, when a first message with attachments went to it. */
+	topic?: string;
+	ephemeral?: boolean;
+	/** The first message was sent; absent when there was none. */
+	prompted?: boolean;
+	/** Why the first message was not sent; the agent runs either way. */
+	prompt_error?: string;
+}
+
 /**
  * `agents options`: the provider preselected for a new agent, and each
  * launchable provider's choices.
