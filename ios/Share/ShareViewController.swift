@@ -1,3 +1,4 @@
+import ImageIO
 import ShareQueue
 import SwiftUI
 import UIKit
@@ -96,7 +97,7 @@ final class ShareModel {
 
     /// The target chosen last time, while the app still lists it.
     static func lastTarget(in targets: ShareTargets) -> ShareTarget? {
-        guard let data = UserDefaults.standard.data(forKey: lastTargetKey),
+        guard let data = UserDefaults.standard.object(forKey: lastTargetKey) as? Data,
             let target = try? JSONDecoder().decode(ShareTarget.self, from: data)
         else { return nil }
         switch target {
