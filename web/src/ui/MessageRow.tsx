@@ -3,7 +3,7 @@ import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarCloc
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
-import { isVisual } from "../kit/media";
+import { isVideo, isVisual } from "../kit/media";
 import type { ViewerItem } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
@@ -12,7 +12,7 @@ import { formatTime } from "../kit/time";
 import { UNCONFIRMED, store, useApp } from "../model/store";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu, StepTimeline } from "./common";
 import { type LinkHandler, linkified, Markdown, mentionLinked, mentionMarkdown, MoreButton, StyledText } from "./Markdown";
-import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
+import { AudioBubble, AudioFile, DocumentBubble, ImageGrid, UploadProgress } from "./Media";
 import { MarkedReply } from "./MarkedReply";
 import { resendMarked } from "./markResend";
 import { markableItems, openMarks } from "./MarkEditor";
@@ -383,6 +383,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
+      {message.from === "owner" && message.delivery === "sending" && <UploadProgress message={message} />}
       {message.text && (message.kind === "text" ? text() : <p className="plain">{linked(message.text)}</p>)}
       {/* A history copy of a reply carries its photos and videos under its text. */}
       {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
@@ -560,7 +561,8 @@ export const MessageRow = memo(function MessageRow({
     ...(message.text && canShare() ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => shareText(message.text) }] : []),
     ...(owner && resendable && message.delivery !== "failed" && message.delivery !== "rejected" ? [{ label: "Resend", icon: <RotateCw size={15} />, onSelect: () => resendDropped(message) }] : []),
     // An agent's photos, videos, and sounds: the reply they came in opens in Marks.
-    ...(!owner && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
+    // The owner's own videos too, as Muxscope keeps them like an agent's.
+    ...((!owner || message.blobs.some(isVideo)) && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
     ...(message.delivery === "failed" && message.refusal
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"

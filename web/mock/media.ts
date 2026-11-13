@@ -22,6 +22,8 @@ export interface Copy {
   mime: string;
   bytes: Buffer;
   file_name: string;
+  /** An uploaded document: its URL always answers as a download. */
+  attachment?: boolean;
 }
 
 /** Kept copies by blob ID. */
@@ -33,10 +35,11 @@ const asks: Record<string, number> = {};
 export const mediaRanges: string[] = [];
 let lifetime = 3_600_000;
 
-/** Keeps bytes as a copy named by their hash, and returns its blob reference with `extra` (sizes, duration). */
-export function keep(bytes: Buffer, mime: string, file_name: string, extra: J = {}): J {
+/** Keeps bytes as a copy named by their hash, and returns its blob reference with `extra` (sizes, duration); an `attachment` always downloads. */
+export function keep(bytes: Buffer, mime: string, file_name: string, extra: J = {}, attachment = false): J {
   const id = "m-" + createHash("sha256").update(bytes).digest("hex").slice(0, 32);
-  keptMedia[id] = { mime, bytes, file_name };
+  keptMedia[id] = { mime, bytes, file_name, ...(attachment ? { attachment } : {}) };
+  removed.delete(id);
   return { id, mime, size: bytes.length, file_name, ...extra };
 }
 
@@ -82,9 +85,9 @@ export function serveMedia(request: Request, url: URL): Response | undefined {
     if (!copy) return new Response("Not found", { status: 404 });
     const size = copy.bytes.length;
     const etag = `"${createHash("sha256").update(copy.bytes).digest("hex").slice(0, 16)}"`;
-    const headers: Record<string, string> = { "Content-Type": copy.mime, "Accept-Ranges": "bytes", ETag: etag };
-    // `?download` (any value): the same bytes as an attachment under the blob's name.
-    if (url.searchParams.has("download")) headers["Content-Disposition"] = `attachment; filename="${copy.file_name.replace(/["\\]/g, "_")}"`;
+    const headers: Record<string, string> = { "Content-Type": copy.attachment ? "application/octet-stream" : copy.mime, "Accept-Ranges": "bytes", ETag: etag };
+    // `?download` (any value): the same bytes as an attachment under the blob's name; an uploaded document always.
+    if (url.searchParams.has("download") || copy.attachment) headers["Content-Disposition"] = `attachment; filename="${copy.file_name.replace(/["\\]/g, "_")}"`;
     const head = request.method === "HEAD";
     const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? "");
     if (!range) return new Response(head ? null : copy.bytes, { headers: { ...headers, "Content-Length": String(size) } });

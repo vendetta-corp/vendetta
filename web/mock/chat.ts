@@ -5,6 +5,7 @@ import { change, emit, later, out, refuse, reply, setState, setTools } from "./e
 import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
 import { pressQuestion, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
+import { keptUpload, uploadRefusal } from "./uploads";
 
 /** Each chat's latest turn; an interrupted turn says nothing more. */
 export const turns: Record<string, number> = {};
@@ -125,6 +126,11 @@ export function handleSend(ws: any, frame: J) {
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
   if (marks.send(ws, frame)) return;
   const atts = frame.attachments ?? [];
+  // An attachment naming an upload goes only once that upload is complete, of its kind.
+  for (const a of atts) {
+    const why = a.upload !== undefined ? uploadRefusal(a) : undefined;
+    if (why) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: why }));
+  }
   const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
   const owner = add({
     topic,
@@ -135,7 +141,7 @@ export function handleSend(ws: any, frame: J) {
     format: "plain",
     client_id: frame.client_id,
     reply_to: frame.reply_to,
-    blobs: atts.map((a: J) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })),
+    blobs: atts.map((a: J) => (a.upload !== undefined ? keptUpload(a) : blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration }))),
     // The chat shows the page's title; the agent gets a line naming the page first.
     ...(frame.page ? { page: pageTitleOf(frame.page) } : {}),
   });

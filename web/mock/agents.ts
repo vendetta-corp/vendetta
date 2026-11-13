@@ -7,6 +7,7 @@ import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, d
 import { timing } from "./schedules";
 import { canvas, move, screens, setColor, tidy } from "./canvas";
 import { drainQueue, turns } from "./chat";
+import { keptUpload, uploadRefusal } from "./uploads";
 
 /** Why the worker would refuse a provider's model and effort, as it checks a launch's; nothing when it takes them. */
 function choiceRefusal(provider: string | undefined, choice: J): string | undefined {
@@ -572,7 +573,11 @@ export function handleAgents(ws: any, frame: J) {
       // As the server: photos and documents, or one voice note alone, with the first message; never a manager's, and checked before anything starts.
       const atts: J[] = Array.isArray(args.attachments) ? args.attachments : [];
       if (atts.length && managing) return fail("A manager's first message is its request (task), without attachments");
-      if (atts.some((a) => !["photo", "voice", "document"].includes(a.kind) || typeof a.data !== "string" || typeof a.mime !== "string")) return fail("An attachment is not a photo, voice note, or document");
+      if (atts.some((a) => !["photo", "voice", "document", "video"].includes(a.kind) || typeof a.mime !== "string" || (a.upload === undefined ? typeof a.data !== "string" || a.kind === "video" : typeof a.upload !== "string"))) return fail("An attachment is not a photo, voice note, document, or video");
+      for (const a of atts) {
+        const why = a.upload !== undefined ? uploadRefusal(a) : undefined;
+        if (why) return fail(why);
+      }
       if (atts.some((a) => a.kind === "voice") && (atts.length > 1 || prompt !== undefined)) return fail("A voice note goes alone");
       // As the worker checks a launch's model and effort, and its team's.
       const refusedChoice = choiceRefusal(args.provider, { model: args.model, effort: args.effort });
@@ -607,7 +612,7 @@ export function handleAgents(ws: any, frame: J) {
           return later(() => {
             if (!topics[topicId]) return;
             setState(topicId, "idle");
-            const sent = atts.map((a) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration }));
+            const sent = atts.map((a) => (a.upload !== undefined ? keptUpload(a) : blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })));
             for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: prompt ?? "" });
             emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: prompt ?? "", format: "plain", outcome: "accepted", ...(sent.length ? { blobs: sent } : {}) }) });
             ok({ ...receipt, topic: topicId, prompted: true });

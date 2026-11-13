@@ -11,7 +11,7 @@ import { readLocal, writeLocal } from "../model/storage";
 import { type Outgoing, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
 import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, useMenu } from "./common";
-import { AttachmentTray, RecordingBar, VoiceButton, prepareFiles } from "./Composer";
+import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { ContainerDialog } from "./Sharing";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
@@ -19,7 +19,6 @@ import { PROVIDER_NAMES, highlight } from "./TopicRow";
 import { finePointer } from "./viewport";
 
 const DRAFT = "newChatDraft";
-const MAX_ATTACHMENTS = 10;
 
 export function NewChat({ project: from, onClose }: { project?: string; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
@@ -95,6 +94,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   // Photos, files, and voice go with a new agent's first message, never a manager's request.
   const admin = useApp((s) => s.state.admin);
   const place = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
+  const uploading = useApp((s) => s.creatingUpload);
   const takesFiles = !managing;
   const filesRefused = attachments.length > 0 && !takesFiles;
   const canStart = filled && !!project && !problem && busy === null && !started && !filesRefused;
@@ -157,7 +157,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
 
   const attach = async (list: File[]) => {
     const prepared = await prepareFiles(list, attachments.length);
-    setAttachments((a) => [...a, ...prepared].slice(0, MAX_ATTACHMENTS));
+    setAttachments((a) => attachAll(a, prepared));
   };
 
   const providerItems: MenuItem[] = (inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
@@ -235,7 +235,8 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
             />
           )}
         </div>
-        {busy === "start" && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
+        {busy === "start" && uploading !== undefined && <p className="muted small new-chat__starting" role="status">Uploading {Math.floor(uploading * 100)}%</p>}
+        {busy === "start" && uploading === undefined && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
         {/* Where it starts, as New agent always said; Simple leaves it out. */}
         {!simple && <p className="muted small new-chat__place">{launchNote(place, managing)}</p>}
         {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text alone: remove the attachments, or start an Agent.</p>}

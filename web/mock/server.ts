@@ -22,6 +22,7 @@ import { handleAgents } from "./agents";
 import { clearColors, screenExtra, tidy } from "./canvas";
 import { handleFetch, handleGetMessage, handleNarrate, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
+import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
   setEmpty(true);
@@ -41,6 +42,7 @@ function reset() {
   marks.reset();
   launches.length = 0;
   resetMedia();
+  resetUploads();
   teamChoiceSets.length = 0;
   managerSets.length = 0;
   deleteRequests.length = 0;
@@ -97,6 +99,12 @@ function handle(ws: any, frame: J) {
       return out(ws, JSON.stringify({ type: "pong" }));
     case "get_message":
       return handleGetMessage(ws, frame);
+    case "upload_start":
+      return handleUploadStart(ws, frame);
+    case "upload_chunk":
+      return handleUploadChunk(ws, frame);
+    case "upload_cancel":
+      return handleUploadCancel(frame);
     case "send":
       return handleSend(ws, frame);
     case "press":
@@ -395,6 +403,8 @@ Bun.serve({
       }
       return new Response(changed.length ? "changed" : "no such machine");
     }
+    const uploaded = uploadsRoute(url);
+    if (uploaded) return uploaded;
     const media = serveMedia(request, url);
     if (media) return media;
     const pushed = pushRoute(url);

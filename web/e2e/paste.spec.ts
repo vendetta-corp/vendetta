@@ -93,12 +93,14 @@ test("an image pasted with focus in the conversation attaches; other inputs keep
   await expect(tray(page).locator("img")).toHaveCount(1);
 });
 
-test("a pasted file attaches as a document, and one over the limit says so as picking it would", async ({ page }) => {
+test("a pasted file attaches as a document, a large one too, and one over the limit says so as picking it would", async ({ page }) => {
   await open(page);
   await field(page).focus();
   await paste(page, ".composer__field", [{ kind: "file", name: "notes.pdf", type: "application/pdf", size: 1000 }]);
   await expect(tray(page).getByText("notes.pdf")).toBeVisible();
-  await paste(page, ".composer__field", [{ kind: "file", name: "huge.zip", type: "application/zip", size: 21 * 1024 * 1024 }]);
-  await expect(page.getByRole("alert")).toContainText("huge.zip is over 20 MB.");
-  await expect(tray(page).locator(".tray__item")).toHaveCount(1);
+  await paste(page, ".composer__field", [{ kind: "file", name: "big.zip", type: "application/zip", size: 21 * 1024 * 1024 }]);
+  await expect(tray(page).getByText("big.zip")).toBeVisible();
+  await paste(page, ".composer__field", [{ kind: "file", name: "huge.zip", type: "application/zip", size: 256 * 1024 * 1024 + 1 }]);
+  await expect(page.getByRole("alert")).toContainText("huge.zip is over 256 MB.");
+  await expect(tray(page).locator(".tray__item")).toHaveCount(2);
 });
