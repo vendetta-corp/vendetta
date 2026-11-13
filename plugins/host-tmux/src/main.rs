@@ -418,7 +418,10 @@ mod tests {
     fn no_keys_leave_the_server_alone() {
         let text = keys(&GlobalKeys::default(), &program()).unwrap();
         assert!(bound(&text).is_empty(), "{text}");
-        assert!(!text.contains("set-hook") && !text.contains("extended-keys"), "{text}");
+        assert!(
+            !text.contains("set-hook") && !text.contains("extended-keys"),
+            "{text}"
+        );
         let one = GlobalKeys {
             chooser: "alt+s".into(),
             ..GlobalKeys::default()

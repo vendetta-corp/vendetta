@@ -10,16 +10,16 @@ Rules for dictation (`plugins/dictation`, `crates/dictation`, `plugins/dictation
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, the JSON-line protocol to a desktop frontend, and `kept.rs`, recordings kept until their text is delivered.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
-- `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
+- `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent through the worker's `agent_in_window` (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
 - Dictation submits only to the one agent the focused terminal shows as recording
-  starts (the active pane of its tmux client, or one running in it directly); with
-  no such terminal focused, the one in the active pane of the worker's most recently
-  used tmux client; or the unique Master with `--master`, through `send_message`
+  starts (the pane its innermost host shows, or one running in it outside every host),
+  as the worker's `agent_in_window` finds it, never by asking a host itself; with
+  no such terminal focused, the one in the pane of the most recently used viewport; or the unique Master with `--master`, through `send_message`
   and its input guards. Ambiguity or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
   Never retry an uncertain submission or paste after one on its own. Each segment's
   audio is kept privately (0700/0600 under the state directory, bounded in count, size,

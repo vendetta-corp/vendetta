@@ -1,17 +1,16 @@
 //! The agent a transcript is submitted to instead of pasted: the one shown in
-//! the window that had focus, else the one in the tmux client used last, or
+//! the window that had focus, else the one in the terminal used last, or
 //! Master. They are found through the worker, which also submits the prompt
 //! with its usual input guards. A kept recording is sent again to the same
 //! agent, found by its conversation, or to Master.
 use anyhow::{Result, bail};
 use muxscope_dictation::{Recipient, Taken, kept::Destination};
 use muxscope_protocol::rpc::{
-    agents::ListAgents,
+    agents::{AgentInWindow, ListAgents},
     conversation::{Origin, OriginKind, SendMessage},
 };
 use muxscope_protocol::{Client, InputBlockReason, State};
 use muxscope_ui_common::plugin::control_socket;
-use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
 use std::{
     collections::BTreeSet,
     sync::{
@@ -23,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A pick lists the agents and asks tmux for its clients.
+/// A pick asks the worker for the agent in the focused window.
 const PICK: Duration = Duration::from_secs(5);
 const SUBMIT: Duration = Duration::from_secs(15);
 /// How often the agents' states are read again while the text is transcribed.
@@ -319,61 +318,19 @@ fn list(client: &Client) -> Result<Vec<Agent>, String> {
         .map_err(|error| format!("Could not list the agents: {error:#}"))
 }
 
-/// The one agent shown in the window of `pid`: in the active pane of the
-/// worker's tmux clients running there, or running there directly. Several
-/// panes or agents could be the one with focus, so they paste instead. A
-/// window with neither, such as a browser, gets the last used client's.
+/// The one agent shown in the window of `pid`, which the worker finds through
+/// whichever host's terminal is in it: the pane it shows, or an agent running
+/// in it outside every host. Several that could be the one with focus paste
+/// instead. A window with neither, such as a browser, gets the agent of the
+/// most recently used terminal.
 fn in_window(client: &Client, pid: u32) -> Pick {
-    let agents = list(client)?;
-    // A tmux server that is not running has no clients.
-    let listed = Tmux::new(&client.welcome().tmux_socket)
-        .call(&[
-            "list-clients",
-            "-F",
-            "#{client_pid}\t#{pane_id}\t#{client_activity}",
-        ])
-        .unwrap_or_default();
-    let clients: Vec<(u32, &str, u64)> = listed
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
-            Some((
-                fields.next()?.parse().ok()?,
-                fields.next()?,
-                fields.next()?.parse().ok()?,
-            ))
-        })
-        .collect();
-    let panes: BTreeSet<&str> = clients
-        .iter()
-        .filter(|(client, _, _)| descendant(*client, pid))
-        .map(|(_, pane, _)| *pane)
-        .collect();
-    let direct: Vec<&Agent> = agents
-        .iter()
-        .filter(|agent| agent.pane.is_empty() && descendant(agent.pid, pid))
-        .collect();
-    let shown: Vec<&Agent> = match (panes.len(), direct.len()) {
-        (1, 0) => agents
-            .iter()
-            .filter(|agent| panes.contains(agent.pane.as_str()))
-            .collect(),
-        (0, 0) => last_used(&agents, &clients),
-        (0, _) => direct,
-        _ => Vec::new(),
-    };
-    Ok(match shown[..] {
-        [agent] => Some((agent.clone(), name(agent))),
-        _ => None,
-    })
-}
-
-/// The agents in the active pane of the tmux client used most recently.
-fn last_used<'a>(agents: &'a [Agent], clients: &[(u32, &str, u64)]) -> Vec<&'a Agent> {
-    let Some((_, pane, _)) = clients.iter().max_by_key(|(_, _, activity)| *activity) else {
-        return Vec::new();
-    };
-    agents.iter().filter(|agent| agent.pane == *pane).collect()
+    let shown = client
+        .request_timeout(&AgentInWindow { pid }, PICK)
+        .map_err(|error| format!("Could not find the agent in focus: {error:#}"))?;
+    Ok(shown.agent.map(|agent| {
+        let name = name(&agent);
+        (agent, name)
+    }))
 }
 
 /// Short enough for the overlay.
@@ -421,25 +378,6 @@ mod tests {
             prompt("  one\r\ntwo\rthree\tfour\u{7}  \n"),
             "one\ntwo\nthree\tfour"
         );
-    }
-
-    #[test]
-    fn with_no_terminal_focused_the_last_used_clients_agent_is_picked() {
-        let agent = |id: &str, pane: &str| -> Agent {
-            serde_json::from_value(json!({"id": id, "pid": 1, "pane": pane, "project": "p",
-                "provider": "codex", "state": "idle"}))
-            .unwrap()
-        };
-        let agents = [agent("a1", "%1"), agent("a2", "%2")];
-        let clients = [(10, "%1", 100), (11, "%2", 300), (12, "%3", 200)];
-        let picked: Vec<&str> = last_used(&agents, &clients)
-            .iter()
-            .map(|agent| agent.id.as_str())
-            .collect();
-        assert_eq!(picked, ["a2"]);
-        // A shell in the last used client's pane is no agent.
-        assert!(last_used(&agents, &[(12, "%3", 200)]).is_empty());
-        assert!(last_used(&agents, &[]).is_empty());
     }
 
     #[test]
