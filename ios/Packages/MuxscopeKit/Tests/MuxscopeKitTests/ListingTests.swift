@@ -89,7 +89,8 @@ final class ListingTests: XCTestCase {
         XCTAssertEqual(summary.unread, state.unread("c"))
         XCTAssertEqual(summary.unread, 1)
         XCTAssertFalse(summary.queued)
-        state.markRead("c", upto: 3)
+        // Set beside the engine, as this state's chats are.
+        state.topics["c"]?.read = 3
         summary = ChatSummary(state, topic: "c")
         XCTAssertEqual(summary.unread, 0)
         state.droppedQueues["c"] = [MessageQueue.Item(id: "q", text: "later")]

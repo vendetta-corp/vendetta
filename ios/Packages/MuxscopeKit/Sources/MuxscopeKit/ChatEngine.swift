@@ -1,0 +1,479 @@
+import Foundation
+
+// The chat state's copy of the Rust chat engine: what each engine call
+// reports changed is taken into the `ChatState`, in place.
+
+/// Holds the engine for `ChatState`, so a copy can tell whether it shares it.
+final class EngineBox: @unchecked Sendable {
+    let engine: ChatEngine
+
+    init(_ engine: ChatEngine = ChatEngine()) {
+        self.engine = engine
+    }
+}
+
+/// What one change to the state touched, for the views that show it.
+public struct Changes: Equatable, Sendable {
+    /// Chats added, changed, or gone.
+    public var topics: Set<String> = []
+    public var groups = false
+    public var queues = false
+    public var dropped = false
+    /// Chats, by key, whose messages changed.
+    public var chats: Set<String> = []
+    /// The server pushed every project file again.
+    public var projectFiles = false
+
+    public init() {}
+
+    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !dropped && chats.isEmpty && !projectFiles }
+
+    public mutating func formUnion(_ other: Changes) {
+        topics.formUnion(other.topics)
+        groups = groups || other.groups
+        queues = queues || other.queues
+        dropped = dropped || other.dropped
+        chats.formUnion(other.chats)
+        projectFiles = projectFiles || other.projectFiles
+    }
+}
+
+private let decoder = JSONDecoder()
+private let encoder = JSONEncoder()
+
+private func decoded<T: Decodable>(_ text: String?, as type: T.Type = T.self) -> T? {
+    text.flatMap { try? decoder.decode(T.self, from: Data($0.utf8)) }
+}
+
+private func encoded(_ value: some Encodable) -> String? {
+    (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) }
+}
+
+private func pairs(_ flat: [UInt32]) -> [[Int]] {
+    stride(from: 0, to: flat.count - flat.count % 2, by: 2).map { [Int(flat[$0]), Int(flat[$0 + 1])] }
+}
+
+private func flat(_ pairs: [[Int]]) -> [UInt32] {
+    pairs.flatMap { $0.count == 2 ? $0.map(UInt32.init) : [] }
+}
+
+extension ChatState {
+    /// The saved state's format; a state saved in another one starts over from the server.
+    public static let format = 3
+
+    /// Takes in what an engine call reported changed, and says what that was.
+    @discardableResult
+    mutating func take(_ report: KitReport) -> Changes {
+        var changes = Changes()
+        let s = report.scalars
+        if epoch != s.epoch { epoch = s.epoch }
+        seq = s.seq
+        if rootRead != s.rootRead { rootRead = s.rootRead }
+        if device != s.device { device = s.device }
+        if personalHub != s.personalHub { personalHub = s.personalHub }
+        if narration != s.narration { narration = s.narration }
+        if narrationRewrite != s.narrationRewrite { narrationRewrite = s.narrationRewrite }
+        if transcription != s.transcription { transcription = s.transcription }
+        let voice = s.voiceMaxSeconds.map(Int.init)
+        if voiceMaxSeconds != voice { voiceMaxSeconds = voice }
+        if admin != s.admin { admin = s.admin }
+        if providersVersion != Int(s.providersVersion) { providersVersion = Int(s.providersVersion) }
+        if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
+        for topic in report.topics {
+            topics[topic.id] = Topic(kit: topic)
+            changes.topics.insert(topic.id)
+        }
+        for id in report.removedTopics {
+            topics[id] = nil
+            changes.topics.insert(id)
+        }
+        if let groups = report.groups {
+            self.groups = Dictionary(groups.map { ($0.id, ProjectGroup(kit: $0)) }, uniquingKeysWith: { $1 })
+            changes.groups = true
+        }
+        if let queues = report.queues {
+            self.queues = Dictionary(queues.map { ($0.topic, MessageQueue(kit: $0)) }, uniquingKeysWith: { $1 })
+            changes.queues = true
+        }
+        if let dropped = report.dropped {
+            droppedQueues = Dictionary(
+                dropped.map { ($0.topic, $0.items.map { MessageQueue.Item(id: $0.id, text: $0.text) }) }, uniquingKeysWith: { $1 })
+            changes.dropped = true
+        }
+        for chat in report.chats {
+            changes.chats.insert(chat.key)
+            if chat.gone {
+                messages[chat.key] = nil
+                continue
+            }
+            let changed = Pack.messages(chat.changed)
+            if let order = chat.order {
+                let fresh = Dictionary(changed.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+                let held = Dictionary((messages[chat.key] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+                messages[chat.key] = order.compactMap { fresh[$0] ?? held[$0] }
+                continue
+            }
+            // Changed in place, then added at the end: the list changes where it stands.
+            if messages[chat.key] == nil { messages[chat.key] = [] }
+            for (index, position) in chat.updated.enumerated() where Int(position) < messages[chat.key]!.count {
+                messages[chat.key]![Int(position)] = changed[index]
+            }
+            if chat.appended > 0 { messages[chat.key]!.append(contentsOf: changed[chat.updated.count...]) }
+        }
+        return changes
+    }
+
+    /// What the engine's effects ask of the app, from the frame they came with.
+    mutating func effects(_ kit: [KitEffect], frame: JSON) -> [Effect] {
+        func event(_ index: UInt32?) -> JSON { index.map { frame["events"][Int($0)] } ?? frame }
+        var effects: [Effect] = []
+        for effect in kit {
+            switch effect.kind {
+            case "pass": effects += Self.passEffects(event(effect.index))
+            case "project_files": projectFiles = ProjectFiles(json: event(effect.index))
+            case "paired": effects.append(.paired(device: effect.device ?? "", token: effect.token ?? ""))
+            case "connected": effects.append(.connected)
+            case "resynced": effects.append(.resynced)
+            case "sent": effects.append(.sent(clientId: effect.clientId ?? "", id: effect.id ?? ""))
+            case "send_failed": effects.append(.sendFailed(clientId: effect.clientId ?? "", message: effect.message ?? ""))
+            case "incoming":
+                if let message = find(effect.topic, id: effect.id ?? "") { effects.append(.incoming(message)) }
+            case "alerted":
+                if let message = find(effect.topic, id: effect.id ?? "") { effects.append(.alerted(message)) }
+            case "get_message": effects.append(.getMessage(topic: effect.topic, id: effect.id ?? ""))
+            case "unshared":
+                effects.append(.unshared(topic: effect.topic ?? "", project: effect.project ?? "", by: effect.by ?? ""))
+            default: break
+            }
+        }
+        return effects
+    }
+
+    /// The effects of a frame that carries no chat state.
+    static func passEffects(_ frame: JSON) -> [Effect] {
+        func result(value: JSON, uncertain: Bool = false) -> [Effect] {
+            guard let request = frame["request"].string else { return [] }
+            let ok = frame["ok"].bool == true
+            return [
+                .result(
+                    RequestResult(
+                        request: request, ok: ok, value: value, message: ok ? nil : frame["message"].string ?? "Request failed",
+                        uncertain: uncertain, refusal: WireRefusal(frame: frame)))
+            ]
+        }
+        switch frame["type"].string {
+        case "error":
+            let code = frame["code"].string ?? "error"
+            let message = frame["message"].string ?? "Request failed"
+            if code == "request" || code == "busy", let id = frame["id"].string {
+                // Refused before it ran: certainly not applied.
+                return [.result(RequestResult(request: id, ok: false, message: message, busy: code == "busy"))]
+            }
+            if code == "request" {
+                return [.requestFailed(request: frame["request"].string ?? "", message: message)]
+            }
+            return [.rejected(code: code, message: message)]
+        case "toast":
+            return frame["text"].string.map { [.toast($0)] } ?? []
+        case "blob":
+            guard let id = frame["blob"].string, let encoded = frame["data"].string,
+                let data = Data(base64Encoded: encoded)
+            else { return [] }
+            return [
+                .blob(
+                    id: id, mime: frame["mime"].string ?? "application/octet-stream", data: data,
+                    fileName: frame["file_name"].string)
+            ]
+        case "tasks":
+            return [.tasks(TaskList(frame: frame))]
+        case "narration_part":
+            guard let request = frame["request"].string, let index = frame["index"].number,
+                let data = frame["data"].string.flatMap({ Data(base64Encoded: $0) })
+            else { return [] }
+            return [.narrationPart(request: request, index: Int(index), data: data, length: frame["length"].number)]
+        case "narration_result":
+            guard let request = frame["request"].string else { return [] }
+            let ok = frame["ok"].bool == true
+            return [.result(RequestResult(request: request, ok: ok, value: frame, message: ok ? nil : frame["message"].string))]
+        case "queue_result":
+            guard let request = frame["request"].string else { return [] }
+            return [.result(RequestResult(request: request, ok: true, value: frame))]
+        case "timer_result":
+            // The timer's `edit` follows.
+            return result(value: .null)
+        case "page_result":
+            // A page's saved state, or a pin; `data` is absent when nothing was saved.
+            return result(value: frame["data"])
+        case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
+            "jobs_result", "claude_login_result", "providers_result":
+            return result(value: frame["value"], uncertain: frame["uncertain"].bool == true)
+        case "jobs": return [.jobs(Jobs(json: frame))]
+        case "shares": return [.shares(WireShares(json: frame))]
+        case "people": return [.people(People(json: frame))]
+        case "claude_login": return [.claudeLoginChanged]
+        case "machines": return [.machinesChanged]
+        case "providers": return [.providers(Providers(json: frame))]
+        case "push_registered": return [.pushRegistered]
+        default: return []
+        }
+    }
+
+    enum SavedKeys: String, CodingKey {
+        case version, meta, chats
+    }
+
+    /// The engine's saved state: everything but the messages, and each chat's messages.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: SavedKeys.self)
+        guard try values.decodeIfPresent(Int.self, forKey: .version) == Self.format else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .version, in: values, debugDescription: "Saved in another format")
+        }
+        let meta = try values.decode(String.self, forKey: .meta)
+        let chats = try values.decode([String: String].self, forKey: .chats)
+        guard let state = ChatState(meta: meta, chats: chats) else {
+            throw DecodingError.dataCorruptedError(forKey: .meta, in: values, debugDescription: "Unreadable")
+        }
+        self = state
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: SavedKeys.self)
+        try values.encode(Self.format, forKey: .version)
+        try values.encode(savedMeta(), forKey: .meta)
+        try values.encode(Dictionary(uniqueKeysWithValues: messages.keys.map { ($0, savedChat($0)) }), forKey: .chats)
+    }
+
+    /// Everything but the messages, as the engine saves it.
+    public func savedMeta() -> String { engine.engine.saveMeta() }
+
+    /// One chat's messages, as the engine saves them.
+    public func savedChat(_ key: String) -> String { engine.engine.saveChat(key: key) }
+
+    /// A state saved as `savedMeta` and `savedChat` give it; nil when it cannot
+    /// be read or was saved in another format. A chat that cannot be read is left out.
+    public init?(meta: String, chats: [String: String]) {
+        self.init()
+        guard engine.engine.loadMeta(json: meta) else { return nil }
+        for (key, json) in chats { _ = engine.engine.loadChat(key: key, json: json) }
+        take(engine.engine.everything())
+    }
+}
+
+extension Message {
+    /// As the engine takes it.
+    var kit: KitMessage {
+        KitMessage(
+            id: id, topic: topic, from: from.rawValue, ts: ts, kind: kind.rawValue, text: text, format: format.rawValue,
+            bold: flat(bold), footer: footer.map { KitStyled(text: $0.text, bold: flat($0.bold)) },
+            buttons: buttons.map { $0.map { KitChoice(text: $0.text, data: $0.data, role: $0.role?.rawValue) } },
+            replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs.map(\.kit), clientId: clientId, edited: edited,
+            delivery: delivery?.rawValue, receipt: receipt?.rawValue, error: error, reason: reason, refusal: refusal?.rawValue,
+            history: history == true, transcript: transcript, interrupted: interrupted == true, responses: responses,
+            thinking: thinking?.map(UInt32.init), plan: plan.flatMap(encoded), question: question.flatMap(encoded),
+            answered: answered.flatMap(encoded), links: links, same: same, alert: alert?.rawValue, page: page,
+            timer: timer.map { KitTimer(id: $0.id, endsMs: $0.endsMs, state: $0.state.rawValue) }, anchor: anchor,
+            refs: refs.flatMap(encoded), origin: origin.flatMap(encoded),
+            marks: marks.map { JSON.array($0.map(\.json)).serialized() }, marked: marked.map { $0.map(\.kit) },
+            spoken: spoken.map { JSON.array($0.map(\.wire)).serialized() }, rev: rev ?? 0)
+    }
+}
+
+extension Blob {
+    init(kit b: KitBlob) {
+        self.init(
+            id: b.id, mime: b.mime, size: Int(b.size), width: b.width.map(Int.init), height: b.height.map(Int.init),
+            fileName: b.fileName, duration: b.duration.map(Int.init), durationMs: b.durationMs.map(Int.init),
+            subtitles: b.subtitles.isEmpty
+                ? nil
+                : b.subtitles.map {
+                    Subtitle(
+                        id: $0.id, fileName: $0.fileName, role: Subtitle.Role(rawValue: $0.role) ?? .subtitles, label: $0.label,
+                        language: $0.language, cues: Int($0.cues))
+                })
+    }
+
+    var kit: KitBlob {
+        KitBlob(
+            id: id, mime: mime, size: UInt32(max(0, size)), width: width.map(UInt32.init), height: height.map(UInt32.init),
+            fileName: fileName, duration: duration.map(UInt32.init), durationMs: durationMs.map(UInt32.init), frameRate: nil,
+            subtitles: (subtitles ?? []).map {
+                KitTrack(id: $0.id, fileName: $0.fileName, role: $0.role.rawValue, label: $0.label, language: $0.language, cues: UInt32($0.cues))
+            })
+    }
+}
+
+extension Spoken {
+    /// As the wire has it.
+    var wire: JSON {
+        var object: [String: JSON] = [:]
+        if let mark { object["mark"] = .number(Double(mark)) }
+        if let blob { object["blob"] = blob.wire }
+        if let transcript { object["transcript"] = .string(transcript) }
+        return .object(object)
+    }
+}
+
+extension Topic {
+    init(kit t: KitTopic) {
+        self.init(
+            id: t.id, title: t.title, state: AgentState(rawValue: t.state) ?? .unknown, group: t.group, master: t.master,
+            manager: t.manager, managedBy: t.managedBy, read: t.read, createdMs: t.createdMs,
+            picture: t.emoji.map(ChatPicture.emoji) ?? t.image.map(ChatPicture.image),
+            tools: t.tools.map { ToolCall(name: $0.name, detail: $0.detail, done: $0.done) },
+            pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,
+            reloadPending: t.reloadPending, deletesMs: t.deletesMs, machine: decoded(t.machine), declared: decoded(t.declared),
+            shared: decoded(t.shared), shares: decoded(t.shares) ?? [])
+    }
+}
+
+extension ProjectGroup {
+    init(kit g: KitProjectGroup) {
+        self.init(id: g.id, name: g.name, sharedBy: g.sharedBy, machine: decoded(g.machine))
+    }
+}
+
+extension MessageQueue {
+    init(kit q: KitQueue) {
+        self.init(
+            wire: WireQueue(topic: q.topic, items: q.items.map { WireQueueItem(id: $0.id, text: $0.text) }, sending: q.sending, paused: q.paused))
+    }
+}
+
+extension ChatState {
+    /// A copy to read away from the app's own, such as while saving: it reads
+    /// the same engine without counting as a copy that changes, so the app's
+    /// own state changes in place. Never change it.
+    public var reading: ChatState {
+        var copy = self
+        copy.engine = EngineBox(engine.engine)
+        return copy
+    }
+}
+
+/// Reads the messages the engine packs (`ffi_chat::Pack`): each field in
+/// order, little-endian, strings as a length and UTF-8, optionals after a
+/// 0 or 1 byte, lists after their count.
+struct Pack {
+    static func messages(_ data: Data) -> [Message] {
+        data.withUnsafeBytes { bytes in
+            var pack = Pack(bytes: bytes)
+            var messages: [Message] = []
+            while pack.offset < bytes.count { messages.append(pack.message()) }
+            return messages
+        }
+    }
+
+    let bytes: UnsafeRawBufferPointer
+    var offset = 0
+
+    init(bytes: UnsafeRawBufferPointer) {
+        self.bytes = bytes
+    }
+
+    mutating func u8() -> UInt8 {
+        defer { offset += 1 }
+        return bytes[offset]
+    }
+
+    mutating func u32() -> UInt32 {
+        defer { offset += 4 }
+        return UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+    }
+
+    mutating func u64() -> UInt64 {
+        defer { offset += 8 }
+        return UInt64(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+    }
+
+    mutating func i64() -> Int64 { Int64(bitPattern: u64()) }
+    mutating func f64() -> Double { Double(bitPattern: u64()) }
+    mutating func bool() -> Bool { u8() != 0 }
+
+    mutating func str() -> String {
+        let count = Int(u32())
+        defer { offset += count }
+        return String(decoding: UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + count]), as: UTF8.self)
+    }
+
+    mutating func opt<T>(_ read: (inout Pack) -> T) -> T? {
+        u8() == 0 ? nil : read(&self)
+    }
+
+    mutating func list<T>(_ read: (inout Pack) -> T) -> [T] {
+        let count = Int(u32())
+        var items: [T] = []
+        items.reserveCapacity(count)
+        for _ in 0..<count { items.append(read(&self)) }
+        return items
+    }
+
+    mutating func ostr() -> String? { opt { $0.str() } }
+    mutating func ou32() -> Int? { opt { Int($0.u32()) } }
+
+    mutating func blob() -> Blob {
+        let id = str(), mime = str(), size = Int(u32())
+        let (width, height, fileName) = (ou32(), ou32(), ostr())
+        let (duration, durationMs) = (ou32(), ou32())
+        _ = opt { $0.f64() }
+        let tracks = list { p in
+            Subtitle(
+                id: p.str(), fileName: p.str(), role: Subtitle.Role(rawValue: p.str()) ?? .subtitles, label: p.str(),
+                language: p.ostr(), cues: Int(p.u32()))
+        }
+        return Blob(
+            id: id, mime: mime, size: size, width: width, height: height, fileName: fileName, duration: duration,
+            durationMs: durationMs, subtitles: tracks.isEmpty ? nil : tracks)
+    }
+
+    mutating func message() -> Message {
+        let id = str(), topic = ostr()
+        let from: Sender = bool() ? .owner : .agent
+        let ts = i64()
+        let kind = MessageKind(rawValue: str()) ?? .text
+        let text = str()
+        let format = MessageFormat(rawValue: str()) ?? .plain
+        let bold = pairs(list { $0.u32() })
+        let footer = opt { p in Styled(text: p.str(), bold: pairs(p.list { $0.u32() })) }
+        let buttons = list { p in
+            p.list { p in Choice(text: p.str(), data: p.str(), role: p.ostr().flatMap(WireButtonRole.init(rawValue:))) }
+        }
+        let replyPrompt = bool(), replyTo = ostr()
+        let blobs = list { $0.blob() }
+        let clientId = ostr()
+        let edited = opt { $0.i64() }
+        let delivery = ostr().flatMap(Delivery.init(rawValue:))
+        var message = Message(
+            id: id, topic: topic, from: from, ts: ts, kind: kind, text: text, format: format, bold: bold, footer: footer,
+            buttons: buttons, replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs, clientId: clientId, edited: edited,
+            delivery: delivery)
+        message.receipt = ostr().flatMap(WireReceipt.init(rawValue:))
+        message.error = ostr()
+        message.reason = ostr()
+        message.refusal = ostr().flatMap(WireRefusal.init(rawValue:))
+        message.history = bool() ? true : nil
+        message.transcript = ostr()
+        message.interrupted = bool() ? true : nil
+        message.responses = opt { p in p.list { $0.str() } }
+        message.thinking = opt { p in p.list { Int($0.u32()) } }
+        message.plan = decoded(ostr())
+        message.question = decoded(ostr())
+        message.answered = decoded(ostr())
+        message.links = opt { p in p.list { $0.str() } }
+        message.same = opt { p in p.list { $0.str() } }
+        message.alert = ostr().flatMap(AlertSound.init(rawValue:))
+        message.page = ostr()
+        message.timer = opt { p in
+            AgentTimer(id: p.str(), endsMs: p.i64(), state: AgentTimer.State(rawValue: p.str()) ?? .running)
+        }
+        message.anchor = ostr()
+        message.refs = decoded(ostr())
+        message.origin = decoded(ostr())
+        message.marks = decoded(ostr(), as: [WireMark].self).map { $0.map(Mark.init(wire:)) }
+        message.marked = opt { p in p.list { $0.blob() } }
+        message.spoken = decoded(ostr(), as: [WireSpoken].self).map { $0.map(Spoken.init(wire:)) }
+        let rev = u64()
+        message.rev = rev == 0 ? nil : rev
+        return message
+    }
+}

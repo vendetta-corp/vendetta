@@ -122,7 +122,7 @@ final class SessionTests: XCTestCase {
         let session = Session(
             factory: factory, url: url, credentials: .pairing(code: "CODE", deviceName: "Phone"),
             pingInterval: 60, resume: { ("e", 3) }, known: { ["k1", "k2"] },
-            onFrame: { await recorder.frame($0) }, onState: { await recorder.state($0) })
+            onFrame: { frame, _ in await recorder.frame(frame) }, onState: { await recorder.state($0) })
         await session.start()
         let online = await eventually { await session.state == .online }
         XCTAssertTrue(online)
@@ -148,7 +148,7 @@ final class SessionTests: XCTestCase {
         let recorder = Recorder()
         let session = Session(
             factory: factory, url: url, credentials: .token("old"), pingInterval: 60,
-            resume: { ("", 0) }, onFrame: { await recorder.frame($0) }, onState: { await recorder.state($0) })
+            resume: { ("", 0) }, onFrame: { frame, _ in await recorder.frame(frame) }, onState: { await recorder.state($0) })
         await session.start()
         let refused = await eventually { await session.state == .refused(code: "unauthorized", message: "revoked") }
         XCTAssertTrue(refused)
@@ -160,7 +160,7 @@ final class SessionTests: XCTestCase {
         let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]], failures: 2)
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
-            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
         await session.start()
         let waiting = await eventually {
             if case .waiting = await session.state { return true }
@@ -181,7 +181,7 @@ final class SessionTests: XCTestCase {
         ])
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
-            resume: { ("e", 4) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 4) }, onFrame: { _, _ in }, onState: { _ in })
         await session.start()
         _ = await eventually { await session.state == .online }
         await session.reconnect()
@@ -200,7 +200,7 @@ final class SessionTests: XCTestCase {
         let factory = ScriptedFactory([[welcome], [welcome], [welcome]])
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
-            resume: { ("e", 4) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 4) }, onFrame: { _, _ in }, onState: { _ in })
         await session.start()
         _ = await eventually { await session.state == .online }
         await session.resync()
@@ -219,7 +219,7 @@ final class SessionTests: XCTestCase {
         let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
-            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
         let offline = await session.send(["type": "ping"])
         XCTAssertFalse(offline)
         await session.start()
@@ -234,7 +234,7 @@ final class SessionTests: XCTestCase {
         let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 0.2,
-            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
         await session.start()
         let pinged = await eventually { factory.sent.first?.contains(#"{"type":"ping"}"#) == true }
         XCTAssertTrue(pinged)
@@ -248,7 +248,7 @@ final class SessionTests: XCTestCase {
     func online(_ factory: ScriptedFactory) async -> Session {
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
-            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
         await session.start()
         _ = await eventually { await session.state == .online }
         return session
@@ -301,7 +301,7 @@ final class SessionTests: XCTestCase {
         let factory = ScriptedFactory([], failures: 100)
         let session = Session(
             factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
-            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
         await session.start()
         let began = Date()
         let delivery = await session.sendChecked(["type": "send", "client_id": "c1"], reconnectWait: 0.5)

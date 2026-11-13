@@ -68,17 +68,6 @@ extension Message {
         guard format == .question, let question else { return false }
         return question.resolved == true || buttons.isEmpty
     }
-
-    /// Takes the menu's buttons away and marks its card resolved, as the
-    /// server's `buttons_cleared` does.
-    mutating func resolveQuestion() {
-        buttons = []
-        guard let card = question, card.resolved != true else { return }
-        question = WireQuestion(
-            step: card.step, steps: card.steps, review: card.review, prompt: card.prompt, multi: card.multi,
-            freeform: card.freeform, options: card.options, actions: card.actions, extras: card.extras,
-            submits_on_pick: card.submits_on_pick, resolved: true)
-    }
 }
 
 /// Resolved question menus that sat together, the pages of one question, as

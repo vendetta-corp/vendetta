@@ -285,7 +285,7 @@ final class BenchmarkTests: XCTestCase {
             for delta in deltas { handle(delta) }
         }
         XCTAssertEqual(state.find("t7", id: String(id))?.responses, parts)
-        XCTAssertTrue(state.awaiting.isEmpty)
+        XCTAssertTrue(state.awaitingCopies == 0)
     }
 
     func testBenchmarkLists() throws {

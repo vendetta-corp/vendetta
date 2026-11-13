@@ -1,0 +1,906 @@
+//! The chat engine for the iOS kit, through UniFFI: one `ChatEngine` the app
+//! owns, and after each call a `KitReport` of what changed, with the changed
+//! chats, messages, and topics as records. Parts of a message few carry
+//! (a plan, a question, marks) travel as wire JSON, decoded only for those.
+use crate::chat::{self, Chat, ChatChange, Effect};
+use crate::models::{Message, Picture, Topic};
+use muxscope_app_wire as wire;
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+
+fn name<T: Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn json<T: Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+fn some_json<T: Serialize>(value: &Option<T>) -> Option<String> {
+    value.as_ref().map(json)
+}
+
+fn flat(pairs: &[[u32; 2]]) -> Vec<u32> {
+    pairs.iter().flatten().copied().collect()
+}
+
+#[derive(uniffi::Record)]
+pub struct KitChoice {
+    pub text: String,
+    pub data: String,
+    pub role: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitTrack {
+    pub id: String,
+    pub file_name: String,
+    pub role: String,
+    pub label: String,
+    pub language: Option<String>,
+    pub cues: u32,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitBlob {
+    pub id: String,
+    pub mime: String,
+    pub size: u32,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub file_name: Option<String>,
+    pub duration: Option<u32>,
+    pub duration_ms: Option<u32>,
+    pub frame_rate: Option<f64>,
+    pub subtitles: Vec<KitTrack>,
+}
+
+/// Literal text with bold UTF-16 ranges, as start and end pairs flattened.
+#[derive(uniffi::Record)]
+pub struct KitStyled {
+    pub text: String,
+    pub bold: Vec<u32>,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitTimer {
+    pub id: String,
+    pub ends_ms: i64,
+    pub state: String,
+}
+
+/// A message as the app holds it; `plan`, `question`, `answered`, `refs`,
+/// `origin`, `marks`, and `spoken` as their wire JSON.
+#[derive(uniffi::Record)]
+pub struct KitMessage {
+    pub id: String,
+    pub topic: Option<String>,
+    pub from: String,
+    pub ts: i64,
+    pub kind: String,
+    pub text: String,
+    pub format: String,
+    pub bold: Vec<u32>,
+    pub footer: Option<KitStyled>,
+    pub buttons: Vec<Vec<KitChoice>>,
+    pub reply_prompt: bool,
+    pub reply_to: Option<String>,
+    pub blobs: Vec<KitBlob>,
+    pub client_id: Option<String>,
+    pub edited: Option<i64>,
+    pub delivery: Option<String>,
+    pub receipt: Option<String>,
+    pub error: Option<String>,
+    pub reason: Option<String>,
+    pub refusal: Option<String>,
+    pub history: bool,
+    pub transcript: Option<String>,
+    pub interrupted: bool,
+    pub responses: Option<Vec<String>>,
+    pub thinking: Option<Vec<u32>>,
+    pub plan: Option<String>,
+    pub question: Option<String>,
+    pub answered: Option<String>,
+    pub links: Option<Vec<String>>,
+    pub same: Option<Vec<String>>,
+    pub alert: Option<String>,
+    pub page: Option<String>,
+    pub timer: Option<KitTimer>,
+    pub anchor: Option<String>,
+    pub refs: Option<String>,
+    pub origin: Option<String>,
+    pub marks: Option<String>,
+    pub marked: Option<Vec<KitBlob>>,
+    pub spoken: Option<String>,
+    pub rev: u64,
+}
+
+/// Messages packed for the app to read in one pass: each field in the order
+/// `Message`'s are declared, little-endian; a string is its UTF-8 length
+/// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
+/// count (u32) and items; `plan`, `question`, `answered`, `refs`, `origin`,
+/// `marks`, and `spoken` as their wire JSON. MuxscopeKit's `Pack` reads it.
+struct Pack(Vec<u8>);
+
+impl Pack {
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn i64(&mut self, v: i64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn f64(&mut self, v: f64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn bool(&mut self, v: bool) {
+        self.u8(v as u8);
+    }
+    fn str(&mut self, v: &str) {
+        self.u32(v.len() as u32);
+        self.0.extend_from_slice(v.as_bytes());
+    }
+    fn opt<T>(&mut self, v: Option<T>, f: impl FnOnce(&mut Self, T)) {
+        match v {
+            Some(v) => {
+                self.u8(1);
+                f(self, v);
+            }
+            None => self.u8(0),
+        }
+    }
+    fn ostr(&mut self, v: Option<&str>) {
+        self.opt(v, |p, v| p.str(v));
+    }
+    fn ou32(&mut self, v: Option<u32>) {
+        self.opt(v, |p, v| p.u32(v));
+    }
+    fn list<T>(&mut self, items: &[T], mut f: impl FnMut(&mut Self, &T)) {
+        self.u32(items.len() as u32);
+        for item in items {
+            f(self, item);
+        }
+    }
+    fn json<T: Serialize>(&mut self, v: Option<&T>) {
+        self.ostr(v.map(json).as_deref());
+    }
+    fn blob(&mut self, b: &wire::BlobRef) {
+        self.str(&b.id);
+        self.str(&b.mime);
+        self.u32(b.size);
+        self.ou32(b.width);
+        self.ou32(b.height);
+        self.ostr(b.file_name.as_deref());
+        self.ou32(b.duration);
+        self.ou32(b.duration_ms);
+        self.opt(b.frame_rate, |p, v| p.f64(v));
+        self.list(&b.subtitles, |p, t| {
+            p.str(&t.id);
+            p.str(&t.file_name);
+            p.str(&name(&t.role));
+            p.str(&t.label);
+            p.ostr(t.language.as_deref());
+            p.u32(t.cues);
+        });
+    }
+    fn message(&mut self, m: &Message) {
+        self.str(&m.id);
+        self.ostr(m.topic.as_deref());
+        self.bool(m.from == crate::models::Sender::Owner);
+        self.i64(m.ts);
+        self.str(&name(&m.kind));
+        self.str(&m.text);
+        self.str(&name(&m.format));
+        self.list(&flat(&m.bold), |p, v| p.u32(*v));
+        self.opt(m.footer.as_ref(), |p, f| {
+            p.str(&f.text);
+            p.list(&flat(&f.bold), |p, v| p.u32(*v));
+        });
+        self.list(&m.buttons, |p, row| {
+            p.list(row, |p, c| {
+                p.str(&c.text);
+                p.str(&c.data);
+                p.ostr(c.role.as_ref().map(name).as_deref());
+            })
+        });
+        self.bool(m.reply_prompt);
+        self.ostr(m.reply_to.as_deref());
+        self.list(&m.blobs, |p, b| p.blob(b));
+        self.ostr(m.client_id.as_deref());
+        self.opt(m.edited, |p, v| p.i64(v));
+        self.ostr(m.delivery.as_ref().map(name).as_deref());
+        self.ostr(m.receipt.as_ref().map(name).as_deref());
+        self.ostr(m.error.as_deref());
+        self.ostr(m.reason.as_deref());
+        self.ostr(m.refusal.as_ref().map(name).as_deref());
+        self.bool(m.history);
+        self.ostr(m.transcript.as_deref());
+        self.bool(m.interrupted);
+        self.opt(m.responses.as_ref(), |p, list| {
+            p.list(list, |p, s| p.str(s))
+        });
+        self.opt(m.thinking.as_ref(), |p, list| {
+            p.list(list, |p, v| p.u32(*v))
+        });
+        self.json(m.plan.as_ref());
+        self.json(m.question.as_ref());
+        self.json(m.answered.as_ref());
+        self.opt(m.links.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
+        self.opt(m.same.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
+        self.ostr(m.alert.as_ref().map(name).as_deref());
+        self.ostr(m.page.as_deref());
+        self.opt(m.timer.as_ref(), |p, t| {
+            p.str(&t.id);
+            p.i64(t.ends_ms);
+            p.str(&name(&t.state));
+        });
+        self.ostr(m.anchor.as_deref());
+        self.json(m.refs.as_ref());
+        self.json(m.origin.as_ref());
+        self.json(m.marks.as_ref());
+        self.opt(m.marked.as_ref(), |p, list| p.list(list, |p, b| p.blob(b)));
+        self.json(m.spoken.as_ref());
+        self.0.extend_from_slice(&m.rev.to_le_bytes());
+    }
+}
+
+fn pack<'a>(messages: impl IntoIterator<Item = &'a Message>) -> Vec<u8> {
+    let mut pack = Pack(Vec::new());
+    for m in messages {
+        pack.message(m);
+    }
+    pack.0
+}
+
+#[derive(uniffi::Record)]
+pub struct KitTool {
+    pub name: String,
+    pub detail: Option<String>,
+    pub done: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitPin {
+    pub page: String,
+    pub title: String,
+    pub blob: String,
+}
+
+/// A chat as the app holds it; `machine`, `declared`, `shared`, and `shares`
+/// as their wire JSON.
+#[derive(uniffi::Record)]
+pub struct KitTopic {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub group: Option<String>,
+    pub master: bool,
+    pub manager: bool,
+    pub managed_by: Option<String>,
+    pub read: u64,
+    pub created_ms: i64,
+    pub emoji: Option<String>,
+    pub image: Option<String>,
+    pub tools: Vec<KitTool>,
+    pub pins: Vec<KitPin>,
+    pub muted: bool,
+    pub kept: bool,
+    pub reload_pending: bool,
+    pub deletes_ms: Option<i64>,
+    pub machine: Option<String>,
+    pub declared: Option<String>,
+    pub shared: Option<String>,
+    pub shares: Option<String>,
+}
+
+fn topic(t: &Topic) -> KitTopic {
+    let (emoji, image) = match &t.picture {
+        Some(Picture::Emoji(e)) => (Some(e.clone()), None),
+        Some(Picture::Image(i)) => (None, Some(i.clone())),
+        None => (None, None),
+    };
+    KitTopic {
+        id: t.id.clone(),
+        title: t.title.clone(),
+        state: t.state.name().to_owned(),
+        group: t.group.clone(),
+        master: t.master,
+        manager: t.manager,
+        managed_by: t.managed_by.clone(),
+        read: t.read,
+        created_ms: t.created_ms,
+        emoji,
+        image,
+        tools: t
+            .tools
+            .iter()
+            .map(|c| KitTool {
+                name: c.name.clone(),
+                detail: c.detail.clone(),
+                done: c.done,
+            })
+            .collect(),
+        pins: t
+            .pins
+            .iter()
+            .map(|p| KitPin {
+                page: p.page.clone(),
+                title: p.title.clone(),
+                blob: p.blob.clone(),
+            })
+            .collect(),
+        muted: t.muted,
+        kept: t.kept,
+        reload_pending: t.reload_pending,
+        deletes_ms: t.deletes_ms,
+        machine: some_json(&t.machine),
+        declared: some_json(&t.declared),
+        shared: some_json(&t.shared),
+        shares: (!t.shares.is_empty()).then(|| json(&t.shares)),
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct KitProjectGroup {
+    pub id: String,
+    pub name: String,
+    pub shared_by: Option<String>,
+    pub machine: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitQueueItem {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct KitQueue {
+    pub topic: String,
+    pub items: Vec<KitQueueItem>,
+    pub sending: Option<String>,
+    pub paused: bool,
+}
+
+fn items(list: &[wire::QueueItem]) -> Vec<KitQueueItem> {
+    list.iter()
+        .map(|i| KitQueueItem {
+            id: i.id.clone(),
+            text: i.text.clone(),
+        })
+        .collect()
+}
+
+/// What the state holds besides chats and messages.
+#[derive(uniffi::Record)]
+pub struct KitScalars {
+    pub epoch: String,
+    pub seq: u64,
+    pub root_read: u64,
+    pub device: Option<String>,
+    pub personal_hub: bool,
+    pub narration: bool,
+    pub narration_rewrite: bool,
+    pub transcription: bool,
+    pub voice_max_seconds: Option<u32>,
+    pub web_push_key: Option<String>,
+    pub admin: bool,
+    pub providers_version: u32,
+    pub awaiting_copies: u32,
+}
+
+/// One chat's messages as they changed: gone; or in a new `order`, with the
+/// messages that are new or changed in `changed`; or else changed in place
+/// (`updated`, at their indexes) and added at the end (`appended`).
+/// `changed` holds them packed, in order (`Pack`).
+#[derive(uniffi::Record)]
+pub struct KitChatChange {
+    pub key: String,
+    pub gone: bool,
+    pub order: Option<Vec<String>>,
+    pub changed: Vec<u8>,
+    pub updated: Vec<u32>,
+    pub appended: u32,
+}
+
+/// What a frame asks of the app: `pass` (the event at `index` of an `events`
+/// batch, else the frame, carries no chat state: read it), `paired`,
+/// `connected`, `resynced`, `sent`, `send_failed`, `incoming`, `alerted`,
+/// `get_message`, `unshared`, or `project_files` (read as `pass`).
+#[derive(uniffi::Record)]
+pub struct KitEffect {
+    pub kind: String,
+    pub index: Option<u32>,
+    pub topic: Option<String>,
+    pub id: Option<String>,
+    pub client_id: Option<String>,
+    pub message: Option<String>,
+    pub device: Option<String>,
+    pub token: Option<String>,
+    pub project: Option<String>,
+    pub by: Option<String>,
+}
+
+fn effect(effect: Effect) -> KitEffect {
+    let mut e = KitEffect {
+        kind: String::new(),
+        index: None,
+        topic: None,
+        id: None,
+        client_id: None,
+        message: None,
+        device: None,
+        token: None,
+        project: None,
+        by: None,
+    };
+    e.kind = match effect {
+        Effect::Pass(index) => {
+            e.index = index.map(|i| i as u32);
+            "pass"
+        }
+        Effect::ProjectFiles(index) => {
+            e.index = index.map(|i| i as u32);
+            "project_files"
+        }
+        Effect::Paired { device, token } => {
+            (e.device, e.token) = (Some(device), Some(token));
+            "paired"
+        }
+        Effect::Connected => "connected",
+        Effect::Resynced => "resynced",
+        Effect::Sent { client_id, id } => {
+            (e.client_id, e.id) = (Some(client_id), Some(id));
+            "sent"
+        }
+        Effect::SendFailed { client_id, message } => {
+            (e.client_id, e.message) = (Some(client_id), Some(message));
+            "send_failed"
+        }
+        Effect::Incoming { topic, id } => {
+            (e.topic, e.id) = (topic, Some(id));
+            "incoming"
+        }
+        Effect::Alerted { topic, id } => {
+            (e.topic, e.id) = (topic, Some(id));
+            "alerted"
+        }
+        Effect::GetMessage { topic, id } => {
+            (e.topic, e.id) = (topic, Some(id));
+            "get_message"
+        }
+        Effect::Unshared { topic, project, by } => {
+            (e.topic, e.project, e.by) = (Some(topic), Some(project), Some(by));
+            "unshared"
+        }
+    }
+    .to_owned();
+    e
+}
+
+/// What a call did: its effects, the scalars, and every changed part.
+#[derive(uniffi::Record)]
+pub struct KitReport {
+    pub effects: Vec<KitEffect>,
+    pub scalars: KitScalars,
+    pub topics: Vec<KitTopic>,
+    pub removed_topics: Vec<String>,
+    pub groups: Option<Vec<KitProjectGroup>>,
+    pub queues: Option<Vec<KitQueue>>,
+    pub dropped: Option<Vec<KitQueue>>,
+    pub chats: Vec<KitChatChange>,
+}
+
+fn chat_change(state: &chat::State, k: String, change: ChatChange) -> KitChatChange {
+    let Some(list) = state.messages.get(&k) else {
+        return KitChatChange {
+            key: k,
+            gone: true,
+            order: None,
+            changed: Vec::new(),
+            updated: vec![],
+            appended: 0,
+        };
+    };
+    if change.reordered {
+        let changed = pack(list.iter().filter(|m| change.updated.contains(&m.id)));
+        return KitChatChange {
+            order: Some(list.iter().map(|m| m.id.clone()).collect()),
+            key: k,
+            gone: false,
+            changed,
+            updated: vec![],
+            appended: 0,
+        };
+    }
+    let appended = change.appended.len().min(list.len());
+    let start = list.len() - appended;
+    let mut updated: Vec<(u32, &Message)> = list[..start]
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, m)| change.updated.contains(&m.id))
+        .map(|(i, m)| (i as u32, m))
+        .collect();
+    updated.reverse();
+    let changed = pack(updated.iter().map(|(_, m)| *m).chain(&list[start..]));
+    KitChatChange {
+        key: k,
+        gone: false,
+        order: None,
+        changed,
+        updated: updated.iter().map(|(i, _)| *i).collect(),
+        appended: appended as u32,
+    }
+}
+
+fn queues(map: &std::collections::BTreeMap<String, wire::Queue>) -> Vec<KitQueue> {
+    map.values()
+        .map(|q| KitQueue {
+            topic: q.topic.clone(),
+            items: items(&q.items),
+            sending: q.sending.clone(),
+            paused: q.paused,
+        })
+        .collect()
+}
+
+fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport {
+    let mut changes = chat.take_changes();
+    let state = &chat.state;
+    if everything {
+        changes.topics = state.topics.keys().cloned().collect();
+        changes.groups = true;
+        changes.queues = true;
+        changes.dropped = true;
+        changes.messages = state
+            .messages
+            .keys()
+            .map(|k| {
+                (
+                    k.clone(),
+                    ChatChange {
+                        reordered: true,
+                        updated: state.messages[k].iter().map(|m| m.id.clone()).collect(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
+    let f = &state.features;
+    let (topics, removed_topics) =
+        changes
+            .topics
+            .iter()
+            .fold((vec![], vec![]), |(mut set, mut gone), id| {
+                match state.topics.get(id) {
+                    Some(t) => set.push(topic(t)),
+                    None => gone.push(id.clone()),
+                }
+                (set, gone)
+            });
+    KitReport {
+        effects: effects.into_iter().map(effect).collect(),
+        scalars: KitScalars {
+            epoch: state.epoch.clone(),
+            seq: state.seq,
+            root_read: state.root_read,
+            device: state.device.clone(),
+            personal_hub: f.personal_hub,
+            narration: f.narration,
+            narration_rewrite: f.narration_rewrite,
+            transcription: f.transcription,
+            voice_max_seconds: f.voice_max_seconds,
+            web_push_key: f.web_push_key.clone(),
+            admin: f.admin,
+            providers_version: f.providers_version,
+            awaiting_copies: state.awaiting.len() as u32,
+        },
+        topics,
+        removed_topics,
+        groups: changes.groups.then(|| {
+            state
+                .groups
+                .values()
+                .map(|g| KitProjectGroup {
+                    id: g.id.clone(),
+                    name: g.name.clone(),
+                    shared_by: g.shared_by.clone(),
+                    machine: some_json(&g.machine),
+                })
+                .collect()
+        }),
+        queues: changes.queues.then(|| queues(&state.queues)),
+        dropped: changes.dropped.then(|| {
+            state
+                .dropped
+                .iter()
+                .map(|(t, list)| KitQueue {
+                    topic: t.clone(),
+                    items: items(list),
+                    sending: None,
+                    paused: false,
+                })
+                .collect()
+        }),
+        chats: changes
+            .messages
+            .into_iter()
+            .map(|(k, change)| chat_change(state, k, change))
+            .collect(),
+    }
+}
+
+/// Sends that failed for want of a confirmation, and the report.
+#[derive(uniffi::Record)]
+pub struct KitFailed {
+    pub clients: Vec<String>,
+    pub report: KitReport,
+}
+
+/// A read marker to send, if one advanced, and the report.
+#[derive(uniffi::Record)]
+pub struct KitMarked {
+    pub upto: Option<u64>,
+    pub report: KitReport,
+}
+
+/// The app's one chat engine.
+#[derive(uniffi::Object)]
+pub struct ChatEngine {
+    chat: Mutex<Chat>,
+}
+
+impl ChatEngine {
+    fn with<T>(&self, f: impl FnOnce(&mut Chat) -> T) -> T {
+        f(&mut self.chat.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+#[uniffi::export]
+impl ChatEngine {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<ChatEngine> {
+        Arc::new(ChatEngine {
+            chat: Mutex::new(Chat::new()),
+        })
+    }
+
+    /// Another engine holding the same state, for a copy that goes its own way.
+    pub fn copy(&self) -> Arc<ChatEngine> {
+        let state = self.with(|chat| chat.state.clone());
+        let mut chat = Chat::new();
+        chat.state = state;
+        Arc::new(ChatEngine {
+            chat: Mutex::new(chat),
+        })
+    }
+
+    /// Applies a frame as the server sent it, in JSON.
+    pub fn apply(&self, frame: String) -> KitReport {
+        let value: serde_json::Value = serde_json::from_str(&frame).unwrap_or_default();
+        self.with(|chat| {
+            let effects = chat.apply(&value);
+            report(chat, effects, false)
+        })
+    }
+
+    /// Everything held, as a report of every part: for a copy just loaded.
+    pub fn everything(&self) -> KitReport {
+        self.with(|chat| report(chat, vec![], true))
+    }
+
+    /// A local placeholder for a send: `outgoing` holds a wire message's
+    /// sending fields in JSON.
+    pub fn add_outgoing(&self, client_id: String, outgoing: String) -> KitReport {
+        let value: serde_json::Value = serde_json::from_str(&outgoing).unwrap_or_default();
+        self.with(|chat| {
+            chat.add_outgoing(&client_id, &value);
+            report(chat, vec![], false)
+        })
+    }
+
+    pub fn fail_unconfirmed(&self) -> KitFailed {
+        self.with(|chat| {
+            let clients = chat.fail_unconfirmed();
+            KitFailed {
+                clients,
+                report: report(chat, vec![], false),
+            }
+        })
+    }
+
+    pub fn remove(&self, topic: Option<String>, ids: Vec<String>) -> KitReport {
+        self.with(|chat| {
+            chat.remove(topic.as_deref(), &ids);
+            report(chat, vec![], false)
+        })
+    }
+
+    pub fn discard(&self, client_id: String) -> KitReport {
+        self.with(|chat| {
+            chat.discard(&client_id);
+            report(chat, vec![], false)
+        })
+    }
+
+    pub fn forget_dropped(&self, topic: String) -> KitReport {
+        self.with(|chat| {
+            chat.forget_dropped(&topic);
+            report(chat, vec![], false)
+        })
+    }
+
+    pub fn mark_read(&self, topic: Option<String>, upto: u64) -> KitReport {
+        self.with(|chat| {
+            chat.mark_read(topic.as_deref(), upto);
+            report(chat, vec![], false)
+        })
+    }
+
+    pub fn mark_all_read(&self, topic: Option<String>) -> KitMarked {
+        self.with(|chat| {
+            let upto = chat.mark_all_read(topic.as_deref());
+            KitMarked {
+                upto,
+                report: report(chat, vec![], false),
+            }
+        })
+    }
+
+    /// Everything but the messages, as saved.
+    pub fn save_meta(&self) -> String {
+        self.with(|chat| chat.save_meta())
+    }
+
+    /// One chat's messages, as saved.
+    pub fn save_chat(&self, key: String) -> String {
+        self.with(|chat| chat.save_chat(&key))
+    }
+
+    /// The chats holding messages, by key.
+    pub fn chats(&self) -> Vec<String> {
+        self.with(|chat| chat.state.messages.keys().cloned().collect())
+    }
+
+    pub fn load_meta(&self, json: String) -> bool {
+        self.with(|chat| chat.load_meta(&json))
+    }
+
+    pub fn load_chat(&self, key: String, json: String) -> bool {
+        self.with(|chat| chat.load_chat(&key, &json))
+    }
+}
+
+fn named<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::from(text)).ok()
+}
+
+fn parsed<T: serde::de::DeserializeOwned>(text: &Option<String>) -> Option<T> {
+    text.as_deref().and_then(|t| serde_json::from_str(t).ok())
+}
+
+fn pairs(flat: &[u32]) -> Vec<[u32; 2]> {
+    flat.chunks(2)
+        .filter(|p| p.len() == 2)
+        .map(|p| [p[0], p[1]])
+        .collect()
+}
+
+fn wire_blob(b: KitBlob) -> wire::BlobRef {
+    wire::BlobRef {
+        id: b.id,
+        mime: b.mime,
+        size: b.size,
+        width: b.width,
+        height: b.height,
+        file_name: b.file_name,
+        duration: b.duration,
+        duration_ms: b.duration_ms,
+        frame_rate: b.frame_rate,
+        subtitles: b
+            .subtitles
+            .into_iter()
+            .filter_map(|t| {
+                Some(wire::Subtitle {
+                    role: named(&t.role)?,
+                    id: t.id,
+                    file_name: t.file_name,
+                    label: t.label,
+                    language: t.language,
+                    cues: t.cues,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// A message an app made, as the engine holds it; none when its kind,
+/// sender, or format is not one the kit knows.
+fn from_kit(m: KitMessage) -> Option<Message> {
+    Some(Message {
+        from: named(&m.from)?,
+        kind: named(&m.kind)?,
+        format: named(&m.format)?,
+        bold: pairs(&m.bold),
+        footer: m.footer.map(|f| wire::Styled {
+            text: f.text,
+            bold: pairs(&f.bold),
+        }),
+        buttons: m
+            .buttons
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|c| crate::models::Choice {
+                        text: c.text,
+                        data: c.data,
+                        role: c.role.as_deref().and_then(named),
+                    })
+                    .collect()
+            })
+            .collect(),
+        blobs: m.blobs.into_iter().map(wire_blob).collect(),
+        delivery: m.delivery.as_deref().and_then(named),
+        receipt: m.receipt.as_deref().and_then(named),
+        refusal: m.refusal.as_deref().and_then(named),
+        plan: parsed(&m.plan),
+        question: parsed(&m.question),
+        answered: parsed(&m.answered),
+        alert: m.alert.as_deref().and_then(named),
+        timer: m.timer.and_then(|t| {
+            Some(wire::Timer {
+                state: named(&t.state)?,
+                id: t.id,
+                ends_ms: t.ends_ms,
+            })
+        }),
+        refs: parsed(&m.refs),
+        origin: parsed(&m.origin),
+        marks: parsed(&m.marks),
+        marked: m
+            .marked
+            .map(|list| list.into_iter().map(wire_blob).collect()),
+        spoken: parsed(&m.spoken),
+        id: m.id,
+        topic: m.topic,
+        ts: m.ts,
+        text: m.text,
+        reply_prompt: m.reply_prompt,
+        reply_to: m.reply_to,
+        client_id: m.client_id,
+        edited: m.edited,
+        error: m.error,
+        reason: m.reason,
+        history: m.history,
+        transcript: m.transcript,
+        interrupted: m.interrupted,
+        responses: m.responses,
+        thinking: m.thinking,
+        is_thinking: false,
+        links: m.links,
+        same: m.same,
+        step: false,
+        page: m.page,
+        anchor: m.anchor,
+        rev: m.rev,
+    })
+}
+
+#[uniffi::export]
+impl ChatEngine {
+    /// Inserts or replaces messages an app made, as frames' messages are.
+    pub fn upsert(&self, messages: Vec<KitMessage>) -> KitReport {
+        let messages: Vec<Message> = messages.into_iter().filter_map(from_kit).collect();
+        self.with(|chat| {
+            chat.upsert_all(messages);
+            report(chat, vec![], false)
+        })
+    }
+}

@@ -140,18 +140,12 @@ final class ChatFeed {
         dropped = summary.dropped
     }
 
-    /// Takes this chat's part of `state`, setting only what changed since
-    /// `old`, so views of other chats, and readers of other fields, stay as they are.
-    func update(_ state: ChatState, over old: ChatState?) {
-        let key = ChatState.key(id)
-        let list = state.messages[key]
-        let listChanged = old?.messages[key] != list
-        if listChanged, messages != list ?? [] { messages = list ?? [] }
-        if let old {
-            let changed = listChanged || id.map { old.topics[$0] != state.topics[$0] || old.queues[$0] != state.queues[$0]
-                || old.droppedQueues[$0] != state.droppedQueues[$0] } ?? (old.rootRead != state.rootRead)
-            guard changed else { return }
-        }
+    /// Takes this chat's part of `state`, setting only what changed, so views
+    /// of other chats, and readers of other fields, stay as they are.
+    /// `messages` says the engine changed this chat's messages.
+    func update(_ state: ChatState, messages changed: Bool) {
+        // The engine says it changed: no list compare, which costs as much as the chat is long.
+        if changed { messages = state.messages[ChatState.key(id)] ?? [] }
         let summary = ChatSummary(state, topic: id)
         let (chat, calls) = Self.split(summary.topic)
         if topic != chat { topic = chat }
@@ -181,9 +175,13 @@ final class AppModel {
     /// Everything Muxscope sent, merged into local history. A view that reads
     /// it redraws on every change to any chat; lists and chats read
     /// `listing` and `feed(_:)` instead, which change only with what they show.
-    private(set) var state = ChatState() {
-        didSet { project(over: oldValue) }
+    var state: ChatState {
+        access(keyPath: \.state)
+        return chat
     }
+    /// The state itself, changed only in place through `change`, so it never
+    /// shares its engine with a copy and each change is the engine's alone.
+    @ObservationIgnored private var chat = ChatState()
     /// What the chat lists show, set only when it changes: not as an agent's
     /// reply streams or its tool calls change.
     private(set) var listing = Listing()
@@ -442,17 +440,17 @@ final class AppModel {
         self.keychain = keychain
         self.persistence = persistence
         self.blobs = blobs
-        state = persistence.load() ?? ChatState()
+        chat = persistence.load() ?? ChatState()
         // A send the app ended before Muxscope answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
-        state.failUnconfirmed()
+        chat.failUnconfirmed()
         keepVoiceNotesBounded()
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
             hasCredentials = true
         }
-        project(over: nil)
+        projectAll()
         prerenderRecent()
     }
 
@@ -474,23 +472,49 @@ final class AppModel {
         return feed
     }
 
-    /// Brings the listing and every chat's feed up to the state, changing
-    /// only what differs from `old`, so only the views showing it redraw.
-    /// With no `old`, everything is checked.
-    private func project(over old: ChatState?) {
+    /// Changes the state in place, as `body` does through the engine, and
+    /// brings up to date only the feeds and listing of what it reports changed.
+    @discardableResult
+    private func change(_ body: (inout ChatState) -> Changes) -> Changes {
+        let hub = chat.personalHub
+        var changes = Changes()
+        withMutation(keyPath: \.state) { changes = body(&chat) }
+        project(changes, listing: !changes.topics.isEmpty || changes.groups || !changes.chats.isEmpty || hub != chat.personalHub)
+        return changes
+    }
+
+    /// Replaces the state, as a load or unpairing does, and checks everything.
+    private func replace(_ next: ChatState) {
+        withMutation(keyPath: \.state) { chat = next }
+        projectAll()
+    }
+
+    /// Brings every feed and the listing up to the state.
+    private func projectAll() {
+        var all = Changes()
+        all.topics = Set(chat.topics.keys)
+        all.chats = Set(chat.messages.keys).union(feeds.keys)
+        all.queues = true
+        project(all, listing: true)
+    }
+
+    /// Brings the feeds and the listing up to what changed, setting only what
+    /// differs, so only the views showing it redraw.
+    private func project(_ changes: Changes, listing changed: Bool) {
         // Every chat has its feed before a view asks, so asking never reads the state.
-        for id in state.topics.keys where feeds[id] == nil { feeds[id] = ChatFeed(topic: id, state: state) }
-        if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: state) }
-        for feed in feeds.values { feed.update(state, over: old) }
-        if old == nil || old?.topics != state.topics || old?.groups != state.groups || old?.messages != state.messages
-            || old?.personalHub != state.personalHub
-        {
-            let next = Listing(state)
+        for id in chat.topics.keys where feeds[id] == nil { feeds[id] = ChatFeed(topic: id, state: chat) }
+        if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: chat) }
+        let every = changes.queues || changes.dropped
+        for (key, feed) in feeds where every || changes.chats.contains(key) || changes.topics.contains(key) || key == ChatState.rootKey {
+            feed.update(chat, messages: changes.chats.contains(key))
+        }
+        if changed {
+            let next = Listing(chat)
             if next != listing { listing = next }
         }
-        if synced != !state.epoch.isEmpty { synced = !state.epoch.isEmpty }
+        if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         // A pushed list replaces the one shown; a read sets it directly.
-        if let old, old.projectFiles != state.projectFiles { projectFiles = state.projectFiles }
+        if changes.projectFiles { projectFiles = chat.projectFiles }
     }
 
     /// Renders the newest messages of the chats most likely opened next in the
@@ -528,10 +552,10 @@ final class AppModel {
             },
             known: { [weak self] in
                 // The state is taken on the main actor and its keys listed away from it.
-                let state = await MainActor.run { self?.state }
+                let state = await MainActor.run { self?.chat.reading }
                 return state?.knownKeys() ?? []
             },
-            onFrame: { [weak self] frame in await self?.handle(frame) },
+            onFrame: { [weak self] frame, text in await self?.handle(frame, text: text) },
             onState: { [weak self] state in await self?.linkChanged(state) })
         self.session = session
         Task { await session.start() }
@@ -580,7 +604,7 @@ final class AppModel {
         keychain.clear()
         persistence.clear()
         blobs.clear()
-        state = ChatState()
+        replace(ChatState())
         tasks = nil
         schedules = nil
         overview = nil
@@ -619,12 +643,14 @@ final class AppModel {
         if state != .online {
             // Sends the old connection carried will hear nothing more: each
             // waits as failed for the owner, cleared if Muxscope had it after all.
-            // Changed on a copy, so a link that changes and leaves nothing
-            // unconfirmed redraws no view.
-            var next = self.state
-            let unconfirmed = next.failUnconfirmed()
+            // A link that changes and leaves nothing unconfirmed redraws no view.
+            var unconfirmed: [String] = []
+            change { state in
+                let failed = state.failingUnconfirmed()
+                unconfirmed = failed.clients
+                return failed.changes
+            }
             if !unconfirmed.isEmpty {
-                self.state = next
                 unconfirmed.forEach(letSleep)
                 updateBadge()
                 scheduleSave()
@@ -656,24 +682,27 @@ final class AppModel {
         }
     }
 
-    private func handle(_ frame: JSON) {
+    private func handle(_ frame: JSON, text: String? = nil) {
         // A batch's events are applied in one pass, so views redraw once.
         let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
         for event in events {
             observeInspection(event)
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
-        // Applied to a copy and kept only when it changed something, so a frame
-        // that changes nothing, such as a pong, redraws no view and saves nothing.
-        let before = state
-        var next = state
-        let effects = next.apply(frame)
+        // Applied in place; only what the engine says changed redraws, so a
+        // frame that changes nothing, such as a pong, redraws no view.
+        let (epoch, seq) = (chat.epoch, chat.seq)
+        var effects: [Effect] = []
+        let changes = change { state in
+            let applied = state.applying(frame, text: text)
+            effects = applied.effects
+            return applied.changes
+        }
         // A restarted Muxscope forgot every media URL it granted.
-        if !before.epoch.isEmpty, next.epoch != before.epoch { mediaGrants = [:] }
-        if next != before { state = next }
+        if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
-        if !launches.isEmpty && (state.topics != before.topics || state.groups != before.groups) { arriveLaunches() }
-        if !markSends.isEmpty, next != before { settleAcceptedMarks() }
+        if !launches.isEmpty && (!changes.topics.isEmpty || changes.groups) { arriveLaunches() }
+        if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,
@@ -805,7 +834,7 @@ final class AppModel {
         if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {
             voiceMode.agentState(state)
         }
-        guard state != before else { return }
+        guard !changes.isEmpty || chat.seq != seq else { return }
         updateBadge()
         scheduleSave()
     }
@@ -833,7 +862,7 @@ final class AppModel {
         where chats?.contains(ChatState.key(key)) ?? true
             && state.messages[ChatState.key(key)]?.contains(where: matches) == true
         {
-            state.remove(key, where: matches)
+            change { $0.remove(key, where: matches) }
         }
     }
 
@@ -842,13 +871,13 @@ final class AppModel {
         saveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.persistence.save(self.state)
+            self.persistence.save(self.chat.reading)
         }
     }
 
     func flush() {
         saveTask?.cancel()
-        persistence.saveNow(state)
+        persistence.saveNow(chat.reading)
     }
 
     @discardableResult
@@ -941,8 +970,10 @@ final class AppModel {
                 id: id, mime: attachment.mime, size: attachment.data.count,
                 fileName: attachment.fileName, duration: attachment.duration)
         }
-        state.addOutgoing(
-            clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo, page: page?.title)
+        change {
+            $0.addOutgoing(
+                clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo, page: page?.title)
+        }
         localUploads[clientId] = attachments.isEmpty ? nil : attachments
         var frame: [String: JSON] = [
             "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
@@ -997,9 +1028,11 @@ final class AppModel {
         saveMarkSends()
         let text = send.sentText
         let spoken = send.voices.map { Spoken(mark: $0.mark, blob: $0.clip, transcript: nil) }
-        state.addOutgoing(
-            clientId: clientId, topic: send.topic, text: text, replyTo: send.replyTo, marks: send.shownMarks,
-            marked: send.marked, spoken: spoken.isEmpty ? nil : spoken)
+        change {
+            $0.addOutgoing(
+                clientId: clientId, topic: send.topic, text: text, replyTo: send.replyTo, marks: send.shownMarks,
+                marked: send.marked, spoken: spoken.isEmpty ? nil : spoken)
+        }
         var frame: [String: JSON] = [
             "type": "send", "client_id": .string(clientId), "topic": send.topic.map(JSON.string) ?? .null,
             "reply_to": .string(send.replyTo), "marks": .array(send.shownMarks.map(\.json)),
@@ -1090,7 +1123,7 @@ final class AppModel {
     }
 
     private func failLocal(clientId: String, message: String) {
-        _ = state.apply(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)]))
+        change { $0.applying(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)])).changes }
         Haptics.error()
         letSleep(clientId)
         settleSend(clientId, .failed(message))
@@ -1132,7 +1165,7 @@ final class AppModel {
         switch message.delivery {
         case .failed where message.marks != nil:
             guard let client = message.clientId, resendMarks(message) else { return }
-            state.discard(clientId: client)
+            change { $0.discard(clientId: client) }
         case .rejected where message.marks != nil:
             // The rejected message stays as the server keeps it; the send goes again whole.
             _ = resendMarks(message)
@@ -1146,7 +1179,7 @@ final class AppModel {
             guard post(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments) else {
                 return
             }
-            state.discard(clientId: client)
+            change { $0.discard(clientId: client) }
             localUploads[client] = nil
             release(message)
         case .rejected:
@@ -1192,7 +1225,7 @@ final class AppModel {
 
     func discard(_ message: Message) {
         guard let client = message.clientId else { return }
-        state.discard(clientId: client)
+        change { $0.discard(clientId: client) }
         localUploads[client] = nil
         release(message)
         for blob in message.blobs where !blob.id.hasPrefix("local-") { blobs.unkeep(blob.id) }
@@ -1277,7 +1310,7 @@ final class AppModel {
     func markRead(_ topic: String?) {
         // Checked first: marking changes the state, which redraws every view.
         guard let upto = state.unreadUpto(topic) else { return }
-        state.markRead(topic, upto: upto)
+        change { $0.markRead(topic, upto: upto) }
         send(["type": "read", "topic": topic.map(JSON.string) ?? .null, "upto": .string(String(upto))])
         updateBadge()
         scheduleSave()
@@ -1482,7 +1515,12 @@ final class AppModel {
 
     /// Queues messages a server restart dropped again, or forgets them.
     func restoreDropped(_ topic: String, queue again: Bool) {
-        let items = state.droppedQueues.removeValue(forKey: topic) ?? []
+        var items: [MessageQueue.Item] = []
+        change { state in
+            let forgot = state.forgetDropped(topic)
+            items = forgot.items
+            return forgot.changes
+        }
         scheduleSave()
         guard again else { return }
         Task {
