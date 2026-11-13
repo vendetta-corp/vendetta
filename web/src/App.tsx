@@ -12,6 +12,7 @@ import { Home } from "./ui/Canvas";
 import { Chat } from "./ui/Chat";
 import { Button, Empty, cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
+import { ManagersDialog } from "./ui/ManagersDialog";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
@@ -103,6 +104,7 @@ export function App() {
   const route = useApp((s) => s.route);
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
   const inspection = useApp((s) => s.inspection);
+  const editingManagers = useApp((s) => s.editingManagers);
   const linkedPage = useApp((s) => s.linkedPage);
   const width = useWidth();
   const simple = useApp((s) => s.simple);
@@ -192,6 +194,7 @@ export function App() {
       </div>
       {inspector && <Inspector topic={route.kind === "topic" ? route.topic : undefined} />}
       {inspection && !inspectionHere && <InspectionDialog />}
+      {editingManagers && <ManagersDialog topic={editingManagers} onClose={() => store.editManagers()} />}
       {linkedPage && (
         <PageViewer
           key={linkedPage.blob}

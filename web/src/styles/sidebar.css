@@ -912,3 +912,9 @@ a.team-tag--member:hover {
 .preview__body > :first-child {
   margin-top: auto;
 }
+
+/* A chat's managers: those it is under, then the agents to add. */
+.managers-dialog__add {
+  margin: var(--space-md) 0 var(--space-xs);
+  font-size: var(--text-sm);
+}

@@ -338,6 +338,8 @@ export class AppStore {
   deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
   pairingError?: string;
   inspection?: Inspection;
+  /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
+  editingManagers?: string;
   voiceMode?: VoiceMode;
   readonly speaker = new Speaker();
   readonly blobs = new BlobCache();
@@ -1303,6 +1305,12 @@ export class AppStore {
   press(button: Choice, message: Message) {
     const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data });
     if (!sent) this.showToast("Offline. Choice not sent.", true);
+  }
+
+  /** Opens, or with none closes, the dialog that changes a chat's managers. */
+  editManagers(topic?: string) {
+    this.editingManagers = topic;
+    this.changed();
   }
 
   // MARK: Inspection
