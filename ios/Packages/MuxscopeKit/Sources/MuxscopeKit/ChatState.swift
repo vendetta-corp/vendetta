@@ -553,6 +553,13 @@ public struct MessageQueue: Codable, Equatable, Sendable {
             self.id = id
             self.text = text
         }
+
+        /// The text as the queue shows it: without the references block.
+        public var shown: String { MentionLink.shown(text)?.text ?? text }
+
+        /// The text to send for an edit of what the queue shows: the edit
+        /// with the references block's lines for the names it still has.
+        public func edited(_ shown: String) -> String { mentionEdited(queued: text, edited: shown) }
     }
 
     public var topic: String

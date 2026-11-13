@@ -81,11 +81,42 @@ pub struct Link {
 /// references block, and each `@Name` the block names as a link. None when
 /// the text ends in no such block.
 pub fn shown(text: &str) -> Option<(String, Vec<Link>)> {
+    let (shown, block) = block(text)?;
+    let mut links: Vec<Link> = block.into_iter().map(|(_, link)| link).collect();
+    place(shown, &mut links);
+    links.retain(|link| !link.at.is_empty());
+    Some((shown.to_owned(), links))
+}
+
+/// A queued owner message after its shown text was edited to `edited`: the
+/// new text with the block's line for each `@Name` it still names, so the
+/// agent still gets the references. The edit alone when `queued` has no block
+/// or the edit names none of it.
+pub fn edited(queued: &str, edited: &str) -> String {
+    let Some((_, block)) = block(queued) else {
+        return edited.to_owned();
+    };
+    let (lines, mut links): (Vec<&str>, Vec<Link>) = block.into_iter().unzip();
+    place(edited, &mut links);
+    let kept: Vec<&str> = lines
+        .into_iter()
+        .zip(&links)
+        .filter(|(_, link)| !link.at.is_empty())
+        .map(|(line, _)| line)
+        .collect();
+    if kept.is_empty() {
+        return edited.to_owned();
+    }
+    format!("{edited}{REFERENCES}{}", kept.join("\n"))
+}
+
+/// The text before the references block, and each of its lines with the
+/// link it names, each name once; none unless every line is a reference.
+fn block(text: &str) -> Option<(&str, Vec<(&str, Link)>)> {
     let start = text.rfind(REFERENCES)?;
-    let shown = &text[..start];
-    let mut links: Vec<Link> = Vec::new();
-    for line in text[start + REFERENCES.len()..].lines() {
-        let line = line.strip_prefix("- @")?;
+    let mut links: Vec<(&str, Link)> = Vec::new();
+    for whole in text[start + REFERENCES.len()..].lines() {
+        let line = whole.strip_prefix("- @")?;
         let link = if let Some((name, reference)) = line.split_once(": Muxscope agent") {
             reference
                 .rsplit_once(", conversation_key ")
@@ -100,35 +131,39 @@ pub fn shown(text: &str) -> Option<(String, Vec<Link>)> {
         if let Some((name, kind, id)) = link
             && !name.is_empty()
             && !id.is_empty()
-            && !links.iter().any(|link| link.name == name)
+            && !links.iter().any(|(_, link)| link.name == name)
         {
-            links.push(Link {
+            let link = Link {
                 name: name.to_owned(),
                 kind,
                 id: id.to_owned(),
                 link: link_to(kind, id),
                 at: Vec::new(),
-            });
+            };
+            links.push((whole, link));
         }
     }
-    // A longer name wins where one name starts another.
+    Some((&text[..start], links))
+}
+
+/// Where the text has each link's `@Name`; a longer name wins where one name
+/// starts another.
+fn place(text: &str, links: &mut [Link]) {
     let mut order: Vec<usize> = (0..links.len()).collect();
     order.sort_by_key(|&index| std::cmp::Reverse(links[index].name.len()));
     let mut taken: Vec<(usize, usize)> = Vec::new();
     for index in order {
         let word = format!("@{}", links[index].name);
-        for (at, _) in shown.match_indices(&word) {
+        for (at, _) in text.match_indices(&word) {
             let end = at + word.len();
             if taken.iter().any(|&(s, e)| at < e && s < end) {
                 continue;
             }
             taken.push((at, end));
-            let utf16 = |byte: usize| shown[..byte].encode_utf16().count() as u32;
+            let utf16 = |byte: usize| text[..byte].encode_utf16().count() as u32;
             links[index].at.push([utf16(at), utf16(end)]);
         }
     }
-    links.retain(|link| !link.at.is_empty());
-    Some((shown.to_owned(), links))
 }
 
 /// The link a mention opens: an agent's chat by the reference link to its

@@ -70,6 +70,13 @@ pub fn mention_shown(text: &str) -> Option<String> {
         .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
 }
 
+/// A queued owner message with its shown text edited: the edit with the
+/// references block's lines for the names it still has.
+#[wasm_bindgen(js_name = mentionEdited)]
+pub fn mention_edited(queued: &str, edited: &str) -> String {
+    mentions::edited(queued, edited)
+}
+
 /// A team update as the apps show it, as Markdown; null when the text is not one.
 #[wasm_bindgen(js_name = teamShown)]
 pub fn team_shown(text: &str) -> Option<String> {

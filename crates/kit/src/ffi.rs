@@ -74,6 +74,13 @@ pub fn mention_shown(text: String) -> Option<String> {
         .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
 }
 
+/// A queued owner message with its shown text edited: the edit with the
+/// references block's lines for the names it still has.
+#[uniffi::export]
+pub fn mention_edited(queued: String, edited: String) -> String {
+    mentions::edited(&queued, &edited)
+}
+
 /// A team update as the apps show it, as Markdown; none when the text is not one.
 #[uniffi::export]
 pub fn team_shown(text: String) -> Option<String> {

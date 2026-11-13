@@ -1748,7 +1748,7 @@ struct QueueBar: View {
                 Text(QueueCount.summary(queue, dropped: dropped)).font(Quiet.Fonts.time).monospacedDigit()
                     .foregroundStyle(warn ? Quiet.ask : Quiet.ink2).lineLimit(1).fixedSize()
                 if let next = queue?.items.first {
-                    Text(next.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
+                    Text(next.shown).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(Quiet.muted)
@@ -1837,10 +1837,10 @@ struct QueueSheet: View {
                 Section {
                     ForEach(queue?.items ?? []) { item in
                         Button {
-                            draft = item.text
+                            draft = item.shown
                             editing = item
                         } label: {
-                            Text(item.text).lineLimit(4).foregroundStyle(Color.primary)
+                            Text(item.shown).lineLimit(4).foregroundStyle(Color.primary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -1864,7 +1864,7 @@ struct QueueSheet: View {
                 }
                 if !dropped.isEmpty {
                     Section {
-                        ForEach(dropped) { Text($0.text).lineLimit(3).foregroundStyle(.secondary) }
+                        ForEach(dropped) { Text($0.shown).lineLimit(3).foregroundStyle(.secondary) }
                         Button("Queue Them Again") { model.restoreDropped(topic, queue: true) }
                         Button("Discard", role: .destructive) { model.restoreDropped(topic, queue: false) }
                     } header: {
@@ -1889,7 +1889,8 @@ struct QueueSheet: View {
                 TextField("Message", text: $draft, axis: .vertical)
                 Button("Save") {
                     if let item = editing {
-                        let text = draft
+                        // The agent still gets the references for the names the edit keeps.
+                        let text = item.edited(draft)
                         Task { await model.queue("edit", topic: topic, id: item.id, text: text) }
                     }
                     editing = nil
