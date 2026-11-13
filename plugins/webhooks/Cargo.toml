@@ -20,3 +20,6 @@ toml.workspace = true
 muxscope-credentials = { path = "../../crates/credentials" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true

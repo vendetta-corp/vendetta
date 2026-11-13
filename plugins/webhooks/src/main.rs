@@ -43,6 +43,9 @@ const RUN_LIMIT: Duration = Duration::from_secs(180);
 const ATTEMPTS_PER_MINUTE: u32 = 60;
 /// The shortest secret a hook takes.
 const MIN_SECRET: usize = 16;
+/// How long after a hook's secret was read it may be read again: when it could
+/// not be read, or a request fails with it, as after the secret was rotated.
+const REREAD: Duration = Duration::from_secs(60);
 
 #[derive(Parser)]
 #[command(
@@ -197,10 +200,70 @@ impl Bucket {
 
 struct Hook {
     schedule: String,
-    /// None when its secret could not be read.
-    auth: Option<auth::Auth>,
+    /// None while its secret could not be read.
+    auth: Mutex<Option<Arc<auth::Auth>>>,
+    /// Where the secret comes from, read again as [`REREAD`] allows.
+    source: Option<Source>,
     body: bool,
     bucket: Mutex<Bucket>,
+}
+
+/// A hook's secret, as its settings name it.
+struct Source {
+    name: String,
+    secret: TokenSource,
+    kind: auth::Kind,
+    signature_header: Option<String>,
+    /// When it was last read.
+    read: Mutex<Instant>,
+}
+
+impl Source {
+    /// The secret as a check of requests, or None when it is unavailable or too
+    /// short, which the log says.
+    fn load(&self) -> Option<auth::Auth> {
+        static STOP: AtomicBool = AtomicBool::new(false);
+        let name = &self.name;
+        match self.secret.load(&STOP) {
+            Ok(secret) if secret.len() >= MIN_SECRET => Some(auth::Auth::new(
+                self.kind,
+                self.signature_header.as_deref(),
+                &secret,
+            )),
+            Ok(_) => {
+                eprintln!(
+                    "muxscope-webhooks: {name}'s secret is shorter than {MIN_SECRET} bytes; it answers 503"
+                );
+                None
+            }
+            Err(error) => {
+                eprintln!("muxscope-webhooks: {name}'s secret: {error:#}; it answers 503");
+                None
+            }
+        }
+    }
+}
+
+impl Hook {
+    fn auth(&self) -> Option<Arc<auth::Auth>> {
+        self.auth.lock().unwrap().clone()
+    }
+
+    /// The secret read again, unless it was read within [`REREAD`]. A secret
+    /// that cannot be read now leaves the one read before in place.
+    fn reread(&self, now: Instant) -> Option<Arc<auth::Auth>> {
+        let source = self.source.as_ref()?;
+        {
+            let mut read = source.read.lock().unwrap();
+            if now.saturating_duration_since(*read) < REREAD {
+                return None;
+            }
+            *read = now;
+        }
+        let auth = Arc::new(source.load()?);
+        *self.auth.lock().unwrap() = Some(auth.clone());
+        Some(auth)
+    }
 }
 
 /// One accepted request, waiting for the scheduler.
@@ -218,35 +281,25 @@ struct Shared {
 }
 
 /// The hooks with their secrets read. A hook whose secret is unavailable or too
-/// short answers 503, and the others still run.
+/// short answers 503 until it can be read, and the others still run.
 fn hooks(settings: &Settings, now: Instant) -> BTreeMap<String, Hook> {
-    static STOP: AtomicBool = AtomicBool::new(false);
     settings
         .hooks
         .iter()
         .map(|(name, hook)| {
-            let auth = match hook.secret.load(&STOP) {
-                Ok(secret) if secret.len() >= MIN_SECRET => Some(auth::Auth::new(
-                    hook.auth,
-                    hook.signature_header.as_deref(),
-                    &secret,
-                )),
-                Ok(_) => {
-                    eprintln!(
-                        "muxscope-webhooks: {name}'s secret is shorter than {MIN_SECRET} bytes; it answers 503"
-                    );
-                    None
-                }
-                Err(error) => {
-                    eprintln!("muxscope-webhooks: {name}'s secret: {error:#}; it answers 503");
-                    None
-                }
+            let source = Source {
+                name: name.clone(),
+                secret: hook.secret.clone(),
+                kind: hook.auth,
+                signature_header: hook.signature_header.clone(),
+                read: Mutex::new(now),
             };
             (
                 name.clone(),
                 Hook {
                     schedule: hook.schedule.clone(),
-                    auth,
+                    auth: Mutex::new(source.load().map(Arc::new)),
+                    source: Some(source),
                     body: hook.body,
                     bucket: Mutex::new(Bucket::new(hook.per_minute, now)),
                 },
@@ -279,14 +332,20 @@ fn answer(
     if request.method != "POST" {
         return Response::error(405, "Method Not Allowed");
     }
-    let Some(auth) = &hook.auth else {
+    let Some(auth) = hook.auth().or_else(|| hook.reread(now)) else {
         return Response::error(503, "Service Unavailable");
     };
     if !auth.verify(&request.headers, &request.body) {
-        return match shared.attempts.lock().unwrap().take(now) {
-            Ok(()) => Response::error(401, "Unauthorized"),
-            Err(_) => Response::error(429, "Too Many Requests"),
-        };
+        if shared.attempts.lock().unwrap().take(now).is_err() {
+            return Response::error(429, "Too Many Requests");
+        }
+        // The secret may have been rotated since it was read.
+        let rotated = hook
+            .reread(now)
+            .is_some_and(|fresh| fresh.verify(&request.headers, &request.body));
+        if !rotated {
+            return Response::error(401, "Unauthorized");
+        }
     }
     if let Err(seconds) = hook.bucket.lock().unwrap().take(now) {
         let mut response = Response::error(429, "Too Many Requests");
@@ -471,9 +530,10 @@ mod tests {
     fn shared(body: bool, per_minute: u32) -> (Shared, Receiver<Job>) {
         let now = Instant::now();
         let (jobs, queue) = mpsc::sync_channel(2);
-        let hook = |auth| Hook {
+        let hook = |auth: Option<auth::Auth>| Hook {
             schedule: "deploy-review".into(),
-            auth,
+            auth: Mutex::new(auth.map(Arc::new)),
+            source: None,
             body,
             bucket: Mutex::new(Bucket::new(per_minute, now)),
         };
@@ -546,6 +606,44 @@ mod tests {
 
     fn shared_without_body() -> (Shared, Receiver<Job>) {
         shared(false, 6)
+    }
+
+    #[test]
+    fn a_secret_is_read_again_once_a_minute_after_it_failed_or_changed() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("secret");
+        let settings: Settings = toml::from_str::<Config>(&format!(
+            "[plugins.webhooks.hooks.deploy]\nschedule = 's'\nsecret = {{ command = ['cat', '{}'] }}\n",
+            file.display()
+        ))
+        .unwrap()
+        .plugins
+        .webhooks;
+        let start = Instant::now();
+        let (jobs, queue) = mpsc::sync_channel(8);
+        let shared = Shared {
+            hooks: hooks(&settings, start),
+            attempts: Mutex::new(Bucket::new(60, start)),
+            jobs,
+        };
+        let status = |token: &str, at| answer(&shared, post("/hooks/deploy", token, ""), at).status;
+        // Unreadable at start: 503, and read again only after a minute.
+        std::fs::write(&file, "the first long secret").unwrap();
+        assert_eq!(status("the first long secret", start), 503);
+        let minute = start + REREAD;
+        assert_eq!(status("the first long secret", minute), 202);
+        // Rotated: the old secret holds until a failing request reads it again.
+        std::fs::write(&file, "the second long secret").unwrap();
+        assert_eq!(status("the second long secret", minute), 401);
+        let later = minute + REREAD;
+        assert_eq!(status("the second long secret", later), 202);
+        assert_eq!(status("the first long secret", later), 401);
+        assert_eq!(queue.try_iter().count(), 2);
+        // A secret that cannot be read keeps the one read before.
+        std::fs::remove_file(&file).unwrap();
+        let last = later + REREAD;
+        assert_eq!(status("wrong", last), 401);
+        assert_eq!(status("the second long secret", last), 202);
     }
 
     #[test]

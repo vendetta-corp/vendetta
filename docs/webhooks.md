@@ -38,7 +38,9 @@ this machine reaches it until you expose it yourself, as with
 
    A hook's name is 1 to 64 lowercase letters, digits, `-`, or `_`. The secret comes from
    a command's output or an environment variable of the worker, never from the file
-   itself, and is at least 16 bytes.
+   itself, and is at least 16 bytes. It is read when the plugin starts and again, at most
+   once a minute, while it cannot be read or a request does not match it, so a rotated
+   secret works without a restart.
 
 3. Restart the worker and check that the plugin runs:
 
@@ -98,7 +100,7 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 | `411` | No `Content-Length`, or a chunked body |
 | `413` | The body is over 64 KiB |
 | `429` | Over the hook's `per_minute`, over 60 failed proofs a minute, or 16 runs already waiting; `Retry-After` says when |
-| `503` | The hook's secret could not be read when the plugin started, or 16 requests are already open |
+| `503` | The hook's secret cannot be read (tried again at most once a minute), or 16 requests are already open |
 
 ## Reaching it from outside
 
