@@ -90,12 +90,6 @@
     transform: translateY(100%);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .dialog[open] {
-    animation: none;
-  }
-}
-
 /* A sheet holds the focus after a tap without a ring around all of it. */
 .dialog__frame:focus {
   outline: none;

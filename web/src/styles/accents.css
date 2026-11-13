@@ -47,12 +47,6 @@
     --color-accent-ink: var(--ctx-on-light);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    transition: none;
-  }
-}
-
 html,
 body,
 #root {

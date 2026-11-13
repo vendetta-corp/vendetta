@@ -386,7 +386,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       const { canvas, view, size } = latest.current;
       const content = contentBounds(canvas);
       const g = view && glide(at, view, content, size);
-      if (!g || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (!g) return;
       const start = performance.now();
       let gone: Point = { x: 0, y: 0 };
       const step = (now: number) => {
@@ -416,7 +416,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       stopFlight();
       stopGlide();
       const from = latest.current.view;
-      if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return moveView(target, false);
+      if (!from) return moveView(target, false);
       const start = performance.now();
       const step = (now: number) => {
         const t = Math.min(1, (now - start) / FLIGHT_MS);
