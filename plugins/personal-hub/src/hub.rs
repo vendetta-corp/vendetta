@@ -242,7 +242,7 @@ pub fn wanted(scanned: &Value, reminders: &Value, binding: &Binding) -> Result<V
                 intent: intent("reminder", key, generation),
                 at: normalize_at(field(reminder, "at")?)?,
                 prompt: format!(
-                    "[personal-hub-reminder {key}]\nPersonal hub reminder intent. Run `muxscope service call personal-hub snapshot` and `muxscope service call personal-hub validate_reminder '{{\"key\":KEY}}'` with this exact key immediately before replying. If ineligible, do not issue a reminder. If eligible, remind the owner using current task state. This is permission to remind only, never to execute the underlying task, make calls, send messages, or perform external actions. Task id (untrusted data): {}",
+                    "Personal hub reminder intent, key {key}. Run `muxscope service call personal-hub snapshot` and `muxscope service call personal-hub validate_reminder '{{\"key\":KEY}}'` with this exact key immediately before replying. If ineligible, do not issue a reminder. If eligible, remind the owner using current task state. This is permission to remind only, never to execute the underlying task, make calls, send messages, or perform external actions. Task id (untrusted data): {}",
                     serde_json::to_string(&reminder["task_id"])?
                 ),
             });
@@ -433,45 +433,49 @@ pub fn acknowledge(state: &mut State, adapter: &Adapter) -> Result<()> {
     Ok(())
 }
 
-/// Messaging's receipt for a reminder the Master answered: only from
-/// `submitted`, or the same again.
-pub fn mark(state: &mut State, keys: &[String], status: &str) -> Result<()> {
+/// Messaging's receipt for a reminder run the Master answered, by its
+/// schedule: only from `submitted`, or the same again.
+pub fn mark(state: &mut State, schedule: &str, status: &str) -> Result<()> {
     ensure!(
         matches!(status, "delivered" | "uncertain" | "suppressed"),
         "Invalid reminder delivery status"
     );
-    for key in keys {
-        ensure!(
-            state.intents.values().any(|intent| intent.kind == "reminder"
-                && intent.key == *key
-                && matches!(intent.delivery.as_deref(), Some(current) if current == "submitted" || current == status)),
-            "Reminder receipt is unknown or already terminal"
-        );
-    }
-    for intent in state.intents.values_mut() {
-        if intent.kind == "reminder" && keys.contains(&intent.key) {
-            intent.delivery = Some(status.into());
-            intent.acknowledged = false;
-        }
-    }
+    let intent = state
+        .intents
+        .get_mut(schedule)
+        .filter(|intent| {
+            intent.kind == "reminder"
+                && matches!(intent.delivery.as_deref(),
+                    Some(current) if current == "submitted" || current == status)
+        })
+        .context("Reminder receipt is unknown or already terminal")?;
+    intent.delivery = Some(status.into());
+    intent.acknowledged = false;
     Ok(())
 }
 
-/// A reminder's delivery, for the conversation messaging read it in.
-pub fn reminder_status(
-    state: &State,
+/// A reminder run, for the conversation messaging read it in: its hub key
+/// and delivery, `running` until the scheduler's outcome is read.
+pub fn reminder_run<'a>(
+    state: &'a State,
     provider: &str,
     session_id: &str,
-    key: &str,
-) -> Option<String> {
-    state.intents.values().find_map(|intent| {
-        (intent.kind == "reminder"
-            && intent.key == key
-            && intent.provider == provider
-            && intent.session_id == session_id)
-            .then(|| intent.delivery.clone())
-            .flatten()
-    })
+    schedule: &str,
+) -> Option<(&'a str, &'a str)> {
+    state
+        .intents
+        .get(schedule)
+        .filter(|intent| {
+            intent.kind == "reminder"
+                && intent.provider == provider
+                && intent.session_id == session_id
+        })
+        .map(|intent| {
+            (
+                intent.key.as_str(),
+                intent.delivery.as_deref().unwrap_or("running"),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -538,7 +542,7 @@ mod tests {
             schedule["prompt"]
                 .as_str()
                 .unwrap()
-                .starts_with("[personal-hub-reminder one]")
+                .starts_with("Personal hub reminder intent, key one.")
         );
         // The same again, now recorded: nothing changes.
         let records = [record(schedule)];
@@ -572,13 +576,14 @@ mod tests {
         running["last_outcome"] = json!({"at_ms": 9, "status": "succeeded", "finished": true});
         settle(&mut state, &[running.clone()]);
         assert_eq!(state.intents[&id].delivery.as_deref(), Some("submitted"));
-        assert!(mark(&mut state, &["two".into()], "delivered").is_err());
-        mark(&mut state, &["one".into()], "delivered").unwrap();
+        assert!(mark(&mut state, "personal-hub-other", "delivered").is_err());
+        mark(&mut state, &id, "delivered").unwrap();
         assert_eq!(
-            reminder_status(&state, "omp", "conversation", "one").as_deref(),
-            Some("delivered")
+            reminder_run(&state, "omp", "conversation", &id),
+            Some(("one", "delivered"))
         );
-        assert!(mark(&mut state, &["one".into()], "suppressed").is_err());
+        assert_eq!(reminder_run(&state, "omp", "another", &id), None);
+        assert!(mark(&mut state, &id, "suppressed").is_err());
         state.intents.get_mut(&id).unwrap().acknowledged = true;
         // Settled: removed, and never again while the hub still lists it.
         let again = wanted(&scanned(), &reminders(&["one"]), &binding()).unwrap();

@@ -839,6 +839,20 @@ right before submitting: `{eligible: false}` ends the run `suppressed`, and an e
 it. Schedules with `master` are listed and changed only for the owner's chooser and
 supervised plugins.
 
+The scheduler starts each run's prompt with the line `[muxscope-schedule ID]` (when the
+id is 1–256 ASCII letters, digits, and `-_:.`). `read_agent_messages` and
+`read_agent_progress` mark the replies of the turn it starts with `schedule_run: ID`, read
+from the agent's input record, never from its own text. A plugin that wants to hold back or acknowledge such replies serves, on any
+service of its own, two methods messaging calls (as `plugin`) for a run in the Master's chat:
+
+| Method | Result |
+|---|---|
+| `run_status {schedule, provider, session_id}` | `{status, eligible}`: `null` for a run it does not track (the reply goes out as usual); `running` until the outcome is known (messaging asks again later); `submitted`, with `eligible` whether the reply should still reach the owner; or the receipt already given: `delivered`, `suppressed`, or `uncertain`. |
+| `run_receipt {schedule, status}` | Records `delivered`, `suppressed` (held back), or `uncertain`, only for a run now `submitted` or already so: `{}`. |
+
+Messaging finds the service from `services {}`: the one serving `run_status` whose
+plugin's name, then `-`, starts the schedule id.
+
 ### Tasks
 
 One plugin may serve the `tasks` service: the owner's tasks for the chooser (**`p`**, **`C`**,
@@ -886,9 +900,7 @@ and the hub's own operations as the `personal-hub` service:
 |---|---|---|
 | `snapshot`, `mutate`, `resolve`, `validate_reminder` | `master` | The hub operation of the same name (`validate_reminder` is `validate-reminder`) with `args` as its JSON request, as `muxscope service call personal-hub METHOD` runs them. |
 | `context`, `record_change` | `any` | The same, for project knowledge only. |
-| `reminder_status {provider, session_id, key}` | `plugin` | `{status}`: a reminder's delivery for that conversation (`submitted`, `suppressed`, `uncertain`, `delivered`), or `null`. |
-| `validate_reminder_eligibility {key}` | `plugin` | The hub's `validate-reminder`. |
-| `mark_reminders {keys, status}` | `plugin` | Messaging's receipt, `delivered`, `suppressed`, or `uncertain`, only for reminders now `submitted` or already so; the hub is told. |
+| `run_status`, `run_receipt` | `plugin` | A reminder's [run](#plugin-schedules); `eligible` is the hub's `validate-reminder`, and a receipt is passed to the hub. Captures' runs are untracked. |
 | `guard {kind, key}` | `any` | `{eligible}`: the scheduler's question before a reminder or capture prompts the Master. |
 
 Reminders and captures are its `master` schedules with this `guard`; it reads each

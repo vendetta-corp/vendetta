@@ -166,7 +166,7 @@ def main():
             assert schedule['tmux_session'] == 'hub-master' and schedule['at'] == '2033-01-01T09:00:00Z', schedule
             assert schedule['guard'] == {'service': 'personal-hub', 'method': 'guard',
                                          'args': {'kind': 'reminder', 'key': 'fixture-key'}}, schedule
-            assert schedule['prompt'].startswith('[personal-hub-reminder fixture-key]'), schedule
+            assert schedule['prompt'].startswith('Personal hub reminder intent, key fixture-key.'), schedule
             listed = control.call('list_schedules')['schedules']
             assert not any(entry['schedule']['id'] == schedule['id'] for entry in listed), listed
             assert control.call('service_call', {'service': 'personal-hub', 'method': 'guard',

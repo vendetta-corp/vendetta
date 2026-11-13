@@ -384,7 +384,7 @@ fn parse_content<'a>(
         images,
         image_refs: Vec::new(),
         final_reference: None,
-        reminder_key: None,
+        schedule_run: None,
     }))
 }
 

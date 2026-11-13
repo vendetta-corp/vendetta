@@ -110,9 +110,9 @@ fn declaration() -> Value {
                 adapter("validate_reminder", &["master"]),
                 adapter("context", &["any"]),
                 adapter("record_change", &["any"]),
-                {"name": "reminder_status", "callers": ["plugin"]},
-                adapter("validate_reminder_eligibility", &["plugin"]),
-                {"name": "mark_reminders", "callers": ["plugin"], "deadline_ms": 60_000},
+                // Messaging's questions about a reminder run it read.
+                adapter("run_status", &["plugin"]),
+                {"name": "run_receipt", "callers": ["plugin"], "deadline_ms": 60_000},
                 // The scheduler asks it right before prompting the Master.
                 {"name": "guard", "callers": ["any"], "deadline_ms": 30_000},
             ],
@@ -145,7 +145,7 @@ impl Plugin {
         let operation = |name| self.adapter.call(name, args);
         if !matches!(
             call.method.as_str(),
-            "snapshot" | "projection" | "context" | "guard" | "reminder_status"
+            "snapshot" | "projection" | "context" | "guard" | "run_status"
         ) {
             // It may change what the hub or this plugin holds.
             self.projection.lock().unwrap().clear();
@@ -165,26 +165,41 @@ impl Plugin {
             "context" => operation("context"),
             "record_change" => operation("record-change"),
             "validate_reminder" => operation("validate-reminder"),
-            "validate_reminder_eligibility" => {
-                let key = args["key"].as_str().context("key is required")?;
-                self.adapter.call("validate-reminder", &json!({"key": key}))
-            }
-            "reminder_status" => {
+            "run_status" => {
                 let text = |name: &str| {
                     args[name]
                         .as_str()
                         .with_context(|| format!("{name} is required"))
                 };
-                let state = self.state.lock().unwrap();
-                Ok(json!({"status": hub::reminder_status(
-                    &state, text("provider")?, text("session_id")?, text("key")?)}))
+                let run = {
+                    let state = self.state.lock().unwrap();
+                    hub::reminder_run(
+                        &state,
+                        text("provider")?,
+                        text("session_id")?,
+                        text("schedule")?,
+                    )
+                    .map(|(key, status)| (key.to_owned(), status.to_owned()))
+                };
+                let Some((key, status)) = run else {
+                    return Ok(json!({"status": null}));
+                };
+                // Whether the hub still wants it said, asked only while it may be.
+                let eligible = if status == "submitted" {
+                    self.adapter
+                        .call("validate-reminder", &json!({"key": key}))?["eligible"]
+                        .as_bool()
+                        .context("Invalid hub eligibility response")?
+                } else {
+                    false
+                };
+                Ok(json!({"status": status, "eligible": eligible}))
             }
-            "mark_reminders" => {
-                let keys: Vec<String> = serde_json::from_value(args["keys"].clone())
-                    .context("keys is a list of keys")?;
+            "run_receipt" => {
+                let schedule = args["schedule"].as_str().context("schedule is required")?;
                 let status = args["status"].as_str().context("status is required")?;
                 let mut state = self.state.lock().unwrap();
-                hub::mark(&mut state, &keys, status)?;
+                hub::mark(&mut state, schedule, status)?;
                 hub::save(&self.path, &state)?;
                 let acknowledged = hub::acknowledge(&mut state, &self.adapter);
                 hub::save(&self.path, &state)?;

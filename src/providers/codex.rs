@@ -332,7 +332,7 @@ pub(super) fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Opt
         images: Vec::new(),
         image_refs: Vec::new(),
         final_reference: None,
-        reminder_key: None,
+        schedule_run: None,
     })
 }
 

@@ -53,7 +53,7 @@ impl Router {
         {
             let shown = &live.text[..live.shown];
             let shown = if personal {
-                strip_reminder_marker(shown, live.reminder_key.as_deref())
+                strip_reminder_marker(shown, live.schedule_run.as_deref())
             } else {
                 shown
             };
@@ -157,7 +157,7 @@ impl Router {
                 live.shown = 0;
                 live.sent = None;
                 live.next_edit = None;
-                live.reminder_key = None;
+                live.schedule_run = None;
             }
             if batch.turn_id.is_some()
                 && live.turn_id != batch.turn_id
@@ -167,7 +167,7 @@ impl Router {
             }
             live.cursor = Some(batch.cursor);
             live.fresh_start = false;
-            live.reminder_key = if personal { batch.reminder_key } else { None };
+            live.schedule_run = if personal { batch.schedule_run } else { None };
             live.turn_id = batch.turn_id;
             if !batch.text.is_empty() && live.turn_id.is_some() {
                 live.text.push_str(if live.text.is_empty() {
@@ -271,13 +271,13 @@ impl Router {
             !self.notice_pending(&destination),
             "Progress destination has an uncertain notice"
         );
-        if let Some(key) = &live.reminder_key
+        if let Some(key) = &live.schedule_run
             && !self.reminder_eligible(key, agent)?
         {
             return Ok(());
         }
         let commentary = if personal {
-            strip_reminder_marker(commentary, live.reminder_key.as_deref())
+            strip_reminder_marker(commentary, live.schedule_run.as_deref())
         } else {
             commentary
         };
@@ -329,7 +329,7 @@ impl Router {
             });
         }
         for page in 0..rendered.len().max(existing_pages) {
-            if let Some(key) = &live.reminder_key
+            if let Some(key) = &live.schedule_run
                 && !self.reminder_eligible(key, agent)?
             {
                 return Ok(());
@@ -511,7 +511,7 @@ impl Router {
                     continue;
                 }
                 let reminder = if personal {
-                    message.reminder_key.as_deref()
+                    message.schedule_run.as_deref()
                 } else {
                     None
                 };

@@ -217,7 +217,7 @@ struct Message {
     #[serde(default)]
     final_reference: Option<muxscope_protocol::FinalReference>,
     #[serde(default)]
-    reminder_key: Option<String>,
+    schedule_run: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -325,7 +325,7 @@ struct LiveText {
     todos: Option<TodoPlan>,
     todos_baselined: bool,
     todo_dirty: bool,
-    reminder_key: Option<String>,
+    schedule_run: Option<String>,
     /// How much of `text` the running message shows, as last sent.
     shown: usize,
 }
@@ -339,7 +339,7 @@ struct Commentary {
     turn_id: Option<String>,
     reset: bool,
     #[serde(default)]
-    reminder_key: Option<String>,
+    schedule_run: Option<String>,
     #[serde(default)]
     tools: Vec<crate::app_wire::ToolCall>,
 }
@@ -1580,47 +1580,74 @@ impl Router {
         ))
     }
 
-    fn reminder_eligible(&self, key: &str, agent: &Agent) -> Result<bool> {
-        ensure!(self.personal_hub, "Personal hub is not configured");
-        let status = self
-            .reminder_status(key, agent)?
-            .context("Reminder output has no matching owned intent")?;
-        if matches!(status.as_str(), "delivered" | "suppressed" | "uncertain") {
-            return Ok(false);
-        }
-        ensure!(status == "submitted", "Reminder intent is not submitted");
-        let value = self.control.call(
-            "service_call",
-            hub_call("validate_reminder_eligibility", json!({"key":key})),
-        )?;
-        value["eligible"]
-            .as_bool()
-            .context("Invalid reminder eligibility response")
+    /// The service that answers for a plugin schedule's runs: one of the
+    /// plugin whose name prefixes the schedule's id, serving `run_status`.
+    fn run_service(&self, schedule: &str) -> Result<Option<String>> {
+        let listed = self.control.call("services", json!({}))?;
+        Ok(listed["services"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|service| {
+                service["plugin"].as_str().is_some_and(|plugin| {
+                    schedule
+                        .strip_prefix(plugin)
+                        .is_some_and(|rest| rest.starts_with('-'))
+                }) && service["methods"]
+                    .as_array()
+                    .is_some_and(|methods| methods.iter().any(|m| m["name"] == "run_status"))
+            })
+            .and_then(|service| service["name"].as_str().map(str::to_owned)))
     }
 
-    fn reminder_status(&self, key: &str, agent: &Agent) -> Result<Option<String>> {
+    /// A schedule run's delivery for this conversation, from its plugin:
+    /// `{status, eligible}`, or none for a run no plugin tracks.
+    fn run_status(&self, schedule: &str, agent: &Agent) -> Result<Option<(String, Value)>> {
+        let Some(service) = self.run_service(schedule)? else {
+            return Ok(None);
+        };
         let reply = self.control.call(
             "service_call",
-            hub_call(
-                "reminder_status",
-                json!({"provider":agent.provider,"session_id":agent.session_id,"key":key}),
-            ),
+            json!({"service": service, "method": "run_status", "args":
+                {"schedule": schedule, "provider": agent.provider, "session_id": agent.session_id}}),
         )?;
-        Ok(reply["status"].as_str().map(str::to_owned))
+        Ok(reply["status"].as_str().map(|status| {
+            (
+                service,
+                json!({"status": status, "eligible": reply["eligible"]}),
+            )
+        }))
     }
 
-    fn reminder_receipt(&self, key: &str, status: &str, agent: &Agent) -> Result<()> {
-        ensure!(self.personal_hub, "Personal hub is not configured");
-        let current = self
-            .reminder_status(key, agent)?
-            .context("Reminder receipt has no matching owned intent")?;
-        if matches!(current.as_str(), "delivered" | "suppressed" | "uncertain") {
+    /// Whether a schedule run's output may reach the owner: an untracked
+    /// run's always may; a tracked one only while submitted and eligible.
+    fn reminder_eligible(&self, schedule: &str, agent: &Agent) -> Result<bool> {
+        let Some((_, status)) = self.run_status(schedule, agent)? else {
+            return Ok(true);
+        };
+        let status_text = status["status"].as_str().unwrap_or_default();
+        if matches!(status_text, "delivered" | "suppressed" | "uncertain") {
+            return Ok(false);
+        }
+        ensure!(status_text == "submitted", "Schedule run is not submitted");
+        status["eligible"]
+            .as_bool()
+            .context("Invalid schedule run eligibility")
+    }
+
+    fn reminder_receipt(&self, schedule: &str, status: &str, agent: &Agent) -> Result<()> {
+        let Some((service, current)) = self.run_status(schedule, agent)? else {
+            return Ok(());
+        };
+        let current = current["status"].as_str().unwrap_or_default();
+        if matches!(current, "delivered" | "suppressed" | "uncertain") {
             return Ok(());
         }
-        ensure!(current == "submitted", "Reminder intent is not submitted");
+        ensure!(current == "submitted", "Schedule run is not submitted");
         self.control.call(
             "service_call",
-            hub_call("mark_reminders", json!({"keys":[key],"status":status})),
+            json!({"service": service, "method": "run_receipt",
+                "args": {"schedule": schedule, "status": status}}),
         )?;
         Ok(())
     }
@@ -2205,18 +2232,10 @@ impl Router {
     }
 }
 
-/// A call to the Personal Hub plugin's reminder methods.
-fn hub_call(method: &str, args: Value) -> Value {
-    json!({"service": "personal-hub", "method": method, "args": args})
-}
-
 // Optional presentation cleanup only: authorization comes from the real inbound
 // transcript association, never from assistant text or a quoted task.
 fn reminder_marker(text: &str) -> Option<(&str, &str)> {
-    let text = text.strip_prefix("[personal-hub-reminder ")?;
-    let (key, rest) = text.split_once("]")?;
-    (!key.is_empty() && key.len() <= 256 && !key.chars().any(char::is_whitespace))
-        .then_some((key, rest.trim_start_matches('\n')))
+    muxscope_protocol::schedule_run::parse(text)
 }
 
 fn strip_reminder_marker<'a>(text: &'a str, associated_key: Option<&str>) -> &'a str {

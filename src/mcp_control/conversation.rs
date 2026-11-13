@@ -92,7 +92,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         .iter()
         .map(|message| {
             let mut value =
-                json!({"id":message.id,"text":message.text,"reminder_key":message.reminder_key});
+                json!({"id":message.id,"text":message.text,"schedule_run":message.schedule_run});
             if !message.images.is_empty() {
                 value["images"] = json!(message.images);
             }
@@ -205,7 +205,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         "text": result.text,
         "tools": tools,
         "turn_id": result.turn_id,
-        "reminder_key": result.reminder_key,
+        "schedule_run": result.schedule_run,
         "reset": result.reset,
     }))
 }
