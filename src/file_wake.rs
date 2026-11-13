@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -46,6 +46,28 @@ impl Wake {
         let _ = directories;
     }
 
+    fn watching(&self, directory: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_ref() {
+            return inner.watches.contains_key(directory);
+        }
+        let _ = directory;
+        false
+    }
+
+    /// Whether `directory` changed since last asked, without waiting; always
+    /// when it is not watched.
+    fn changed(&mut self, directory: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_mut() {
+            // Drained first: a watch the kernel dropped is forgotten.
+            let seen = inner.drain();
+            return seen || !inner.watches.contains_key(directory);
+        }
+        let _ = directory;
+        true
+    }
+
     /// Sleeps until `deadline`, or until a watched directory changes, but
     /// never past `deadline` nor before `earliest`: changes until then are
     /// one wake, so a burst of writes is one pass of the loop.
@@ -61,6 +83,43 @@ impl Wake {
         }
         let _ = earliest;
         sleep_until(deadline);
+        false
+    }
+}
+
+/// The longest a watched directory goes unread: a change inotify does not
+/// report (a file's time set alone) is seen within it.
+const BACKSTOP: Duration = Duration::from_secs(10);
+
+/// Whether one directory may have changed, so a caller reads it again only
+/// then rather than on every pass.
+#[derive(Default)]
+pub(crate) struct Changes {
+    wake: Option<Wake>,
+    directory: PathBuf,
+    read: Option<Instant>,
+}
+
+impl Changes {
+    /// Whether `directory` may have changed since the last call that said
+    /// so: on the first, whenever a change was seen in it, when it cannot be
+    /// watched (it does not exist yet), and at least every [`BACKSTOP`].
+    pub(crate) fn maybe(&mut self, directory: &Path) -> bool {
+        if self.directory != directory {
+            *self = Self {
+                directory: directory.to_owned(),
+                ..Self::default()
+            };
+        }
+        let wake = self.wake.get_or_insert_with(Wake::new);
+        // A watch just added saw nothing written before it.
+        let before = wake.watching(directory);
+        wake.watch(&HashSet::from([directory.to_owned()]));
+        let seen = wake.changed(directory) || !before;
+        if seen || self.read.is_none_or(|at| at.elapsed() >= BACKSTOP) {
+            self.read = Some(Instant::now());
+            return true;
+        }
         false
     }
 }
@@ -96,7 +155,7 @@ mod linux {
 
     pub(super) struct Inotify {
         fd: OwnedFd,
-        watches: HashMap<PathBuf, i32>,
+        pub(super) watches: HashMap<PathBuf, i32>,
         /// The one file name whose events count, when set.
         only: Option<Vec<u8>>,
     }
@@ -166,10 +225,10 @@ mod linux {
 
         /// Reads every pending event, forgetting watches the kernel removed
         /// (their directory went), so the next [`Self::watch`] adds them again.
-        /// Whether any event counts: any at all, or one for the `only` name.
+        /// Whether any event read counts: any at all, or one for the `only` name.
         pub(super) fn drain(&mut self) -> bool {
             let mut buffer = [0u8; 16 * 1024];
-            let mut counted = self.only.is_none();
+            let mut counted = false;
             loop {
                 let read = unsafe {
                     libc::read(
@@ -194,6 +253,9 @@ mod linux {
                     };
                     if event.mask & libc::IN_IGNORED != 0 {
                         self.watches.retain(|_, watch| *watch != event.wd);
+                    }
+                    if self.only.is_none() {
+                        counted = true;
                     }
                     if let Some(only) = &self.only {
                         let start = (offset + header).min(read);
@@ -238,6 +300,29 @@ mod tests {
         let quiet = Instant::now();
         wake.sleep(quiet, quiet + Duration::from_millis(100));
         assert!(quiet.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_directory_is_read_again_only_after_a_change_in_it() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let watched = dir.path().join("history");
+        let mut changes = Changes::default();
+        // Not there yet: read every time, then watched once it is.
+        assert!(changes.maybe(&watched));
+        assert!(changes.maybe(&watched));
+        std::fs::create_dir(&watched).unwrap();
+        assert!(changes.maybe(&watched));
+        assert!(!changes.maybe(&watched));
+        std::fs::write(watched.join("entry.json"), "[]").unwrap();
+        assert!(changes.maybe(&watched));
+        assert!(!changes.maybe(&watched));
+        std::fs::rename(watched.join("entry.json"), watched.join("moved.json")).unwrap();
+        assert!(changes.maybe(&watched));
+        std::fs::remove_file(watched.join("moved.json")).unwrap();
+        assert!(changes.maybe(&watched));
+        assert!(!changes.maybe(&watched));
+        changes.read = Some(Instant::now() - BACKSTOP);
+        assert!(changes.maybe(&watched));
     }
 
     #[test]
