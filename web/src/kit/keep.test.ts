@@ -10,7 +10,7 @@ const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({
 
 describe("keeping conversations from auto-delete", () => {
   test("a chat carries whether it is kept, and when a stopped one is deleted", () => {
-    expect(fromWireTopic(topic({ deletes_ms: now + 50 * hour }))).toMatchObject({ kept: false, deletesMs: now + 50 * hour });
+    expect(fromWireTopic(topic({ deletes_ms: now + 50 * hour }))).toMatchObject({ kept: false, ephemeral: false, deletesMs: now + 50 * hour });
     expect(fromWireTopic(topic({ kept: true }))).toMatchObject({ kept: true });
     expect(fromWireTopic(topic({ kept: true })).deletesMs).toBeUndefined();
   });
@@ -22,7 +22,7 @@ describe("keeping conversations from auto-delete", () => {
     expect(live.deletesMs).toBeUndefined();
     expect(kept).toMatchObject({ kept: true });
     expect(kept.deletesMs).toBeUndefined();
-    expect(going).toMatchObject({ kept: false, deletesMs: now + hour });
+    expect(going).toMatchObject({ kept: false, ephemeral: false, deletesMs: now + hour });
   });
 
   test("an entry is kept only when the server says so", () => {
@@ -50,7 +50,7 @@ describe("keeping conversations from auto-delete", () => {
     expect(shownEntry(stale, new Map(), { t1: kept }).deletesMs).toBeUndefined();
     const unkept = fromWireTopic(topic({ deletes_ms: now + 2 * hour }));
     const [wasKept] = parseHistory({ entries: [entry({ topic: "t1", kept: true })] });
-    expect(shownEntry(wasKept, new Map(), { t1: unkept })).toMatchObject({ kept: false, deletesMs: now + 2 * hour });
+    expect(shownEntry(wasKept, new Map(), { t1: unkept })).toMatchObject({ kept: false, ephemeral: false, deletesMs: now + 2 * hour });
     const back = fromWireTopic(topic({ state: "running" }));
     expect(shownEntry(stale, new Map(), { t1: back })).toMatchObject({ state: "running", exited: false });
     expect(shownEntry(stale, new Map(), { t1: back }).deletesMs).toBeUndefined();

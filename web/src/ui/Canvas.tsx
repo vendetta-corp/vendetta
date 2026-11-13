@@ -69,7 +69,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, colorItems, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, ProviderIcon, Spinner, TeamTags, cx, mod, useDark, useMenu } from "./common";
+import { Avatar, Button, colorItems, type Confirmation, ConfirmDialog, DeletesIn, Empty, EphemeralMark, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, ProviderIcon, Spinner, TeamTags, cx, mod, useDark, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -1256,6 +1256,7 @@ function WindowFrame({
   // Keeping comes from its chat, else from history once read.
   const entry = useApp((s) => (topic || !w.conversation_key ? undefined : s.history?.find((e) => e.conversationKey === w.conversation_key)));
   const kept = topic ? topic.kept : !!entry?.kept;
+  const ephemeral = topic ? topic.ephemeral : !!w.ephemeral;
   const deletesMs = topic ? topic.deletesMs : entry?.deletesMs;
   // The chat's topic events are newer than the canvas read.
   const machine = topic ? topic.machine : w.machine;
@@ -1292,6 +1293,7 @@ function WindowFrame({
         <SharedMark shared={w.shared} className="canvas-window__machine" />
         {topic?.muted && <MutedMark className="canvas-window__muted" />}
         {kept && <KeptMark className="canvas-window__kept" />}
+        {ephemeral && <EphemeralMark className="canvas-window__kept" />}
         {ended && <span className="canvas-window__ended">Ended</span>}
         {(ended || state === "exited") && <DeletesIn deletesMs={deletesMs} className="canvas-window__deletes" />}
         {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
@@ -1418,6 +1420,7 @@ function Prompt({ window: w, onConfirm, onClose, onOpen }: { window: CanvasWindo
   const name = topic?.master ? "Master" : topic?.title ?? w.title;
   const state = topic && topic.state !== "exited" && !w.exited ? topic.state : w.state;
   const kept = topic ? topic.kept : !!w.kept;
+  const ephemeral = topic ? topic.ephemeral : !!w.ephemeral;
   const machine = topic ? topic.machine : w.machine;
   return (
     <div className="canvas-prompt" role="group" aria-label={`Prompt ${name}`}>
@@ -1428,6 +1431,7 @@ function Prompt({ window: w, onConfirm, onClose, onOpen }: { window: CanvasWindo
             <strong>{name}</strong>
             {topic?.muted && <MutedMark />}
             {kept && <KeptMark />}
+            {ephemeral && <EphemeralMark />}
             <MachineMark machine={machine} named={false} />
           </span>
           <span className="canvas-prompt__meta small muted">

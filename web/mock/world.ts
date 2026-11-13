@@ -557,11 +557,16 @@ const AUTO_DELETE_SKIPS = /^acme-art\.shop$/;
 /** Conversations the owner keeps from auto-delete, by conversation key: the coach is never deleted. */
 export const INITIAL_KEPT = ["k-coach"];
 export const kept = new Set<string>(INITIAL_KEPT);
+/** Ephemeral conversations by key, which go once idle for EPHEMERAL_AFTER; kept and ephemeral exclude each other. */
+export const ephemeral = new Set<string>();
+export const EPHEMERAL_AFTER = 30 * minute;
 /** When each stopped chat stopped, by chat. */
 export const INITIAL_STOPPED: Record<string, number> = { t8: now - 4.8 * 60 * minute };
 export const stoppedMs: Record<string, number> = { ...INITIAL_STOPPED };
 /** When auto-delete removes a conversation, as `deletes_ms`: only one stopped, not kept, and in a project it covers. */
 export function deletesAt(key: string, state: string, project: string, stopped: number | undefined): J {
+  // An ephemeral one goes once idle that long, live or stopped; the mock counts from now.
+  if (ephemeral.has(key)) return state === "idle" || state === "exited" ? { deletes_ms: Date.now() + EPHEMERAL_AFTER } : {};
   if (state !== "exited" || kept.has(key) || key === "k-master" || stopped === undefined || AUTO_DELETE_SKIPS.test(project)) return {};
   return { deletes_ms: stopped + AUTO_DELETE_AFTER };
 }

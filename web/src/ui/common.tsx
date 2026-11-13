@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { Asterisk, BellOff, Bookmark, Braces, Check as CheckIcon, CodeXml, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
+import { Asterisk, BellOff, Bookmark, Timer, Braces, Check as CheckIcon, CodeXml, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -137,6 +137,15 @@ export function KeptMark({ className }: { className?: string }) {
   return (
     <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title="Kept: never deleted automatically">
       <Bookmark size={12} aria-hidden />
+    </span>
+  );
+}
+
+/** An ephemeral conversation's mark beside its name: it goes once idle for the server's time. */
+export function EphemeralMark({ className }: { className?: string }) {
+  return (
+    <span className={cx("ephemeral-mark", className)} role="img" aria-label="Ephemeral" title="Ephemeral: deleted after a while idle">
+      <Timer size={12} aria-hidden />
     </span>
   );
 }
@@ -281,7 +290,7 @@ export function DeletesIn({ deletesMs, className }: { deletesMs?: number; classN
   // Simple mode leaves auto-delete's countdown to Advanced.
   if (!text || simple) return null;
   return (
-    <span className={cx("deletes-in", className)} title={`Muxscope deletes this stopped conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
+    <span className={cx("deletes-in", className)} title={`Muxscope deletes this conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
       {text}
     </span>
   );

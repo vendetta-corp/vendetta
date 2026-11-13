@@ -303,6 +303,10 @@ export class AppStore {
   resuming: ReadonlyMap<string, Resuming> = new Map();
   /** Agents started here whose chats have not appeared yet. */
   launches: Launch[] = [];
+  /** A new chat's first message with photos, by launch, sent once its chat appears and takes input. */
+  firstSends = new Map<string, { topic?: string; text: string; attachments: Outgoing[]; since: number }>();
+  /** Chats being made ephemeral or no longer, until Muxscope answers. */
+  ephemeraling: ReadonlySet<string> = new Set();
   /** The agents chosen on the chat list while selecting, in the order chosen; none while not selecting. */
   selection?: readonly string[];
   /** Chats whose new names Muxscope has not confirmed yet. */

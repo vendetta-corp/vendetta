@@ -8,7 +8,7 @@ import { groupTitle } from "../kit/sharing";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
-import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, ProjectBar, ProviderIcon, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
+import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, EphemeralMark, KeptMark, MachineMark, MutedMark, ProjectBar, ProviderIcon, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
 import { resumeConfirmation, useChatActions } from "./chatActions";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -83,11 +83,11 @@ function LiveAgent({ topic, title, href, body, peek, onConfirm }: { topic: Topic
 }
 
 /** Whether the owner keeps an agent's conversation, and when auto-delete removes it: its chat's, else history's. */
-function keptOf(s: AppStore, agent: OverviewAgent): { kept: boolean; deletesMs?: number } {
+function keptOf(s: AppStore, agent: OverviewAgent): { kept: boolean; ephemeral?: boolean; deletesMs?: number } {
   const chat = agent.topic ? s.state.topics[agent.topic] : undefined;
   if (chat) return chat;
   const entry = agent.conversation_key ? s.history?.find((e) => e.conversationKey === agent.conversation_key) : undefined;
-  return entry ?? { kept: false };
+  return entry ?? { kept: agent.kept, ephemeral: agent.ephemeral };
 }
 
 function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAgent; now: number; onResume: Resume; onConfirm: Confirm; latest?: boolean }) {
@@ -102,6 +102,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const shared = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].shared : agent.shared));
   // Keeping comes from its chat, else from history once read.
   const kept = useApp((s) => keptOf(s, agent).kept);
+  const ephemeral = useApp((s) => !!keptOf(s, agent).ephemeral);
   const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
@@ -133,6 +134,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
           {agent.title}
           {muted && <MutedMark />}
           {kept && <KeptMark />}
+          {ephemeral && <EphemeralMark />}
           <DeclaredMark declared={declared} />
           <SharedMark shared={shared} />
         </strong>
@@ -272,7 +274,7 @@ export function OverviewPanel({ onClose }: { onClose?: () => void }) {
   // Resuming launches an agent, so it asks first, as the history does.
   const onResume: Resume = (agent) =>
     setConfirm(
-      resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic, kept: false }),
+      resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic, kept: false, ephemeral: false }),
     );
   const close = onClose && <Button variant="ghost" size="sm" label="Hide the side panel" icon={<PanelRightClose size={16} />} onClick={onClose} className="overview__close" />;
 

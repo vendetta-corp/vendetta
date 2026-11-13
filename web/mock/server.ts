@@ -15,7 +15,7 @@ import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot } from "./engine";
-import { add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, topics, videoReply, voices } from "./world";
+import { add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -74,6 +74,7 @@ function reset() {
   deletedHistory.clear();
   setMasterInHistory(false);
   kept.clear();
+  ephemeral.clear();
   for (const key of INITIAL_KEPT) kept.add(key);
   for (const k of Object.keys(stoppedMs)) delete stoppedMs[k];
   Object.assign(stoppedMs, INITIAL_STOPPED);

@@ -224,7 +224,7 @@ test("the selected window's prompt box sends to its chat the usual way", async (
   await prompt.getByLabel("Message", { exact: true }).fill("Shorter, please");
   await page.keyboard.press("Enter");
   await expect(prompt.locator(".receipt")).toHaveText("Read");
-  await expect(prompt.getByLabel("Message", { exact: true })).toHaveValue("");
+  await expect(prompt.getByLabel("Message", { exact: true })).toHaveText("");
   // The turn shows on the window, and the prompt is in the chat.
   await expect(canvasWindow(page, "Checkout copy").locator(".canvas-window__bar .state-dot.tone-live")).toBeVisible();
   await expect(prompt).toContainText("Running");
