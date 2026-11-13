@@ -8594,6 +8594,16 @@ public func videoFramePlayStart(time: Double, duration: Double, durationMs: Int6
     )
 })
 }
+/**
+ * The text without its tool-call lines; empty when it held only those.
+ */
+public func withoutToolCalls(text: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_without_tool_calls(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
 public func wordsAgo(ms: Int64, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_words_ago(
@@ -9073,6 +9083,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_video_frame_play_start() != 42104) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_without_tool_calls() != 12441) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_words_ago() != 44508) {

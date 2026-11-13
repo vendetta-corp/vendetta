@@ -263,6 +263,52 @@ pub fn blocks(text: &str) -> Vec<Block> {
 }
 
 /// The blocks as JSON, as the web client reads them.
+/// The text without its tool-call lines (`⏺ Bash(cargo test)`), as a device
+/// that hides tool calls shows it: blank lines they leave collapse, code is
+/// kept as written, and text with no tool line comes back unchanged. Empty
+/// when only tool calls were there.
+pub fn without_tool_calls(text: &str) -> String {
+    if !text.contains("⏺ ") {
+        return text.to_owned();
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut fence: Option<&str> = None;
+    let mut removed = false;
+    for line in text.split('\n') {
+        let trimmed = trim_spaces(line.trim_end_matches('\r'));
+        if let Some(open) = fence {
+            if trimmed.starts_with(open) {
+                fence = None;
+            }
+            kept.push(line);
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = Some(&trimmed[..3]);
+            kept.push(line);
+            continue;
+        }
+        if tool(trimmed).is_some() {
+            removed = true;
+            continue;
+        }
+        // A blank line straight after another, once a tool line between them is gone.
+        if removed
+            && trimmed.is_empty()
+            && kept.last().is_some_and(|last| trim_spaces(last).is_empty())
+        {
+            continue;
+        }
+        kept.push(line);
+    }
+    if !removed {
+        return text.to_owned();
+    }
+    kept.join("\n")
+        .trim_matches(['\n', '\r', ' ', '\t'])
+        .to_owned()
+}
+
 pub fn blocks_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 64);
     out.push('[');

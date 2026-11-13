@@ -32,6 +32,18 @@ fn speakable_reads_what_ios_read() {
 }
 
 #[test]
+fn tool_call_lines_leave_the_rest() {
+    for case in fixture("tool_calls").as_array().unwrap() {
+        let text = str_of(&case["text"]);
+        assert_eq!(
+            markdown::without_tool_calls(text),
+            str_of(&case["without"]),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn markdown_blocks_are_what_ios_made() {
     for case in fixture("markdown").as_array().unwrap() {
         let text = str_of(&case["text"]);
