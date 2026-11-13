@@ -277,6 +277,13 @@ paths = ["plugins/messaging/src/app_server.rs", "crates/app-wire/**"]
 before = ["release"]
 
 [[test]]
+run = "python3 tests/app_question.py"
+paths = ["plugins/messaging/src/asking.rs", "plugins/messaging/src/topics.rs",
+         "plugins/messaging/src/router.rs", "plugins/messaging/src/input.rs",
+         "plugins/messaging/src/events.rs"]
+before = ["release"]
+
+[[test]]
 run = "python3 tests/app_machine.py"
 paths = ["plugins/messaging/src/machines.rs", "plugins/messaging/src/app_server.rs"]
 before = ["release"]
