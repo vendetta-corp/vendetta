@@ -895,7 +895,7 @@ fn ephemeral_names_a_chats_or_history_entrys_conversation_to_the_worker() {
         )),
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
     std::fs::write(
@@ -958,7 +958,7 @@ fn create_with_attachments_sends_the_photos_with_the_first_message() {
             "ephemeral":params["ephemeral"] == true,"pane":"%1"}))),
         _ => None,
     });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let destination = app.create("✓ omp / New", None).unwrap();
     let thread = destination.thread.clone().unwrap();
