@@ -1,0 +1,487 @@
+import AVFoundation
+import CoreMedia
+import Foundation
+import MuxscopeKit
+import UIKit
+import UniformTypeIdentifiers
+
+// MARK: Preparing files
+
+/// Where picked and pasted files wait, prepared, until a message takes them:
+/// one folder each under Caches. A send copies its files into the outbox;
+/// what no send took is removed after a day.
+enum Staging {
+    static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("outbox", isDirectory: true)
+    }
+
+    /// A new, empty folder of its own.
+    static func folder() throws -> URL {
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    static func contains(_ url: URL) -> Bool {
+        url.standardizedFileURL.path.hasPrefix(directory.standardizedFileURL.path + "/")
+    }
+
+    /// Removes a file staged here, with its folder.
+    static func remove(_ url: URL?) {
+        guard let url, contains(url) else { return }
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    /// Removes what waited longer than a day.
+    static func tidy(now: Date = Date()) {
+        let manager = FileManager.default
+        let folders = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        for folder in folders {
+            let made = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            if now.timeIntervalSince(made) > 86_400 { try? manager.removeItem(at: folder) }
+        }
+    }
+
+    /// Writes pasted bytes to a staged file.
+    static func write(_ data: Data, name: String) throws -> URL {
+        let url = try folder().appendingPathComponent(name)
+        try data.write(to: url)
+        return url
+    }
+}
+
+/// Files from Photos, a paste, Files, or another app, prepared to send: a
+/// video as a video, an image as a photo, anything else as a document,
+/// inline up to 20 MB and uploaded up to 256 MB.
+enum FilePreparation {
+    /// What an upload may be (docs/app-protocol.md, Uploads).
+    static let maxBytes = 256 * 1024 * 1024
+
+    /// `owned` files (a copy made for this) are moved, never copied.
+    static func attachment(at url: URL, owned: Bool = false) async throws -> OutgoingAttachment {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let type = UTType(filenameExtension: url.pathExtension)
+        if let type, type.conforms(to: .movie) {
+            return try await VideoPreparation.attachment(at: url, type: type, owned: owned)
+        }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        if let type, type.conforms(to: .image), size <= DocumentPreparation.maxBytes,
+            let data = try? Data(contentsOf: url), let photo = try? PhotoPreparation.jpeg(from: data)
+        {
+            if owned { Staging.remove(url) }
+            return photo
+        }
+        return try document(at: url, type: type, owned: owned)
+    }
+
+    /// A file as a document: read when small enough to go inline, else staged
+    /// to upload; past the upload limit, refused before it is read.
+    static func document(at url: URL, type: UTType?, owned: Bool) throws -> OutgoingAttachment {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard size > 0 else { throw MediaError.unreadable }
+        guard size <= maxBytes else { throw MediaError.tooLarge("256 MB") }
+        let mime = type?.preferredMIMEType ?? "application/octet-stream"
+        if size <= DocumentPreparation.maxBytes {
+            defer { if owned { Staging.remove(url) } }
+            return OutgoingAttachment(
+                kind: .document, mime: mime, data: try Data(contentsOf: url), fileName: url.lastPathComponent, duration: nil)
+        }
+        return .uploaded(kind: .document, file: try stage(url, owned: owned), mime: mime, fileName: url.lastPathComponent)
+    }
+
+    /// The file in a staged folder of its own, under its own name.
+    static func stage(_ url: URL, owned: Bool) throws -> URL {
+        if owned && Staging.contains(url) { return url }
+        let target = try Staging.folder().appendingPathComponent(url.lastPathComponent)
+        if owned {
+            try FileManager.default.moveItem(at: url, to: target)
+        } else {
+            try FileManager.default.copyItem(at: url, to: target)
+        }
+        return target
+    }
+}
+
+/// What a video needs before it can go as one: kept as it is when it is
+/// MP4 or QuickTime, H.264 or HEVC with AAC audio or none, and fits; else
+/// converted to MP4, smaller when it is too large; else sent as a document.
+enum VideoPreparation {
+    static let maxBytes = FilePreparation.maxBytes
+    static let videoCodecs: Set<FourCharCode> = [code("avc1"), code("avc3"), code("hvc1"), code("hev1")]
+    static let audioCodecs: Set<FourCharCode> = [kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2]
+
+    static func code(_ text: String) -> FourCharCode { text.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
+
+    /// What a video file is, as read from it.
+    struct Facts: Equatable {
+        var type: UTType?
+        /// Each video track's codec; empty when none could be read.
+        var video: [FourCharCode]
+        var audio: [FourCharCode]
+        var bytes: Int
+    }
+
+    /// A conversion to MP4, as AVFoundation's presets make it.
+    enum Conversion: Equatable {
+        case hevc, h264, hevc1080, h264720, h264540
+
+        var preset: String {
+            switch self {
+            case .hevc: AVAssetExportPresetHEVCHighestQuality
+            case .h264: AVAssetExportPresetHighestQuality
+            case .hevc1080: AVAssetExportPresetHEVC1920x1080
+            case .h264720: AVAssetExportPreset1280x720
+            case .h264540: AVAssetExportPreset960x540
+            }
+        }
+    }
+
+    enum Plan: Equatable {
+        /// Sent as it is, as this type.
+        case keep(mime: String)
+        /// Converted by the first of these that works and fits.
+        case convert([Conversion])
+        /// Not a video this device can read: it goes as a file.
+        case document
+    }
+
+    static func mime(_ type: UTType?) -> String? {
+        guard let type else { return nil }
+        if type.conforms(to: .quickTimeMovie) { return "video/quicktime" }
+        if type.conforms(to: .mpeg4Movie) || type == UTType("com.apple.m4v-video") { return "video/mp4" }
+        return nil
+    }
+
+    static func plan(_ facts: Facts) -> Plan {
+        guard !facts.video.isEmpty else { return .document }
+        let mime = mime(facts.type)
+        let codecs = facts.video.allSatisfy(videoCodecs.contains) && facts.audio.allSatisfy(audioCodecs.contains)
+        if let mime, codecs, facts.bytes <= maxBytes { return .keep(mime: mime) }
+        let smaller: [Conversion] = [.hevc1080, .h264720, .h264540]
+        // HEVC first, H.264 where this device can't make HEVC; too large, smaller ones only.
+        return .convert(facts.bytes > maxBytes ? smaller : [.hevc, .h264] + smaller)
+    }
+
+    static func attachment(at url: URL, type: UTType, owned: Bool) async throws -> OutgoingAttachment {
+        let asset = AVURLAsset(url: url)
+        let facts = await facts(asset, type: type, url: url)
+        switch plan(facts) {
+        case .document:
+            return try FilePreparation.document(at: url, type: type, owned: owned)
+        case .keep(let mime):
+            let staged = try FilePreparation.stage(url, owned: owned)
+            return await video(staged, mime: mime)
+        case .convert(let conversions):
+            if let converted = await convert(asset, name: url.deletingPathExtension().lastPathComponent, conversions) {
+                if owned { Staging.remove(url) }
+                return await video(converted, mime: "video/mp4")
+            }
+            // It can't be made a video that plays everywhere: it goes as the file it is, if it fits.
+            guard facts.bytes <= maxBytes else {
+                throw MediaError.reason("This video is over 256 MB and couldn't be made smaller.")
+            }
+            return try FilePreparation.document(at: url, type: type, owned: owned)
+        }
+    }
+
+    static func facts(_ asset: AVURLAsset, type: UTType, url: URL) async -> Facts {
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        var facts = Facts(type: type, video: [], audio: [], bytes: bytes)
+        guard let tracks = try? await asset.load(.tracks) else { return facts }
+        for track in tracks where track.mediaType == .video || track.mediaType == .audio {
+            let codecs = ((try? await track.load(.formatDescriptions)) ?? []).map(CMFormatDescriptionGetMediaSubType)
+            if track.mediaType == .video { facts.video += codecs } else { facts.audio += codecs }
+        }
+        return facts
+    }
+
+    /// The first conversion this device can make whose file fits, in a staged folder.
+    static func convert(_ asset: AVURLAsset, name: String, _ conversions: [Conversion]) async -> URL? {
+        for conversion in conversions {
+            guard await AVAssetExportSession.compatibility(ofExportPreset: conversion.preset, with: asset, outputFileType: .mp4),
+                let session = AVAssetExportSession(asset: asset, presetName: conversion.preset)
+            else { continue }
+            // One estimated well over the limit isn't made.
+            if let estimate = try? await session.estimatedOutputFileLengthInBytes, estimate > Int64(maxBytes) * 5 / 4 { continue }
+            guard let folder = try? Staging.folder() else { return nil }
+            let target = folder.appendingPathComponent((name.isEmpty ? "Video" : name) + ".mp4")
+            session.shouldOptimizeForNetworkUse = true
+            if await export(session, to: target),
+                let size = (try? target.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= maxBytes
+            {
+                return target
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return nil
+    }
+
+    private static func export(_ session: AVAssetExportSession, to target: URL) async -> Bool {
+        if #available(iOS 18, *) {
+            return (try? await session.export(to: target, as: .mp4)) != nil
+        }
+        session.outputURL = target
+        session.outputFileType = .mp4
+        await session.export()
+        return session.status == .completed
+    }
+
+    /// A staged video as an attachment, with its displayed size and length.
+    static func video(_ url: URL, mime: String) async -> OutgoingAttachment {
+        let asset = AVURLAsset(url: url)
+        var width: Int?
+        var height: Int?
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+            let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)
+        {
+            let shown = natural.applying(transform)
+            width = Int(abs(shown.width).rounded())
+            height = Int(abs(shown.height).rounded())
+        }
+        let duration = (try? await asset.load(.duration)).map { Int(($0.seconds * 1000).rounded()) }
+        return .uploaded(
+            kind: .video, file: url, mime: mime, fileName: url.lastPathComponent, width: width, height: height,
+            durationMs: duration.flatMap { $0 > 0 ? $0 : nil })
+    }
+}
+
+// MARK: Uploading
+
+/// A send whose files were uploaded, by client ID, kept across launches: Send
+/// again names the same uploads, and they are cancelled once it is accepted.
+struct UploadSend: Codable, Equatable {
+    var topic: String?
+    var uploads: [String]
+    var at: Date
+}
+
+extension AppModel {
+    static let uploadSendsKey = "uploadSends"
+    /// How long one piece's answer may take.
+    static let uploadTimeout: UInt64 = 120_000_000_000
+    /// The most a piece may carry.
+    static let chunkLimit = 4 * 1024 * 1024
+    static let uploadDropped = "The connection dropped while it uploaded. Send it again to go on from there."
+    static let uploadCancelled = "Upload cancelled."
+
+    static func loadUploadSends() -> [String: UploadSend] {
+        guard let data = UserDefaults.standard.object(forKey: uploadSendsKey) as? Data,
+            let sends = try? JSONDecoder().decode([String: UploadSend].self, from: data)
+        else { return [:] }
+        return sends
+    }
+
+    func saveUploadSends() {
+        if uploadSends.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.uploadSendsKey)
+        } else if let data = try? JSONEncoder().encode(uploadSends) {
+            UserDefaults.standard.set(data, forKey: Self.uploadSendsKey)
+        }
+    }
+
+    /// Uploads a send's files, showing how far in its bubble, then sends it.
+    /// A failed upload fails the message, which Send again resumes.
+    func sendAfterUploading(_ frame: JSON, clientId: String, files: [OutgoingAttachment], topic: String?) {
+        let ids = files.compactMap(\.upload)
+        uploadSends[clientId] = UploadSend(topic: topic, uploads: ids, at: Date())
+        saveUploadSends()
+        uploadProgress[clientId] = 0
+        uploadTasks[clientId] = Task { [weak self] in
+            guard let self else { return }
+            let failure = await self.upload(files) { [weak self] fraction in
+                guard self?.uploadTasks[clientId] != nil else { return }
+                self?.uploadProgress[clientId] = fraction
+            }
+            // Cancelled by the owner: already failed.
+            guard self.uploadTasks.removeValue(forKey: clientId) != nil else { return }
+            self.uploadProgress[clientId] = nil
+            if let failure {
+                self.toast = Toast(text: failure, isError: true)
+                self.failLocal(clientId: clientId, message: failure)
+            } else {
+                self.sendOwned(frame, clientId: clientId)
+            }
+        }
+    }
+
+    /// Uploads each file that goes in pieces, one after another; nil once
+    /// every one is complete, else why not. `progress` hears the share sent.
+    func upload(_ files: [OutgoingAttachment], progress: @escaping @MainActor (Double) -> Void) async -> String? {
+        let uploads = files.filter(\.uploads)
+        let sizes = uploads.map(\.size)
+        let total = max(1, sizes.reduce(0, +))
+        var done = 0
+        for (file, size) in zip(uploads, sizes) {
+            let before = done
+            if let failure = await upload(file, progress: { progress(Double(before + $0) / Double(total)) }) { return failure }
+            done += size
+        }
+        progress(1)
+        return nil
+    }
+
+    /// One file's upload, from what Muxscope holds of it; nil once complete.
+    func upload(_ attachment: OutgoingAttachment, progress: @MainActor (Int) -> Void) async -> String? {
+        guard let id = attachment.upload, let url = attachment.file, let handle = try? FileHandle(forReadingFrom: url) else {
+            return "Its file is no longer on this iPhone."
+        }
+        defer { try? handle.close() }
+        let size = attachment.size
+        guard size > 0 else { return MediaError.unreadable.localizedDescription }
+        var start: [String: JSON] = [
+            "type": "upload_start", "upload": .string(id), "kind": .string(attachment.kind.rawValue),
+            "mime": .string(attachment.mime), "size": .number(Double(size)),
+        ]
+        if let name = attachment.fileName { start["file_name"] = .string(name) }
+        var restarted = false
+        // The answer is to the piece that ended it, so a refusal is the server's check.
+        var last = false
+        var stalled = 0
+        var held = -1
+        var status = await uploadRequest(id, .object(start))
+        while true {
+            if Task.isCancelled { return Self.uploadCancelled }
+            guard let current = status else { return Self.uploadDropped }
+            if let message = current.message {
+                if last || restarted { return message }
+                // The server no longer holds it: once more from the start.
+                restarted = true
+                last = false
+                status = await uploadRequest(id, .object(start))
+                continue
+            }
+            let received = Int(current.received)
+            progress(min(received, size))
+            if current.complete == true { return nil }
+            guard received < size, Int(current.size) == size else { return "Muxscope didn't take the file." }
+            stalled = received == held ? stalled + 1 : 0
+            held = received
+            if stalled >= 3 { return "Muxscope didn't take the file." }
+            let length = min(current.chunk > 0 ? Int(current.chunk) : Self.chunkLimit, Self.chunkLimit, size - received)
+            guard (try? handle.seek(toOffset: UInt64(received))) != nil, let piece = try? handle.read(upToCount: length),
+                piece.count == length
+            else { return MediaError.unreadable.localizedDescription }
+            last = received + length == size
+            status = await uploadRequest(
+                id,
+                [
+                    "type": "upload_chunk", "upload": .string(id), "offset": .number(Double(received)),
+                    "data": .string(piece.base64EncodedString()),
+                ])
+        }
+    }
+
+    /// Sends an upload's request and waits for its `upload_status`; nil when
+    /// none came: offline, the connection dropped, or too slow.
+    private func uploadRequest(_ id: String, _ frame: JSON) async -> WireUploadStatus? {
+        uploadAsks += 1
+        let ask = uploadAsks
+        return await withCheckedContinuation { continuation in
+            uploadWaiters.removeValue(forKey: id)?.continuation.resume(returning: nil)
+            uploadWaiters[id] = (ask, continuation)
+            let sent = send(frame)
+            Task { [weak self] in
+                if await sent.value == false {
+                    self?.settleUpload(id, nil, ask: ask)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: Self.uploadTimeout)
+                self?.settleUpload(id, nil, ask: ask)
+            }
+        }
+    }
+
+    func settleUpload(_ id: String, _ status: WireUploadStatus?, ask: Int? = nil) {
+        guard let waiter = uploadWaiters[id], ask == nil || waiter.ask == ask else { return }
+        uploadWaiters[id] = nil
+        waiter.continuation.resume(returning: status)
+    }
+
+    /// Every upload waiting hears nothing more, as when the connection drops.
+    func failUploads() {
+        for id in Array(uploadWaiters.keys) { settleUpload(id, nil) }
+    }
+
+    /// An `upload_status` frame, to whichever upload waits for it.
+    func receiveUploadStatus(_ event: JSON) {
+        guard event["type"] == "upload_status", let status = try? event.decode(WireUploadStatus.self) else { return }
+        settleUpload(status.upload, status)
+    }
+
+    /// The owner stopped a message's upload: it waits as failed, to send
+    /// again (going on from where it stopped) or discard.
+    func cancelUpload(_ message: Message) {
+        guard let client = message.clientId, stopUploading(client) else { return }
+        failLocal(clientId: client, message: Self.uploadCancelled)
+    }
+
+    /// Stops a message's upload under way; false when none was.
+    @discardableResult
+    func stopUploading(_ client: String) -> Bool {
+        guard let task = uploadTasks.removeValue(forKey: client) else { return false }
+        task.cancel()
+        uploadProgress[client] = nil
+        for id in uploadSends[client]?.uploads ?? [] { settleUpload(id, nil) }
+        return true
+    }
+
+    func cancelUploads(_ ids: [String]) {
+        for id in ids { send(["type": "upload_cancel", "upload": .string(id)]) }
+    }
+
+    /// Lets go of uploads whose message was accepted, and of sends kept past
+    /// the day Muxscope keeps an upload.
+    func settleAcceptedUploads(now: Date = Date()) {
+        var changed = false
+        for (client, send) in uploadSends where uploadSends[client] != nil && uploadTasks[client] == nil {
+            let accepted = state.sent(clientId: client, in: send.topic)?.delivery == .accepted
+            guard accepted || now.timeIntervalSince(send.at) > 86_400 else { continue }
+            if accepted { cancelUploads(send.uploads) }
+            // Others naming the same uploads, as a message sent again, go with it.
+            for (other, kept) in uploadSends where !Set(kept.uploads).isDisjoint(with: send.uploads) || other == client {
+                uploadSends[other] = nil
+            }
+            changed = true
+        }
+        if changed { saveUploadSends() }
+    }
+
+    /// An uploaded file's copy kept until Muxscope had it, taken as the copy
+    /// of the blob Muxscope named it: a video's for playing, a document's to open.
+    func adoptUploaded(_ local: String, as blob: Blob, video: Bool) {
+        guard let url = blobs.url(local) else { return }
+        if video {
+            videoCache.adopt(blob, moving: url)
+        } else {
+            let ext = blob.fileName.map { ($0 as NSString).pathExtension }
+            blobs.store(id: blob.id, file: url, mime: blob.mime, ext: ext, moving: true)
+        }
+    }
+
+    /// Where an uploaded document can be opened: this device's copy, else
+    /// downloaded once through a `media` URL and kept.
+    func uploadedDocument(_ blob: Blob) async -> Result<URL, MediaError> {
+        if let url = blobs.url(blob.id) { return .success(url) }
+        switch await media(blob.id) {
+        case .url(let url, _):
+            do {
+                let (file, response) = try await URLSession.shared.download(from: url)
+                guard (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else {
+                    try? FileManager.default.removeItem(at: file)
+                    dropGrant(blob.id)
+                    return .failure(.reason("Muxscope couldn't send the file. Try again."))
+                }
+                let ext = blob.fileName.map { ($0 as NSString).pathExtension }
+                guard let kept = blobs.store(id: blob.id, file: file, mime: blob.mime, ext: ext, moving: true) else {
+                    return .failure(.unreadable)
+                }
+                return .success(kept)
+            } catch {
+                return .failure(.reason(error.localizedDescription))
+            }
+        case .gone(let message): return .failure(.reason(message))
+        case .refused(let message): return .failure(.reason(message))
+        }
+    }
+}

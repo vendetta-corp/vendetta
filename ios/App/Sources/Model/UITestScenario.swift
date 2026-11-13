@@ -52,6 +52,135 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     }
 }
 
+/// Uploads in pieces, as the messaging plugin takes them: held by ID, each
+/// piece at the offset held so far, complete once whole. `MUX_UPLOAD_DELAY`
+/// (milliseconds) slows each piece's answer, `MUX_UPLOAD_CHUNK` sets the piece size.
+final class MockUploads {
+    struct Upload {
+        var kind: String
+        var mime: String
+        var size: Int
+        var name: String?
+        var file: URL
+        var received = 0
+        var complete = false
+    }
+
+    var held: [String: Upload] = [:]
+    /// Every frame, in order, for tests.
+    var frames: [JSON] = []
+    var chunk = Int(ProcessInfo.processInfo.environment["MUX_UPLOAD_CHUNK"] ?? "") ?? 4 * 1024 * 1024
+    var delay = UInt64(ProcessInfo.processInfo.environment["MUX_UPLOAD_DELAY"] ?? "") ?? 0
+    /// Refuses the next upload once whole, with this reason.
+    var refuse: String?
+    /// Forgets the next upload after this many bytes, as an evicted one.
+    var forgetAt: Int?
+    /// Drops the connection once an upload holds this many bytes.
+    var dropAt: Int?
+    /// The length a video's blob says.
+    var durationMs = 4_000
+
+    func complete(_ id: String) -> Bool { held[id]?.complete == true }
+
+    func file(_ blob: String) -> URL? {
+        guard blob.hasPrefix("m-up-") else { return nil }
+        return held[String(blob.dropFirst(5))]?.file
+    }
+
+    func blob(_ id: String, _ attachment: JSON) -> JSON? {
+        guard let upload = held[id], upload.complete else { return nil }
+        var blob: [String: JSON] = [
+            "id": .string("m-up-\(id)"), "mime": .string(upload.mime), "size": .number(Double(upload.size)),
+        ]
+        if let name = upload.name { blob["file_name"] = .string(name) }
+        if upload.kind == "video" {
+            blob["width"] = 640
+            blob["height"] = 360
+            blob["duration_ms"] = .number(Double(durationMs))
+        }
+        return .object(blob)
+    }
+
+    func handle(_ frame: JSON, _ socket: MockSocket) {
+        frames.append(frame)
+        let id = frame["upload"].string ?? ""
+        switch frame["type"].string {
+        case "upload_start":
+            let size = Int(frame["size"].number ?? 0)
+            if var upload = held[id], upload.size == size, upload.mime == frame["mime"].string {
+                upload.complete = upload.complete && upload.received == size
+                held[id] = upload
+            } else {
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("mock-upload-\(UUID().uuidString)")
+                FileManager.default.createFile(atPath: file.path, contents: nil)
+                held[id] = Upload(
+                    kind: frame["kind"].string ?? "", mime: frame["mime"].string ?? "", size: size, name: frame["file_name"].string,
+                    file: file)
+            }
+            answer(id, socket)
+        case "upload_chunk":
+            guard var upload = held[id] else {
+                answer(id, socket, message: "This upload is no longer held. Start it again.")
+                return
+            }
+            let data = Data(base64Encoded: frame["data"].string ?? "") ?? Data()
+            if Int(frame["offset"].number ?? -1) == upload.received, data.count <= 4 * 1024 * 1024,
+                let handle = try? FileHandle(forWritingTo: upload.file)
+            {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+                upload.received += data.count
+            }
+            if let at = dropAt, upload.received >= at {
+                dropAt = nil
+                held[id] = upload
+                socket.close()
+                return
+            }
+            if let at = forgetAt, upload.received >= at {
+                forgetAt = nil
+                held[id] = nil
+                answer(id, socket, message: "This upload is no longer held. Start it again.")
+                return
+            }
+            if upload.received >= upload.size {
+                if let reason = refuse {
+                    refuse = nil
+                    held[id] = nil
+                    answer(id, socket, message: reason)
+                    return
+                }
+                upload.complete = true
+            }
+            held[id] = upload
+            answer(id, socket)
+        case "upload_cancel":
+            if let upload = held.removeValue(forKey: id) { try? FileManager.default.removeItem(at: upload.file) }
+        default:
+            break
+        }
+    }
+
+    private func answer(_ id: String, _ socket: MockSocket, message: String? = nil) {
+        var status: [String: JSON] = ["type": "upload_status", "upload": .string(id), "chunk": .number(Double(chunk))]
+        if let upload = held[id] {
+            status["received"] = .number(Double(upload.received))
+            status["size"] = .number(Double(upload.size))
+            if upload.complete { status["complete"] = true }
+        } else {
+            status["received"] = 0
+            status["size"] = 0
+        }
+        if let message { status["message"] = .string(message) }
+        let delay = delay
+        Task { @MainActor in
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000) }
+            socket.push(.object(status))
+        }
+    }
+}
+
 final class MockSocket: SocketConnection, @unchecked Sendable {
     /// Each streamed turn's message as it now is, by ID, for `get_message`.
     nonisolated(unsafe) static var copies: [String: JSON] = [:]
@@ -78,6 +207,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ]
     ]
     nonisolated(unsafe) static var queueId = 2
+    /// The owner's uploads, as the server holds them.
+    nonisolated(unsafe) static var uploads = MockUploads()
     /// Names given with the agents rename action, by chat.
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
@@ -290,10 +421,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             } else {
                 push(["type": "error", "code": "pairing", "message": "Invalid pairing code"])
             }
+        case "upload_start", "upload_chunk", "upload_cancel":
+            Self.uploads.handle(frame, self)
         case "send":
             let id = next()
             let topic = frame["topic"]
             let client = frame["client_id"]
+            if let missing = (frame["attachments"].array ?? []).first(where: { $0["upload"].string.map { !Self.uploads.complete($0) } ?? false }) {
+                push(["type": "send_failed", "client_id": client, "message": .string("The upload \(missing["upload"].string ?? "") isn't complete.")])
+                return
+            }
             if let chat = topic.string, Self.machines[chat]?["state"] == "stopped" {
                 // Refused before anything reached the machine.
                 push(["type": "send_failed", "client_id": client, "reason": "machine_stopped", "message": .string(Self.machineStopped)])
@@ -326,10 +463,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ]
             if let attachments = frame["attachments"].array, !attachments.isEmpty {
                 let blobs: [JSON] = attachments.enumerated().map { index, attachment in
-                    ["id": .string("b\(id)x\(index)"), "mime": attachment["mime"], "size": 1, "duration": attachment["duration"]]
+                    if let upload = attachment["upload"].string, let blob = Self.uploads.blob(upload, attachment) { return blob }
+                    return ["id": .string("b\(id)x\(index)"), "mime": attachment["mime"], "size": 1, "duration": attachment["duration"]]
                 }
                 let kind = attachments.first?["kind"].string
-                message["kind"] = attachments.count > 1 ? "album" : kind == "voice" ? "voice" : kind == "photo" ? "image" : "document"
+                message["kind"] = attachments.count > 1
+                    ? "album" : kind == "voice" ? "voice" : kind == "photo" ? "image" : kind == "video" ? "video" : "document"
                 message["blobs"] = .array(blobs)
             }
             if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
@@ -455,6 +594,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             Self.mediaAsks[blob, default: 0] += 1
             if blob == "m-vid-gone" {
                 push(["type": "media_result", "request": request, "ok": false, "gone": true, "message": "This video is no longer kept"])
+            } else if let file = Self.uploads.file(blob) {
+                // An upload the owner sent, from where the mock kept it.
+                push([
+                    "type": "media_result", "request": request, "ok": true, "url": .string(file.absoluteString),
+                    "expires_ms": .number(Date().timeIntervalSince1970 * 1000 + 3_600_000),
+                ])
             } else if let base = Self.mediaURL ?? ProcessInfo.processInfo.environment["MUX_MEDIA"], let file = Self.videoFiles[blob] {
                 Self.mediaRequests += 1
                 push([

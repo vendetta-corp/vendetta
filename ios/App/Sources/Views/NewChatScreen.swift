@@ -28,6 +28,9 @@ struct NewChatScreen: View {
     @State private var startedChat: String?
     @State private var pickingProject = false
     @State private var makingProject = false
+    /// How far the first message's videos and large files have uploaded, while they do.
+    @State private var uploading: Double?
+    @State private var work: Task<Void, Never>?
 
     /// Projects past this many open in a searchable list instead of a menu.
     static let menuProjects = 10
@@ -92,6 +95,24 @@ struct NewChatScreen: View {
                     .transition(.opacity)
             }
             Hairline()
+            if let uploading {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Uploading \(Int((uploading * 100).rounded(.down)))%")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Quiet.muted)
+                        ProgressView(value: uploading).progressViewStyle(.linear).tint(Color.app)
+                    }
+                    Button("Stop", action: stopUploading)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Quiet.ink2)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("new-chat-upload-cancel")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .accessibilityIdentifier("new-chat-upload")
+            }
             if let failure {
                 Text(failure)
                     .font(.footnote)
@@ -125,6 +146,7 @@ struct NewChatScreen: View {
         .background(Quiet.paper)
         .animation(.quietMotion, value: ephemeral)
         .animation(.quietMotion, value: failure)
+        .animation(.quietMotion, value: uploading == nil)
         .onChange(of: provider) { old, new in
             let options = model.launchOptions
             pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
@@ -322,18 +344,49 @@ struct NewChatScreen: View {
         let first = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let sent = attachments + notes
         let manager = managing
-        Task {
+        let files = manager ? [] : sent.filter(\.uploads)
+        work = Task {
+            // Videos and large files go first, in pieces, while this screen shows how far.
+            if !files.isEmpty {
+                uploading = 0
+                let failed = await model.upload(files) { uploading = $0 }
+                uploading = nil
+                if Task.isCancelled {
+                    starting = false
+                    return
+                }
+                if let failed {
+                    starting = false
+                    failure = failed
+                    return
+                }
+            }
+            // A first message or a manager's brief takes a while: the list shows it starting meanwhile.
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard starting else { return }
+                starting = false
+                started()
+                dismiss()
+            }
             var missed: (topic: String, reason: String)?
+            var replied = false
             let ok = await model.startAgent(
                 in: session, provider: provider(for: session), pick: pick, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
                 attachments: manager ? [] : sent
             ) { reply in
+                replied = true
                 // Only a chat that exists already can take the message from here; otherwise
                 // the list's warning says it started without it, and its chat opens once it shows.
                 if reply.prompted == false, let topic = reply.topic, model.state.topics[topic] != nil {
                     missed = (topic, reply.prompt_error ?? "it did not take input in time")
                 }
+            }
+            // Muxscope answered: what it was given it no longer needs held.
+            if ok || replied {
+                model.cancelUploads(files.compactMap(\.upload))
+                if missed == nil { files.forEach { Staging.remove($0.file) } }
             }
             // Closed already: the list shows how it went.
             guard starting else { return }
@@ -351,14 +404,13 @@ struct NewChatScreen: View {
                 failure = toast.text
             }
         }
-        // A first message or a manager's brief takes a while: the list shows it starting meanwhile.
-        Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard starting else { return }
-            starting = false
-            started()
-            dismiss()
-        }
+    }
+
+    /// Stops the upload before the agent starts; nothing was started.
+    private func stopUploading() {
+        work?.cancel()
+        work = nil
+        for id in attachments.compactMap(\.upload) { model.settleUpload(id, nil) }
     }
 
     /// To Master always shows for an agent while there is a Master: beside the

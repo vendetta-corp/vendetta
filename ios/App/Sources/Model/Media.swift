@@ -9,11 +9,13 @@ import UniformTypeIdentifiers
 enum MediaError: LocalizedError {
     case unreadable
     case tooLarge(String)
+    case reason(String)
 
     var errorDescription: String? {
         switch self {
         case .unreadable: return "That file can't be read."
         case .tooLarge(let limit): return "Attachments must be at most \(limit)."
+        case .reason(let reason): return reason
         }
     }
 }
@@ -82,42 +84,19 @@ enum PhotoPreparation {
     }
 }
 
+/// Documents up to this size go inline; larger ones upload (`FilePreparation`).
 enum DocumentPreparation {
     static let maxBytes = 20 * 1024 * 1024
-
-    static func attachment(at url: URL) throws -> OutgoingAttachment {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // A long video is refused by its size, before it is read.
-        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
-            throw MediaError.tooLarge("20 MB")
-        }
-        return try attachment(
-            data: Data(contentsOf: url), type: UTType(filenameExtension: url.pathExtension), fileName: url.lastPathComponent)
-    }
-
-    static func attachment(data: Data, type: UTType?, fileName: String) throws -> OutgoingAttachment {
-        guard data.count <= maxBytes else { throw MediaError.tooLarge("20 MB") }
-        guard !data.isEmpty else { throw MediaError.unreadable }
-        if let type, type.conforms(to: .image), let photo = try? PhotoPreparation.jpeg(from: data) {
-            return photo
-        }
-        return OutgoingAttachment(
-            kind: .document, mime: type?.preferredMIMEType ?? "application/octet-stream", data: data,
-            fileName: fileName, duration: nil)
-    }
 }
 
-/// A video picked from Photos, copied into a folder of its own under its own
-/// name; whoever takes it removes the folder.
+/// A video picked from Photos, the library's file as it is, copied into a
+/// staged folder of its own under its own name.
 struct PickedMovie: Transferable {
     let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .movie) { received in
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let copy = folder.appendingPathComponent(received.file.lastPathComponent)
+            let copy = try Staging.folder().appendingPathComponent(received.file.lastPathComponent)
             try FileManager.default.copyItem(at: received.file, to: copy)
             return PickedMovie(url: copy)
         }

@@ -68,8 +68,11 @@ a manager starts begin muted, and the manager relays what you need.
 
 **New Agent** opens a full-screen composer. What you write is the new agent's first
 message, with photos, files, or a voice note. Videos from the photo library, a paste, or
-another app (on iPhone, share one from Files or **Open in** Muxscope) go as files, up to
-20 MB each; whatever can't be attached says why. The project menu at the top starts in
+another app (on iPhone, share one from Files or **Open in** Muxscope) go as videos, which
+you and the agent play and mark; the iPhone converts one to MP4 when it must, and sends
+one it can't read as a file. Videos and files over 20 MB upload first, up to 256 MB each:
+the message shows how far, with × to stop, and **Send again** goes on from there. Whatever
+can't be attached says why. The project menu at the top starts in
 `conversations` (in a project, that project; past ten projects, a searchable list).
 The flame beside it makes the chat ephemeral: it is deleted after it has been idle for
 `[auto_delete] ephemeral_after` (30 minutes by default). The chips beside Send pick

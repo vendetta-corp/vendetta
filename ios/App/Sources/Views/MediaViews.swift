@@ -1,3 +1,4 @@
+import AVFoundation
 import MuxscopeKit
 import QuickLook
 import SwiftUI
@@ -70,7 +71,9 @@ struct MediaItem: Identifiable, Equatable {
         let groups = MarkGroups.groups(messages)
         for message in messages {
             let group = groups[message.id] ?? message.id
-            for blob in message.blobs where blob.isMarkable && !seen.contains(blob.id) {
+            // A video still on its way up plays once Muxscope has it.
+            for blob in message.blobs
+            where blob.isMarkable && !seen.contains(blob.id) && !(blob.isVideo && blob.id.hasPrefix("local-")) {
                 seen.insert(blob.id)
                 items.append(MediaItem(blob: blob, message: message.id, topic: message.topic, group: group))
             }
@@ -175,7 +178,10 @@ struct ImageGrid: View {
 
     @ViewBuilder
     func tile(_ blob: Blob) -> some View {
-        if blob.isVideo {
+        if blob.isVideo && blob.id.hasPrefix("local-") {
+            // The owner's own, on its way up: played once Muxscope has it.
+            LocalVideoTile(blob: blob)
+        } else if blob.isVideo {
             VideoTile(blob: blob, inline: blobs.filter(\.isMedia).count == 1) { viewing = GalleryStart(id: blob.id, time: $0, autoplay: $1, playback: $2) }
         } else {
             photoTile(blob)
@@ -626,24 +632,96 @@ struct DocumentBubble: View {
     @State private var preview: URL?
 
     var body: some View {
-        BlobLoader(blob: blob) { url, finished in
-            Button {
-                preview = url
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc.fill").font(.title2)
-                    VStack(alignment: .leading) {
-                        Text(blob.fileName ?? "Document").font(.subheadline.weight(.medium)).lineLimit(1)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(blob.size), countStyle: .file))
-                            .font(.caption).opacity(0.7)
-                    }
-                    if url == nil && !finished && !staticMessages { ProgressView().controlSize(.small) }
+        if blob.id.hasPrefix("m-") {
+            // Uploaded in pieces: Muxscope streams it through `media`, never `fetch`.
+            UploadedDocumentRow(blob: blob, preview: $preview)
+                .quickLookPreview($preview)
+        } else {
+            BlobLoader(blob: blob) { url, finished in
+                Button {
+                    preview = url
+                } label: {
+                    DocumentLabel(blob: blob, loading: url == nil && !finished && !staticMessages)
                 }
+                .buttonStyle(.plain)
+                .disabled(url == nil)
             }
-            .buttonStyle(.plain)
-            .disabled(url == nil)
+            .quickLookPreview($preview)
         }
-        .quickLookPreview($preview)
+    }
+}
+
+/// A document's icon, name, and size.
+struct DocumentLabel: View {
+    let blob: Blob
+    var loading = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.fill").font(.title2)
+            VStack(alignment: .leading) {
+                Text(blob.fileName ?? "Document").font(.subheadline.weight(.medium)).lineLimit(1)
+                Text(ByteCountFormatter.string(fromByteCount: Int64(blob.size), countStyle: .file))
+                    .font(.caption).opacity(0.7)
+            }
+            if loading { ProgressView().controlSize(.small) }
+        }
+    }
+}
+
+/// An uploaded document: opened from this device's copy, else downloaded
+/// once when tapped, never just because it shows.
+struct UploadedDocumentRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.staticMessages) private var staticMessages
+    let blob: Blob
+    @Binding var preview: URL?
+    @State private var loading = false
+
+    var body: some View {
+        Button {
+            guard !loading else { return }
+            loading = true
+            Task {
+                switch await model.uploadedDocument(blob) {
+                case .success(let url): preview = url
+                case .failure(let error): model.toast = .init(text: error.localizedDescription, isError: true)
+                }
+                loading = false
+            }
+        } label: {
+            DocumentLabel(blob: blob, loading: loading)
+        }
+        .buttonStyle(.plain)
+        .disabled(staticMessages)
+        .accessibilityIdentifier("document-\(blob.id)")
+    }
+}
+
+/// A video the owner is sending, from this device's copy: its first frame
+/// and length while it uploads or waits to be sent again.
+struct LocalVideoTile: View {
+    @Environment(AppModel.self) private var model
+    let blob: Blob
+    @State private var poster: UIImage?
+
+    var body: some View {
+        Color(uiColor: .secondarySystemBackground)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if let poster { Image(uiImage: poster).resizable().scaledToFill() }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let ms = blob.durationMs { DurationPill(ms: ms).padding(8) }
+            }
+            .clipped()
+            .task(id: blob.id) {
+                guard poster == nil, let url = model.blobs.url(blob.id) else { return }
+                poster = await Posters.frame(AVURLAsset(url: url), at: 0, maxPixels: 900, exact: false)
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Video, \(MarkFormat.duration(blob.durationMs ?? 0))")
+            .accessibilityIdentifier("video-\(blob.id)")
     }
 }
 

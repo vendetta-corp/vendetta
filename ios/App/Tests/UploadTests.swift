@@ -1,0 +1,267 @@
+import AVFoundation
+import MuxscopeKit
+import UniformTypeIdentifiers
+import XCTest
+
+@testable import Muxscope
+
+/// Which videos go as they are, which are converted, and which go as files.
+final class VideoPlanTests: XCTestCase {
+    typealias Facts = VideoPreparation.Facts
+    let mb = 1024 * 1024
+    let hevc = VideoPreparation.code("hvc1")
+    let h264 = VideoPreparation.code("avc1")
+    let aac = kAudioFormatMPEG4AAC
+
+    func testAnIPhoneVideoGoesAsItIs() {
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: 120 * mb)),
+            .keep(mime: "video/quicktime"))
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .mpeg4Movie, video: [h264], audio: [], bytes: 2 * mb)), .keep(mime: "video/mp4"))
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .mpeg4Movie, video: [VideoPreparation.code("hev1")], audio: [aac], bytes: VideoPreparation.maxBytes)),
+            .keep(mime: "video/mp4"))
+    }
+
+    func testAnotherCodecIsConvertedHEVCFirst() {
+        // ProRes, and H.264 with PCM audio as some cameras record it.
+        for facts in [
+            Facts(type: .quickTimeMovie, video: [VideoPreparation.code("apcn")], audio: [aac], bytes: 80 * mb),
+            Facts(type: .quickTimeMovie, video: [h264], audio: [kAudioFormatLinearPCM], bytes: 10 * mb),
+            Facts(type: .mpeg4Movie, video: [VideoPreparation.code("dvh1")], audio: [aac], bytes: 10 * mb),
+        ] {
+            XCTAssertEqual(VideoPreparation.plan(facts), .convert([.hevc, .h264, .hevc1080, .h264720, .h264540]))
+        }
+    }
+
+    func testAPlayableContainerOfAnotherKindIsConverted() {
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: UTType(filenameExtension: "3gp"), video: [h264], audio: [aac], bytes: mb)),
+            .convert([.hevc, .h264, .hevc1080, .h264720, .h264540]))
+    }
+
+    func testOneTooLargeIsMadeSmallerOnly() {
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [hevc], audio: [aac], bytes: VideoPreparation.maxBytes + 1)),
+            .convert([.hevc1080, .h264720, .h264540]))
+        XCTAssertEqual(
+            VideoPreparation.plan(Facts(type: .quickTimeMovie, video: [VideoPreparation.code("apcn")], audio: [], bytes: 900 * mb)),
+            .convert([.hevc1080, .h264720, .h264540]))
+    }
+
+    func testOneThisDeviceCantReadGoesAsAFile() {
+        XCTAssertEqual(VideoPreparation.plan(Facts(type: UTType(filenameExtension: "mkv"), video: [], audio: [], bytes: mb)), .document)
+    }
+}
+
+/// Videos and large files go up in pieces before the message that names
+/// them, resume where they stopped, and are let go once accepted.
+@MainActor
+final class UploadTests: XCTestCase {
+    var directory: URL!
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        MockSocket.uploads = MockUploads()
+        MockSocket.uploads.chunk = 4096
+        UserDefaults.standard.removeObject(forKey: AppModel.uploadSendsKey)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+        UserDefaults.standard.removeObject(forKey: AppModel.uploadSendsKey)
+    }
+
+    func model() -> AppModel {
+        AppModel(
+            factory: MockServer(),
+            keychain: MemoryCredentialStore(
+                StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
+            persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")),
+            paths: nil)
+    }
+
+    func wait(_ timeout: TimeInterval = 10, _ check: @escaping () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if check() { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return check()
+    }
+
+    func online() async -> AppModel {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        return model
+    }
+
+    /// A staged video file of `size` bytes, as the picker leaves one.
+    func video(_ size: Int = 10_000, name: String = "clip.mov") throws -> OutgoingAttachment {
+        let bytes = Data((0..<size).map { UInt8($0 % 251) })
+        let url = try Staging.write(bytes, name: name)
+        return .uploaded(kind: .video, file: url, mime: "video/quicktime", fileName: name, durationMs: 4_000)
+    }
+
+    func message(_ model: AppModel, _ text: String) -> Message? {
+        model.state.messages["t-running"]?.last { $0.from == .owner && $0.text == text }
+    }
+
+    var offsets: [Int] {
+        MockSocket.uploads.frames.filter { $0["type"] == "upload_chunk" }.map { Int($0["offset"].number ?? -1) }
+    }
+
+    func testAVideoUploadsInPiecesThenSendsAsAVideoAndIsLetGoOnceAccepted() async throws {
+        let model = await online()
+        let clip = try video()
+        let upload = try XCTUnwrap(clip.upload)
+        model.send(text: "look", topic: "t-running", attachments: [clip])
+        // On its way: the bubble shows the local copy, and how far it got.
+        let local = try XCTUnwrap(message(model, "look"))
+        XCTAssertEqual(local.kind, .video)
+        XCTAssertEqual(local.blobs.first?.durationMs, 4_000)
+        XCTAssertTrue(local.blobs.first?.id.hasPrefix("local-") == true)
+        XCTAssertNotNil(model.uploadProgress[local.clientId ?? ""])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clip.file!.path), "moved from where it was staged")
+        let accepted = await wait { self.message(model, "look")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        let sent = try XCTUnwrap(message(model, "look"))
+        XCTAssertEqual(sent.kind, .video)
+        let blob = try XCTUnwrap(sent.blobs.first)
+        XCTAssertEqual(blob.id, "m-up-\(upload)")
+        XCTAssertEqual(blob.size, 10_000)
+        XCTAssertNil(model.uploadProgress[sent.clientId ?? ""])
+        // Pieces of the size the server asked for, each from what it held.
+        XCTAssertEqual(offsets, [0, 4096, 8192])
+        let start = try XCTUnwrap(MockSocket.uploads.frames.first)
+        XCTAssertEqual(start["kind"], "video")
+        XCTAssertEqual(start["mime"], "video/quicktime")
+        XCTAssertEqual(start["file_name"], "clip.mov")
+        // Played from this device's own copy, never downloaded.
+        XCTAssertNotNil(model.videoCache.file(blob))
+        // Accepted: Muxscope lets go of the upload.
+        let cancelled = await wait { MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(upload) } }
+        XCTAssertTrue(cancelled)
+        XCTAssertTrue(model.uploadSends.isEmpty)
+    }
+
+    func testALargeDocumentUploadsAndASmallOneGoesInline() async throws {
+        let model = await online()
+        let big = try Staging.write(Data(count: DocumentPreparation.maxBytes + 1), name: "dump.bin")
+        let large = try FilePreparation.document(at: big, type: nil, owned: true)
+        XCTAssertTrue(large.uploads)
+        XCTAssertEqual(large.kind, .document)
+        XCTAssertNil(large.wire["data"].string)
+        let small = try FilePreparation.document(
+            at: try Staging.write(Data(repeating: 1, count: 64), name: "notes.txt"), type: .plainText, owned: true)
+        XCTAssertFalse(small.uploads)
+        XCTAssertEqual(small.wire["data"].string, Data(repeating: 1, count: 64).base64EncodedString())
+        XCTAssertEqual(small.mime, "text/plain")
+        MockSocket.uploads.chunk = 4 * 1024 * 1024
+        model.send(text: "the dump", topic: "t-running", attachments: [large])
+        let accepted = await wait(20) { self.message(model, "the dump")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        let sent = try XCTUnwrap(message(model, "the dump"))
+        XCTAssertEqual(sent.kind, .document)
+        let blob = try XCTUnwrap(sent.blobs.first)
+        XCTAssertTrue(blob.id.hasPrefix("m-up-"))
+        XCTAssertEqual(MockSocket.uploads.frames.first?["kind"], "document")
+        // Opened from this device's copy, with no request.
+        let opened = await model.uploadedDocument(blob)
+        XCTAssertEqual(try opened.get().pathExtension, "bin")
+    }
+
+    func testOneTooLargeToUploadIsRefusedBeforeItIsRead() throws {
+        let url = directory.appendingPathComponent("huge.zip")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(FilePreparation.maxBytes + 1))
+        try handle.close()
+        XCTAssertThrowsError(try FilePreparation.document(at: url, type: .zip, owned: false)) { error in
+            XCTAssertEqual(error.localizedDescription, "Attachments must be at most 256 MB.")
+        }
+    }
+
+    func testAnUploadTheServerForgotStartsOverOnce() async throws {
+        let model = await online()
+        MockSocket.uploads.forgetAt = 4096
+        model.send(text: "again", topic: "t-running", attachments: [try video()])
+        let accepted = await wait { self.message(model, "again")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(offsets, [0, 0, 4096, 8192])
+    }
+
+    func testAVideoRefusedOnceWholeFailsWithWhyAndSendAgainUploadsItAgain() async throws {
+        let model = await online()
+        MockSocket.uploads.refuse = "Unsupported audio codec"
+        model.send(text: "refused", topic: "t-running", attachments: [try video()])
+        let failed = await wait { self.message(model, "refused")?.delivery == .failed }
+        XCTAssertTrue(failed)
+        let message = try XCTUnwrap(message(model, "refused"))
+        XCTAssertEqual(message.error, "Unsupported audio codec")
+        XCTAssertTrue(message.offersSendAgain)
+        // Refused once whole: it doesn't upload again by itself.
+        XCTAssertEqual(offsets, [0, 4096, 8192])
+        model.resend(message)
+        let accepted = await wait { self.message(model, "refused")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "refused" }.count, 1)
+    }
+
+    func testADroppedConnectionFailsItAndSendAgainGoesOnFromWhereItStopped() async throws {
+        let model = await online()
+        MockSocket.uploads.dropAt = 4096
+        let clip = try video()
+        model.send(text: "dropped", topic: "t-running", attachments: [clip])
+        let failed = await wait { self.message(model, "dropped")?.delivery == .failed }
+        XCTAssertTrue(failed)
+        let message = try XCTUnwrap(message(model, "dropped"))
+        XCTAssertNil(model.uploadProgress[message.clientId ?? ""])
+        _ = await wait { model.isOnline }
+        model.resend(message)
+        let accepted = await wait { self.message(model, "dropped")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        // The same upload, resumed: nothing sent twice.
+        XCTAssertEqual(offsets, [0, 4096, 8192])
+        let starts = MockSocket.uploads.frames.filter { $0["type"] == "upload_start" }.compactMap { $0["upload"].string }
+        XCTAssertEqual(Set(starts), [clip.upload!])
+    }
+
+    func testStoppingAnUploadKeepsItToSendAgainAndDiscardingLetsGoOfIt() async throws {
+        let model = await online()
+        MockSocket.uploads.delay = 300
+        let clip = try video()
+        model.send(text: "stop", topic: "t-running", attachments: [clip])
+        let sending = try XCTUnwrap(message(model, "stop"))
+        _ = await wait { (model.uploadProgress[sending.clientId ?? ""] ?? 0) > 0 }
+        model.cancelUpload(sending)
+        let failed = try XCTUnwrap(message(model, "stop"))
+        XCTAssertEqual(failed.delivery, .failed)
+        XCTAssertEqual(failed.error, AppModel.uploadCancelled)
+        XCTAssertNil(model.uploadProgress[sending.clientId ?? ""])
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(message(model, "stop")?.delivery, .failed, "stays stopped")
+        model.discard(failed)
+        XCTAssertNil(message(model, "stop"))
+        let cancelled = await wait {
+            MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(clip.upload!) }
+        }
+        XCTAssertTrue(cancelled)
+        XCTAssertTrue(model.uploadSends.isEmpty)
+    }
+
+    func testANewAgentsFirstMessageNamesItsUploadedVideo() async throws {
+        let model = await online()
+        let clip = try video()
+        let failed = await model.upload([clip]) { _ in }
+        XCTAssertNil(failed)
+        XCTAssertTrue(MockSocket.uploads.complete(clip.upload!))
+        XCTAssertEqual(clip.wire["kind"], "video")
+        XCTAssertEqual(clip.wire["upload"], .string(clip.upload!))
+        XCTAssertNil(clip.wire["data"].string)
+    }
+}

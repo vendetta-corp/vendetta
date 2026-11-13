@@ -33,24 +33,31 @@ final class AppModelTests: XCTestCase {
             paths: paths)
     }
 
-    /// A video shared from another app waits for a new chat as a file; one
-    /// over the limit says so and waits for nothing.
-    func testASharedVideoWaitsForANewChatAndATooLargeOneSaysWhy() throws {
+    /// A file shared from another app waits for a new chat: one this device
+    /// can't read as a video goes as a file, one past the upload limit says why.
+    func testASharedFileWaitsForANewChatAndATooLargeOneSaysWhy() async throws {
         let model = model()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let clip = directory.appendingPathComponent("clip.mp4")
         try Data(repeating: 1, count: 64).write(to: clip)
         model.receiveShared(clip)
+        let shared = await wait { model.shared != nil && model.preparing == 0 }
+        XCTAssertTrue(shared)
         XCTAssertEqual(model.shared?.count, 1)
         XCTAssertEqual(model.shared?.first?.kind, .document)
         XCTAssertEqual(model.shared?.first?.mime, "video/mp4")
         XCTAssertEqual(model.shared?.first?.fileName, "clip.mp4")
         model.shared = nil
-        let long = directory.appendingPathComponent("long.mov")
-        try Data(count: DocumentPreparation.maxBytes + 1).write(to: long)
-        model.receiveShared(long)
+        let huge = directory.appendingPathComponent("huge.pdf")
+        FileManager.default.createFile(atPath: huge.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: huge)
+        try handle.truncate(atOffset: UInt64(FilePreparation.maxBytes + 1))
+        try handle.close()
+        model.receiveShared(huge)
+        let said = await wait { model.toast != nil && model.preparing == 0 }
+        XCTAssertTrue(said)
         XCTAssertNil(model.shared)
-        XCTAssertEqual(model.toast?.text, "long.mov: Attachments must be at most 20 MB.")
+        XCTAssertEqual(model.toast?.text, "huge.pdf: Attachments must be at most 256 MB.")
     }
 
     /// A network the test changes by hand.
