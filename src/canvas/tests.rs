@@ -613,6 +613,38 @@ fn a_project_takes_the_color_it_is_given() {
 }
 
 #[test]
+fn a_project_off_the_canvas_keeps_the_color_it_is_given() {
+    let mut saved = Saved::default();
+    let members = vec![member("k0", "live")];
+    assert!(set_color(&mut saved, "ended", 5, 1));
+    assert!(set_color(
+        &mut saved,
+        &shared_project("ana", "theirs"),
+        3,
+        1
+    ));
+    assert!(!prune(&mut saved, &members));
+    color(&mut saved, &["live".to_owned(), "ended".to_owned()], 2);
+    assert_eq!(saved.projects["ended"].color, 5, "it keeps it once live");
+    assert_eq!(saved.projects[&shared_project("ana", "theirs")].color, 3);
+}
+
+#[test]
+fn recolor_refuses_a_color_or_name_it_cannot_keep() {
+    for (project, color) in [
+        ("p", 12),
+        ("", 1),
+        ("a\nb", 1),
+        (&"p".repeat(MAX_PROJECT + 1) as &str, 1),
+    ] {
+        assert!(
+            recolor(project, color, &[], 0).is_err(),
+            "{project:?} {color}"
+        );
+    }
+}
+
+#[test]
 fn a_schedule_note_sits_above_the_windows_it_started() {
     let note = Member {
         note: true,

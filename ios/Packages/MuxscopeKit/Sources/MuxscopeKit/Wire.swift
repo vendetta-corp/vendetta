@@ -2150,6 +2150,21 @@ public struct WireCanvasNote: Codable, Equatable, Sendable {
 	}
 }
 
+/// A project's own colour, as `canvas_color` set it or the board gave it.
+public struct WireCanvasColor: Codable, Equatable, Sendable {
+	public let project: String
+	/// Another person's shared project: their name, as on its frame.
+	public let person: String?
+	/// 0 to 11: hue `45 + 30 × color` degrees.
+	public let color: UInt32
+
+	public init(project: String, person: String?, color: UInt32) {
+		self.project = project
+		self.person = person
+		self.color = color
+	}
+}
+
 /// The canvas: every live agent as a window on a board, in one frame per
 /// project. Positions and sizes are in terminal cells.
 public struct WireCanvas: Codable, Equatable, Sendable {
@@ -2158,12 +2173,16 @@ public struct WireCanvas: Codable, Equatable, Sendable {
 	public let frames: [WireCanvasFrame]
 	/// What started windows besides the owner and other agents.
 	public let notes: [WireCanvasNote]?
+	/// Every project colour the server keeps, frame or not, so lists colour
+	/// projects with no live agent.
+	public let colors: [WireCanvasColor]?
 
-	public init(as_of_ms: Int64, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote]?) {
+	public init(as_of_ms: Int64, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote]?, colors: [WireCanvasColor]?) {
 		self.as_of_ms = as_of_ms
 		self.windows = windows
 		self.frames = frames
 		self.notes = notes
+		self.colors = colors
 	}
 }
 

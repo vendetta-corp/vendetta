@@ -1988,6 +1988,22 @@ pub struct Canvas {
     /// What started windows besides the owner and other agents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<CanvasNote>,
+    /// Every project colour the server keeps, frame or not, so lists colour
+    /// projects with no live agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<CanvasColor>,
+}
+
+/// A project's own colour, as `canvas_color` set it or the board gave it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasColor {
+    pub project: String,
+    /// Another person's shared project: their name, as on its frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// 0 to 11: hue `45 + 30 × color` degrees.
+    pub color: u32,
 }
 
 /// A note on the board for what started agents: a schedule. It sits in the

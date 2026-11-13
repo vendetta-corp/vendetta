@@ -3028,6 +3028,18 @@ fn canvas(value: &Value) -> wire::Canvas {
                 shared_by: frame["shared_by"].as_str().map(str::to_owned),
             })
             .collect(),
+        colors: items(&value["colors"])
+            .iter()
+            .filter_map(|entry| {
+                Some(wire::CanvasColor {
+                    project: entry["project"].as_str()?.to_owned(),
+                    person: entry["person"].as_str().map(str::to_owned),
+                    color: u32::try_from(entry["color"].as_u64()?)
+                        .ok()
+                        .filter(|color| *color < 12)?,
+                })
+            })
+            .collect(),
     }
 }
 

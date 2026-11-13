@@ -1357,6 +1357,15 @@ export interface CanvasNote {
 	h: number;
 }
 
+/** A project's own colour, as `canvas_color` set it or the board gave it. */
+export interface CanvasColor {
+	project: string;
+	/** Another person's shared project: their name, as on its frame. */
+	person?: string;
+	/** 0 to 11: hue `45 + 30 × color` degrees. */
+	color: number;
+}
+
 /**
  * The canvas: every live agent as a window on a board, in one frame per
  * project. Positions and sizes are in terminal cells.
@@ -1367,6 +1376,11 @@ export interface Canvas {
 	frames: CanvasFrame[];
 	/** What started windows besides the owner and other agents. */
 	notes?: CanvasNote[];
+	/**
+	 * Every project colour the server keeps, frame or not, so lists colour
+	 * projects with no live agent.
+	 */
+	colors?: CanvasColor[];
 }
 
 export interface CanvasMove {
