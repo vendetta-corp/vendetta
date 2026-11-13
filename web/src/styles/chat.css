@@ -86,6 +86,18 @@
   display: flex;
   flex-direction: column;
 }
+/* A row off screen is not laid out: a long chat, and each page of earlier
+   messages it shows, costs what is on screen. A row in use shows what
+   overflows it, its actions and notes. */
+.chat__item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+.chat__item:hover,
+.chat__item:focus-within,
+.chat__item:has(.is-swiping) {
+  content-visibility: visible;
+}
 .chat__bottom {
   position: relative;
   display: flex;
