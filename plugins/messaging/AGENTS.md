@@ -4,7 +4,7 @@ Rules for `plugins/messaging` (Telegram, Discord, routing, checkpoints, voice no
 
 ## Files
 
-- `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
+- `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command. `src/router.rs` holds the router's state and loop; each owner input goes through `src/input.rs`'s stages in order (callbacks, slash commands, target conversation, exact agent with its guards, guarded submission), and areas of the router sit in their own `#[path]` files beside it.
 
 ## Behavior to preserve
 
