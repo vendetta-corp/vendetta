@@ -117,8 +117,9 @@
   color: var(--q-faint);
   font-weight: 400;
 }
-.working__tool .tool-line__dot {
-  display: none;
+/* The call in flight in the running tone; a done one dims with its name. */
+.working__tool .tool-line__icon {
+  color: var(--tone-live);
 }
 .working__toggle:disabled {
   cursor: default;

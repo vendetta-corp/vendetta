@@ -1,9 +1,9 @@
 // Agent Markdown: headings, lists, quotes, tables, tool lines, and code with
 // copy. Long text shows a part (the start, or for live progress the end).
-import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
-import type { MentionLink } from "../kit/models";
+import { type MentionLink, type ToolKind, kindOf } from "../kit/models";
 import { parseReference, webLink } from "../kit/references";
 import { appLink, store, useApp } from "../model/store";
 import { cx } from "./common";
@@ -203,12 +203,27 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
 
 /** A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`; `more` counts other calls in flight beside it.
  *  A `done` call is the last one the agent made, dimmed, as it thinks before the next. */
+const TOOL_ICONS: Record<ToolKind, typeof Wrench> = {
+  terminal: SquareTerminal,
+  read: FileText,
+  edit: FilePen,
+  search: Search,
+  web: Globe,
+  agent: Users,
+  todo: ListChecks,
+  other: Wrench,
+};
+
+/** A tool call's icon: what its tool does, as the shared kit tells by its name. */
+export function ToolIcon({ name, className, size = 13 }: { name: string; className?: string; size?: number }) {
+  const Icon = TOOL_ICONS[kindOf(name)];
+  return <Icon className={className} size={size} strokeWidth={2} aria-hidden data-kind={kindOf(name)} />;
+}
+
 export function ToolLine({ name, detail, more = 0, done, title, className }: { name: string; detail?: string; more?: number; done?: boolean; title?: string; className?: string }) {
   return (
     <span className={cx("tool-line", done && "is-done", className)} title={title ?? (detail ? `${name}(${detail})` : name)}>
-      <svg className="tool-line__dot" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
-        <circle cx="4" cy="4" r="4" fill="currentColor" />
-      </svg>
+      <ToolIcon name={name} className="tool-line__icon" />
       <span className="tool-line__name">
         {name}
         {/* Read straight after the name or its summary, with no space before the comma: never "AskUserQuestion , done". */}

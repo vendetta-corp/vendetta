@@ -4,7 +4,7 @@ import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable, withoutToolCalls } from "./rust";
+import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable, toolCallLine, toolKind, withoutToolCalls } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom, parseShareTo, parseShared } from "./sharing";
 
@@ -258,6 +258,31 @@ export function currentTool(tools: ToolCall[]): { call: ToolCall; more: number }
 /** A tool call as Claude Code writes it: `Bash(cargo test)`. */
 export function toolText(call: ToolCall): string {
   return call.detail ? `${call.name}(${call.detail})` : call.name;
+}
+
+/** What a tool does, for its icon. */
+export type ToolKind = "terminal" | "read" | "edit" | "search" | "web" | "agent" | "todo" | "other";
+
+/** What a tool does, by its name, as the shared kit tells. */
+export function kindOf(name: string): ToolKind {
+  return toolKind(name) as ToolKind;
+}
+
+/** One tool-call line (`⏺ Bash(cargo test)`) as its call; none for any other line. */
+export function parseToolLine(line: string): ToolCall | undefined {
+  if (!line.includes("\u23FA")) return undefined;
+  const parts = toolCallLine(line);
+  if (!parts) return undefined;
+  return parts.length > 1 ? { name: parts[0], detail: parts[1] } : { name: parts[0] };
+}
+
+/** The newest tool call in a text, as words without its line's mark. */
+function newestToolText(text: string): string {
+  for (const line of text.split(/\r?\n/).reverse()) {
+    const call = parseToolLine(line);
+    if (call) return toolText(call);
+  }
+  return "";
 }
 
 /** A chat's picture: an emoji, or an image blob `fetch` returns. */
@@ -852,7 +877,8 @@ export function onlyThought(message: Message): boolean {
  */
 export function rowPreview(latest: Message | undefined, state: AgentState): string {
   if (!latest || state === "starting" || (state !== "running" && onlyThought(latest))) return stateLabel[state];
-  return preview(latest);
+  // A turn that has only called tools says the newest call, without its mark.
+  return preview(latest) || newestToolText(latest.responses?.length ? (said(latest).at(-1) ?? "") : latest.text);
 }
 
 /** A text message without text, media, marks, or buttons. */

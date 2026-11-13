@@ -2,14 +2,14 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, reloadWords, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
-import { Markdown, StyledText } from "./Markdown";
+import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
 import { chatMedia } from "../model/viewer";
@@ -40,6 +40,8 @@ function single(row?: ChatRow): Message | undefined {
 function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; active: boolean; open: boolean; onToggle: () => void }) {
   const last = run[run.length - 1];
   const line = active && !open ? latestLine(last) : "";
+  // A tool call shows as one, with its icon, never as its line's mark.
+  const call = line ? parseToolLine(line) : undefined;
   return (
     <button type="button" className={cx("folded", active && "is-active")} onClick={onToggle} aria-expanded={open}>
       {active ? <Dots /> : <MessageSquareText size={15} aria-hidden />}
@@ -47,7 +49,11 @@ function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; acti
         <span className="folded__count">
           {run.length} in-between {run.length === 1 ? "response" : "responses"}
         </span>
-        {line && <span className={cx("folded__line", last.thought && "is-thinking")}>{line}</span>}
+        {call ? (
+          <ToolLine className="folded__line folded__tool" name={call.name} detail={call.detail} />
+        ) : (
+          line && <span className={cx("folded__line", last.thought && "is-thinking")}>{line}</span>
+        )}
       </span>
       <ChevronDown size={15} className={cx("folded__chevron", open && "is-open")} aria-hidden />
     </button>

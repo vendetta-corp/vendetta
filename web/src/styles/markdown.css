@@ -195,7 +195,7 @@
   font-size: var(--text-sm);
   font: 400 var(--text-xs) / 1.5 var(--font-mono);
 }
-.tool-line__dot {
+.tool-line__icon {
   flex: none;
   align-self: center;
   color: var(--color-live);
@@ -237,9 +237,9 @@
 .md > .tool-line + .tool-line {
   margin-top: -0.65em;
 }
-/* Each call's dot in the running tone, as the chooser draws it. */
-.md > .tool-line .tool-line__dot {
-  color: var(--tone-live);
+/* A past call's icon, quiet beside its verb. */
+.md > .tool-line .tool-line__icon {
+  color: var(--q-muted);
 }
 .md > .tool-line .tool-line__name {
   font: 500 var(--text-sm) / 1.5 var(--font-body);
@@ -249,7 +249,7 @@
   margin-left: -4px;
 }
 /* The last call made, while the agent thinks before the next: "last did", not "doing now". */
-.tool-line.is-done :is(.tool-line__dot, .tool-line__name) {
+.tool-line.is-done :is(.tool-line__icon, .tool-line__name) {
   color: var(--color-muted);
 }
 .tool-line.is-done .tool-line__name {
