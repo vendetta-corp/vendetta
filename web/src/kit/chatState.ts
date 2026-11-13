@@ -502,6 +502,35 @@ export function markAllRead(state: ChatState, topic?: string): [ChatState, numbe
   return [next, report.upto ?? undefined];
 }
 
+/** The marker that marks a chat read, when its newest agent message is past the current one (the engine's rule). */
+export function unreadUpto(state: ChatState, topic?: string): number | undefined {
+  const list = state.messages[key(topic)] ?? [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    if (m.from === "agent" && numericId(m) > 0) return numericId(m) > readMarker(state, topic) ? numericId(m) : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The chats Mark as Read covers, each once, as the shared kit says: each of
+ * `chats` with its team at any depth, wherever its members run, and each of
+ * `projects` as entering it shows it, exited and muted chats included.
+ */
+export function readCovers(state: ChatState, chats: readonly string[] = [], projects: readonly string[] = []): string[] {
+  const topics = Object.values(state.topics).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return JSON.parse(
+    kit.treeReadCovers(
+      JSON.stringify({
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared })),
+        groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
+        chats,
+        projects,
+      }),
+    ),
+  ) as string[];
+}
+
 /** The agent's live messages past the read marker, as the engine counts them. */
 export function unread(state: ChatState, topic?: string): number {
   const read = readMarker(state, topic);

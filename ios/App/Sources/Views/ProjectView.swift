@@ -149,9 +149,13 @@ struct ProjectView: View {
             }
             }
             // Its Color, and in Simple mode otherwise only what a container project has: Share and its Machine.
-            if colorTarget != nil || offersSharing {
+            if colorTarget != nil || offersSharing || model.hasUnread(projects: [project]) {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        if model.hasUnread(projects: [project]) {
+                            Button("Mark as Read", systemImage: "envelope.open") { model.markRead(projects: [project]) }
+                                .accessibilityIdentifier("project-read")
+                        }
                         if let target = colorTarget {
                             ProjectColorMenu(project: target.project, person: target.person)
                         }

@@ -67,6 +67,16 @@ final class SimpleModeTests: XCTestCase {
         }
     }
 
+    func testMarkAsReadLeadsTheMenuOnlyWithSomethingUnread() {
+        let chat = Topic(id: "lead", title: "Lead", state: .idle, manager: true)
+        for simple in [false, true] {
+            XCTAssertFalse(ChatAction.menu(for: chat, interrupt: true, pinned: false, simple: simple).joined().contains(.read))
+            let menu = ChatAction.menu(for: chat, interrupt: true, pinned: false, simple: simple, unread: true)
+            // Right after the voice note.
+            XCTAssertEqual(Array(menu.last?.prefix(2) ?? []), [.voiceNote, .read], "\(simple): \(menu)")
+        }
+    }
+
     func testSimpleMenusLeaveAdvancedActionsOut() {
         let chats = [
             Topic(id: "own", title: "Own", state: .running),

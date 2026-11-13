@@ -218,11 +218,13 @@ export function handlePress(ws: any, frame: J) {
   return out(ws, JSON.stringify({ type: "toast", text: "Reply with your answer" }));
 }
 
+/** One chat's marker, or `reads`: many at once, each its own `read` event, as the server does. */
 export function handleRead(ws: any, frame: J) {
-  if (frame.topic && topics[frame.topic]) {
-    topics[frame.topic].read = frame.upto;
+  const reads: J[] = Array.isArray(frame.reads) ? frame.reads : [frame];
+  for (const read of reads) {
+    if (read.topic && topics[read.topic]) topics[read.topic].read = read.upto;
+    emit({ type: "read", topic: read.topic ?? null, upto: read.upto });
   }
-  emit({ type: "read", topic: frame.topic ?? null, upto: frame.upto });
   return;
 }
 

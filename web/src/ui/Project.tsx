@@ -1,6 +1,6 @@
 // One project with all of its agents: live chats, exited chats, and exited
 // conversations to resume, plus its tasks, schedules, and pin.
-import { CalendarClock, ChevronDown, ListChecks, Palette, Pin, PinOff, Plus, Search } from "lucide-react";
+import { CalendarClock, ChevronDown, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import type { Topic } from "../kit/models";
@@ -124,7 +124,12 @@ export function Project({ project }: { project: string }) {
         <h1>{project}</h1>
         <span className="screen__spacer" />
         <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
-        <ProjectColorButton project={project} group={group} />
+        {store.hasUnread({ projects: [project] }) && (
+          <Button variant="ghost" icon={<MailOpen size={16} />} onClick={() => store.markReadAll({ projects: [project] })}>
+            Mark as read
+          </Button>
+        )}
+                <ProjectColorButton project={project} group={group} />
         {!simple && (
           <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
             {pinned ? "Unpin project" : "Pin project"}

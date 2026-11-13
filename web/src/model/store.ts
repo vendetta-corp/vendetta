@@ -1662,6 +1662,36 @@ export class AppStore {
     this.changed();
   }
 
+  /** Whether Mark as Read for these would mark anything. */
+  hasUnread(targets: { chats?: string[]; projects?: string[] }): boolean {
+    return chat.readCovers(this.state, targets.chats, targets.projects).some((topic) => chat.unreadUpto(this.state, topic) !== undefined);
+  }
+
+  /**
+   * Mark as Read for chats, managers, projects, or a selection: every chat
+   * they cover, each once, in one `read`. The toast says how many had
+   * anything unread; returns that.
+   */
+  markReadAll(targets: { chats?: string[]; projects?: string[] }): number {
+    const reads: { topic: string; upto: string }[] = [];
+    let state = this.state;
+    for (const topic of chat.readCovers(state, targets.chats, targets.projects)) {
+      const [next, upto] = chat.markAllRead(state, topic);
+      if (upto === undefined) continue;
+      state = next;
+      reads.push({ topic, upto: String(upto) });
+    }
+    if (reads.length > 0) {
+      this.state = state;
+      this.sendFrame({ type: "read", reads });
+      this.updateBadge();
+      this.scheduleSave();
+      this.changed();
+    }
+    this.showToast(reads.length === 0 ? "Nothing unread" : reads.length === 1 ? "Marked 1 chat as read" : `Marked ${reads.length} chats as read`);
+    return reads.length;
+  }
+
   private setForeground(value: boolean) {
     if (value === this.foreground) return;
     this.foreground = value;

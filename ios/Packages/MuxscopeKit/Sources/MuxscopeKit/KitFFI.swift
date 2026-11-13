@@ -8766,6 +8766,20 @@ public func treeMatching(rows: [KitTreeRow], titles: [String], query: String) ->
 })
 }
 /**
+ * Which chats Mark as Read covers, by ID, each once: each of `chats` with its
+ * team at any depth, and each of `projects` as entering it shows it.
+ */
+public func treeReadCovers(topics: [KitTreeTopic], groups: [KitGroup], chats: [String], projects: [String]) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_tree_read_covers(
+        FfiConverterSequenceTypeKitTreeTopic.lower(topics),
+        FfiConverterSequenceTypeKitGroup.lower(groups),
+        FfiConverterSequenceString.lower(chats),
+        FfiConverterSequenceString.lower(projects),$0
+    )
+})
+}
+/**
  * `activity` and `states` by the rows' topic indexes.
  */
 public func treeSimple(rows: [KitTreeRow], activity: [Int64], states: [String], expanded: Bool) -> KitSimpleChats  {
@@ -9333,6 +9347,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_tree_matching() != 13204) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_tree_read_covers() != 438) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_tree_simple() != 41068) {

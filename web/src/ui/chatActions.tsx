@@ -193,7 +193,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         // Ephemeral and kept exclude each other: Muxscope clears the other.
         return { label: topic.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: topic.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling, onSelect: () => void store.ephemeralAgent({ topic: topic.id }, !topic.ephemeral) };
       case "read":
-        return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
+        return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markReadAll({ chats: [topic.id] }) };
       case "usage":
         return { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) };
       case "terminal":
@@ -236,7 +236,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
   return {
     swipes,
     onContextMenu: menu.fromContext,
