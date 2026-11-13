@@ -12,7 +12,8 @@
         "updated_ms": 1,
         "conversation_key": "c-rate",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-rate"
       },
       {
         "id": "id-c-checkout",
@@ -24,7 +25,8 @@
         "updated_ms": 1,
         "conversation_key": "c-checkout",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-checkout"
       }
     ],
     "running": [
@@ -38,7 +40,8 @@
         "updated_ms": 1,
         "conversation_key": "c-flaky",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-flaky"
       },
       {
         "id": "id-c-react",
@@ -50,7 +53,8 @@
         "updated_ms": 1,
         "conversation_key": "c-react",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-react"
       },
       {
         "id": "id-c-pg",
@@ -62,7 +66,8 @@
         "updated_ms": 1,
         "conversation_key": "c-pg",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-pg"
       }
     ],
     "ready": [
@@ -76,7 +81,8 @@
         "updated_ms": 1,
         "conversation_key": "c-master",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-master"
       },
       {
         "id": "id-c-review",
@@ -88,7 +94,8 @@
         "updated_ms": 1,
         "conversation_key": "c-review",
         "kept": false,
-        "ephemeral": false
+        "ephemeral": false,
+        "topic": "t-review"
       }
     ],
     "ended": [
@@ -177,7 +184,8 @@
         "claude",
         "codex",
         "omp"
-      ]
+      ],
+      "managers": []
     },
     {
       "name": "projects picked",
@@ -210,7 +218,8 @@
         "claude",
         "codex",
         "omp"
-      ]
+      ],
+      "managers": []
     },
     {
       "name": "provider picked",
@@ -239,7 +248,8 @@
         "claude",
         "codex",
         "omp"
-      ]
+      ],
+      "managers": []
     },
     {
       "name": "search ignores case and accents, in title, detail, project, provider",
@@ -264,7 +274,8 @@
         "claude",
         "codex",
         "omp"
-      ]
+      ],
+      "managers": []
     },
     {
       "name": "search by project with a project filter",
@@ -298,6 +309,241 @@
         "claude",
         "codex",
         "omp"
+      ],
+      "managers": []
+    },
+    {
+      "name": "a manager with its whole team: members, a member's own team, and a member with two managers",
+      "filter": {
+        "managers": [
+          "t-review"
+        ],
+        "teams": {
+          "t-rate": [
+            "t-review"
+          ],
+          "t-flaky": [
+            "t-review"
+          ],
+          "t-pg": [
+            "t-flaky"
+          ],
+          "t-react": [
+            "t-other",
+            "t-review"
+          ],
+          "t-a": [
+            "t-b"
+          ],
+          "t-b": [
+            "t-a"
+          ],
+          "t-checkout": [
+            "t-a"
+          ]
+        }
+      },
+      "lanes": {
+        "needs": [
+          "c-rate"
+        ],
+        "working": [
+          "c-flaky",
+          "c-react",
+          "c-pg"
+        ],
+        "ready": [
+          "c-review"
+        ],
+        "ended": []
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ],
+      "managers": [
+        "t-flaky",
+        "t-review"
+      ]
+    },
+    {
+      "name": "a sub-team alone",
+      "filter": {
+        "managers": [
+          "t-flaky"
+        ],
+        "teams": {
+          "t-rate": [
+            "t-review"
+          ],
+          "t-flaky": [
+            "t-review"
+          ],
+          "t-pg": [
+            "t-flaky"
+          ],
+          "t-react": [
+            "t-other",
+            "t-review"
+          ],
+          "t-a": [
+            "t-b"
+          ],
+          "t-b": [
+            "t-a"
+          ],
+          "t-checkout": [
+            "t-a"
+          ]
+        }
+      },
+      "lanes": {
+        "needs": [],
+        "working": [
+          "c-flaky",
+          "c-pg"
+        ],
+        "ready": [],
+        "ended": []
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ],
+      "managers": [
+        "t-flaky",
+        "t-review"
+      ]
+    },
+    {
+      "name": "a team and a project",
+      "filter": {
+        "managers": [
+          "t-review"
+        ],
+        "projects": [
+          "infra"
+        ],
+        "teams": {
+          "t-rate": [
+            "t-review"
+          ],
+          "t-flaky": [
+            "t-review"
+          ],
+          "t-pg": [
+            "t-flaky"
+          ],
+          "t-react": [
+            "t-other",
+            "t-review"
+          ],
+          "t-a": [
+            "t-b"
+          ],
+          "t-b": [
+            "t-a"
+          ],
+          "t-checkout": [
+            "t-a"
+          ]
+        }
+      },
+      "lanes": {
+        "needs": [],
+        "working": [
+          "c-pg"
+        ],
+        "ready": [],
+        "ended": []
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ],
+      "managers": [
+        "t-flaky",
+        "t-review"
+      ]
+    },
+    {
+      "name": "two managers picked, one of them in a cycle of managers",
+      "filter": {
+        "managers": [
+          "t-flaky",
+          "t-a"
+        ],
+        "teams": {
+          "t-rate": [
+            "t-review"
+          ],
+          "t-flaky": [
+            "t-review"
+          ],
+          "t-pg": [
+            "t-flaky"
+          ],
+          "t-react": [
+            "t-other",
+            "t-review"
+          ],
+          "t-a": [
+            "t-b"
+          ],
+          "t-b": [
+            "t-a"
+          ],
+          "t-checkout": [
+            "t-a"
+          ]
+        }
+      },
+      "lanes": {
+        "needs": [
+          "c-checkout"
+        ],
+        "working": [
+          "c-flaky",
+          "c-pg"
+        ],
+        "ready": [],
+        "ended": []
+      },
+      "projects": [
+        "atlas-api",
+        "atlas-web",
+        "hub",
+        "infra"
+      ],
+      "providers": [
+        "claude",
+        "codex",
+        "omp"
+      ],
+      "managers": [
+        "t-flaky",
+        "t-review"
       ]
     }
   ]
