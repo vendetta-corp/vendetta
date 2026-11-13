@@ -177,6 +177,15 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectSession.launchable([], containers: []), [])
     }
 
+    /// The Master runs alone in its project: no new agent is offered it.
+    func testTheMastersProjectIsNotOffered() {
+        let listed = [ProjectSession(name: "master", cwd: "/home/nora/master")]
+        XCTAssertEqual(
+            ProjectSession.launchable(listed, containers: [container("master"), container("pinebox")], masterProject: "master")
+                .map(\.name),
+            ["pinebox"])
+    }
+
     func testAContainerProjectStillBeingMadeIsNotOffered() {
         XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", .absent)]), [])
         XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", repo: "")]), [])

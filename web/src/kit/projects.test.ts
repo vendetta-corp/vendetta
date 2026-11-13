@@ -156,3 +156,29 @@ describe("a project's page search", () => {
     expect(ids(matchingRows(nested, "b"))).toEqual(["0lead", "1b", "2y"]);
   });
 });
+
+describe("the Master's project", () => {
+  // A person's Master runs in a container project of its own, which the server names.
+  const [state] = chat.apply(chat.emptyState(), {
+    type: "snapshot",
+    epoch: "e1",
+    seq: 1,
+    device: "d1",
+    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, master_project: "master" },
+    groups: [{ id: "g-master", name: "master" }],
+    topics: [{ ...topic("tm", "idle", "g-master", { master: true }), title: "Master" }],
+    messages: [],
+    root_read: "0",
+    queues: [],
+  });
+  const container = (name: string): Wire.ContainerProject => ({ name, state: "running", repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 1 });
+
+  it("is no project: the Master's own row stands for it", () => {
+    expect(state.masterProject).toBe("master");
+    const home = chat.withProjects(chat.tree(state), state, [container("master"), container("pinebox")]);
+    expect(home.master?.id).toBe("tm");
+    expect(home.sections.map((s) => s.title)).toEqual(["pinebox"]);
+    // Its past conversations are the Master's, not a project's.
+    expect(projectSummaries(state, home, [entry("h-old", "master", "exited", 100)]).map((p) => p.name)).toEqual(["pinebox"]);
+  });
+});

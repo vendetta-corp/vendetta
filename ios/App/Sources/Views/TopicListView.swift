@@ -206,7 +206,8 @@ struct TopicListView: View {
             listing.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
-                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: titles ? query : "")
+                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: titles ? query : "",
+                masterProject: listing.masterProject)
         if searching && scope.findsMessages && !found.hits.isEmpty {
             Section("Messages") {
                 ForEach(found.hits) { hit in
@@ -233,7 +234,9 @@ struct TopicListView: View {
             } else {
             // Each project's agents by state, exited ones counted too.
             let summaries = Dictionary(
-                ProjectSummary.list(tree: listing.tree(exited: true, starting: model.resumingTopics), history: model.history)
+                ProjectSummary.list(
+                    tree: listing.tree(exited: true, starting: model.resumingTopics), history: model.history,
+                    masterProject: listing.masterProject)
                     .map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             ForEach(tree.sections) { section in
                 let folded = query.isEmpty && collapsed.contains(section.title)
@@ -432,7 +435,8 @@ struct TopicListView: View {
         let tree = model.pins.arrange(listing.tree(filter: filter, exited: true, starting: model.resumingTopics))
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
-                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: filter)
+                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: filter,
+                masterProject: listing.masterProject)
         let sections = SimpleHome.sections(tree, activity: listing.lastActive)
         if let master = tree.master {
             RouteLink(route: .topic(master.id), highlight: false, button: true) {
@@ -2659,14 +2663,15 @@ struct ProjectList: View {
         let tree = model.pins.arrange(model.listing.tree(exited: true, starting: model.resumingTopics))
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: model.listing.groups,
-                received: Set((model.shares?.received ?? []).compactMap(\.group)))
+                received: Set((model.shares?.received ?? []).compactMap(\.group)),
+                masterProject: model.listing.masterProject)
         let statuses = Dictionary(tree.sections.compactMap { s in s.status.map { (s.title, $0) } }, uniquingKeysWith: { first, _ in first })
         let listing = model.listing
         let starting = model.resumingTopics
         // Each row counts what entering its project shows.
         let projects = ProjectSummary.list(tree: tree, history: model.history, query: query, topics: { name in
             listing.tree(starting: starting, project: name).sections.first { $0.title == name }?.topics ?? []
-        }, files: model.projectFiles)
+        }, files: model.projectFiles, masterProject: listing.masterProject)
         Section {
             ForEach(projects) { summary in
                 ProjectRow(summary: summary, pinned: model.pins.pinned(project: summary.name), status: statuses[summary.name]) {

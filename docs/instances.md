@@ -45,7 +45,8 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
   plugin reports it, else your own app address's, or `--tailnet-host`), their machines' names
   (`muxscope.ana.PROJECT`), limits, and image. `update` writes these tables again; any
   other table you add (their `[plugins.ntfy]`, say) stays.
-- Their Master: an agent in their `master` container project.
+- Their Master: an agent in their `master` container project, alone there. Their apps
+  show it as the Master's row only, never as a project, and it is not shared.
 - A pairing code, and with the Tailscale plugin their tailnet port and their own name
   (`muxscope-HOST-ana.TAILNET`) beside it, which becomes their address once a tailnet
   admin defines its Service and approves this machine as its host; `list` shows what it

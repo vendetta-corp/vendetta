@@ -68,14 +68,17 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
     /// chats, so they count. Each counts the chats `topics` gives for it, by
     /// default its tree section's; the projects view gives what entering the
     /// project shows, its members away from their manager included.
+    /// `masterProject`, whose past conversations are the Master's, comes only
+    /// from the tree.
     public static func list(
         tree: Tree, history: [HistoryEntry], query: String = "", topics: ((String) -> [Topic])? = nil,
-        files: ProjectFiles = ProjectFiles()
+        files: ProjectFiles = ProjectFiles(), masterProject: String? = nil
     ) -> [ProjectSummary] {
         var summaries = tree.sections.map {
             ProjectSummary(name: $0.title, topics: topics?($0.title) ?? $0.topics, history: history)
         }
         var known = Set(summaries.map(\.name))
+        if let masterProject { known.insert(masterProject) }
         for entry in history.sorted(by: { $0.updated > $1.updated }) where entry.exited && !entry.project.isEmpty {
             guard known.insert(entry.project).inserted else { continue }
             summaries.append(ProjectSummary(name: entry.project, topics: [], history: history))

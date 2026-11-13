@@ -67,6 +67,8 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
  */
 export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
   const known = new Set(tree.sections.map((section) => section.title));
+  // The Master's past conversations are the Master's, not a project's.
+  if (state.masterProject) known.add(state.masterProject);
   const listed = tree.sections.map((section) => summarize(state, section.title, section, history));
   const latest = new Map<string, number>();
   for (const entry of history) {

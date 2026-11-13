@@ -71,6 +71,8 @@ pub(crate) struct Options {
     pub voice_max_seconds: u32,
     /// `[plugins.messaging.narration.rewrite]`.
     pub rewrite: Option<crate::narration::RewriteSettings>,
+    /// `[master] project`, empty without a Master.
+    pub master_project: String,
 }
 
 struct Shared {
@@ -104,6 +106,8 @@ struct Shared {
     web_push_key: Option<String>,
     /// This person is the admin, as the worker's `people` last said.
     admin: AtomicBool,
+    /// `[master] project`, empty without a Master.
+    master_project: String,
     stop: Arc<AtomicBool>,
 }
 
@@ -131,6 +135,7 @@ impl Shared {
             admin: self.admin.load(Ordering::Acquire),
             providers: Some(self.providers_version.load(Ordering::Acquire))
                 .filter(|version| *version > 0),
+            master_project: Some(self.master_project.clone()).filter(|project| !project.is_empty()),
         }
     }
 }
@@ -206,6 +211,7 @@ pub(crate) fn start(
         media_urls: Mutex::new(Default::default()),
         web_push_key,
         admin: AtomicBool::new(false),
+        master_project: options.master_project.clone(),
         stop,
     });
     // Unit tests' stand-in workers record every call; the watcher's would be among them.

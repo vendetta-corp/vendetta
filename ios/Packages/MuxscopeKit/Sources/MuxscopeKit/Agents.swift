@@ -140,14 +140,16 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     /// is not ready to.
     /// One the list still reads absent is ready once its create job is done:
     /// the list was read before the machine linked.
+    /// `masterProject`, where the Master runs alone, is not one.
     public static func launchable(
         _ projects: [ProjectSession], containers: [WireContainerProject], received: [WireReceivedShare] = [],
-        jobs: Jobs = Jobs()
+        jobs: Jobs = Jobs(), masterProject: String? = nil
     ) -> [ProjectSession] {
+        let projects = projects.filter { $0.name != masterProject }
         let listed = Set(projects.map(\.name))
         let ready = containers.filter {
             ($0.state != .absent || ProjectStatus(project: $0, jobs: jobs) == .running)
-                && !$0.repo.isEmpty && !listed.contains($0.name)
+                && !$0.repo.isEmpty && !listed.contains($0.name) && $0.name != masterProject
         }
         // Projects others share with this person, agents or not, while their Muxscope is linked.
         let shared = received.compactMap { share in

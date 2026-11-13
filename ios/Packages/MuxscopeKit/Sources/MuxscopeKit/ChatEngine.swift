@@ -78,6 +78,7 @@ extension ChatState {
         if voiceMaxSeconds != voice { voiceMaxSeconds = voice }
         if admin != s.admin { admin = s.admin }
         if providersVersion != Int(s.providersVersion) { providersVersion = Int(s.providersVersion) }
+        if masterProject != s.masterProject { masterProject = s.masterProject }
         if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
         for topic in report.topics {
             topics[topic.id] = Topic(kit: topic)

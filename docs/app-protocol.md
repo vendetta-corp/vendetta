@@ -46,7 +46,9 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
-manage [people](#people)), `groups`, `topics`, recent
+manage [people](#people); `master_project`: the project the Master runs in, which clients
+list as no project, on home, the projects view, or a new agent's choices, since the Master's
+own row stands for it; absent without a Master), `groups`, `topics`, recent
 `messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's

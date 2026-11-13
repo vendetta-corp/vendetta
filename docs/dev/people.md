@@ -44,7 +44,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
   what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
   control socket or another person's. Their Master is an agent in their `master` container
-  project. Removal plans list each machine and goes only as planned; `--keep-state` exports
+  project, alone there: the worker refuses a second agent in it and sharing it, and the apps
+  list it as no project, from `features.master_project`, never a literal name. Removal plans list each machine and goes only as planned; `--keep-state` exports
   volumes first.
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
   and machine targets; history: the history and overview; both with the shares; providers: their

@@ -35,10 +35,12 @@ extension Tree {
     /// own container projects, with how each machine is, and projects shared
     /// with them. They follow the projects with agents, which keep their place.
     /// `received` names the groups of shares this person still receives: a
-    /// share that ended leaves its group behind.
+    /// share that ended leaves its group behind. `masterProject`, the
+    /// project the Master runs in, is not added: the Master's own row stands
+    /// for it.
     public func withProjects(
         _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], received: Set<String> = [],
-        filter: String = ""
+        filter: String = "", masterProject: String? = nil
     ) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces)
         var shown = Set(sections.map(\.title))
@@ -53,7 +55,7 @@ extension Tree {
         for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy != nil && received.contains(group.id) {
             add(TreeSection(id: group.id, title: group.name, rows: []))
         }
-        for project in containers {
+        for project in containers where project.name != masterProject {
             let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "container:\(project.name)"
             add(TreeSection(id: id, title: project.name, rows: [], status: ProjectStatus(project: project, jobs: jobs)))
         }

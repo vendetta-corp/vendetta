@@ -141,11 +141,19 @@ export function rankProjects<P extends ProjectSession>(projects: readonly P[], q
  * container projects it does not list yet, as a fresh Muxscope has none of
  * the first until an agent starts in one. One being made is not ready to.
  */
-export function launchProjects(projects: readonly ProjectSession[], containers: readonly Wire.ContainerProject[], received: readonly Wire.ReceivedShare[] = [], jobs: readonly Wire.Job[] = []): LaunchProject[] {
+export function launchProjects(
+  all: readonly ProjectSession[],
+  containers: readonly Wire.ContainerProject[],
+  received: readonly Wire.ReceivedShare[] = [],
+  jobs: readonly Wire.Job[] = [],
+  masterProject?: string,
+): LaunchProject[] {
+  // The Master runs alone in its project.
+  const projects = all.filter((p) => p.name !== masterProject);
   const listed = new Set(projects.map((p) => p.name));
   // A create job that is done made it, though the list a moment behind still says absent.
   const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.instance && j.target === name)?.state === "done";
-  const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name));
+  const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== masterProject);
   // Projects others share with this person, agents or not, while their Muxscope is linked:
   // an agent there starts at the sharer's, named by the project's group here.
   const shared = received.filter((r): r is Wire.ReceivedShare & { group: string } => !!r.group && r.state === "linked");

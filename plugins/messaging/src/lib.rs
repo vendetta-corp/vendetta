@@ -1090,6 +1090,7 @@ impl Runtime {
                         teams: true,
                         voice_max_seconds: settings.voice.max_seconds,
                         rewrite: settings.narration.rewrite.clone(),
+                        master_project: master.project.clone(),
                     }),
                 )
             }));
@@ -1363,6 +1364,7 @@ mod tests {
                     teams: false,
                     voice_max_seconds: VoiceSettings::default().max_seconds,
                     rewrite: None,
+                    master_project: String::new(),
                 }),
             )
         };

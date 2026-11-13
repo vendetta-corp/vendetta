@@ -46,6 +46,26 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(home.sections.map(\.status), [.stopped, nil])
     }
 
+    /// A person's Master runs in a container project of its own; the Master's
+    /// row stands for it, so it is no project on home or the projects view.
+    func testTheMastersContainerProjectIsNoProject() {
+        let home = Tree(master: nil, sections: []).withProjects(
+            [container("master"), container("pinebox")], jobs: Jobs(), groups: [:], masterProject: "master")
+        XCTAssertEqual(home.sections.map(\.title), ["pinebox"])
+        // Its past conversations are the Master's too.
+        let ended = HistoryEntry(wire: WireHistoryEntry(
+            id: "h1", title: "Master", provider: "claude", project: "master", state: .exited, updated_ms: 1, topic: nil,
+            conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
+        XCTAssertEqual(ProjectSummary.list(tree: home, history: [ended], masterProject: "master").map(\.name), ["pinebox"])
+        XCTAssertEqual(ProjectSummary.list(tree: home, history: [ended]).map(\.name), ["pinebox", "master"])
+        // A project another person shares under the same name is still theirs to show.
+        let groups = ["g-ana-master": ProjectGroup(id: "g-ana-master", name: "master", sharedBy: "Ana")]
+        XCTAssertEqual(
+            Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: groups, received: ["g-ana-master"], masterProject: "master")
+                .sections.map(\.id),
+            ["g-ana-master"])
+    }
+
     func testASharedProjectWithoutChatsIsListedAndASearchFilters() {
         let groups = ["g-ana-recipes": ProjectGroup(id: "g-ana-recipes", name: "recipes", sharedBy: "Ana")]
         let tree = Tree(master: nil, sections: [])

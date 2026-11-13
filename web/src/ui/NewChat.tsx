@@ -26,9 +26,10 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   const containers = useApp((s) => s.containers[""]);
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
+  const masterProject = useApp((s) => s.state.masterProject);
   const projects = useMemo(
-    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], received ?? [], jobs) : undefined),
-    [listed, containers, received, jobs],
+    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], received ?? [], jobs, masterProject) : undefined),
+    [listed, containers, received, jobs, masterProject],
   );
   const options = useApp((s) => s.launchOptions);
   const online = useApp((s) => s.link.kind === "online");

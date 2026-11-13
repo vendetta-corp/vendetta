@@ -45,6 +45,8 @@ export interface ChatState {
   jobs?: Job[];
   /** The providers layer's version (`features.providers`); without it the provider screens hide. */
   providersVersion?: number;
+  /** The project the Master runs in: the lists show it as no project, as the Master's own row stands for it. */
+  masterProject?: string;
   /** What this person can connect or is given, as the newest `providers` event or list said. */
   providers?: Provider[];
   device?: string;
@@ -85,6 +87,7 @@ interface Scalars {
   webPushKey?: string;
   admin: boolean;
   providersVersion: number;
+  masterProject?: string | null;
 }
 
 type KitEffect =
@@ -128,6 +131,7 @@ function project(state: ChatState, report: Report): ChatState {
     webPushKey: s.webPushKey ?? undefined,
     admin: s.admin,
     providersVersion: s.providersVersion > 0 ? s.providersVersion : undefined,
+    masterProject: s.masterProject ?? undefined,
   };
   const same =
     (Object.keys(scalars) as (keyof ChatState)[]).every((k) => state[k] === scalars[k]) &&
@@ -608,7 +612,8 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
   for (const group of Object.values(state.groups)) {
     if (group.sharedBy && received.has(group.id)) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   }
-  for (const project of containers) {
+  // The Master's own row stands for the project it runs in.
+  for (const project of containers.filter((c) => c.name !== state.masterProject)) {
     const job = state.jobs?.find((j) => j.kind === "project_create" && !j.instance && j.target === project.name);
     // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
     // With no create running, one never finished: it failed, or a restart cut it off and the worker finishes it.

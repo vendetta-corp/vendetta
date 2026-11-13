@@ -121,6 +121,10 @@ describe("finding a project", () => {
 
 describe("launchProjects", () => {
   const container = (name: string, state = "running", repo = `/home/nora/projects/${name}`) => ({ name, state, repo, origin: "new", image_current: true, memory: "4g", agents: 0 }) as Parameters<typeof launchProjects>[1][number];
+  it("offers no new agent the Master's project, where it runs alone", () => {
+    const listed = [{ name: "master", cwd: "/home/nora/master" }];
+    expect(launchProjects(listed, [container("master"), container("pinebox")], [], [], "master").map((p) => p.name)).toEqual(["pinebox"]);
+  });
   it("adds the person's container projects the server does not list yet, after its own", () => {
     const listed = [{ name: "shop", cwd: "/home/nora/projects/shop" }];
     expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["shop", "groceries", "garden"]);

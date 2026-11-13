@@ -198,6 +198,9 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// The providers layer's version; 0 when the server has none, and the
     /// provider screens hide.
     public var providersVersion = 0
+    /// The project the Master runs in: the lists show it as no project, as
+    /// the Master's own row stands for it. Nil without a Master.
+    public var masterProject: String?
     /// How many messages' copies asked for with `get_message` are still on their way.
     public internal(set) var awaitingCopies = 0
 
@@ -212,7 +215,8 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.droppedQueues == b.droppedQueues && a.projectFiles == b.projectFiles && a.admin == b.admin
-            && a.providersVersion == b.providersVersion && a.awaitingCopies == b.awaitingCopies
+            && a.providersVersion == b.providersVersion && a.masterProject == b.masterProject
+            && a.awaitingCopies == b.awaitingCopies
     }
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
