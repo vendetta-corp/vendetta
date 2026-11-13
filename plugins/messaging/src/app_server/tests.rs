@@ -954,6 +954,9 @@ fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "create_agent" if params["project"] == "machine" => Some(Err(
+            "Documents cannot reach an agent in a project machine yet. Nothing was started.".into(),
+        )),
         "create_agent" => Some(Ok(json!({"conversation_key":"conv-new","prompted":true,
             "ephemeral":params["ephemeral"] == true,"pane":"%1"}))),
         _ => None,
@@ -1011,6 +1014,8 @@ fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
         sent["images"],
         json!([{"mime_type":"image/png","data":png}])
     );
+    // The prompt names files here, so a project machine refuses it.
+    assert_eq!(sent["files"], true);
     let prompt = sent["prompt"].as_str().unwrap();
     assert!(
         prompt.starts_with("Current document:\nOriginal filename (quoted): \"notes.txt\""),
@@ -1078,6 +1083,24 @@ fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
                 .count()),
         1
     );
+    // A project machine refuses files on this computer, as a chat's send does;
+    // the files written for it go.
+    let cache = fixture.directory.join("messaging-app-native-owner.media");
+    let before = std::fs::read_dir(&cache).unwrap().count();
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"m","action":"create","args":{"cwd":"/tmp",
+            "project":"machine","attachments":[notes]}}),
+    );
+    let refused = next_of(&mut socket, "agents_result");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Documents cannot reach")),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_dir(&cache).unwrap().count(), before);
 }
 
 #[test]

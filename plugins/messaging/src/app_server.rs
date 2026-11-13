@@ -2007,6 +2007,7 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
     }
     // Documents as a chat's send gives them: private files in the app
     // router's cache, the prompt naming each after its quoted metadata.
+    let mut written = Vec::new();
     let documents: Vec<&Attachment> = first
         .attachments
         .iter()
@@ -2021,6 +2022,7 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
         let mut entries = Vec::new();
         for document in documents {
             let path = cache.put_document(&document.bytes, document.file_name.as_deref())?;
+            written.push(path.clone());
             // The caption belongs to the first attachment, as in an album.
             let caption = std::ptr::eq(document, &first.attachments[0])
                 .then_some(first.text.as_deref())
@@ -2037,9 +2039,23 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
             &entries,
             first.text.as_deref().unwrap_or_default()
         ));
+        arguments["files"] = json!(true);
     }
-    let mut value = muxscope_protocol::Client::connect(&worker.control, "messaging")?
-        .call_timeout("create_agent", arguments, RUN_TIMEOUT)?;
+    let created = muxscope_protocol::Client::connect(&worker.control, "messaging")
+        .and_then(|client| client.call_timeout("create_agent", arguments, RUN_TIMEOUT));
+    let mut value = match created {
+        Ok(value) => value,
+        Err(error) => {
+            // Refused, as for a project machine: no agent reads them. An
+            // uncertain call may have started one that does.
+            if !muxscope_protocol::uncertain(&error) {
+                for path in written {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            return Err(error);
+        }
+    };
     if value["prompted"] == true
         && let Some(conversation) = value["conversation_key"].as_str()
     {

@@ -851,8 +851,9 @@ comes once it names its conversation, for OMP after its first turn, so find it b
 `conversation_key`. When the chat appears, it shows the first message as the owner's, as
 a sent message looks (the caption, its photos and files, or the voice note with its
 `transcript`); the transcript's copy of the prompt shares its `same` key, so it shows once.
-Refused with `manager: true` (a manager's first message is its `task`) and a terminal
-placement.
+Refused with `manager: true` (a manager's first message is its `task`), a terminal
+placement, and documents for a [project machine](machines.md)'s agent, as `send` refuses
+them; nothing starts then.
 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
 and replies `{conversation_key, muted}`; every device gets the chat's `topic`
