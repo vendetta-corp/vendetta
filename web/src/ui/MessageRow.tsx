@@ -19,7 +19,6 @@ import { markableItems, openMarks } from "./MarkEditor";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
-import { ReplyHint, useSwipeToReply } from "./touch";
 import { canShare, shareText } from "./share";
 
 /** Collapsed long messages show about this much; they start expanded. */
@@ -508,8 +507,6 @@ export const MessageRow = memo(function MessageRow({
   const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
   const paused = useApp((s) => s.speaker.paused);
   const menu = useMenu();
-  // A finger swiped right across a message replies to it.
-  const swipe = useSwipeToReply(!preview && onReply ? () => onReply(message) : undefined);
   /** The row its menu stays with while replies move it. */
   const rowRef = useRef<HTMLDivElement>(null);
   // A dropped prompt is sent again, as a new message, only while the chat takes one.
@@ -593,10 +590,9 @@ export const MessageRow = memo(function MessageRow({
   return (
     <div
       ref={rowRef}
-      className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced", swipe.offset > 0 && "is-swiping")}
+      className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
       data-message={message.id}
       onPointerDown={(event) => {
-        swipe.onPointerDown(event);
         // A press held on a touch screen opens the menu, as a long press does on iOS: Safari sends no contextmenu for one.
         if (!preview && event.pointerType === "touch" && !(event.target as HTMLElement).closest("a[href]")) menu.fromHold(event);
       }}
@@ -608,8 +604,7 @@ export const MessageRow = memo(function MessageRow({
         if (!preview && onReply && !(event.target as HTMLElement).closest("button, a, input, iframe, pre, .md-table")) onReply(message);
       }}
     >
-      <ReplyHint offset={swipe.offset} />
-      <div className="message__stack" style={swipe.offset ? { transform: `translateX(${swipe.offset}px)` } : undefined}>
+      <div className="message__stack">
         {target && <ReplyQuote message={target} onClick={onJump ? () => onJump(target.id) : undefined} />}
         {owner && message.page && (
           <span className="from-page">

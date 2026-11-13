@@ -94,8 +94,7 @@
   contain-intrinsic-size: auto 120px;
 }
 .chat__item:hover,
-.chat__item:focus-within,
-.chat__item:has(.is-swiping) {
+.chat__item:focus-within {
   content-visibility: visible;
 }
 .chat__bottom {

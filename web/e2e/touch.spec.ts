@@ -1,4 +1,4 @@
-// The web client on a phone's touch screen: swipe to reply, swipe actions,
+// The web client on a phone's touch screen: swipe actions,
 // pull to refresh, the calendar's day swipe, dragging pins, and the board.
 import { type Locator, type Page, expect, test } from "@playwright/test";
 
@@ -70,25 +70,17 @@ async function swipeOn(page: Page, target: Locator, dx: number, dy = 0, still?: 
   await swipe(page, await shown(page, target), dx, dy, still);
 }
 
-test("swiping a message right past 60 replies to it; a shorter, slanted, or mouse drag does not", async ({ page }) => {
+test("a message swiped right stays put; a press held on it offers Reply", async ({ page }) => {
   await open(page, "#/topic/t4");
   const message = page.locator(".message--agent").last();
   const reply = page.locator(".composer__reply");
-  await swipeOn(page, message.locator(".bubble"), 45);
+  await swipeOn(page, message.locator(".bubble"), 120, 0);
   await expect(reply).toHaveCount(0);
-  await swipeOn(page, message.locator(".bubble"), 100, 50);
-  await expect(reply).toHaveCount(0);
-  // A mouse drags no reply.
-  const at = await shown(page, message.locator(".bubble"));
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await page.mouse.move(at.x + 120, at.y, { steps: 6 });
-  await page.mouse.up();
-  await expect(reply).toHaveCount(0);
-  await swipeOn(page, message.locator(".bubble"), 90, 10);
+  await expect(message.locator(".message__stack")).not.toHaveAttribute("style");
+  // Held still: its menu, with Reply.
+  await swipeOn(page, message.locator(".bubble"), 0, 0, 800);
+  await page.getByRole("menuitem", { name: "Reply" }).click();
   await expect(reply).toBeVisible();
-  // The message settles back where it was.
-  await expect(message.locator(".message__stack")).not.toHaveAttribute("style", /translate/);
 });
 
 const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });

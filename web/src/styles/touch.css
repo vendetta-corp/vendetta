@@ -1,4 +1,4 @@
-/* Touch gestures: swipe actions, swipe to reply, pull to refresh, drag to reorder. */
+/* Touch gestures: swipe actions, pull to refresh, drag to reorder. */
 
 /* Swipe actions: the row slides aside, its actions in the room it leaves. */
 .swipe {
@@ -77,37 +77,6 @@
 }
 .swipe__actions.is-full .swipe__action.is-first {
   flex-grow: 1;
-}
-
-/* Swipe right to reply: the message follows, an arrow fills in beside it. */
-.message {
-  touch-action: pan-y pinch-zoom;
-}
-.message__stack {
-  transition: transform var(--dur-short) var(--ease-out);
-}
-.message.is-swiping .message__stack {
-  transition: none;
-}
-.reply-hint {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  translate: 0 -50%;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-round);
-  color: var(--color-muted);
-  background: var(--color-paper-2);
-  border: var(--rule-hair) solid var(--color-rule);
-  pointer-events: none;
-}
-.reply-hint.is-ready {
-  color: var(--color-paper);
-  background: var(--color-ink);
-  border-color: var(--color-ink);
 }
 
 /* Pull to refresh: the list's first child grows as it is pulled. */

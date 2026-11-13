@@ -1,23 +1,6 @@
 // What a finger's drag means on a phone, as the iOS app reads it: a swipe
-// across a message replies, a swipe across a row shows its actions, a pull at
-// the top of a list refreshes it, and a swipe across the calendar changes the day.
-
-/** A message replies once dragged this far right (iOS `MessageRow`'s 60 pt). */
-export const REPLY_DISTANCE = 60;
-/** And stays a reply only while it has gone less than this far up or down. */
-export const REPLY_DRIFT = 40;
-
-/** Whether a drag let go this far from where it started replies. */
-export function replies(dx: number, dy: number): boolean {
-  return dx > REPLY_DISTANCE && Math.abs(dy) < REPLY_DRIFT;
-}
-
-/** How far a message follows the finger toward a reply: a little past the point it replies, then hardly at all. */
-export function replyOffset(dx: number): number {
-  if (dx <= 0) return 0;
-  const limit = REPLY_DISTANCE + 12;
-  return dx <= limit ? dx : limit + (dx - limit) * 0.15;
-}
+// across a row shows its actions, a pull at the top of a list refreshes it,
+// and a swipe across the calendar changes the day.
 
 /** Each swipe action's width beneath a row. */
 export const ACTION_WIDTH = 72;

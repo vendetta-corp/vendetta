@@ -1,8 +1,8 @@
 // Finger gestures on a phone or tablet, as the iOS app has them: swipe actions
-// on rows, swipe right to reply, pull to refresh, swipe the calendar's day, and
+// on rows, pull to refresh, swipe the calendar's day, and
 // drag to reorder. Each answers touch only; a mouse and the keyboard keep the
 // menus, buttons, and keys every row already has.
-import { ArrowDown, CircleAlert, CircleCheck, CornerUpLeft, RotateCw } from "lucide-react";
+import { ArrowDown, CircleAlert, CircleCheck, RotateCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { slop } from "../kit/press";
 import {
@@ -17,8 +17,6 @@ import {
   moved,
   pullDistance,
   pullUpDistance,
-  replies,
-  replyOffset,
   settle,
   slotAt,
   swipeOffset,
@@ -231,38 +229,6 @@ export function useSwipeActions({
     onPointerDown,
     layer,
   };
-}
-
-// MARK: Swipe right to reply
-
-/** A message's drag toward a reply: its offset to show and the handler that starts it. */
-export function useSwipeToReply(onReply: (() => void) | undefined) {
-  const [offset, setOffset] = useState(0);
-  const onPointerDown = (event: React.PointerEvent) => {
-    if (!onReply || event.pointerType !== "touch" || !event.isPrimary) return;
-    const target = event.target as Element;
-    const root = event.currentTarget;
-    if (target.closest(OWN_DRAG) || scrollsSideways(target, root)) return;
-    followSideways(event, {
-      move: (dx) => setOffset(replyOffset(dx)),
-      end: (dx, dy, _at, cancelled) => {
-        setOffset(0);
-        if (!cancelled && replies(dx, dy)) onReply();
-      },
-    });
-  };
-  return { offset, onPointerDown };
-}
-
-/** The arrow beside a message being swiped, filled once letting go replies. */
-export function ReplyHint({ offset }: { offset: number }) {
-  if (offset <= 0) return null;
-  const ready = offset > 60;
-  return (
-    <span className={cx("reply-hint", ready && "is-ready")} style={{ opacity: Math.min(1, offset / 60) }} aria-hidden>
-      <CornerUpLeft size={15} />
-    </span>
-  );
 }
 
 // MARK: Pull to refresh

@@ -1,23 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ACTION_WIDTH, PULL_TRIGGER, armed, daySwipe, moved, pullDistance, replies, replyOffset, settle, slotAt, swipeOffset } from "./touch";
+import { ACTION_WIDTH, PULL_TRIGGER, armed, daySwipe, moved, pullDistance, settle, slotAt, swipeOffset } from "./touch";
 
 const both = { leading: true, trailing: true };
 const none = { leading: false, trailing: false };
-
-describe("reply swipe", () => {
-  it("replies past 60 to the right while staying level", () => {
-    expect(replies(61, 0)).toBe(true);
-    expect(replies(60, 0)).toBe(false);
-    expect(replies(80, 39)).toBe(true);
-    expect(replies(80, -40)).toBe(false);
-    expect(replies(-80, 0)).toBe(false);
-  });
-  it("follows the finger, then barely", () => {
-    expect(replyOffset(-20)).toBe(0);
-    expect(replyOffset(50)).toBe(50);
-    expect(replyOffset(172)).toBeCloseTo(72 + 15);
-  });
-});
 
 describe("swipe actions", () => {
   it("never moves toward an edge without actions", () => {
