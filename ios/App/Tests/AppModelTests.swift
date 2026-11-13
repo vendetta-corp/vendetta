@@ -1440,7 +1440,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(menu.title, "Fix flaky tests")
         XCTAssertEqual(
             titles(menu),
-            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
         XCTAssertFalse(try XCTUnwrap(action(menu, "Interrupt")).attributes.contains(.disabled))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Stop Agent")).attributes.contains(.destructive))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Delete Agent…")).attributes.contains(.destructive))
@@ -1458,7 +1458,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(
             titles(board),
             [["Open Chat", "Send Voice Note"], ["Interrupt"],
-             ["Pin", "Mute", "Keep", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+             ["Pin", "Mute", "Keep", "Make Ephemeral", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
         var muted = running
         muted.muted = true
         XCTAssertNotNil(action(ChatAction.uiMenu(for: muted, title: "Fix flaky tests", interrupt: false, pinned: false, interrupting: false) { _ in }, "Unmute"))
