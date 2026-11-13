@@ -127,14 +127,16 @@ export function WorkingBar({ status, tools = [], accessory, since, label = "Work
   const items = summary?.phases.flatMap((phase) => phase.items) ?? [];
   const current = items.find((i) => i.status === "active") ?? items.find((i) => i.status === "pending");
   const tool = currentTool(tools);
+  // The line opens to the call in flight in full, which one line often cuts, and the plan.
+  const opens = !!plan || !!tool;
   return (
     <div className="working">
       <div className="working__line">
         <button
           type="button"
           className={cx("working__toggle", tool && "has-tool")}
-          disabled={!plan}
-          aria-expanded={plan ? expanded : undefined}
+          disabled={!opens}
+          aria-expanded={opens ? expanded : undefined}
           onClick={() => {
             setExpanded(!expanded);
             writeLocal("workingBarExpanded", !expanded);
@@ -153,14 +155,22 @@ export function WorkingBar({ status, tools = [], accessory, since, label = "Work
               {current && <span className="working__step">{current.text}</span>}
             </>
           )}
-          {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
+          {opens && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
         </button>
         {/* While the agent works, the line counts what is queued, as on iOS; the queue bar waits for the turn to end. */}
         {queued && <QueueCount topic={queued} />}
         {accessory}
       </div>
-      {expanded && plan && (
-        <div className="working__plan">{summary ? <PlanView plan={summary} /> : footer && <p><StyledText text={footer.text} bold={footer.bold} /></p>}</div>
+      {expanded && opens && (
+        <div className="working__plan">
+          {tool && (
+            <div className={cx("working__call", tool.call.done && "is-done")}>
+              <span className="working__call-name">{tool.call.name}</span>
+              {tool.call.detail && <pre className="working__call-detail">{tool.call.detail}</pre>}
+            </div>
+          )}
+          {summary ? <PlanView plan={summary} /> : footer && <p><StyledText text={footer.text} bold={footer.bold} /></p>}
+        </div>
       )}
     </div>
   );

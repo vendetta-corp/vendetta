@@ -285,6 +285,30 @@ test("shows the agent's tool calls between its responses, and hides them from Se
   await expect(chat.locator(".message .tool-line")).toHaveCount(0);
 });
 
+test("a click on the live tool call opens it in full, wrapped, and another closes it", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const long = "cargo test --workspace --locked -- --test-threads 1 scheduler::retry::the_lease_timer_never_races_the_next_attempt";
+  await inFlight("t1", [{ name: "Bash", detail: long }]);
+  const working = page.getByRole("main", { name: "Web client parity" }).locator(".working");
+  const line = working.locator(".working__toggle");
+  await expect(line.locator(".tool-line__name")).toHaveText("Bash");
+  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await line.click();
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  const call = working.locator(".working__call");
+  await expect(call.locator(".working__call-name")).toHaveText("Bash");
+  await expect(call.locator(".working__call-detail")).toHaveText(long);
+  // Whole, over as many lines as it needs, never wider than the bar.
+  await expect(call.locator(".working__call-detail")).toHaveCSS("white-space", "pre-wrap");
+  const fits = await call.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  expect(fits).toBe(true);
+  // The plan shows beneath it.
+  await expect(working.locator(".working__plan")).toContainText("Composer and voice notes");
+  await line.click();
+  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await expect(call).toHaveCount(0);
+});
+
 test("shows the running agent's current tool call in its working line as calls start and finish", async ({ page }) => {
   await open(page, "#/topic/t1");
   const chat = page.getByRole("main", { name: "Web client parity" });
