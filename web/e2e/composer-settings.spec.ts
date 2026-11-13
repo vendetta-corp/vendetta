@@ -173,7 +173,7 @@ test("opens a project with all its agents from its header", async ({ page }) => 
   await open(page);
   await fetch(`${MOCK}/topics?group=g-shop&n=4`);
   const group = page.locator(".sidebar .group", { hasText: "acme-art.shop" });
-  await expect(group.getByRole("link", { name: "See all 6 agents" })).toBeVisible();
+  await expect(group.getByRole("button", { name: "See all 6 agents" })).toBeVisible();
   await expect(group.locator(".row")).toHaveCount(5);
   await page.locator(".project__toggle", { hasText: "acme-art.shop" }).click();
   await expect(page).toHaveURL(/#\/project\/acme-art\.shop$/);
@@ -199,12 +199,34 @@ test("limits how many agents each project lists, from Settings", async ({ page }
   await expect(group.locator(".row")).toHaveCount(5);
   await page.getByLabel("Agents per project").selectOption("2");
   await expect(group.locator(".row")).toHaveCount(2);
-  await expect(group.getByRole("link", { name: "See all 6 agents" })).toBeVisible();
+  await expect(group.getByRole("button", { name: "See all 6 agents" })).toBeVisible();
   await page.reload();
   await expect(group.locator(".row")).toHaveCount(2);
   await page.getByLabel("Agents per project").selectOption("All");
   await expect(group.locator(".row")).toHaveCount(6);
-  await expect(group.getByRole("link", { name: /See all/ })).toHaveCount(0);
+  await expect(group.getByRole("button", { name: /See all/ })).toHaveCount(0);
+});
+
+test("See all lists a project's every agent right there, and it stays so until Show fewer", async ({ page }) => {
+  await open(page);
+  await fetch(`${MOCK}/topics?group=g-shop&n=4`);
+  const group = page.locator(".sidebar .group", { hasText: "acme-art.shop" });
+  await expect(group.locator(".row")).toHaveCount(5);
+  await group.getByRole("button", { name: "See all 6 agents" }).click();
+  await expect(group.locator(".row")).toHaveCount(6);
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(group.getByRole("button", { name: /See all/ })).toHaveCount(0);
+  // Still so on another screen, and after a reload.
+  await page.getByRole("button", { name: "Overview" }).click();
+  await expect(group.locator(".row")).toHaveCount(6);
+  await page.reload();
+  await expect(group.locator(".row")).toHaveCount(6);
+  // On the project's own page too, where a link there did nothing.
+  await page.locator(".project__toggle", { hasText: "acme-art.shop" }).click();
+  await expect(group.locator(".row")).toHaveCount(6);
+  await group.getByRole("button", { name: "Show fewer" }).click();
+  await expect(group.locator(".row")).toHaveCount(5);
+  await expect(group.getByRole("button", { name: "See all 6 agents" })).toBeVisible();
 });
 
 test("recolors the app from Settings and keeps the choice", async ({ page }) => {

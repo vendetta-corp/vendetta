@@ -364,6 +364,8 @@ export class AppStore {
   drafts: Record<string, string> = readLocal("drafts", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
+  /** Projects whose every agent the list shows, past Agents per project, since See all. */
+  expandedProjects: string[] = readLocal("expandedProjects", []);
   /** Managers whose teams are folded beneath them on this device, by chat. */
   foldedTeams: string[] = readLocal("foldedTeams", []);
   /** Project files' sections the owner folded (true) or unfolded (false), by folder, on this device. */
@@ -1457,6 +1459,13 @@ export class AppStore {
   setFileFolded(folder: string, folded: boolean) {
     this.foldedFiles = { ...this.foldedFiles, [folder]: folded };
     writeLocal("foldedFiles", this.foldedFiles);
+    this.changed();
+  }
+
+  /** Lists every agent of a project past the limit, or with `on` false the limit again; remembered. */
+  expandProject(name: string, on: boolean) {
+    this.expandedProjects = on ? [...new Set([...this.expandedProjects, name])].sort() : this.expandedProjects.filter((x) => x !== name);
+    writeLocal("expandedProjects", this.expandedProjects);
     this.changed();
   }
 

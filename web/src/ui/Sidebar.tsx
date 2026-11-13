@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
-import { AudioLines, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, stateLabel } from "../kit/models";
@@ -364,7 +364,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const filtering = !!query.trim();
   const shownRows = useMemo(() => new Map(tree.sections.map((section) => [section.id, foldTeams(section.rows, filtering ? [] : s.foldedTeams)])), [tree, filtering, s.foldedTeams]);
   const rowsOf = (section: chat.TreeSection) => shownRows.get(section.id)?.rows ?? section.rows;
-  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 ? rowsOf(section).length : s.projectLimit);
+  const expanded = (section: chat.TreeSection) => s.expandedProjects.includes(section.title);
+  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 || expanded(section) ? rowsOf(section).length : s.projectLimit);
   /** The agents' rows as listed, for choosing a range of them. */
   const order = useRef<string[]>([]);
   order.current = titles ? tree.sections.flatMap((section) => (folded(section) ? [] : rowsOf(section).slice(0, limitOf(section)).map((row) => row.topic.id))) : [];
@@ -425,10 +426,16 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
                     />
                   ))}
+              {/* Here, where it was asked: the project's page is a click on its name. */}
               {!hidden && rowsOf(section).length > limit && (
-                <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
-                  <Layers size={15} aria-hidden /> See all {section.topics.length} agents
-                </a>
+                <button type="button" className="see-all" onClick={() => store.expandProject(section.title, true)}>
+                  <Layers size={15} aria-hidden /> See all {new Set(section.topics.map((t) => t.id)).size} agents
+                </button>
+              )}
+              {!hidden && !searching && expanded(section) && s.projectLimit > 0 && rowsOf(section).length > s.projectLimit && (
+                <button type="button" className="see-all" onClick={() => store.expandProject(section.title, false)}>
+                  <ChevronUp size={15} aria-hidden /> Show fewer
+                </button>
               )}
             </section>
           );
