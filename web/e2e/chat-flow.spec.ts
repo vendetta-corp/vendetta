@@ -151,7 +151,7 @@ test("collapses in-between responses in every chat, still showing work, and outl
   await page.keyboard.press("Enter");
   await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toBeVisible();
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Collapse in-between responses" }).click();
+  await page.getByRole("menuitem", { name: "Show in-between responses" }).click();
   const folded = page.locator(".folded").last();
   await expect(folded).toContainText("1 in-between response");
   await expect(folded).toHaveClass(/is-active/);
@@ -205,7 +205,7 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   // Folded, thinking counts among the in-between responses while it shows.
   await row(page, "Web client parity").click();
   await chat.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Collapse in-between responses" }).click();
+  await page.getByRole("menuitem", { name: "Show in-between responses" }).click();
   await expect(chat.locator(".folded")).toContainText("4 in-between responses");
 
   await page.goto("/#/settings");

@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -89,7 +89,7 @@ const SIMPLE_HIDDEN: ReadonlySet<string> = new Set([
   "Interrupt",
   "Voice mode",
   "Refresh",
-  "Collapse in-between responses",
+  "Show in-between responses",
   "Check status",
   "Usage & Context",
   "View terminal",
@@ -391,7 +391,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
     { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => refreshPull.trigger() },
-    { label: "Collapse in-between responses", icon: <FoldVertical size={15} />, checked: foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
+    { label: "Show in-between responses", icon: <UnfoldVertical size={15} />, checked: !foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
     ...(topic
       ? [
           { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
