@@ -23,6 +23,12 @@ pub fn fold_matches(query: String, text: String) -> bool {
     fold::Matcher::new(&query).matches(&text)
 }
 
+/// The text as a search compares it: without case or diacritics.
+#[uniffi::export]
+pub fn fold_text(text: String) -> String {
+    fold::fold(&text)
+}
+
 #[uniffi::export]
 pub fn mention_typing(text: String) -> Option<String> {
     mentions::typing(&text).map(str::to_owned)

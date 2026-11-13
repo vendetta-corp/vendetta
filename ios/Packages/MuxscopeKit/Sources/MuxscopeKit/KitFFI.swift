@@ -2321,6 +2321,16 @@ public func foldMatches(query: String, text: String) -> Bool  {
     )
 })
 }
+/**
+ * The text as a search compares it: without case or diacritics.
+ */
+public func foldText(text: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_fold_text(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
 public func kitVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_kit_version($0
@@ -2809,6 +2819,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_fold_matches() != 32952) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_fold_text() != 28295) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_kit_version() != 16941) {
