@@ -969,3 +969,61 @@ fn a_conversations_transcript_comes_from_its_newest_entry() {
     assert_eq!(session_file_in(dir.path(), "omp", &older.session_id), None);
     assert_eq!(session_file_in(dir.path(), &older.provider, ""), None);
 }
+
+#[test]
+fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title() {
+    use crate::providers::sessions::tests::{CLAUDE_ID, claude_record};
+    let dir = crate::test_support::tempdir().unwrap();
+    let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
+    fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
+    let mut first = entry();
+    first.provider = "claude".into();
+    first.session_id = CLAUDE_ID.into();
+    first.session_file = transcript.to_string_lossy().into_owned();
+    first.title = "✳ hello machine".into();
+    append(dir.path(), "observed", &first).unwrap();
+    // Resumed, then observed once while tmux still titled its pane with the
+    // host's name, and closed before Claude set its own.
+    let pane = Pane {
+        server: first.server.clone(),
+        session: first.tmux_session.clone(),
+        session_name: first.project.clone(),
+        managed_project: None,
+        attached: true,
+        activity: 0,
+        window: "@1".into(),
+        window_index: 1,
+        window_name: "agent".into(),
+        window_active: true,
+        id: first.pane.clone(),
+        index: 0,
+        active: true,
+        pid: std::process::id(),
+        command: "claude".into(),
+        title: crate::titles::host_name().into(),
+        cwd: dir.path().to_string_lossy().into_owned(),
+        dead: false,
+        agents: vec![crate::codex::Agent {
+            provider: Provider::Claude,
+            title: String::new(),
+            pid: std::process::id(),
+            session_id: CLAUDE_ID.into(),
+            state: State::Unknown,
+            question_pending: false,
+            detail: String::new(),
+            updated_ms: first.updated_ms + 1,
+            source: "hook".into(),
+            cwd: String::new(),
+        }],
+    };
+    let mut resumed = live_entries(&[pane], &[]).remove(0);
+    assert_eq!(resumed.title, "");
+    resumed.pid = u32::MAX - 1;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    append(dir.path(), "observed", &resumed).unwrap();
+    let entries = refresh_from(dir.path(), &[], &[], 10, resumed.updated_ms);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].exited);
+    assert_eq!(entries[0].pid, u32::MAX - 1);
+    assert_eq!(entries[0].shown_title(), "hello machine");
+}
