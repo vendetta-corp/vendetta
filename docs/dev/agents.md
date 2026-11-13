@@ -34,18 +34,24 @@ These rules are the owner's: change them only when asked, and add new ones here,
   no longer needs. Agents it creates take its team's model and effort for their provider,
   else `[harnesses.PROVIDER] team`'s, unless it names them; the owner sets a team's in the
   chooser and apps, at the manager's creation or later, and a manager sets only its own,
-  when the owner asks. The chooser and apps offer a model and effort at creation. Teams nest to any depth: a manager may be a member of another's team,
-  never in a cycle, an agent is in one team at most, and the Master neither manages nor
-  joins one. A manager a manager creates is a muted member of its team; a member's
-  events reach its direct manager only. Teams are kept by conversation key (process key until
+  when the owner asks. The chooser and apps offer a model and effort at creation. An
+  agent may have several managers, kept oldest first: `assign_agents` adds one, never
+  moves a member; each manager hears its events and may prompt, answer, mute, and
+  release it; every client shows it beneath each, marked with the others. Teams nest
+  to any depth: a manager may be a member of others' teams, never in a cycle (no agent
+  is its own manager at any depth), and the Master neither manages nor joins one. A
+  manager a manager creates is a muted member of its team; a member's events reach its
+  direct managers only. An agent releases only its own members; the owner may name any
+  manager, or none (every team). `delete_member` refuses a member another manager
+  leads. Teams are kept by conversation key (process key until
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team
   changes through `send_message`'s guards. A refused or failed notice never undoes the
   change and is never retried. Agents a manager creates start muted. A muted agent
   alerts the owner nowhere but through its own alerts and timers; a muted member's
-  finished turns, questions, approvals, errors, and exit reach its manager, one notice
-  per 20 s, its text quoted as untrusted, through `send_message`'s guards. A notice
-  not taken gives the owner those alerts; none is retried. A manager turn a notice
+  finished turns, questions, approvals, errors, and exit reach each of its managers, one
+  notice per manager per 20 s, its text quoted as untrusted, through `send_message`'s
+  guards. An event no manager took gives the owner its alert; none is retried. A manager turn a notice
   starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
   manager flags it during the turn (`muxscope agent notify`); a turn anyone else
   prompts is never quiet.
@@ -66,8 +72,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   days) in an included, unskipped project, through `Deletion::carry_out` as a confirmed
   manual deletion, judging it afresh from current state right before it goes, at most
   16 a pass, never replayed. Never a kept, live, schedule-remembered (`reuse` or exact
-  session), Master, or member-holding manager conversation, nor a member while its
-  manager runs, and nothing while the kept,
+  session), Master, or member-holding manager conversation, nor a member while any of
+  its managers runs, and nothing while the kept,
   team, or schedule state cannot be read. Keeping is the owner's alone; agents are
   refused. The dry run deletes nothing.
 - An ephemeral conversation (`src/kept.rs`'s `EPHEMERAL`, `ephemeral.json`) goes once
@@ -109,7 +115,7 @@ Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns,
 releases fixture agents through an owned worker on an owned tmux server, and
 `python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
-members finish, ask, wait on approval, and exit, and checks their manager's notice and the
+members finish, ask, wait on approval, and exit, and checks their managers' notices and the
 owner's HUD notifications.
 Project file changes also run `python3 tests/project_file.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an

@@ -1375,8 +1375,14 @@ impl Control {
             }
             Ok(teams.release(keys, manager))
         })?;
+        let mut released: Vec<&String> = Vec::new();
+        for (key, _) in &change.left {
+            if !released.contains(&key) {
+                released.push(key);
+            }
+        }
         let mut result = json!({
-            "released": change.left.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            "released": released,
             "dismissed": change.dismissed,
             "notified": false,
         });

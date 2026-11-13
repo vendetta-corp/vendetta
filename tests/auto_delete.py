@@ -184,9 +184,12 @@ def main():
                 # The live fixture agent manages an exited conversation, `led`.
                 lead = live[0]['conversation_key']
                 private(hooks / 'teams.json', dict(managers={
-                    conversation['manager']: dict(members=[conversation['recent']], briefed=True),
-                    lead: dict(members=[conversation['led']], briefed=True)}))
-                wait_for(lambda: listed()[conversation['led']]['managed_by'] == lead,
+                    # Two managers: the stopped one first, the running one second.
+                    conversation['manager']: dict(members=[conversation['recent'], conversation['led']],
+                                                  joined={conversation['led']: 1}, briefed=True),
+                    lead: dict(members=[conversation['led']], joined={conversation['led']: 2},
+                               briefed=True)}, next=2))
+                wait_for(lambda: listed()[conversation['led']]['managers'] == [conversation['manager'], lead],
                          'The exited member did not list its manager')
 
                 watcher = owned_worker.Control(env, 'auto-delete-events')

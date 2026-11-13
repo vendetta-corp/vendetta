@@ -290,7 +290,7 @@ def smoke(owned, binary):
         # The manager is told by a prompt the fixture ignores; the team holds either way.
         subprocess.run([str(binary), 'agent', 'assign', keys['first'], keys['second']], env=owned.env,
                        capture_output=True, timeout=30)
-        wait_for(lambda: listed()['second'].get('managed_by') == keys['first'],
+        wait_for(lambda: listed()['second'].get('managers') == [keys['first']],
                  'The worker did not put the second agent in the first one\'s team')
         time.sleep(1.5)
         teamed = wait_for(cards, 'The HUD did not settle after the team formed')

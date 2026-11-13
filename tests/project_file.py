@@ -315,10 +315,10 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert lead['title'] == 'Lead' and helper['title'] == 'Helper', (lead['title'], helper['title'])
     assert wait_for(lambda: 'LEAD BRIEF' in typed(lead['session_id']), 'The manager got no brief')
     assert wait_for(lambda: 'HELPER BRIEF' in typed(helper['session_id']), 'The member got no brief')
-    helper = wait_for(lambda: (lambda a: a and a['managed_by'] == lead['conversation_key'] and a)(declared('helper')),
+    helper = wait_for(lambda: (lambda a: a and a['managers'] == [lead['conversation_key']] and a)(declared('helper')),
                       lambda: f'The member is not in its manager\'s team: {declared("helper")}')
     assert helper['muted'] is True and declared('lead')['manager'] is True, helper
-    deep = wait_for(lambda: (lambda a: a and a['managed_by'] == helper['conversation_key'] and a)(declared('deep')),
+    deep = wait_for(lambda: (lambda a: a and a['managers'] == [helper['conversation_key']] and a)(declared('deep')),
                     lambda: f'The third level is not in its sub-manager\'s team: {declared("deep")}')
     assert declared('helper')['manager'] is True and deep['muted'] is True and deep['title'] == 'Deep', deep
     assert wait_for(lambda: 'DEEP BRIEF' in typed(deep['session_id']), 'The third level got no brief')

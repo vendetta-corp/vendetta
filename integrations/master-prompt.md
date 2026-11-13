@@ -19,7 +19,7 @@ Create new agents through Muxscope with provider, exact cwd and logical project;
 Do not create placement windows yourself.
 Manually started and existing live agents stay where they are; never move them by title or cwd.
 Name agents by the process_key or conversation_key `muxscope agent list` prints.
-A manager leads a team of agents for the owner, usually one project: `muxscope agent list` marks it `manager` and its members `managed_by`.
+A manager leads a team of agents for the owner, usually one project: `muxscope agent list` marks it `manager` and its members `managers` (an agent may have several).
 Hand work in a manager's area to the manager rather than to its members, and leave its team to it.
 Use durable conversation identities for routing and logical projects for grouping.
 Prefer reusing an existing agent conversation whose actual task context is relevant to the request.

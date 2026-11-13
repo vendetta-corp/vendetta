@@ -171,7 +171,7 @@ def main():
                  if pid in {p for _, p in fixtures.values()} and agent['session_id']}),
                 'The fixture agents were not listed')
             key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
-            assert all(not agent['manager'] and agent['managed_by'] is None
+            assert all(not agent['manager'] and agent['managers'] == []
                        and agent['muted'] is False for agent in listed.values())
             print('PASS agents list with no team, unmuted')
 
@@ -197,12 +197,12 @@ def main():
             assert teams == [{'manager': lead, 'members': [key['a'], key['b']],
                               'choices': {'omp': {'model': 'team-model'}}}], teams
             placed = {agent['conversation_key']: agent for agent in agents().values()}
-            assert placed[lead]['manager'] is True and placed[lead]['managed_by'] is None
-            assert placed[key['a']]['managed_by'] == lead and placed[key['b']]['managed_by'] == lead
-            assert placed[key['c']]['managed_by'] is None
+            assert placed[lead]['manager'] is True and placed[lead]['managers'] == []
+            assert placed[key['a']]['managers'] == [lead] and placed[key['b']]['managers'] == [lead]
+            assert placed[key['c']]['managers'] == []
             history = {entry['conversation_key']: entry
                        for entry in rpc.call('list_history', {'limit': 50})['entries']}
-            assert history[key['a']]['managed_by'] == lead and history[lead]['manager'] is True
+            assert history[key['a']]['managers'] == [lead] and history[lead]['manager'] is True
             watched.expect('teams')
             # Not Claude: Muxscope names it from the request, never the brief.
             assert placed[lead]['title'] == 'Ship the release', placed[lead]
@@ -270,11 +270,45 @@ def main():
             assert 'OWNED MANAGER INSTRUCTIONS' in told and key['b'] in told, told
             watched.expect('teams')
             assert {team['manager']: team['members'] for team in rpc.call('teams')['teams']} == {
-                lead: [key['a']], key['c']: [key['b']]}
+                lead: [key['a'], key['b']], key['c']: [key['b']]}
+            assert rpc.call('teams')['managers'][key['b']] == [lead, key['c']]
+            assert {a['conversation_key']: a for a in agents().values()}[key['b']]['managers'] == [
+                lead, key['c']]
             # An agent made a manager keeps its title.
             assert {a['conversation_key']: a for a in agents().values()}[key['c']]['title'] == title
-            print('PASS absorbing moves an agent between teams, and an agent that becomes a '
-                  'manager is briefed')
+            print('PASS a second manager adds itself, the first keeps the member, managers '
+                  'list oldest first, and an agent that becomes a manager is briefed')
+
+            # A cycle through either manager refuses, changing nothing.
+            assert 'cannot join the team of a manager' in rpc.call(
+                'assign_agents', {'manager': key['b'], 'members': [key['c']]}, error=True)
+            assert 'cannot join the team of a manager' in rpc.call(
+                'set_managers', {'agent': key['c'], 'managers': [key['b']]}, error=True)
+            assert rpc.call('teams')['managers'][key['b']] == [lead, key['c']]
+
+            # Released by one manager, it stays in the other's team; only that one is told.
+            before, lead_before = typed(fixtures['c'][0]), typed(receipt['pane'])
+            released = rpc.call('release_agents', {'agents': [key['b']], 'manager': key['c']})
+            assert released['released'] == [key['b']] and released['notified'] is True, released
+            told = wait_for(lambda: typed(fixtures['c'][0])[len(before):], 'The manager was not told')
+            assert 'left your team' in told and key['b'] in told, told
+            assert {a['conversation_key']: a for a in agents().values()}[key['b']]['managers'] == [lead]
+            time.sleep(1)
+            assert 'left your team' not in typed(receipt['pane'])[len(lead_before):]
+            print('PASS release by one manager keeps the other, and a cycle through either refuses')
+
+            # The owner sets the exact managers: added and removed are each told.
+            before, lead_before = typed(fixtures['c'][0]), typed(receipt['pane'])
+            exact = rpc.call('set_managers', {'agent': key['b'], 'managers': [key['c']]})
+            assert exact['managers'] == [key['c']] and exact['added'] == [key['c']], exact
+            assert exact['removed'] == [lead] and exact['notified'] is True, exact
+            wait_for(lambda: key['b'] in typed(fixtures['c'][0])[len(before):], 'The added one was not told')
+            wait_for(lambda: 'left your team' in typed(receipt['pane'])[len(lead_before):],
+                     'The removed one was not told')
+            assert rpc.call('set_managers', {'agent': key['b'], 'managers': []})['removed'] == [key['c']]
+            assert {a['conversation_key']: a for a in agents().values()}[key['b']]['managers'] == []
+            rpc.call('assign_agents', {'manager': key['c'], 'members': [key['b']]})
+            print('PASS set_managers adds and removes managers, telling each')
 
             before = typed(fixtures['c'][0])
             released = rpc.call('release_agents', {'agents': [key['b']]})
@@ -505,14 +539,14 @@ def main():
             assert sub_receipt['muted'] is True, sub_receipt
             sub = sub_receipt['conversation_key']
             sub_agent = wait_for(lambda: placed().get(sub), 'The sub-manager was not listed')
-            assert sub_agent['manager'] is True and sub_agent['managed_by'] == lead, sub_agent
+            assert sub_agent['manager'] is True and sub_agent['managers'] == [lead], sub_agent
             assert sub_agent['muted'] is True, sub_agent
             # It runs as its manager's members do, with no team choices of its own.
             assert '--thinking=high' in argv(sub_agent['pid']), argv(sub_agent['pid'])
             sub_brief = wait_for(lambda: 'Fix the API' in typed(sub_receipt['pane'])
                                  and typed(sub_receipt['pane']), 'The sub-manager got no brief')
             for text in ('OWNED MANAGER INSTRUCTIONS', lead, 'never the owner',
-                         "Your manager's request:"):
+                         "Your managers' request:"):
                 assert text in sub_brief, (text, sub_brief)
             assert "The owner's request" not in sub_brief, sub_brief
             teams = {team['manager']: team for team in rpc.call('teams')['teams']}
@@ -520,7 +554,7 @@ def main():
                 'manager': sub, 'members': [], 'choices': {}}, teams
             team = json.loads(cli('team', lead).stdout)
             shown = {member['conversation_key']: member for member in team['members']}
-            assert shown[sub]['manager'] is True and shown[sub]['managed_by'] == lead, shown[sub]
+            assert shown[sub]['manager'] is True and shown[sub]['managers'] == [lead], shown[sub]
             assert not any(member['manager'] for key_, member in shown.items() if key_ != sub)
             print('PASS a manager\'s create --manager starts a sub-manager in its team, muted, '
                   'briefed with its manager; team marks it a manager')
@@ -533,7 +567,7 @@ def main():
                                           if agent['pane'] == created['pane'] and agent['session_id']),
                                          None), 'The sub-manager\'s agent was not listed')
             deep_key = deep['conversation_key']
-            wait_for(lambda: placed()[deep_key]['managed_by'] == sub,
+            wait_for(lambda: placed()[deep_key]['managers'] == [sub],
                      lambda: f'Not in the sub-manager\'s team: {placed()[deep_key]}')
             own = run_as(sub_agent['pid'], 'team')
             assert own['manager']['conversation_key'] == sub
@@ -566,7 +600,7 @@ def main():
                             and typed(sub_receipt['pane'])[len(sub_before):],
                             'The sub-manager was not told it left')
             assert lead in told and 'still muted' in told, told
-            assert placed()[sub]['managed_by'] is None and placed()[deep_key]['managed_by'] == sub
+            assert placed()[sub]['managers'] == [] and placed()[deep_key]['managers'] == [sub]
             assert placed()[sub]['muted'] is True
             sub_before = typed(sub_receipt['pane'])
             rejoined = rpc.call('assign_agents', {'manager': lead, 'members': [sub]})
@@ -577,7 +611,7 @@ def main():
             assert f'team ({lead})' in told and 'never the owner' in told, told
             assert told.count('Muxscope team change') == 1, told
             assert 'OWNED MANAGER INSTRUCTIONS' not in told, 'A briefed manager was briefed again'
-            assert placed()[sub]['managed_by'] == lead and placed()[sub]['muted'] is True
+            assert placed()[sub]['managers'] == [lead] and placed()[sub]['muted'] is True
             # An agent that is no manager gets no such notice.
             plain = rpc.call('release_agents', {'agents': [key['c']]})
             assert plain['members_notified'] == [], plain

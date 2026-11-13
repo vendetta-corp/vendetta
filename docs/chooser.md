@@ -72,11 +72,12 @@ In the overview, a shared conversation's prompts are labeled with who sent them.
 
 A [manager](master.md#managers) shows `[Manager]` before its name, and the
 agents it manages are listed beneath it, wherever they run; one from another project
-is named with its project. When the manager's row is not shown (its project folded,
-filtered out, or exited), they stay where they run.
+is named with its project. A member of several managers is listed beneath each, with
+`↳ also` and the others' names. When no manager's row is shown (its project folded,
+filtered out, or exited), it stays where it runs.
 
-Wherever a member is not beneath its manager (history, the overview, the board, the
-HUD, confirmations, or its own tab), `↳` and its manager's name follow its name. A
+Wherever a member is not beneath a manager (history, the overview, the board, the
+HUD, confirmations, or its own tab), `↳` and its managers' names follow its name. A
 long name shortens first; both tags stay. A manager the chooser does not list gives
 no `↳`.
 
@@ -88,8 +89,9 @@ no `↳`.
   it creates run on for the selected provider. Default leaves them to
   `[harnesses.PROVIDER] team`, shown in brackets.
 - **E** on a manager changes them later, one provider at a time; Enter saves.
-- Tag agents, select another, and press **m**: the selected agent manages them.
-- **M** takes the selected or tagged agents out of their team.
+- Tag agents, select another, and press **m**: the selected agent manages them too;
+  they keep their other managers.
+- **M** takes the selected or tagged agents out of every team.
 
 Managers are told who joined or left. A change stands even when its manager could
 not be told; the footer says why.
@@ -284,6 +286,6 @@ no prompt sent or waiting for that long. The apps make a new chat ephemeral with
 timer button, or an existing one from its menu; `muxscope agent create --ephemeral`
 and `muxscope agent ephemeral KEY` (`--off` to clear) do the same. Keeping a
 conversation ends its being ephemeral, and making it ephemeral stops keeping it. The
-Master, a manager whose team has members, a member while its manager runs, a declared
+Master, a manager whose team has members, a member while any of its managers runs, a declared
 agent, and a schedule's conversation never go this way. The worker checks every
 minute, so one goes within two minutes of its time.

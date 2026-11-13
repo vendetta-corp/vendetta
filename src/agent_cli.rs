@@ -17,7 +17,7 @@ use muxscope_protocol::rpc::{
     launch::ResumeAgent,
     teams::{
         AssignAgents, DeleteMember, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
-        SetTeamChoice, Team,
+        SetManagers, SetTeamChoice, Team,
     },
 };
 use muxscope_protocol::{Client, reference};
@@ -33,8 +33,9 @@ Control other agents through the Muxscope worker: list and read them, send
 prompts, answer their questions, and launch, resume, interrupt, or stop them.
 A manager leads a team of agents: `team` lists it, and agents a manager
 creates join it, muted: what they finish or ask reaches the manager, which
-relays what matters to the owner. Teams nest: a manager's `create --manager`
-starts a sub-manager in its team, which reports to it as any member does.
+relays what matters to the owner. An agent may have several managers, each
+hearing its events. Teams nest: a manager's `create --manager` starts a
+sub-manager in its team, which reports to it as any member does.
 
 Name an agent by the process_key or conversation_key that `list` prints.
 `history` lists exited conversations too, for `resume`. Results are JSON.
@@ -247,33 +248,45 @@ pub(crate) enum Command {
     /// a member with `manager: true` leads a team of its own. Without AGENT,
     /// the team the calling agent manages.
     Team { manager: Option<String> },
-    /// Take agents into the calling agent's team, making it a manager.
-    /// Only when the owner asks.
+    /// Take agents into the calling agent's team, making it a manager; they
+    /// keep any other managers. Only when the owner asks.
     Adopt {
         #[arg(required = true)]
         agents: Vec<String>,
     },
-    /// Put agents in MANAGER's team, making it a manager; it is told. A
-    /// manager may join another's team, never one it leads at any depth.
+    /// Add MANAGER to agents' managers, making it a manager; it is told. They
+    /// keep their other managers. A manager may join another's team, never
+    /// one it leads at any depth.
     Assign {
         manager: String,
         #[arg(required = true)]
         agents: Vec<String>,
     },
-    /// Take agents out of their teams; a manager among them in no team stops
-    /// managing and its members are free, while one in a team leaves it and
-    /// keeps its own. Their managers are told.
+    /// Take agents out of a team: the calling agent's, or --manager's. The
+    /// owner naming no manager takes them out of every team; a manager among
+    /// them in no team stops managing and its members are free, while one in
+    /// a team leaves it and keeps its own. Their managers are told.
     Release {
         #[arg(required = true)]
         agents: Vec<String>,
+        /// The manager whose team they leave; an agent names only itself.
+        #[arg(long)]
+        manager: Option<String>,
+    },
+    /// Set an agent's managers to exactly these, oldest kept first; none
+    /// takes it out of every team. Those added and removed are told. The
+    /// owner's alone; a manager adopts or releases.
+    Managers {
+        agent: String,
+        managers: Vec<String>,
     },
     /// Flag this turn's reply as needing the owner. A manager's turn started
     /// by a team update is quiet: its reply alerts nobody unless flagged
     /// while the turn runs; a muted sub-manager's flagged reply reaches its
-    /// own manager. Refused, changing nothing, outside such a turn.
+    /// own managers. Refused, changing nothing, outside such a turn.
     Notify,
     /// Mute agents: what they finish or ask no longer notifies the owner,
-    /// and a team member's reaches its manager instead. An agent mutes only
+    /// and a team member's reaches its managers instead. An agent mutes only
     /// its own team's members.
     Mute {
         #[arg(required = true)]
@@ -699,9 +712,15 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             manager: Some(conversation(client, &manager)?),
             members: conversations(client, &agents)?,
         })?,
-        Command::Release { agents } => typed(ReleaseAgents {
+        Command::Release { agents, manager } => typed(ReleaseAgents {
             agents: conversations(client, &agents)?,
-            manager: None,
+            manager: manager
+                .map(|manager| conversation(client, &manager))
+                .transpose()?,
+        })?,
+        Command::Managers { agent, managers } => typed(SetManagers {
+            agent: conversation(client, &agent)?,
+            managers: conversations(client, &managers)?,
         })?,
         Command::Notify => ("notify_reply", json!({})),
         Command::Mute { agents } => typed(MuteAgents {
