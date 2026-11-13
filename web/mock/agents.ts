@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics } from "./world";
+import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers } from "./world";
 import { timing } from "./schedules";
 import { canvas, colors, move, screens, tidy } from "./canvas";
 import { drainQueue, turns } from "./chat";
@@ -251,14 +251,27 @@ export function keep(key: string, value: boolean) {
   if (topic) emit({ type: "topic", topic: topics[topic] });
 }
 
-// MARK: Teams, as the worker keeps them: on each chat, `manager` and `managed_by`.
+// MARK: Teams, as the worker keeps them: on each chat, `manager` and its `managers`, oldest first.
+
+/** A chat's managers that have chats. */
+export const managersOf = (t: J | undefined): string[] => ((t?.managers as string[] | undefined) ?? []).filter((id) => !!topics[id]);
+
+/** Every manager above `id` at any depth, server-only links included, which no client sees. */
+function aboveAll(id: string): Set<string> {
+  const found = new Set<string>();
+  const stack = [id];
+  while (stack.length) {
+    const at = stack.pop()!;
+    for (const m of [...managersOf(topics[at]), ...(hiddenManagers[at] ?? [])]) if (!found.has(m)) found.add(m), stack.push(m);
+  }
+  return found;
+}
 
 /** Why the worker refuses this team change, nothing changed; none when it goes ahead. */
 function teamRefusal(manager: J | undefined, members: J[]): string | undefined {
   if (manager?.master) return "The Master never manages a team";
   // The manager's own managers, at any depth: none of them may join its team.
-  const above = new Set<string>();
-  for (let at = manager?.managed_by; at && topics[at] && !above.has(at); at = topics[at].managed_by) above.add(at);
+  const above = manager ? aboveAll(manager.id) : new Set<string>();
   for (const member of members) {
     if (member.master) return "The Master is never in a team";
     if (manager && member.id === manager.id) return "An agent cannot manage itself";
@@ -274,18 +287,25 @@ function chatsOf(ids: unknown): J[] | undefined {
   return found.every(Boolean) ? found : undefined;
 }
 
-/** Makes `manager` one and moves `members` into its team; each chat that changed is sent again. */
+/** Makes `manager` one and adds it to `members`' managers, which keep the others; each chat that changed is sent again. */
 function join(manager: J, members: J[]): J[] {
   if (!manager.manager) {
     manager.manager = true;
     emit({ type: "topic", topic: manager });
   }
-  const joined = members.filter((m) => m.managed_by !== manager.id);
+  const joined = members.filter((m) => !managersOf(m).includes(manager.id));
   for (const member of joined) {
-    member.managed_by = manager.id;
+    member.managers = [...managersOf(member), manager.id];
     emit({ type: "topic", topic: member });
   }
   return joined;
+}
+
+/** Takes `member` out of `manager`'s team; it keeps its other managers. */
+function leave(member: J, manager: string) {
+  member.managers = managersOf(member).filter((m) => m !== manager);
+  if (!member.managers.length) delete member.managers;
+  emit({ type: "topic", topic: member });
 }
 
 /** What the worker tells a manager whose team changed, unless a notice is set to fail. */
@@ -647,15 +667,22 @@ export function handleAgents(ws: any, frame: J) {
     case "release": {
       const chosen = chatsOf(frame.args?.topics);
       if (!chosen?.length) return fail("A chosen chat has no agent conversation");
+      const only = frame.args?.manager as string | undefined;
+      if (only !== undefined && !topics[only]) return fail("That manager has no agent conversation");
       const released: string[] = [];
       const dismissed: string[] = [];
       const told = new Map<string, string[]>();
       for (const t of chosen) {
-        // A sub-manager leaves its team and keeps its own; a manager in no team stops managing.
-        if (t.manager && !(t.managed_by && topics[t.managed_by])) {
-          for (const member of Object.values(topics).filter((m) => m.managed_by === t.id)) {
-            delete member.managed_by;
-            emit({ type: "topic", topic: member });
+        if (only !== undefined) {
+          // Out of that manager's team alone.
+          if (!managersOf(t).includes(only)) continue;
+          leave(t, only);
+          released.push(conversationKey(t));
+          told.set(only, [...(told.get(only) ?? []), t.title]);
+        } else if (t.manager && !managersOf(t).length) {
+          // A manager in no team stops managing; its members keep their other managers.
+          for (const member of Object.values(topics).filter((m) => managersOf(m).includes(t.id))) {
+            leave(member, t.id);
             released.push(conversationKey(member));
           }
           t.manager = false;
@@ -663,12 +690,12 @@ export function handleAgents(ws: any, frame: J) {
           emit({ type: "topic", topic: t });
           dismissed.push(conversationKey(t));
           told.set(t.id, []);
-        } else if (t.managed_by && topics[t.managed_by]) {
-          const manager = t.managed_by;
-          delete t.managed_by;
+        } else if (managersOf(t).length) {
+          // Out of every team; a sub-manager keeps its own.
+          for (const manager of managersOf(t)) told.set(manager, [...(told.get(manager) ?? []), t.title]);
+          delete t.managers;
           emit({ type: "topic", topic: t });
           released.push(conversationKey(t));
-          told.set(manager, [...(told.get(manager) ?? []), t.title]);
         }
       }
       let result: J = { notified: true };
@@ -677,6 +704,36 @@ export function handleAgents(ws: any, frame: J) {
         if (!one.notified) result = one;
       }
       return ok({ released, dismissed, ...result });
+    }
+    case "managers": {
+      const agent = topics[frame.args?.topic];
+      const wanted = chatsOf(frame.args?.managers);
+      if (!agent || !wanted) return fail("A chosen chat has no agent conversation");
+      managerSets.push(structuredClone(frame.args));
+      for (const manager of wanted) {
+        const refused = teamRefusal(manager, [agent]);
+        if (refused) return fail(refused);
+      }
+      const before = managersOf(agent);
+      const ids = [...new Set(wanted.map((m) => m.id as string))];
+      const added = ids.filter((id) => !before.includes(id));
+      const removed = before.filter((id) => !ids.includes(id));
+      for (const id of added) join(topics[id], [agent]);
+      for (const id of removed) leave(agent, id);
+      // Kept in the order asked.
+      if (ids.length) agent.managers = ids;
+      else delete agent.managers;
+      if (added.length || removed.length) emit({ type: "topic", topic: agent });
+      let result: J = { notified: true };
+      for (const id of added) {
+        const one = notice(topics[id], `These agents joined your team: ${agent.title}.`);
+        if (!one.notified) result = one;
+      }
+      for (const id of removed) {
+        const one = notice(topics[id], `These agents left your team: ${agent.title}.`);
+        if (!one.notified) result = one;
+      }
+      return ok({ agent: conversationKey(agent), managers: ids.map((id) => conversationKey(topics[id])), added: added.map((id) => conversationKey(topics[id])), removed: removed.map((id) => conversationKey(topics[id])), ...result });
     }
     case "resume": {
       const entry = historyEntries().find((e) => e.id === frame.args?.id);

@@ -185,7 +185,7 @@ export class AgentsSlice {
     return outcome;
   }
 
-  /** Puts chats in the team of the agent behind `manager`, which Muxscope tells. Never retried. */
+  /** Adds the agent behind `manager` to the chats' managers, which Muxscope tells; they keep the others. Never retried. */
   async assignAgents(this: AppStore, manager: string, members: string[]): Promise<RequestOutcome> {
     const outcome = await this.call("agents", "assign", { manager, members }, 60);
     const name = displayName(this.state, manager);
@@ -221,18 +221,40 @@ export class AgentsSlice {
     return { error: outcome.kind === "uncertain" ? `${outcome.message} It may have changed; reopen this to check.` : outcome.message };
   }
 
-  /** Takes chats out of their teams, and dissolves the teams of managers among them; their managers are told. Never retried. */
-  async releaseAgents(this: AppStore, topics: string[]): Promise<RequestOutcome> {
-    const outcome = await this.call("agents", "release", { topics }, 60);
+  /**
+   * Takes chats out of `manager`'s team, or without it out of every team, and
+   * dissolves the teams of managers among them in none; their managers are told.
+   * Never retried.
+   */
+  async releaseAgents(this: AppStore, topics: string[], manager?: string): Promise<RequestOutcome> {
+    const outcome = await this.call("agents", "release", { topics, ...(manager ? { manager } : {}) }, 60);
     if (outcome.kind === "done") {
       const value = obj(outcome.value);
       const released = Array.isArray(value.released) ? value.released.length : 0;
       const dismissed = Array.isArray(value.dismissed) ? value.dismissed.length : 0;
-      const done = dismissed ? `Dissolved ${count(dismissed, "team")}` : `Removed ${count(released, "agent")} from ${released === 1 ? "its" : "their"} manager`;
+      const from = manager ? displayName(this.state, manager) : undefined;
+      const done = dismissed ? `Dissolved ${count(dismissed, "team")}` : from ? `Removed ${count(released, "agent")} from ${from}` : `Removed ${count(released, "agent")} from ${released === 1 ? "its" : "their"} manager${released === 1 ? "" : "s"}`;
       if (value.notified === false) this.showWarning(`${done}, but the manager was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
       else this.showToast(done);
     } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
+    return outcome;
+  }
+
+  /**
+   * Sets a chat's managers to exactly these chats, `[]` for none; each manager
+   * added or removed is told. A link that would make an agent its own manager is
+   * refused, changing nothing: the outcome says why. Never retried.
+   */
+  async setManagers(this: AppStore, topic: string, managers: string[]): Promise<RequestOutcome> {
+    const outcome = await this.call("agents", "managers", { topic, managers }, 60);
+    const name = displayName(this.state, topic);
+    if (outcome.kind === "done") {
+      const value = obj(outcome.value);
+      const done = managers.length ? `${name} has ${count(managers.length, "manager")}` : `${name} is in no team`;
+      if (value.notified === false) this.showWarning(`${done}, but a manager was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
+      else this.showToast(done);
+    } else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} Its managers may have changed; check before trying again.`, true);
     return outcome;
   }
 

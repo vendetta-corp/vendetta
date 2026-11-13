@@ -14,7 +14,7 @@ describe("Simple mode's home", () => {
       groups: { g1: { id: "g1", name: "shop" } },
       topics: {
         lead: topic("lead", "idle", 1, { manager: true }),
-        member: topic("member", "running", 3, { managedBy: "lead" }),
+        member: topic("member", "running", 3, { managers: ["lead"] }),
         old: topic("old", "exited", 2),
         older: topic("older", "exited", 0),
         boss: topic("boss", "idle", 9, { master: true }),

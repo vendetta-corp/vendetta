@@ -110,10 +110,10 @@ export interface Topic {
   state: AgentState;
   group?: string;
   master: boolean;
-  /** The agent manages a team: the chats whose `managedBy` names it. */
+  /** The agent manages a team: the chats whose `managers` name it. */
   manager: boolean;
-  /** The chat of the manager whose team this agent is in. */
-  managedBy?: string;
+  /** The chats of the managers whose teams this agent is in, oldest first; absent when none. */
+  managers?: string[];
   /** The newest message read on any device. */
   read: number;
   createdMs: number;
@@ -288,7 +288,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     group: topic.group,
     master: topic.master,
     manager: topic.manager === true,
-    ...(topic.managed_by ? { managedBy: topic.managed_by } : {}),
+    ...(topic.managers?.length ? { managers: [...topic.managers] } : {}),
     read: Number(topic.read) || 0,
     createdMs: topic.created_ms,
     muted: topic.muted === true,

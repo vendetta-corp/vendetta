@@ -17,6 +17,7 @@ export type ChatAction =
   | "voiceMode"
   | "rename"
   | "picture"
+  | "managers"
   | "removeFromManager"
   | "teamChoices"
   | "stopManaging"
@@ -40,7 +41,7 @@ export interface ChatMenuOptions {
   master?: boolean;
   /** Whether the agent is still there to stop. */
   live?: boolean;
-  /** In a manager's team, which it can leave. */
+  /** In a manager's team, which it can leave. Any agent but the Master and a declared one can have its managers changed. */
   member?: boolean;
   /** Manages a team: what its agents run on can change, and, in no team itself, it can stop managing. A sub-manager that leaves its team keeps its own. */
   manager?: boolean;
@@ -88,6 +89,7 @@ const SHARED: Record<ChatAction, ChatActionOfShare | "always" | "never"> = {
   voiceMode: "send",
   rename: "never",
   picture: "never",
+  managers: "never",
   removeFromManager: "never",
   teamChoices: "never",
   stopManaging: "never",
@@ -118,7 +120,7 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
 
 function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false, declared = false, startable = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
   // The Master is never in a team; a declared agent's team is its file's.
-  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member && !declared ? (["removeFromManager"] as const) : []), ...(manager ? (member || declared ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
+  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(declared ? [] : (["managers"] as const)), ...(member && !declared ? (["removeFromManager"] as const) : []), ...(manager ? (member || declared ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
   if (team.length) team.unshift(RULE);
   return [
     ...(window ? (["open", "voice", RULE] as const) : []),

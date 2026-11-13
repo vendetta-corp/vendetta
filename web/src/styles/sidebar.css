@@ -588,6 +588,32 @@ span.row__delete {
   line-height: 1.2;
   text-decoration: none;
 }
+/* A member of several managers: each one's name, side by side. */
+.team-tag--member + .team-tag--member {
+  margin-left: 6px;
+}
+/* Beneath one of its managers: "also" and the others' names, quieter than the line. */
+.team-also {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  max-width: 60%;
+  min-width: 0;
+  overflow: hidden;
+  font: 400 var(--text-2xs) / 1.2 var(--font-sans);
+  color: var(--color-muted);
+}
+.team-also .team-tag--member {
+  max-width: none;
+  flex: 0 1 auto;
+}
+.team-also .team-tag--member + .team-tag--member {
+  margin-left: 0;
+}
+.team-also__label {
+  flex: none;
+}
 a.team-tag--member:hover {
   color: var(--color-ink-2);
   text-decoration: underline;

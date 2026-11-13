@@ -25,13 +25,13 @@ function world(): chat.ChatState {
     ],
     topics: [
       topic("lead", "idle", "g1", { manager: true, created_ms: 50 }),
-      topic("a", "running", "g1", { managed_by: "lead", created_ms: 10 }),
-      topic("b", "approval", "g1", { managed_by: "lead", created_ms: 20 }),
+      topic("a", "running", "g1", { managers: ["lead"], created_ms: 10 }),
+      topic("b", "approval", "g1", { managers: ["lead"], created_ms: 20 }),
       topic("c", "running", "g1", { created_ms: 30 }),
       topic("d", "exited", "g1", { created_ms: 5 }),
       topic("cart", "idle", "g2", { created_ms: 40 }),
       topic("x", "question", "g2", { created_ms: 60 }),
-      topic("y", "running", "g2", { managed_by: "lead", created_ms: 70 }),
+      topic("y", "running", "g2", { managers: ["lead"], created_ms: 70 }),
       { ...topic("tm", "idle", "g9", { master: true }), title: "Master" },
     ],
     messages: [],
@@ -102,7 +102,7 @@ describe("the projects view", () => {
     const base = world();
     const message = (id: string, topicId: string): Wire.Message => ({ id, topic: topicId, from: "agent", ts: 1, kind: "text", text: "news", format: "plain" });
     const [state] = chat.apply(base, { type: "messages", seq: 2, messages: [message("11", "c"), message("12", "a"), message("13", "a"), message("14", "x")] });
-    const [muted] = chat.apply(state, { type: "topic", seq: 3, topic: { ...topic("a", "running", "g1", { managed_by: "lead", created_ms: 10 }), muted: true } });
+    const [muted] = chat.apply(state, { type: "topic", seq: 3, topic: { ...topic("a", "running", "g1", { managers: ["lead"], created_ms: 10 }), muted: true } });
     const muxscope = (s: chat.ChatState) => projectSummaries(s, chat.tree(s), history).find((p) => p.name === "muxscope")!;
     expect(muxscope(state).unread).toBe(3);
     // a's two still show on its own row, never in its project's.
@@ -148,8 +148,8 @@ describe("a project's page search", () => {
 
   it("keeps the managers above a matching member at any depth, and a matching sub-manager's whole team", () => {
     // b, in lead's team, manages y.
-    const [state] = chat.apply(world(), { type: "topic", seq: 2, topic: topic("b", "approval", "g1", { managed_by: "lead", manager: true, created_ms: 20 }) });
-    const [sub] = chat.apply(state, { type: "topic", seq: 3, topic: topic("y", "running", "g2", { managed_by: "b", created_ms: 70 }) });
+    const [state] = chat.apply(world(), { type: "topic", seq: 2, topic: topic("b", "approval", "g1", { managers: ["lead"], manager: true, created_ms: 20 }) });
+    const [sub] = chat.apply(state, { type: "topic", seq: 3, topic: topic("y", "running", "g2", { managers: ["b"], created_ms: 70 }) });
     const nested = chat.tree(sub).sections.find((s) => s.title === "muxscope")!.rows;
     expect(ids(nested)).toEqual(["0c", "0lead", "1b", "2y", "1a", "0d"]);
     expect(ids(matchingRows(nested, "y"))).toEqual(["0lead", "1b", "2y"]);

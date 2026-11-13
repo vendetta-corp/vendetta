@@ -3,7 +3,7 @@ import * as chat from "./chatState";
 import { RULE, chatMenu } from "./chatMenu";
 import { fromWireTopic } from "./models";
 import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
-import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTag, rowMemberTag, teamSize, toggleFold } from "./teams";
+import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTag, memberTags, rowMemberTags, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 
 const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
@@ -15,11 +15,11 @@ const topic = (id: string, state: Wire.TopicState, group: string, fields: Partia
 function world(change: (topics: Wire.Topic[]) => Wire.Topic[] = (t) => t): chat.ChatState {
   const topics = change([
     topic("lead", "idle", "g1", { manager: true, created_ms: 50 }),
-    topic("a", "running", "g1", { managed_by: "lead", created_ms: 10 }),
-    topic("b", "approval", "g1", { managed_by: "lead", created_ms: 20 }),
+    topic("a", "running", "g1", { managers: ["lead"], created_ms: 10 }),
+    topic("b", "approval", "g1", { managers: ["lead"], created_ms: 20 }),
     topic("c", "running", "g1", { created_ms: 30 }),
     topic("cart", "idle", "g2", { created_ms: 40 }),
-    topic("x", "idle", "g2", { managed_by: "lead", created_ms: 60 }),
+    topic("x", "idle", "g2", { managers: ["lead"], created_ms: 60 }),
     { ...topic("tm", "idle", "g9", { master: true }), title: "Master" },
   ]);
   const [state] = chat.apply(chat.emptyState(), {
@@ -43,9 +43,9 @@ function world(change: (topics: Wire.Topic[]) => Wire.Topic[] = (t) => t): chat.
 /** Three levels: boss manages lead and w; lead manages a, b, and x. */
 const nested = () =>
   world((topics) => [
-    ...topics.map((t) => (t.id === "lead" ? { ...t, managed_by: "boss" } : t)),
+    ...topics.map((t) => (t.id === "lead" ? { ...t, managers: ["boss"] } : t)),
     topic("boss", "idle", "g1", { manager: true, created_ms: 70 }),
-    topic("w", "idle", "g1", { managed_by: "boss", created_ms: 5 }),
+    topic("w", "idle", "g1", { managers: ["boss"], created_ms: 5 }),
   ]);
 
 const rows = (section?: chat.TreeSection) => section?.rows.map((r) => `${"  ".repeat(r.depth)}${r.topic.id}`);
@@ -54,8 +54,8 @@ const sectionOf = (tree: chat.Tree, title: string) => tree.sections.find((s) => 
 describe("teams in the tree", () => {
   it("reads a chat's manager and team from the wire", () => {
     expect(fromWireTopic(topic("lead", "idle", "g1", { manager: true }))).toMatchObject({ manager: true });
-    expect(fromWireTopic(topic("a", "idle", "g1", { managed_by: "lead" }))).toMatchObject({ manager: false, managedBy: "lead" });
-    expect(fromWireTopic(topic("c", "idle", "g1"))).not.toHaveProperty("managedBy");
+    expect(fromWireTopic(topic("a", "idle", "g1", { managers: ["lead"] }))).toMatchObject({ manager: false, managers: ["lead"] });
+    expect(fromWireTopic(topic("c", "idle", "g1"))).not.toHaveProperty("managers");
   });
 
   it("lists members beneath their manager in the list's own order, even from another project, and not again at their own place", () => {
@@ -87,12 +87,12 @@ describe("teams in the tree", () => {
 
   it("nests a sub-manager's team beneath it, at any depth, never the Master, and never in a loop", () => {
     const state = world((topics) => [
-      ...topics.map((t) => (t.id === "lead" ? { ...t, managed_by: "c" } : t.id === "c" ? { ...t, manager: true } : t)),
-      topic("loop1", "idle", "g2", { managed_by: "loop2" }),
-      topic("loop2", "idle", "g2", { managed_by: "loop1" }),
-      topic("into-loop", "idle", "g2", { managed_by: "loop1" }),
-      topic("self", "idle", "g2", { managed_by: "self" }),
-      topic("under-master", "idle", "g2", { managed_by: "tm" }),
+      ...topics.map((t) => (t.id === "lead" ? { ...t, managers: ["c"] } : t.id === "c" ? { ...t, manager: true } : t)),
+      topic("loop1", "idle", "g2", { managers: ["loop2"] }),
+      topic("loop2", "idle", "g2", { managers: ["loop1"] }),
+      topic("into-loop", "idle", "g2", { managers: ["loop1"] }),
+      topic("self", "idle", "g2", { managers: ["self"] }),
+      topic("under-master", "idle", "g2", { managers: ["tm"] }),
     ]);
     const tree = chat.tree(state);
     // c manages lead, which manages a, b, and x, wherever they run.
@@ -102,7 +102,7 @@ describe("teams in the tree", () => {
   });
 
   it("lists the rest of a chain past the deepest level at that level, as iOS does", () => {
-    const chain = Array.from({ length: chat.MAX_TEAM_DEPTH + 3 }, (_, i) => topic(`d${i}`, "idle", "g1", { manager: true, created_ms: 100 - i, ...(i ? { managed_by: `d${i - 1}` } : {}) }));
+    const chain = Array.from({ length: chat.MAX_TEAM_DEPTH + 3 }, (_, i) => topic(`d${i}`, "idle", "g1", { manager: true, created_ms: 100 - i, ...(i ? { managers: [`d${i - 1}`] } : {}) }));
     const state = world((topics) => [...topics, ...chain]);
     const section = sectionOf(chat.tree(state), "muxscope")!;
     const depth = (id: string) => section.rows.find((r) => r.topic.id === id)?.depth;
@@ -112,7 +112,7 @@ describe("teams in the tree", () => {
   });
 
   it("lists a sub-manager whose manager is not shown at the top level, its own team still beneath it", () => {
-    const state = world((topics) => [...topics.map((t) => (t.id === "lead" ? { ...t, managed_by: "boss" } : t)), topic("boss", "exited", "g1", { manager: true })]);
+    const state = world((topics) => [...topics.map((t) => (t.id === "lead" ? { ...t, managers: ["boss"] } : t)), topic("boss", "exited", "g1", { manager: true })]);
     expect(rows(sectionOf(chat.tree(state, "", false), "muxscope"))).toEqual(["c", "lead", "  b", "  a", "  x"]);
     expect(rows(sectionOf(chat.tree(state), "muxscope"))).toEqual(["c", "boss", "  lead", "    b", "    a", "    x"]);
   });
@@ -180,7 +180,7 @@ describe("folding a team", () => {
   });
 
   it("has nothing to fold for a manager without members beneath it, or a chat that is no manager", () => {
-    const empty = sectionOf(chat.tree(world((topics) => topics.map((t) => ({ ...t, managed_by: undefined })))), "muxscope")!.rows;
+    const empty = sectionOf(chat.tree(world((topics) => topics.map((t) => ({ ...t, managers: undefined })))), "muxscope")!.rows;
     const { rows: shown, teams } = foldTeams(empty, ["lead", "c"]);
     expect(shown.map((r) => r.topic.id).sort()).toEqual(["a", "b", "c", "lead"]);
     expect(teams.size).toBe(0);
@@ -193,6 +193,48 @@ describe("folding a team", () => {
   });
 });
 
+describe("a member of several managers", () => {
+  // a is in lead's team and c's, oldest first; c manages a alone.
+  const both = () => world((topics) => topics.map((t) => (t.id === "a" ? { ...t, managers: ["lead", "c"] } : t.id === "c" ? { ...t, manager: true } : t)));
+
+  it("is listed beneath each manager, each row knowing the manager it is beneath", () => {
+    const section = sectionOf(chat.tree(both()), "muxscope")!;
+    const a = section.rows.filter((r) => r.topic.id === "a");
+    expect(a.map((r) => chat.rowManager(r)).sort()).toEqual(["c", "lead"]);
+    // Each row has its own key though the chat is the same.
+    expect(new Set(section.rows.map(chat.rowKey)).size).toBe(section.rows.length);
+  });
+
+  it("names, beneath one manager, the others; at the top level or in its chat, every one", () => {
+    const state = both();
+    const section = sectionOf(chat.tree(state), "muxscope")!;
+    const tags = (under: string) => rowMemberTags(state, section.rows.find((r) => r.topic.id === "a" && chat.rowManager(r) === under)!).map((t) => t.name);
+    expect(tags("lead")).toEqual(["c"]);
+    expect(tags("c")).toEqual(["lead"]);
+    expect(memberTags(state, "a").map((t) => t.id)).toEqual(["lead", "c"]);
+    // A manager without a chat here, or the Master, is never named.
+    const gone = world((topics) => topics.map((t) => (t.id === "a" ? { ...t, managers: ["lead", "gone", "tm"] } : t)));
+    expect(memberTags(gone, "a").map((t) => t.id)).toEqual(["lead"]);
+  });
+
+  it("counts in each team, follows every manager above it, and leaves every team at once", () => {
+    const state = both();
+    expect(teamSize(state, "c")).toBe(1);
+    expect(teamSize(state, "lead")).toBe(3);
+    const deep = world((topics) => topics.map((t) => (t.id === "a" ? { ...t, managers: ["lead", "c"] } : t.id === "c" ? { ...t, manager: true, managers: ["cart"] } : t)));
+    expect(above(deep, "a")).toEqual(["lead", "c", "cart"]);
+    // cart is above a, through c: a never manages cart.
+    expect(managerChoices(deep, ["cart"]).map((t) => t.id)).not.toContain("a");
+    expect(inTeams(state, ["a"]).members.map((t) => t.id)).toEqual(["a"]);
+  });
+
+  it("keeps its place beneath each manager when exited chats are left out", () => {
+    const state = both();
+    const kept = chat.keepRows(sectionOf(chat.tree(state), "muxscope")!.rows, () => true);
+    expect(kept.filter((r) => r.topic.id === "a").map((r) => r.above)).toEqual(expect.arrayContaining([["lead"], ["c"]]));
+  });
+});
+
 describe("selecting agents for teams", () => {
   it("counts a manager's team wherever its members run", () => {
     const state = world();
@@ -202,10 +244,13 @@ describe("selecting agents for teams", () => {
 
   it("offers neither the Master, the chosen, nor any agent in their teams at any depth as their manager, managers first", () => {
     const state = world();
-    expect(managerChoices(state, ["a"]).map((t) => t.id)).toEqual(["lead", "c", "b", "x", "cart"]);
+    // lead manages a already: adding it again changes nothing.
+    expect(managerChoices(state, ["a"]).map((t) => t.id)).toEqual(["c", "b", "x", "cart"]);
+    // lead manages a, not c: offered for both.
+    expect(managerChoices(state, ["a", "c"]).map((t) => t.id)).toContain("lead");
     expect(managerChoices(state, ["cart", "lead"]).map((t) => t.id)).toEqual(["c"]);
-    // boss above lead above a: lead may join a's team never, boss's or c's yes.
-    expect(managerChoices(nested(), ["lead"]).map((t) => t.id)).toEqual(["boss", "c", "w", "cart"]);
+    // boss above lead above a: lead may join a's team never, c's yes; boss manages it already.
+    expect(managerChoices(nested(), ["lead"]).map((t) => t.id)).toEqual(["c", "w", "cart"]);
     expect(managerChoices(nested(), ["boss"]).map((t) => t.id)).toEqual(["c", "cart"]);
   });
 
@@ -221,7 +266,7 @@ describe("selecting agents for teams", () => {
   it("follows a chat's managers, nearest first, never past a loop", () => {
     expect(above(nested(), "a")).toEqual(["lead", "boss"]);
     expect(above(nested(), "boss")).toEqual([]);
-    const loop = world((topics) => [...topics, topic("l1", "idle", "g2", { managed_by: "l2" }), topic("l2", "idle", "g2", { managed_by: "l1" })]);
+    const loop = world((topics) => [...topics, topic("l1", "idle", "g2", { managers: ["l2"] }), topic("l2", "idle", "g2", { managers: ["l1"] })]);
     expect(above(loop, "l1")).toEqual(["l2"]);
   });
 
@@ -234,7 +279,7 @@ describe("selecting agents for teams", () => {
   });
 
   it("offers a member Remove from Manager and a manager Stop Managing, never the Master", () => {
-    expect(chatMenu({ member: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "removeFromManager", RULE, "stop", "delete"]);
+    expect(chatMenu({ member: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "managers", "removeFromManager", RULE, "stop", "delete"]);
     expect(chatMenu({ manager: true })).toContain("stopManaging");
     expect(chatMenu({ master: true, member: true, manager: true })).not.toContain("stopManaging");
     expect(chatMenu({ master: true, member: true })).not.toContain("removeFromManager");
@@ -255,7 +300,7 @@ describe("a manager's launch", () => {
 
 describe("team tags", () => {
   const tagged = (state: chat.ChatState, tree: chat.Tree, title: string) =>
-    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${rowMemberTag(state, r) ? ` ↳ ${rowMemberTag(state, r)}` : ""}`);
+    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${rowMemberTags(state, r).length ? ` ↳ ${rowMemberTags(state, r).map((t) => t.name).join(", ")}` : ""}`);
 
   it("tags a sub-manager beneath its manager as Manager only, and with its manager's name where it stands alone", () => {
     const state = nested();
@@ -290,9 +335,9 @@ describe("team tags", () => {
     expect(memberTag(gone, "a")).toBeUndefined();
     expect(memberTag(world(), "c")).toBeUndefined();
     expect(memberTag(world(), "missing")).toBeUndefined();
-    const underMaster = world((t) => t.map((x) => (x.id === "a" ? { ...x, managed_by: "tm" } : x)));
+    const underMaster = world((t) => t.map((x) => (x.id === "a" ? { ...x, managers: ["tm"] } : x)));
     expect(memberTag(underMaster, "a")).toBeUndefined();
-    const self = world((t) => t.map((x) => (x.id === "c" ? { ...x, managed_by: "c" } : x)));
+    const self = world((t) => t.map((x) => (x.id === "c" ? { ...x, managers: ["c"] } : x)));
     expect(memberTag(self, "c")).toBeUndefined();
     const masterManager = world((t) => t.map((x) => (x.id === "tm" ? { ...x, manager: true } : x)));
     expect(isManager(masterManager.topics.tm)).toBe(false);

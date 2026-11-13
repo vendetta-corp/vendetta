@@ -15,7 +15,7 @@ import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot } from "./engine";
-import { add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, topics, videoReply, voices } from "./world";
+import { add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, managerSets, hiddenManagers, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -42,6 +42,8 @@ function reset() {
   launches.length = 0;
   resetMedia();
   teamChoiceSets.length = 0;
+  managerSets.length = 0;
+  for (const k of Object.keys(hiddenManagers)) delete hiddenManagers[k];
   for (const k of Object.keys(teamChoices)) delete teamChoices[k];
   Object.assign(teamChoices, structuredClone(INITIAL_TEAM_CHOICES));
   groups.splice(0, groups.length, ...structuredClone(initial.groups));
@@ -171,6 +173,16 @@ Bun.serve({
       delete topics.master;
       topics.m0 = { id: "m0", title: "Master", state: "exited", master: true, read: "0", created_ms: Date.now() - 900 * 60_000 };
       topics.master = current;
+      return new Response("added");
+    }
+    if (url.pathname === "/managers") {
+      // Every `managers` request's arguments, in order.
+      return Response.json(managerSets);
+    }
+    if (url.pathname === "/hidden-manager") {
+      // A link only the server knows: `manager` manages `member` through an agent without a chat here.
+      const member = url.searchParams.get("member")!;
+      (hiddenManagers[member] ??= []).push(url.searchParams.get("manager")!);
       return new Response("added");
     }
     if (url.pathname === "/topics") {

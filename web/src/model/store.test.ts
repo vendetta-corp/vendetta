@@ -375,7 +375,7 @@ describe("managers and their teams", () => {
       device: "d",
       features,
       groups: [{ id: "g1", name: "muxscope" }],
-      topics: [topic("lead", "Lead", { manager: true }), topic("a", "Alpha", { managed_by: "lead" }), topic("c", "Charlie"), { ...topic("tm", "Master"), master: true }],
+      topics: [topic("lead", "Lead", { manager: true }), topic("a", "Alpha", { managers: ["lead"] }), topic("c", "Charlie"), { ...topic("tm", "Master"), master: true }],
       messages: [],
       root_read: "0",
       queues: [],
@@ -460,6 +460,23 @@ describe("managers and their teams", () => {
     await dissolved;
     expect(store.toast).toMatchObject({ warning: true });
     expect(store.toast?.text).toContain("Dissolved 1 team");
+  });
+
+  it("takes a chat out of one manager's team, and sets a chat's managers, showing a refusal", async () => {
+    const { store, sent, receive } = synced();
+    const left = store.releaseAgents(["a"], "lead");
+    expect(sent[0]).toMatchObject({ type: "agents", action: "release", args: { topics: ["a"], manager: "lead" } });
+    receive({ type: "agents_result", request: sent[0].request, action: "release", ok: true, value: { released: ["k-a"], dismissed: [], notified: true } });
+    await left;
+    expect(store.toast?.text).toBe("Removed 1 agent from Lead");
+    const set = store.setManagers("a", ["lead", "c"]);
+    expect(sent[1]).toMatchObject({ type: "agents", action: "managers", args: { topic: "a", managers: ["lead", "c"] } });
+    receive({ type: "agents_result", request: sent[1].request, action: "managers", ok: true, value: { agent: "k-a", managers: ["k-lead", "k-c"], added: ["k-c"], removed: [], notified: true } });
+    expect(await set).toMatchObject({ kind: "done" });
+    expect(store.toast?.text).toBe("Alpha has 2 managers");
+    const loop = store.setManagers("lead", ["a"]);
+    receive({ type: "agents_result", request: sent[2].request, action: "managers", ok: false, uncertain: false, message: "An agent cannot join the team of a manager in its own team, at any depth" });
+    expect(await loop).toMatchObject({ kind: "failed", message: "An agent cannot join the team of a manager in its own team, at any depth" });
   });
 
   it("selects agents, never the Master, and stops selecting", () => {

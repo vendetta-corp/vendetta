@@ -97,13 +97,14 @@ export function Project({ project }: { project: string }) {
     : placeDeclared(shownLive.rows, files, chatOfKey, all.map((r) => r.topic)).filter((p) => p.kind === "chat" || nameMatches(p.agent.name ?? p.agent.id, query));
   const row =
     (teams: typeof shownLive.teams) =>
-    ({ topic, depth }: chat.TreeRow) =>
+    ({ topic, depth, above }: chat.TreeRow) =>
       simple ? (
         // Simple: every chat on its own, an ended one resuming on a tap.
         <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} />
       ) : (
         <TopicRow
-          key={topic.id}
+          key={chat.rowKey({ topic, depth, above })}
+          above={above?.join("\n")}
           topic={topic}
           title={topic.title}
           pinned={pins.chats.includes(topic.id)}
