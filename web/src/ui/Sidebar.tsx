@@ -13,7 +13,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useColorTarget, useDark, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
@@ -741,13 +741,11 @@ export function Sidebar() {
   const phone = usePhone();
   const simple = useApp((s) => s.simple);
   const voiceOn = useApp((s) => s.state.transcription);
-  // Projects' colours are the board's: read it once online, and again when a listed project has none yet.
-  const uncolored = useApp((s) => {
-    const framed = new Set((s.canvas?.frames ?? []).map((f) => f.project));
-    return Object.values(s.state.groups).filter((g) => !framed.has(groupTitle(g))).length;
-  });
+  // Projects' colours are the overview's: read it once online, and again when a listed project has none yet.
+  const colors = useBoardColors();
+  const uncolored = useApp((s) => Object.values(s.state.groups).filter((g) => !colors.has(groupTitle(g))).length);
   useEffect(() => {
-    if (link.kind === "online") store.readBoardColors();
+    if (link.kind === "online") store.readColors();
   }, [link.kind, uncolored]);
   const [query, setQueryText] = useState("");
   // Each search starts on titles; clearing it forgets a picked scope.

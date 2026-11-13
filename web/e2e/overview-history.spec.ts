@@ -1,82 +1,41 @@
 // The web client against the mock endpoint: the overview, starting and resuming, history, renames, and pictures.
 import { expect, test } from "@playwright/test";
-import { MOCK, open, row, canvasWindow, terminalView } from "./helpers";
+import { MOCK, open, row } from "./helpers";
 
 test("shows the overview at home and opens what it lists", async ({ page }) => {
   await open(page);
   const overview = page.getByRole("main", { name: "Overview" });
-  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  await expect(overview.locator(".dash-verdict")).toHaveText(/^2 agents need you/);
   const needs = overview.getByRole("region", { name: "Needs you" });
-  await expect(needs.getByText("Release notes")).toBeVisible();
+  await expect(needs.getByRole("group", { name: "Release notes" })).toBeVisible();
   await expect(needs.getByText("Which breakpoint should the HUD use?")).toBeVisible();
-  // Working and ready agents are on the canvas beside it, and listed too, as on a phone.
-  await expect(canvasWindow(page, "Web client parity")).toBeVisible();
-  await expect(overview.getByRole("region", { name: "Working" }).getByText("Web client parity")).toBeVisible();
-  await expect(overview.getByRole("region", { name: "Ready" })).toBeVisible();
-  await expect(overview.getByRole("region", { name: "Coming up" }).getByText("Needs recovery")).toBeVisible();
-  const today = overview.getByRole("region", { name: "Today" });
-  await expect(today.getByText("Renew the domain")).toBeVisible();
-  await expect(today.getByText("overdue")).toBeVisible();
-  await expect(today.getByText("Call the accountant")).toHaveCount(0);
-  await today.getByText("Renew the domain").click();
-  await expect(page).toHaveURL(/#\/task\/task-1$/);
-  await expect(page.getByRole("dialog").getByRole("textbox").first()).toHaveValue("Renew the domain");
-  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "Overview" }).click();
-  await expect(overview.getByRole("region", { name: "Recently ended" }).getByText("Personal coach")).toBeVisible();
-  // Resuming launches an agent, so it asks first.
-  await overview.getByRole("button", { name: "Resume Personal coach" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Resume Personal coach?" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
-  await needs.getByText("Fix the HUD resize").click();
+  await expect(overview.getByRole("region", { name: "Working" }).getByRole("group", { name: "Web client parity" })).toBeVisible();
+  // A ready agent shows its last reply.
+  await expect(overview.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Checkout copy" }).locator(".dash-card__line")).toHaveText(/^Copy audit/);
+  await expect(overview.getByRole("list", { name: "Notices" }).getByText("Needs recovery")).toBeVisible();
+  const today = overview.getByRole("region", { name: "Coming up" }).getByRole("button", { name: "Today's tasks" });
+  await expect(today).toContainText("Renew the domain");
+  await expect(today).toContainText("overdue");
+  await expect(today).not.toContainText("Call the accountant");
+  await expect(overview.getByRole("region", { name: "Ended today" }).getByRole("group", { name: "Personal coach" })).toBeVisible();
+  await needs.getByRole("group", { name: "Fix the HUD resize" }).locator(".dash-card__title").click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
   await page.getByRole("button", { name: "Overview" }).click();
-  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
-  await overview.getByRole("region", { name: "Coming up" }).getByText("Check the cluster and report anything unusual.").click();
-  await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
+  await expect(overview.locator(".dash-verdict")).toHaveText(/^2 agents need you/);
+  await overview.getByRole("list", { name: "Notices" }).getByText("Research Tesla news.").click();
+  await expect(page).toHaveURL(/#\/schedule\/tesla-news$/);
 });
 
-test("peeks at what agents that need you last said, and at an agent outside tmux on the canvas", async ({ page }) => {
-  await open(page, "#/", terminalView);
-  const needs = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Needs you" }).getByRole("group", { name: "Latest messages" });
-  await expect(needs.first().locator(".overview__said").first()).toHaveText("Nothing was submitted. It is waiting for an approval in its terminal.");
-  // An agent outside tmux has no screen: its window shows what it last said instead.
-  const photos = canvasWindow(page, "Product photos");
-  await expect(photos.getByText("Outside tmux · latest messages")).toBeVisible();
-  await expect(photos.locator(".overview__said.is-owner")).toHaveText("Export the product photos at 2x for the shop.");
-  await expect(photos.getByLabel("Terminal screen")).toHaveCount(0);
-  // The peek opens the chat with the rest of the row.
-  await needs.first().click();
-  await expect(page).toHaveURL(/#\/topic\/t3$/);
-});
-
-test("acts on an agent from the overview as from its chat row", async ({ page }) => {
+test("acts on an agent from its card's menu as from its chat row", async ({ page }) => {
   await open(page);
   const overview = page.getByRole("main", { name: "Overview" });
-  // A voice note goes to the agent without leaving the overview.
-  await overview.getByRole("button", { name: "Voice note to Release notes" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
-  await page.waitForTimeout(1200);
-  await dialog.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText("Voice note sent to Release notes")).toBeVisible();
-  await expect(overview).toBeVisible();
-  // A window's actions menu has its chat and a voice note first, then the chat row's actions, Interrupt first, and stops it after confirming.
-  await canvasWindow(page, "Web client parity").getByRole("button", { name: "Actions for Web client parity" }).click();
-  await expect(page.getByRole("menuitem").nth(0)).toHaveText("Open chat");
-  await expect(page.getByRole("menuitem").nth(1)).toHaveText("Voice note");
-  await expect(page.getByRole("menuitem").nth(2)).toHaveText("Interrupt");
-  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
-  await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
+  // A right click offers its chat, its terminal, and Stop, which stops it after confirming.
+  await overview.getByRole("group", { name: "Web client parity", exact: true }).click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "View terminal", "Stop agent"]);
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
-  // It started agents that still run, so it stays on the board, ended.
-  await expect(canvasWindow(page, "Web client parity")).toHaveClass(/is-ended/);
-  // An idle agent's Interrupt waits for a turn.
-  await canvasWindow(page, "Checkout copy").getByRole("button", { name: "Actions for Checkout copy" }).click();
-  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+  // It ended today.
+  await expect(overview.getByRole("region", { name: "Ended today" }).getByRole("group", { name: "Web client parity" })).toBeVisible();
 });
 
 test("opens the overview on a phone, where home is the chat list", async ({ page }) => {
@@ -86,17 +45,8 @@ test("opens the overview on a phone, where home is the chat list", async ({ page
   await expect(overview).toBeHidden();
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page).toHaveURL(/#\/overview$/);
-  // The board, with its lists in a sheet: working and ready agents too, ready ones by their last reply.
-  await expect(overview.locator(".canvas__viewport")).toBeVisible();
-  await overview.getByRole("button", { name: /^Lists/ }).click();
-  const lists = page.getByRole("dialog", { name: "Overview lists" });
-  await expect(lists.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
-  const working = lists.getByRole("region", { name: "Working" }).getByRole("group", { name: "Latest messages" });
-  await expect(working.locator(".overview__said.is-owner")).toHaveText("Looks good. Keep going and show me the chat first.");
-  await expect(working.locator(".overview__said.is-step")).toHaveText("Wiring the ranking into the overview next.");
-  const ready = lists.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Latest messages" });
-  await expect(ready.first().locator(".overview__said")).toHaveCount(1);
-  await lists.getByRole("button", { name: "Done" }).click();
+  await expect(overview.getByRole("tablist", { name: "Lanes" })).toBeVisible();
+  await expect(overview.getByRole("tabpanel", { name: "Needs you" }).getByRole("group", { name: "Release notes" })).toBeInViewport();
   await page.getByRole("link", { name: "Chats" }).click();
   await expect(overview).toBeHidden();
 });
@@ -131,12 +81,12 @@ test("fills a new schedule's folder from its project, until one is typed", async
   await expect(dialog.getByLabel("Folder")).toHaveValue("/srv/elsewhere");
 });
 
-test("shows an agent still starting with a loader in its row, chat, history, and its canvas window", async ({ page }) => {
+test("shows an agent still starting with a loader in its row, chat, history, and its overview card", async ({ page }) => {
   await open(page);
   const starting = row(page, "Resumed audit");
   await expect(starting.locator(".state-dot.is-starting")).toBeVisible();
   await expect(starting.locator(".row__subtitle")).toHaveText("Starting…");
-  await expect(canvasWindow(page, "Resumed audit").locator(".canvas-window__bar .state-dot.is-starting")).toBeVisible();
+  await expect(page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Resumed audit", exact: true }).locator(".dash-card__head .state-dot.is-starting")).toBeVisible();
   await starting.click();
   const chat = page.getByRole("main", { name: "Resumed audit" });
   const status = chat.locator(".chat__title p");
@@ -156,7 +106,7 @@ test("shows loaders, never empty states, until history, the overview, schedules,
   await open(page, "#/", {}, { "agents.overview": 1500, "agents.history": 4000 });
   const overview = page.getByRole("main", { name: "Overview" });
   await expect(overview.getByRole("status", { name: "Reading the overview" })).toBeVisible();
-  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  await expect(overview.locator(".dash-verdict")).toHaveText(/^2 agents need you/);
   await expect(overview.getByRole("status", { name: "Reading the overview" })).toHaveCount(0);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.getByRole("status", { name: "Loading history" })).toBeVisible();
@@ -203,12 +153,15 @@ test("shows a resumed conversation starting in history and its chat before Muxsc
 
 test("shows a conversation resumed from the overview as starting until it runs", async ({ page }) => {
   await open(page, "#/", {}, { "agents.resume": 1500 });
-  const ended = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Recently ended" });
-  await ended.getByRole("button", { name: "Resume Personal coach" }).click();
+  const ended = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Ended today" });
+  const coach = ended.getByRole("group", { name: "Personal coach" });
+  await coach.getByRole("button", { name: "Actions for Personal coach" }).click();
+  await page.getByRole("menuitem", { name: "Resume" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
-  await expect(ended.getByRole("button", { name: "Resume Personal coach" })).toHaveCount(0);
-  await expect(ended.locator(".overview__resuming .state-dot.is-starting")).toBeVisible();
-  await expect(ended.locator("li", { hasText: "Personal coach" }).locator(".overview__aside")).toHaveText("Starting…");
+  await expect(coach.locator(".state-dot.is-starting")).toBeVisible();
+  await coach.getByRole("button", { name: "Actions for Personal coach" }).click();
+  await expect(page.getByRole("menuitem", { name: "Resume" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".row--history", { hasText: "Personal coach" }).locator(".row__state")).toHaveText("Starting…");
   // Once it runs, it is no longer an ended conversation, and it has its chat.
@@ -387,12 +340,10 @@ test("sets a chat's picture to an emoji or an uploaded image wherever the chat s
   expect(sent.mime).toBe("image/jpeg");
   expect(String(sent.image).startsWith("data:")).toBe(false);
   expect([...Buffer.from(String(sent.image), "base64").subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
-  // History and the overview show it too, and so does the chat list after a reload.
+  // History shows it too, and so does the chat list after a reload.
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".row--history", { hasText: "Checkout copy" }).locator("img.avatar__image")).toBeVisible();
   await page.getByRole("radio", { name: "Chats" }).click();
-  await page.goto("/#/overview");
-  await expect(canvasWindow(page, "Checkout copy").locator(".canvas-window__bar img.avatar__image")).toBeVisible();
   await page.reload();
   await expect(row(page, "Checkout copy").locator("img.avatar__image")).toBeVisible();
   // Removing it brings back the initials.
@@ -420,5 +371,3 @@ test("gives Master's chat a picture, but not the root chat", async ({ page }) =>
   await expect(page.getByRole("menuitem", { name: "Agents" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Change picture…" })).toHaveCount(0);
 });
-
-// MARK: The canvas

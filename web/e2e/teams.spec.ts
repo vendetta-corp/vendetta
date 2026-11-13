@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: managers and their teams.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, canvasWindow, terminalView, selectionBar, projectGroup, titled, launched } from "./helpers";
+import { MOCK, open, row, selectionBar, projectGroup, titled, launched } from "./helpers";
 
 test("nests a manager's team beneath it, marks the manager, and never the Master", async ({ page }) => {
   await open(page);
@@ -73,13 +73,12 @@ test("tags managers wherever their names show, and members wherever they are not
   await header.getByRole("button", { name: "Managed by Fix the HUD resize" }).click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
   await expect(page.getByRole("main", { name: "Fix the HUD resize" }).locator(".chat__head .team-tag--manager")).toHaveText("Manager");
-  // The overview and the board tag them too, never the Master.
+  // The overview's cards say so too: how many a manager manages, and a member's first manager.
   await page.getByRole("button", { name: "Overview" }).click();
   const overview = page.getByRole("main", { name: "Overview" });
-  await expect(overview.getByRole("region", { name: "Needs you" }).locator("li", { hasText: "Fix the HUD resize" }).locator(".team-tag--manager")).toHaveText("Manager");
-  await expect(canvasWindow(page, "Fix the HUD resize").locator(".canvas-window__bar .team-tag--manager")).toHaveText("Manager");
-  await expect(canvasWindow(page, "Web client parity").locator(".canvas-window__bar .team-tag--member")).toContainText("Fix the HUD resize");
-  await expect(canvasWindow(page, "Master").locator(".team-tag")).toHaveCount(0);
+  await expect(overview.getByRole("group", { name: "Fix the HUD resize", exact: true }).locator(".dash-team")).toHaveText("Manages 2");
+  await expect(overview.getByRole("group", { name: "Web client parity", exact: true }).locator(".dash-team")).toHaveText("↳ Fix the HUD resize");
+  await expect(overview.getByRole("group", { name: "Checkout copy", exact: true }).locator(".dash-team")).toHaveCount(0);
 });
 
 test("a manager's name keeps its row's first line at 1280 wide, its tag leading the second", async ({ page }) => {
@@ -608,31 +607,22 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   expect(await launched()).toEqual([]);
 });
 
-test("a machine agent carries its machine's badge on its row, chat, history, overview, and canvas window, dimmed with its state while the machine takes no input", async ({ page }) => {
-  await open(page, "#/", terminalView);
+test("a machine agent carries its machine's badge on its row, chat, and history, dimmed with its state while the machine takes no input", async ({ page }) => {
+  await open(page, "#/");
   const badge = (scope: ReturnType<Page["locator"]>, name: string) => scope.getByRole("img", { name, exact: true });
   // Local agents have none.
   await expect(row(page, "Checkout copy").locator(".machine-mark")).toHaveCount(0);
   await expect(badge(row(page, "Pantry sync"), "Machine groceries")).toBeVisible();
-  // A running machine's agent has a screen, though it has no host pane.
-  const pantry = canvasWindow(page, "Pantry sync");
-  await expect(badge(pantry, "Machine groceries")).toBeVisible();
-  await expect(pantry.getByLabel("Terminal screen")).toBeVisible();
   // A stopped machine's conversation is exited, its badge dimmed with the state.
-  const ended = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Recently ended" });
-  await expect(badge(ended, "Machine garden, stopped")).toBeVisible();
-  await expect(badge(ended, "Machine garden, stopped")).toHaveClass(/is-down/);
-  await expect(badge(ended, "Machine garden, stopped")).toContainText("stopped");
   await page.getByRole("radio", { name: "History" }).click();
   const watering = page.locator(".sidebar .row--history", { hasText: "Watering plan" });
   await expect(badge(watering, "Machine garden, stopped")).toBeVisible();
-  // Out of reach: its last state stays, dimmed, and its window shows what it last said instead of a screen.
+  await expect(badge(watering, "Machine garden, stopped")).toHaveClass(/is-down/);
+  await expect(badge(watering, "Machine garden, stopped")).toContainText("stopped");
+  // Out of reach: its last state stays, dimmed.
   await fetch(`${MOCK}/machine?name=groceries&state=unreachable`);
   const history = page.locator(".sidebar .row--history", { hasText: "Pantry sync" });
   await expect(badge(history, "Machine groceries, unreachable")).toBeVisible();
-  await expect(badge(pantry, "Machine groceries, unreachable")).toBeVisible();
-  await expect(pantry.getByText("Machine unreachable · latest messages")).toBeVisible();
-  await expect(pantry.getByLabel("Terminal screen")).toHaveCount(0);
   await page.goto("/#/topic/t9");
   const chat = page.getByRole("main", { name: "Pantry sync" });
   await expect(badge(chat.locator(".chat__head"), "Machine groceries, unreachable")).toBeVisible();

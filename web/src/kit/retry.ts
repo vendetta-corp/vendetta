@@ -6,7 +6,7 @@ export const BUSY_RETRY_MS = [500, 1000, 2000, 2500, 4000] as const;
 
 /** Requests that only read, by kind and action: safe to ask again. */
 const READS: Record<string, readonly string[]> = {
-  agents: ["history", "projects", "options", "project_files", "overview", "canvas", "info", "screens", "commands", "team_choices"],
+  agents: ["history", "projects", "options", "project_files", "overview", "info", "commands", "team_choices"],
   schedule: ["list", "history", "preview"],
   task: ["list"],
   people: ["list", "instances"],

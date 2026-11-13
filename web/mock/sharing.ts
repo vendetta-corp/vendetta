@@ -265,7 +265,7 @@ export function createSharing(d: SharingDeps) {
     );
     const shared = (id: string, title: string, group: string, state: string, share: string, person: string, machine: string, ago: number) => {
       sharedTopics[id] = { share, person };
-      d.topics[id] = { id, title, state, group, master: false, read: "0", created_ms: now - ago * minute, offBoard: true, peerMachine: { name: machine, state: "running" } };
+      d.topics[id] = { id, title, state, group, master: false, read: "0", created_ms: now - ago * minute, peerMachine: { name: machine, state: "running" } };
     };
     shared("ts1", "Meal plan", "g-peer-ana-recipes", "idle", "r-ana-recipes", "ana", "recipes", 120);
     shared("ts2", "Shopping list", "g-peer-ana-recipes", "running", "r-ana-recipes", "ana", "recipes", 30);

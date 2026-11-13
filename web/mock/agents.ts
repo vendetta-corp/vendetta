@@ -3,9 +3,9 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
+import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
-import { canvas, move, screens, setColor, tidy } from "./canvas";
+import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
 import { keptUpload, uploadRefusal } from "./uploads";
 
@@ -190,7 +190,23 @@ export function peekOf(e: J): J[] {
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
   const entries = historyEntries();
-  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key, ...machineOf(e.topic), ...(e.shared ? { shared: e.shared, machine: e.machine } : {}) });
+  const agent = (e: J) => ({
+    id: e.id,
+    title: e.title,
+    provider: e.provider,
+    project: e.project,
+    state: e.state,
+    detail: topics[e.topic]?.detail ?? details[e.state] ?? "",
+    updated_ms: e.updated_ms,
+    topic: e.topic,
+    conversation_key: e.conversation_key,
+    kept: kept.has(e.conversation_key),
+    ephemeral: ephemeral.has(e.conversation_key),
+    ...machineOf(e.topic),
+    ...(e.shared ? { shared: e.shared, machine: e.machine } : {}),
+    ...(e.state !== "exited" && todos[e.topic] ? { todo: todos[e.topic] } : {}),
+    ...(e.state !== "exited" && startedBy[e.topic] ? { schedule: startedBy[e.topic] } : {}),
+  });
   const peek = peekOf;
   const live = entries.filter((e) => e.state !== "exited");
   const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
@@ -212,7 +228,10 @@ function overview(): J {
     attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
     running: pick(["running", "starting"]),
     ready: pick(["idle", "unknown"]),
-    ended: entries.filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.topic === "t10").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
+    // Those that exited in the last day: the fixtures' few, and any chat's agent that exited since.
+    ended: entries
+      .filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.topic === "t10" || (e.state === "exited" && e.topic && stoppedMs[e.topic] > now))
+      .map((e) => ({ ...agent(e), updated_ms: e.topic && stoppedMs[e.topic] > now ? stoppedMs[e.topic] : now - 3 * 3_600_000 })),
     projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running", "starting"]), ready: count(name, ["idle", "unknown"]) })),
     schedules: {
       available: true,
@@ -225,6 +244,7 @@ function overview(): J {
     },
     tasks: { available: true, timezone: tasksZone, pending: 0, items },
     project_files: fileOverview(),
+    colors: colorList([...new Set(live.map((e) => e.project))]),
   };
 }
 
@@ -537,30 +557,12 @@ export function handleAgents(ws: any, frame: J) {
     }
     case "overview":
       return ok(overview());
-    case "canvas":
-      return ok(canvas(frame.args));
-    case "canvas_move": {
-      // As the worker: saves where live windows were dropped, in whole cells, as offsets from the layout.
-      const moves = frame.args?.moves;
-      if (!Array.isArray(moves) || !moves.length) return fail("canvas_move needs moves");
-      if (moves.some((m: J) => typeof m?.key !== "string" || !Number.isInteger(m.x) || !Number.isInteger(m.y))) return fail("Each move needs a key and whole-cell x and y");
-      move(moves, frame.args);
-      return ok({});
-    }
     case "canvas_color": {
       // As the worker: any project's color, live or not, kept from then on.
       const { project, color, person } = frame.args ?? {};
       if (typeof project !== "string" || !Number.isInteger(color) || color < 0 || color > 11) return fail("canvas_color needs a project and a color from 0 to 11");
       if (project) setColor(project, color, typeof person === "string" ? person : undefined);
       return ok({});
-    }
-    case "canvas_tidy":
-      tidy();
-      return ok({});
-    case "screens": {
-      const list = frame.args?.topics;
-      if (!Array.isArray(list) || list.length > 24) return fail("screens takes at most 24 topics");
-      return ok(screens(list));
     }
     case "create": {
       const args = frame.args ?? {};

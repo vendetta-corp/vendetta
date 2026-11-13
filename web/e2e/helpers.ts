@@ -20,12 +20,6 @@ export async function open(page: Page, route = "#/", prefs: Record<string, strin
 
 export const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
 
-/** An agent's window on the canvas, by its title. */
-export const canvasWindow = (page: Page, title: string) => page.getByRole("main", { name: "Overview" }).getByRole("group", { name: title, exact: true });
-
-/** The canvas with its windows showing their terminals instead of their chats. */
-export const terminalView = { canvasMode: JSON.stringify("terminal") };
-
 /** The running agent's tool calls in flight, as the server's next topic event lists them. */
 export async function inFlight(topic: string, tools: { name: string; detail?: string; done?: boolean }[]) {
   const response = await fetch(`${MOCK}/tools?topic=${topic}&tools=${encodeURIComponent(JSON.stringify(tools))}`);
@@ -132,41 +126,7 @@ export async function dragBy(page: Page, target: ReturnType<Page["locator"]>, dx
   await page.mouse.up();
 }
 
-/** The board with Checkout copy's window near the top left at half size, so a menu opened on it has room to show where it opened. */
-export const nearTop = { canvasView: JSON.stringify({ x: 100, y: -178, zoom: 0.5 }) };
-
-export const menuLayer = (page: Page) => page.locator(".menu-layer");
-
-/** Waits for Chat view windows to take their chats' heights, which the board reads back once and lays out again. */
-export const sized = (page: Page) => expect.poll(() => page.locator('[data-window="k-t4"]').evaluate((el) => parseFloat((el as HTMLElement).style.height))).toBeGreaterThan(24 * 16);
-
 export const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-
-/** Checkout copy's window menu: its chat and a voice note first, then its chat's actions in their order. */
-export const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mute", "Keep", "Make Ephemeral", "Mark as read", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Managers…", "Stop agent", "Delete agent and chat"];
-
-/** A menu opened where the pointer was: pointer events come in whole pixels. */
-export async function expectMenuAt(page: Page, at: { x: number; y: number }) {
-  const layer = (await menuLayer(page).boundingBox())!;
-  expect(Math.abs(layer.x - at.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(layer.y - at.y)).toBeLessThanOrEqual(1);
-}
-
-/** Where the board is on screen: the offset of its origin. */
-export const camera = (page: Page) =>
-  page.locator(".canvas__board").evaluate((board) => {
-    const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec((board as HTMLElement).style.transform)!;
-    return { x: Number(m[1]), y: Number(m[2]) };
-  });
-
-/** Waits for the board to have moved this far from where it was, to a pixel or so. */
-export const movedBy = (page: Page, from: { x: number; y: number }, dx: number, dy: number) =>
-  expect
-    .poll(async () => {
-      const now = await camera(page);
-      return Math.max(Math.abs(now.x - from.x - dx), Math.abs(now.y - from.y - dy));
-    })
-    .toBeLessThanOrEqual(1.5);
 
 /** The chat list's selection bar. */
 export const selectionBar = (page: Page) => page.getByRole("toolbar", { name: "Selected agents" });
@@ -182,35 +142,6 @@ export async function launched(): Promise<Record<string, unknown>[]> {
 }
 
 export const projectRow = (page: Page, name: string) => page.locator(".sidebar .project-row").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
-
-/** Waits for the board's camera to stop moving, as after a window is brought close to read. */
-export async function settled(page: Page) {
-  let last = "";
-  await expect
-    .poll(async () => {
-      const now = await page.locator(".canvas__board").evaluate((board) => (board as HTMLElement).style.transform);
-      const still = !!now && now === last;
-      last = now;
-      return still;
-    }, { intervals: [150] })
-    .toBe(true);
-}
-
-/** A point on the board's viewport with nothing on it: no window, frame header, note, or control. */
-export async function emptySpot(page: Page): Promise<{ x: number; y: number }> {
-  const spot = await page.locator(".canvas__viewport").evaluate((viewport) => {
-    const r = viewport.getBoundingClientRect();
-    for (let y = r.top + 30; y < r.bottom - 90; y += 23) {
-      for (let x = r.left + 20; x < r.right - 20; x += 31) {
-        const hit = document.elementFromPoint(x, y);
-        if (hit && viewport.contains(hit) && !hit.closest("[data-window], [data-handle], .canvas__overlay, .canvas-note, .canvas-label, button, a")) return { x, y };
-      }
-    }
-    return undefined;
-  });
-  expect(spot).toBeTruthy();
-  return spot!;
-}
 
 /** The new chat screen. */
 export const newChatScreen = (page: Page) => page.getByRole("dialog", { name: "New chat" });

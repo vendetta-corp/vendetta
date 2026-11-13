@@ -134,7 +134,7 @@ function Details({ info, now }: { info: AgentInfo; now: number }) {
   );
 }
 
-/** How often the open dialog reads its agent again, as the board does its canvas. */
+/** How often the open dialog reads its agent again. */
 const REREAD_MS = 10_000;
 /** How long a Refresh shows it is working at least, so a quick answer still shows. */
 const SHOWN_MS = 400;

@@ -8,8 +8,7 @@ import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
 import { clip, isManager, memberTags, teamSize } from "../kit/teams";
-import { boardColors, managerColor } from "../kit/colors";
-import { PROJECT_COLOR_NAMES, projectColor } from "../kit/canvas";
+import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
 import { PROVIDER_LOGOS } from "./providerLogos";
 import { type ReceivedShare, groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
@@ -736,18 +735,19 @@ function useOnline(): boolean {
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
 
-// MARK: Colour: projects' board colours and managers' own (COLOR-DECISIONS.md)
+// MARK: Colour: projects' colours and managers' own (COLOR-DECISIONS.md)
 
 const noColors = new Map<string, number>();
 const colorsOf = new WeakMap<object, { received?: readonly ReceivedShare[]; map: Map<string, number> }>();
 
-/** Each project's board colour index, by the name the lists give it, a shared project's included. */
+/** Each project's colour index, by the name the lists give it, a shared project's included. */
 export function useBoardColors(): Map<string, number> {
   return useApp((s) => {
-    if (!s.canvas) return noColors;
+    const colors = s.overview?.colors;
+    if (!colors) return noColors;
     const received = s.state.shares?.received;
-    let held = colorsOf.get(s.canvas);
-    if (!held || held.received !== received) colorsOf.set(s.canvas, (held = { received, map: boardColors(s.canvas, received) }));
+    let held = colorsOf.get(colors);
+    if (!held || held.received !== received) colorsOf.set(colors, (held = { received, map: colorsByProject(colors, received) }));
     return held.map;
   });
 }

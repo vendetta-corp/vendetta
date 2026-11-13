@@ -49,18 +49,6 @@ function connected() {
   return { store, sent, receive };
 }
 
-describe("the canvas's view", () => {
-  it("shows chats until this browser chooses terminals, and keeps that choice", () => {
-    const store = new AppStore();
-    expect(store.canvasMode).toBe("chat");
-    store.setCanvasMode("terminal");
-    expect(store.canvasMode).toBe("terminal");
-    expect(writeLocal).toHaveBeenLastCalledWith("canvasMode", "terminal");
-    store.setCanvasMode("chat");
-    expect(writeLocal).toHaveBeenLastCalledWith("canvasMode", "chat");
-  });
-});
-
 describe("stopping an agent", () => {
   it("asks Muxscope to stop it instead of sending /stop, reading as stopping until the reply", async () => {
     const { store, sent, receive } = connected();

@@ -115,8 +115,8 @@ export function Project({ project }: { project: string }) {
           {...teamProps(teams.get(topic.id), true)}
         />
       );
-  // The title's tile wears the project's board colour.
-  useEffect(() => store.readBoardColors(), []);
+  // The title's tile wears the project's colour.
+  useEffect(() => store.readColors(), []);
   return (
     <main className="screen screen--project" aria-label={project}>
       <header className="screen__head">

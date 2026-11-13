@@ -14,9 +14,9 @@ const barColor = (page: Page, project: string) =>
 test("a project with no live agent takes a colour from its menu, and its page's accent follows", async ({ page }) => {
   const picks = agentsSent(page, "canvas_color");
   await open(page, "#/");
-  // billing's agents are all off the board: no frame, so no colour yet.
-  const grey = await barColor(page, "billing");
-  await page.getByRole("button", { name: "Actions for billing", exact: true }).click();
+  // garden's only agent ended: no live agent has given it a colour yet.
+  const grey = await barColor(page, "garden");
+  await page.getByRole("button", { name: "Actions for garden", exact: true }).click();
   await page.getByRole("menuitem", { name: "Color" }).click();
   const swatches = page.getByRole("menuitemradio");
   await expect(swatches).toHaveCount(12);
@@ -24,12 +24,12 @@ test("a project with no live agent takes a colour from its menu, and its page's 
   await page.screenshot({ path: "test-results/project-color-list-menu.png" });
   await swatches.filter({ hasText: "Teal" }).click();
   await expect.poll(() => picks.length).toBe(1);
-  expect(picks[0]).toEqual({ project: "billing", color: 4 });
-  await expect.poll(() => barColor(page, "billing")).not.toBe(grey);
+  expect(picks[0]).toEqual({ project: "garden", color: 4 });
+  await expect.poll(() => barColor(page, "garden")).not.toBe(grey);
   await page.screenshot({ path: "test-results/project-color-list.png" });
 
   // Its page wears it, and its Color button shows it checked; picking another changes the accent at once.
-  await page.evaluate(() => (location.hash = "#/project/billing"));
+  await page.evaluate(() => (location.hash = "#/project/garden"));
   await expect.poll(() => context(page)).not.toBeNull();
   const teal = await context(page);
   await page.getByRole("button", { name: "Color" }).click();
@@ -38,7 +38,7 @@ test("a project with no live agent takes a colour from its menu, and its page's 
   await page.screenshot({ path: "test-results/project-color-page-menu.png" });
   await page.getByRole("menuitemradio", { name: "Rose" }).click();
   await expect.poll(() => picks.length).toBe(2);
-  expect(picks[1]).toEqual({ project: "billing", color: 10 });
+  expect(picks[1]).toEqual({ project: "garden", color: 10 });
   await expect.poll(() => context(page)).not.toBe(teal);
   await page.screenshot({ path: "test-results/project-color-page.png" });
 

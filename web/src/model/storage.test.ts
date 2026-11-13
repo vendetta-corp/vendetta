@@ -3,10 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // The stores open IndexedDB when made, which tests have none of.
 vi.mock("idb-keyval", () => ({ createStore: () => ({}), del: vi.fn(), get: vi.fn(), set: vi.fn(), clear: vi.fn(), keys: vi.fn() }));
 
-import { canvasMode } from "../kit/canvas";
 import { readLocal, writeLocal } from "./storage";
 
-describe("the canvas's chosen view in this browser", () => {
+describe("a choice kept in this browser", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("is kept under the app's prefix and read back", () => {
@@ -16,20 +15,20 @@ describe("the canvas's chosen view in this browser", () => {
       setItem: (key: string, value: string) => saved.set(key, value),
       removeItem: (key: string) => saved.delete(key),
     });
-    expect(canvasMode(readLocal("canvasMode", "chat"))).toBe("chat");
-    writeLocal("canvasMode", "terminal");
-    expect(saved.get("muxscope.canvasMode")).toBe('"terminal"');
-    expect(canvasMode(readLocal("canvasMode", "chat"))).toBe("terminal");
-    saved.set("muxscope.canvasMode", "not json");
-    expect(canvasMode(readLocal("canvasMode", "chat"))).toBe("chat");
+    expect(readLocal("homeTab", "chats")).toBe("chats");
+    writeLocal("homeTab", "projects");
+    expect(saved.get("muxscope.homeTab")).toBe('"projects"');
+    expect(readLocal("homeTab", "chats")).toBe("projects");
+    saved.set("muxscope.homeTab", "not json");
+    expect(readLocal("homeTab", "chats")).toBe("chats");
   });
 
-  it("is the chat where storage refuses, as in a private window, and saving never throws", () => {
+  it("is the default where storage refuses, as in a private window, and saving never throws", () => {
     const refuse = () => {
       throw new Error("The operation is insecure");
     };
     vi.stubGlobal("localStorage", { getItem: refuse, setItem: refuse, removeItem: refuse });
-    expect(canvasMode(readLocal("canvasMode", "chat"))).toBe("chat");
-    expect(() => writeLocal("canvasMode", "terminal")).not.toThrow();
+    expect(readLocal("homeTab", "chats")).toBe("chats");
+    expect(() => writeLocal("homeTab", "projects")).not.toThrow();
   });
 });

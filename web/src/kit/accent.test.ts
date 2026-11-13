@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ACCENT_CONTRAST, ACCENT_GROUNDS, accentForeground, contextAccent, readableAccent } from "./accent";
-import { PROJECT_COLORS } from "./canvas";
-import { contrast, luminance } from "./screen";
+import { PROJECT_COLORS, contrast, luminance } from "./colors";
 
 describe("the context accent", () => {
   test("every board colour reads on every ground in both themes, and its foreground on it", () => {

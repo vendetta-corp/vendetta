@@ -21,7 +21,6 @@ import { type LaunchOptions } from "../kit/launch";
 import { toggleFold } from "../kit/teams";
 import { type Overview } from "../kit/overview";
 import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
-import { type Canvas, type CanvasMode, type Point, type View, canvasMode } from "../kit/canvas";
 import { type TaskList } from "../kit/tasks";
 import { type CommandList } from "../kit/commands";
 import { type AlertSound, soundFor } from "../kit/alerts";
@@ -44,7 +43,6 @@ import { repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance } 
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { type Provider } from "../kit/providers";
 import { AgentsSlice } from "./slices/agents";
-import { CanvasSlice } from "./slices/canvas";
 import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
@@ -299,25 +297,10 @@ export class AppStore {
   projectFiles?: ProjectFile[];
   /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */
   fileBusy: ReadonlySet<string> = new Set();
-  overviewPending = false;
-  /** The board as the server last laid it out. */
-  canvas?: Canvas;
-  canvasError?: string;
-  /** Windows moved here that a reread has not shown yet, by key: drawn where they were dropped. */
-  canvasMoves: ReadonlyMap<string, Point> = new Map();
-  /** Whether the canvas windows show their chats or their terminals; this browser's choice. */
-  canvasMode: CanvasMode = canvasMode(readLocal("canvasMode", "chat"));
-  /** Where the board was and which window was selected when it last showed, so coming back from a chat finds it as it was. */
-  canvasView?: View;
-  canvasSelected?: string;
-  /** The rows this client draws Chat view windows at, by key, sent with every read and move. */
-  canvasSizes: ReadonlyMap<string, number> = new Map();
-  /** The rows the board in hand was read with, so a board just opened can tell it is laid out with its chats' heights. */
-  canvasReadWith?: ReadonlyMap<string, number>;
-  /** Whether the canvas shows every recent ended conversation too; this browser's choice. */
-  canvasExited: boolean = readLocal<unknown>("canvasExited", false) === true;
-  canvasRead?: Promise<void>;
-  canvasStale = false;
+  /** The overview exactly as the server sent it, which the kit reads the dashboard's lanes from. */
+  overviewJson?: string;
+  overviewRead?: Promise<void>;
+  overviewStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
   awaitingHistory = new Set<string>();
   /** Conversations resumed here, by key: they read as starting until the server shows them live. */
@@ -490,10 +473,8 @@ export class AppStore {
   leaving = new Set<string>();
   /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
   ended: { by: string; at: number }[] = [];
-  /** When the lists last read the board for its colours. */
-  boardColorsAt = 0;
-  /** How many boards show, which read it themselves. */
-  boards = 0;
+  /** When the overview was last read, which the lists' project colours come from. */
+  overviewAt = 0;
 
   constructor() {
     webPush.onOpen((topic) => {
@@ -821,10 +802,8 @@ export class AppStore {
     this.schedules = undefined;
     this.history = undefined;
     this.overview = undefined;
+    this.overviewJson = undefined;
     this.projectFiles = undefined;
-    this.canvas = undefined;
-    this.canvasReadWith = undefined;
-    this.canvasMoves = new Map();
     this.projects = undefined;
     this.launchOptions = undefined;
     this.dropCommands();
@@ -885,8 +864,8 @@ export class AppStore {
       // Home lists every container project, those without agents too.
       void this.refreshContainers();
       if (this.state.admin && this.instances) void this.refreshInstances();
-      this.boardColorsAt = 0;
-      this.readBoardColors();
+      this.overviewAt = 0;
+      this.readColors();
     }
     if (state.kind === "refused") {
       if (state.code === "pairing" || !this.hasCredentials) {
@@ -1415,9 +1394,11 @@ export class AppStore {
     void keptVoice.save(kept);
   }
 
-  press(button: Choice, message: Message) {
+  /** Presses a message's button; false when it could not be sent. */
+  press(button: Choice, message: Message): boolean {
     const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data });
     if (!sent) this.showToast("Offline. Choice not sent.", true);
+    return sent;
   }
 
   /** Opens, or with none closes, the dialog that changes a chat's managers. */
@@ -1567,12 +1548,6 @@ export class AppStore {
   setShowCurrentTools(value: boolean) {
     this.showCurrentTools = value;
     writeLocal("showCurrentTools", value);
-    this.changed();
-  }
-
-  setCanvasMode(mode: CanvasMode) {
-    this.canvasMode = mode;
-    writeLocal("canvasMode", mode);
     this.changed();
   }
 
@@ -2019,8 +1994,8 @@ export class AppStore {
 }
 
 // Each domain's actions live in a slice file; the store is one object with all of them.
-export interface AppStore extends AgentsSlice, CanvasSlice, PagesSlice, SchedulesSlice, SharingSlice {}
-for (const slice of [AgentsSlice, CanvasSlice, PagesSlice, SchedulesSlice, SharingSlice]) {
+export interface AppStore extends AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice {}
+for (const slice of [AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice]) {
   for (const name of Object.getOwnPropertyNames(slice.prototype)) {
     if (name !== "constructor") Object.defineProperty(AppStore.prototype, name, Object.getOwnPropertyDescriptor(slice.prototype, name)!);
   }

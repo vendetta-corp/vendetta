@@ -1,7 +1,11 @@
 // A press of a mouse, finger, or pen: a click, a drag once it wanders, or a
 // hold once it stays put long enough, which opens a context menu.
 
-import type { Point } from "./canvas";
+/** A point on screen, in pixels. */
+export interface Point {
+  x: number;
+  y: number;
+}
 
 /** How long a press stays put before it is a hold. */
 export const HOLD_MS = 500;

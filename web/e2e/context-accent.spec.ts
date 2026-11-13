@@ -1,6 +1,6 @@
 // Settings > Match project colors: the accent follows the chat's team or project, at phone width.
 import { type Page, expect, test } from "@playwright/test";
-import { contrast } from "../src/kit/screen";
+import { contrast } from "../src/kit/colors";
 import { open } from "./helpers";
 
 test.use({ viewport: { width: 390, height: 844 } });

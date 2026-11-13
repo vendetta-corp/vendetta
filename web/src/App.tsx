@@ -8,7 +8,7 @@ import { arrange } from "./kit/support";
 import { above, foldTeams } from "./kit/teams";
 import { store, useApp } from "./model/store";
 import { AlertBanner } from "./ui/AlertBanner";
-import { Home } from "./ui/Canvas";
+import { Home } from "./ui/Dashboard";
 import { Chat } from "./ui/Chat";
 import { Button, Empty, cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";

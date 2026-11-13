@@ -10,6 +10,7 @@ import { type Mention, agentMention, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
 import { count, selectable } from "../../kit/teams";
 import { parseOverview } from "../../kit/overview";
+import { recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
@@ -96,24 +97,52 @@ export class AgentsSlice {
     return this.launchOptionsPending;
   }
 
-  /** Rereads the overview; a request still out is not repeated. */
-  async refreshOverview(this: AppStore): Promise<void> {
-    if (this.overviewPending) return;
-    this.overviewPending = true;
-    const outcome = await this.call("agents", "overview");
-    this.overviewPending = false;
-    if (outcome.kind === "done") {
-      const overview = parseOverview(outcome.value);
-      this.overview = overview ?? this.overview;
-      this.overviewError = overview ? undefined : "The server sent an overview this client cannot read";
-      if (overview) {
-        const live = [...overview.attention, ...overview.running, ...overview.ready];
-        this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
-      }
-    } else {
-      this.overviewError = outcome.message;
+  /** Rereads the overview; asked again while a read is out, it reads once more after it, and both callers wait for that. */
+  refreshOverview(this: AppStore): Promise<void> {
+    if (this.overviewRead) {
+      this.overviewStale = true;
+      return this.overviewRead;
     }
-    this.changed();
+    this.overviewRead = (async () => {
+      do {
+        this.overviewStale = false;
+        this.overviewAt = Date.now();
+        const outcome = await this.call("agents", "overview");
+        if (outcome.kind === "done") {
+          const overview = parseOverview(outcome.value);
+          if (overview) {
+            this.overview = overview;
+            this.overviewJson = JSON.stringify(outcome.value);
+            const live = [...overview.attention, ...overview.running, ...overview.ready];
+            this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
+          }
+          this.overviewError = overview ? undefined : "The server sent an overview this client cannot read";
+        } else {
+          this.overviewError = outcome.message;
+        }
+        this.changed();
+      } while (this.overviewStale);
+      this.overviewRead = undefined;
+    })();
+    return this.overviewRead;
+  }
+
+  /** The lists' project colours are the overview's: they read it at most once a minute unless the overview shows and reads it. */
+  readColors(this: AppStore): void {
+    if (this.link.kind !== "online" || this.overviewRead || Date.now() - this.overviewAt < 60_000) return;
+    void this.refreshOverview();
+  }
+
+  /** Gives a project, live or not, another of the 12 colors, shown at once, then rereads the overview. */
+  async setProjectColor(this: AppStore, project: string, color: number, person?: string): Promise<boolean> {
+    if (this.overview) {
+      this.overview = { ...this.overview, colors: recolored(this.overview.colors ?? [], project, color, person) };
+      this.changed();
+    }
+    const outcome = await this.call("agents", "canvas_color", { project, color, ...(person ? { person } : {}) }, 20);
+    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The color may have changed.` : outcome.message, true);
+    await this.refreshOverview();
+    return outcome.kind === "done";
   }
 
   async refreshHistory(this: AppStore): Promise<void> {

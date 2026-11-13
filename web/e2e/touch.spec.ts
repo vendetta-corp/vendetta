@@ -1,5 +1,5 @@
 // The web client on a phone's touch screen: swipe actions,
-// pull to refresh, the calendar's day swipe, dragging pins, and the board.
+// pull to refresh, the calendar's day swipe, dragging pins, and the overview's pages.
 import { type Locator, type Page, expect, test } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -241,57 +241,27 @@ test("a finger drags a pin by its grip to a new place", async ({ page }) => {
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("muxscope.pins")))!).chats).toEqual(["t5", "t7", "t4"]);
 });
 
-test("on a phone the Overview is the board, its lists a named button away in a sheet", async ({ page }) => {
+test("on a phone the Overview's lanes are pages a finger swipes between, the tab's underline following", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Overview" }).click();
-  const board = page.getByRole("main", { name: "Overview" });
-  await expect(board.locator(".canvas__stage")).toBeVisible();
-  await expect(board.getByRole("group", { name: "Checkout copy", exact: true })).toBeAttached();
-  const lists = board.getByRole("button", { name: /^Lists/ });
-  await expect(lists).toBeVisible();
-  // It counts what needs the owner.
-  await expect(lists.locator(".lists-button__count")).not.toHaveText("");
-  await lists.click();
-  const sheet = page.getByRole("dialog", { name: "Overview lists" });
-  await expect(sheet.getByRole("region", { name: "Needs you" })).toBeVisible();
-  await expect(sheet.getByRole("region", { name: "Working" })).toBeVisible();
-  // Done puts it away; so does dragging its top down.
-  await sheet.getByRole("button", { name: "Done" }).click();
-  await expect(sheet).toHaveCount(0);
-  await lists.click();
-  await expect(sheet).toBeVisible();
-  // Once it has risen.
-  await page.waitForTimeout(500);
-  const head = middle((await sheet.locator(".lists-sheet__head").boundingBox())!);
-  await swipe(page, { x: head.x - 100, y: head.y }, 0, 150);
-  await expect(sheet).toHaveCount(0);
-  // Dragged up, it rises; an agent opened from it shows its chat.
-  await lists.click();
-  await page.waitForTimeout(500);
-  const short = (await sheet.boundingBox())!.height;
-  await swipe(page, { x: head.x - 100, y: (await sheet.locator(".lists-sheet__head").boundingBox())!.y + 20 }, 0, -150);
-  await expect.poll(async () => (await sheet.boundingBox())!.height).toBeGreaterThan(short + 100);
-  await sheet.getByRole("region", { name: "Needs you" }).getByRole("link").first().click();
-  await expect(page).toHaveURL(/#\/topic\//);
-  await expect(sheet).toHaveCount(0);
-});
-
-test("two fingers pinch the board's zoom", async ({ page }) => {
-  await open(page, "#/overview");
-  const zoom = page.locator(".canvas__zoom");
-  await expect(zoom).toBeVisible();
-  const before = Number((await zoom.getAttribute("aria-label"))!.match(/(\d+)%/)![1]);
-  const stage = (await page.locator(".canvas__stage").boundingBox())!;
-  const c = { x: Math.round(stage.x + stage.width / 2), y: Math.round(stage.y + stage.height / 2) };
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: c.x - 30, y: c.y, id: 1 }, { x: c.x + 30, y: c.y, id: 2 }] });
-  for (let i = 1; i <= 10; i++) {
-    await page.waitForTimeout(16);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: c.x - 30 - 6 * i, y: c.y, id: 1 }, { x: c.x + 30 + 6 * i, y: c.y, id: 2 }] });
-  }
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await cdp.detach();
-  await expect.poll(async () => Number((await zoom.getAttribute("aria-label"))!.match(/(\d+)%/)![1])).toBeGreaterThan(before * 1.5);
+  const overview = page.getByRole("main", { name: "Overview" });
+  const tabs = overview.getByRole("tablist", { name: "Lanes" });
+  await expect(tabs.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
+  const needs = overview.getByRole("tabpanel", { name: "Needs you" });
+  await expect(needs.getByRole("group").first()).toBeInViewport();
+  const line = () => overview.locator(".dash-tabs__line").evaluate((el) => el.getBoundingClientRect().left);
+  const before = await line();
+  // A swipe left shows Working; one right comes back.
+  const at = middle((await needs.boundingBox())!);
+  await swipe(page, { x: at.x + 120, y: at.y }, -240, 0, 0);
+  await expect(tabs.getByRole("tab", { name: /Working/ })).toHaveAttribute("aria-selected", "true");
+  await expect(overview.getByRole("tabpanel", { name: "Working" }).getByRole("group").first()).toBeInViewport();
+  await expect.poll(line).toBeGreaterThan(before + 60);
+  await swipe(page, { x: at.x - 120, y: at.y }, 240, 0, 0);
+  await expect(tabs.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
+  // A tap on a card opens its chat.
+  await needs.getByRole("group", { name: "Release notes" }).locator(".dash-card__title").tap();
+  await expect(page).toHaveURL(/#\/topic\/t3$/);
 });
 
 test("the Master's history row offers no Keep when swiped, as its menu does not", async ({ page }) => {
@@ -343,91 +313,3 @@ test("pulling a chat up past its newest message refreshes it, as on iOS; a short
   await expect(page.locator(".pull-up--pill")).toHaveCount(0);
 });
 
-/** The board's zoom, from its transform. */
-const boardZoom = (page: Page) => page.locator(".canvas__board").evaluate((b) => Number(/scale\(([-\d.]+)\)/.exec((b as HTMLElement).style.transform)![1]));
-
-/** Waits for the board's camera to stop moving. */
-async function boardSettled(page: Page) {
-  let last = "";
-  await expect
-    .poll(async () => {
-      const now = await page.locator(".canvas__board").evaluate((b) => (b as HTMLElement).style.transform);
-      const still = !!now && now === last;
-      last = now;
-      return still;
-    }, { intervals: [150] })
-    .toBe(true);
-}
-
-/** One finger's tap, through the touch screen, as a phone sends it. */
-async function fingerTap(page: Page, at: { x: number; y: number }) {
-  await page.touchscreen.tap(at.x, at.y);
-}
-
-test("on the board a tap brings a window close to read, a double tap zooms in twice as close, and two fingers' tap zooms out, as on iOS", async ({ page }) => {
-  await open(page, "#/overview");
-  await expect(page.locator(".canvas__zoom")).toBeVisible();
-  await boardSettled(page);
-  const fitted = await boardZoom(page);
-  const window = page.locator('[data-window="k-t4"]');
-  // A point on the window's screen that nothing covers.
-  const on = await window.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    for (let y = r.top + 30; y < r.bottom; y += 10) for (let x = r.left + 10; x < r.right; x += 10) {
-      const hit = document.elementFromPoint(x, y);
-      if (hit && el.contains(hit) && hit.closest(".canvas-window__body")) return { x: Math.round(x), y: Math.round(y) };
-    }
-    return undefined;
-  });
-  expect(on).toBeTruthy();
-  await fingerTap(page, on!);
-  await expect(window).toHaveClass(/is-selected/);
-  // The prompt box docks under the board, and the window comes close, as wide as the board less its margins.
-  await expect(page.getByRole("group", { name: "Prompt Checkout copy" })).toBeVisible();
-  await expect.poll(() => boardZoom(page)).not.toBe(fitted);
-  await boardSettled(page);
-  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
-  const box = (await window.boundingBox())!;
-  expect(Math.abs(box.x + box.width / 2 - (viewport.x + viewport.width / 2))).toBeLessThanOrEqual(2);
-  expect(box.width).toBeLessThanOrEqual(viewport.width - 30);
-  expect(box.width).toBeGreaterThan(viewport.width - 40);
-  // A double tap zooms in twice as close where the finger is, and opens no chat.
-  const before = await boardZoom(page);
-  const spot = { x: Math.round(viewport.x + viewport.width / 2), y: Math.round(viewport.y + 120) };
-  await fingerTap(page, spot);
-  await page.waitForTimeout(80);
-  await fingerTap(page, spot);
-  await expect.poll(() => boardZoom(page)).toBeCloseTo(Math.min(2, before * 2), 2);
-  await expect(page).toHaveURL(/#\/overview$/);
-  await boardSettled(page);
-  // Two fingers tapped together zoom out by half.
-  const close = await boardZoom(page);
-  const cdp = await page.context().newCDPSession(page);
-  const c = { x: Math.round(viewport.x + viewport.width / 2), y: Math.round(viewport.y + viewport.height / 2) };
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: c.x - 30, y: c.y, id: 1 }, { x: c.x + 30, y: c.y, id: 2 }] });
-  await page.waitForTimeout(60);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await cdp.detach();
-  await expect.poll(() => boardZoom(page)).toBeCloseTo(close / 2, 2);
-  // ✕ lets go of it, and the prompt box goes.
-  await page.getByRole("button", { name: "Deselect" }).tap();
-  await expect(window).not.toHaveClass(/is-selected/);
-  await expect(page.getByRole("group", { name: "Prompt Checkout copy" })).toHaveCount(0);
-});
-
-test("a flick on the board glides, and stops before its windows leave the view", async ({ page }) => {
-  await open(page, "#/overview");
-  await expect(page.locator(".canvas__zoom")).toBeVisible();
-  await boardSettled(page);
-  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
-  const from = { x: Math.round(viewport.x + viewport.width / 2), y: Math.round(viewport.y + viewport.height / 2) };
-  // Fast, and let go moving: unbounded, it would carry the board far off.
-  await swipe(page, from, 0, -140, 0);
-  await boardSettled(page);
-  // Some window still shows on the board.
-  const shown = await page.locator("[data-window]").evaluateAll((els, v) => els.some((el) => {
-    const r = el.getBoundingClientRect();
-    return r.bottom > v.y && r.top < v.y + v.height && r.right > v.x && r.left < v.x + v.width;
-  }), viewport);
-  expect(shown).toBe(true);
-});

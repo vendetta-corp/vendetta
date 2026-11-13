@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: pairing, sending, following a turn, tool calls, drafts, questions, and replies.
 import { expect, test } from "@playwright/test";
-import { MOCK, open, row, canvasWindow, inFlight, holdToRecord, sentFrames } from "./helpers";
+import { MOCK, open, row, inFlight, holdToRecord, sentFrames } from "./helpers";
 
 test("pairs with a code and shows the chat list", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
@@ -428,7 +428,7 @@ test("hides the current tool call from Settings for this browser", async ({ page
   await expect(working.locator(".working__tool .tool-line__name")).toHaveText("Read");
 });
 
-test("shows tool calls in flight only in the open chat's working line and its canvas window", async ({ page }) => {
+test("shows tool calls in flight only in the open chat's working line and its overview card", async ({ page }) => {
   await open(page, "#/topic/t1");
   const needle = "tool-needle-7f3a";
   await inFlight("t1", [{ name: "Grep", detail: needle }]);
@@ -453,14 +453,11 @@ test("shows tool calls in flight only in the open chat's working line and its ca
   await expect(page.getByRole("main", { name: "Checkout copy" })).toBeVisible();
   await expect(page.locator(".working")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(needle);
-  // The overview's canvas shows it in that agent's window, as its chat does, and nowhere else.
+  // The overview's card shows it as that agent's line, as its chat does, and nowhere else.
   await page.goto("/#/");
-  await expect(canvasWindow(page, "Web client parity").locator(".working__tool")).toContainText(needle);
-  await expect(page.locator(".canvas__panel")).not.toContainText(needle);
+  const overview = page.getByRole("main", { name: "Overview" });
+  await expect(overview.getByRole("group", { name: "Web client parity", exact: true }).locator(".dash-card__line.is-mono")).toContainText(needle);
   await expect(page.locator(".sidebar")).not.toContainText(needle);
-  await page.getByRole("radio", { name: "Terminal" }).click();
-  await expect(canvasWindow(page, "Web client parity").getByLabel("Terminal screen")).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(needle);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".sidebar")).toContainText("Web client parity");
   await expect(page.locator("body")).not.toContainText(needle);

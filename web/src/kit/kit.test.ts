@@ -3,7 +3,8 @@ import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from
 import * as chat from "./chatState";
 import { type Message, currentTool, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
 import { questionCard } from "./question";
-import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
+import { type Overview, parseOverview, taskDue, when } from "./overview";
+import { lastReply, openingLane, teamBadge, todoShare, verdict } from "./dashboard";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
 import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
@@ -594,17 +595,29 @@ describe("overview", () => {
   it("parses only a complete overview and sums it up", () => {
     expect(parseOverview({ attention: [] })).toBeUndefined();
     const full = overview([agent("question"), agent("approval")], [agent("running")]);
-    expect(parseOverview(full)).toEqual(full);
-    expect(headline(full)).toBe("2 agents need you");
-    expect(headline(overview([], [agent("running")]))).toBe("agents at work");
-    expect(headline(overview([], []))).toBe("all quiet");
+    expect(parseOverview(full)).toEqual({ ...full, colors: [] });
+    expect(verdict(full)).toBe("2 agents need you · 1 working");
+    expect(verdict(overview([agent("question")], []))).toBe("1 agent needs you");
+    expect(verdict(overview([], [agent("running"), agent("running")]))).toBe("2 working");
+    expect(verdict(overview([], []))).toBe("all quiet");
+  });
+
+  it("words the dashboard's cards as iOS does", () => {
+    const said = (owner: boolean, text: string) => ({ owner, response: false, text, ts_ms: 1 });
+    expect(lastReply({ detail: "Idle", peek: [said(false, "Done: 3 files"), said(true, "Thanks")] })).toBe("Done: 3 files");
+    expect(lastReply({ detail: "Idle", peek: [said(true, "Go")] })).toBe("Idle");
+    expect(lastReply({ detail: "Idle" })).toBe("Idle");
+    expect(teamBadge(true, 3, "Lead")).toBe("Manages 3");
+    expect(teamBadge(false, 0, "Docs lead")).toBe("↳ Docs lead");
+    expect(teamBadge(false, 0)).toBeUndefined();
+    expect(todoShare({ done: 2, total: 5 })).toBe(0.4);
+    expect(todoShare({ done: 0, total: 0 })).toBe(0);
+    expect(openingLane({ lanes: [{ id: "needs", cards: [] }] })).toBe("working");
+    expect(openingLane({ lanes: [{ id: "needs", cards: [{ key: "k", list: "attention", index: 0 }] }] })).toBe("needs");
   });
 
   it("reads times briefly in the given zone", () => {
     const now = Date.parse("2026-10-27T08:00:00Z");
-    expect(ago(0, now)).toBe("");
-    expect(ago(now - 5 * 60_000, now)).toBe("5m");
-    expect(ago(now - 3 * 3_600_000, now)).toBe("3h");
     expect(when(Date.parse("2026-10-27T09:30:00Z"), now, "UTC")).toBe("09:30 · in 1h");
     expect(when(Date.parse("2026-10-28T09:30:00Z"), now, "UTC")).toBe("tomorrow 09:30");
     expect(when(Date.parse("2026-10-30T09:30:00Z"), now, "UTC")).toBe("Fri 09:30");

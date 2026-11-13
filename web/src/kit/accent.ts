@@ -1,8 +1,7 @@
 // The app's accent taken from the project or team on screen: a board colour made to
 // read on the app's pages, and what to draw on it. iOS repeats this in MuxscopeKit's
 // ContextAccent.swift; a later move to crates/kit can serve both.
-import { projectColor } from "./canvas";
-import { contrast, mix } from "./screen";
+import { contrast, mix, projectColor } from "./colors";
 
 /** What tinted text and icons need against the page they sit on (WCAG non-text). */
 export const ACCENT_CONTRAST = 3;
