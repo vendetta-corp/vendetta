@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""A Claude Code session takes Muxscope input again after Muxscope is reinstalled
+and its worker restarted, as a deploy does; after its bridge helper is killed;
+and after its records could not be written for a while, as on a full disk.
+
+Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed
+from a copy of the binaries in the test's own folder, and a synthetic loopback
+model. The copies are replaced the way install.sh replaces them (a new file
+moved over the old), then the owned worker restarts. Nothing touches the
+terminal.
+
+Usage: tests/claude_upgrade.py [NEW_BINARY_DIR [OLD_BINARY_DIR]]
+(both default to this tree's target/release).
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import tmux_control  # noqa: E402
+from fixtures import anthropic_model  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
+
+RELEASE = Path(__file__).resolve().parents[1] / 'target/release'
+BINARIES = ('muxscope', 'muxscope-host-tmux')
+KEY = 'sk-ant-api03-' + 'x' * 80
+BEFORE = 'SYNTHETIC PROMPT before the reinstall'
+AFTER = 'SYNTHETIC PROMPT after the reinstall'
+AGAIN = 'SYNTHETIC PROMPT after the records recovered'
+
+
+def reply(text, request):
+    """What the stand-in model says to each request."""
+    if 'Write a title' in text or 'Write the title' in text:
+        return 'Synthetic upgrade title'
+    if AGAIN in text:
+        return 'SYNTHETIC REPLY AGAIN'
+    if AFTER in text:
+        return 'SYNTHETIC REPLY AFTER'
+    if BEFORE in text:
+        return 'SYNTHETIC REPLY BEFORE'
+    return 'ok'
+
+
+def install(source, bin_dir):
+    """As install.sh's install_binary: a new file moved over the old."""
+    for name in BINARIES:
+        temporary = bin_dir / f'.{name}.new'
+        shutil.copy2(source / name, temporary)
+        temporary.chmod(0o755)
+        os.replace(temporary, bin_dir / name)
+
+
+def main():
+    if not shutil.which('claude'):
+        print('SKIP claude is not installed')
+        return
+    new = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RELEASE
+    old = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else new
+    for directory in {new, old}:
+        for name in BINARIES:
+            assert (directory / name).is_file(), f'Build the release binaries first: {directory / name}'
+    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-upgrade-'))
+    server = anthropic_model.serve(reply)
+    socket = str(root / 'tmux.sock')
+    rpc = None
+    try:
+        bin_dir = root / 'bin'
+        bin_dir.mkdir()
+        install(old, bin_dir)
+        tmux_control.BINARY = bin_dir / 'muxscope'
+        config = root / 'claude-config'
+        config.mkdir()
+        (config / '.claude.json').write_text(json.dumps({
+            'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
+            'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        project = root / 'project'
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        (root / 'config.toml').write_text('')
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
+        # Never override HOME; Claude's sessions and the Mod stay in the owned config.
+        env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
+                   ANTHROPIC_BASE_URL=server.base_url,
+                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        subprocess.run([str(bin_dir / 'muxscope'), 'install-claude'], check=True, env=env, capture_output=True)
+        projects = json.loads((config / '.claude.json').read_text())
+        projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
+        (config / '.claude.json').write_text(json.dumps(projects))
+
+        def tmux(*args):
+            return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
+                                  capture_output=True, text=True, env=env).stdout
+
+        tmux('new-session', '-d', '-s', 'upgrade', '-x', '160', '-y', '40', '-c', str(project), 'claude')
+        screen = lambda: tmux('capture-pane', '-p', '-t', 'upgrade')
+        wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
+        rpc = tmux_control.Worker(socket, env)
+
+        def claude():
+            return next((agent for agent in rpc.call('list_agents')['agents']
+                         if agent['provider'] == 'claude'), None)
+
+        def idle():
+            agent = claude()
+            return agent if agent and agent['state'] == 'idle' else None
+
+        agent = wait(idle, f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        receipt = rpc.call('send_message', {'id': agent['id'], 'text': BEFORE})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'SYNTHETIC REPLY BEFORE' in screen(), f'The first prompt did not run:\n{screen()}', timeout=60)
+        wait(idle, f'Claude did not settle after the first prompt:\n{screen()}', timeout=60)
+
+        # The deploy: new binaries over the old, then the worker restarts.
+        rpc.close()
+        rpc = None
+        tmux_control.stop_tmux_host(env)
+        install(new, bin_dir)
+        rpc = tmux_control.Worker(socket, env)
+        agent = wait(idle, lambda: f'Claude did not take input again after the reinstall: {claude()}\n{screen()}',
+                     timeout=60)
+        receipt = rpc.call('send_message', {'id': agent['id'], 'text': AFTER})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'SYNTHETIC REPLY AFTER' in screen(), f'The prompt after the reinstall did not run:\n{screen()}',
+             timeout=60)
+        print('PASS a Claude session takes Muxscope input again after a reinstall and a worker restart, untouched')
+
+        # A helper killed outright leaves its record behind; the Mod starts another.
+        helpers = lambda: {int(path.name[:-5].split('-')[4])
+                           for path in (root / 'state/muxscope').glob('claude-native-*.json')}
+        for helper in helpers():
+            try:
+                os.kill(helper, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        wait(lambda: (agent := claude()) and agent['state'] != 'idle', 'The killed helper still read idle',
+             timeout=15, every=.05)
+        wait(idle, lambda: f'Claude did not take input again after its helper was killed: {claude()}', timeout=30)
+        print('PASS a helper killed outright is replaced, and the session takes input again')
+
+        # Records that cannot be written (a full disk) leave the session unknown,
+        # never idle, and it takes input again once they can.
+        state = root / 'state/muxscope'
+        state.chmod(0o500)
+        try:
+            wait(lambda: (agent := claude()) and agent['state'] == 'unknown',
+                 lambda: f'Unwritable records did not leave the session unknown: {claude()}', timeout=30)
+        finally:
+            state.chmod(0o700)
+        agent = wait(idle, lambda: f'Claude did not take input again once records could be written: {claude()}',
+                     timeout=30)
+        receipt = rpc.call('send_message', {'id': agent['id'], 'text': AGAIN})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'SYNTHETIC REPLY AGAIN' in screen(), f'The prompt after recovery did not run:\n{screen()}',
+             timeout=60)
+        print('PASS unwritable records leave the session unknown, and it takes input again once they can be written')
+    finally:
+        if rpc is not None:
+            rpc.close()
+        tmux_control.stop_tmux_hosts()
+        subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
+        server.shutdown()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except AssertionError as error:
+        print(f'FAIL {error}', file=sys.stderr)
+        sys.exit(1)

@@ -62,6 +62,11 @@ Claude Mod naming changes also run `python3 tests/claude_rename.py`, which check
 session started by hand is renamed before its first Muxscope prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
+Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
+[NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
+and the worker restarts (from an older build, given its release folder), after its helper is
+killed, and after its records could not be written for a while, as on a full disk, reading
+unknown meanwhile.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
