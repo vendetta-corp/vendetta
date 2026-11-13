@@ -1342,6 +1342,8 @@ pub(crate) struct Router {
     default_provider: Provider,
     /// What the session wizard offers; the worker's `launch_options` says.
     launch_providers: Vec<Provider>,
+    /// The router thread's watch, beaten before each bounded operation.
+    heartbeat: Option<Arc<muxscope_protocol::Heartbeat>>,
     session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
@@ -1473,6 +1475,7 @@ impl Router {
             sessions: muxscope_protocol::SessionSettings::default(),
             default_provider: Provider::Claude,
             launch_providers: vec![Provider::Omp, Provider::Claude],
+            heartbeat: None,
             session_wizard: None,
             initial_sessions: Vec::new(),
             albums: Vec::new(),
@@ -1745,7 +1748,20 @@ impl Router {
         Ok(true)
     }
 
+    /// The router thread is making progress; it next waits on one bounded
+    /// operation.
+    pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<muxscope_protocol::Heartbeat>) {
+        self.heartbeat = Some(heartbeat);
+    }
+
+    fn beat(&self) {
+        if let Some(heartbeat) = &self.heartbeat {
+            heartbeat.beat();
+        }
+    }
+
     fn active(&self) -> Result<()> {
+        self.beat();
         ensure!(
             !self.stop.load(Ordering::Acquire),
             "Messaging router stopped"

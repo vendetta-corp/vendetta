@@ -48,6 +48,10 @@ const MAX_WAITING_PER_CONNECTION: usize = 32;
 /// Narrations read at once, across all connections.
 const MAX_NARRATIONS: usize = 2;
 /// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
+/// The accept loop never blocks: it polls a nonblocking listener.
+const ACCEPT_WATCH: Duration = Duration::from_secs(60);
+/// A connection's pass: past a worker call's [`CALL_TIMEOUT`] and a write's 10 s.
+const CONNECTION_WATCH: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most chats whose screens one `screens` asks for.
 const SCREENS: usize = 24;
@@ -500,7 +504,9 @@ fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-accept".into())
         .spawn(move || {
+            let heartbeat = muxscope_protocol::Heartbeat::new("App accept", ACCEPT_WATCH);
             while !shared.stop.load(Ordering::Acquire) {
+                heartbeat.beat();
                 match listener.accept() {
                     Ok((stream, _)) => {
                         if shared.active.fetch_add(1, Ordering::AcqRel)
@@ -912,7 +918,11 @@ fn session(
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
     let mut last_check = Instant::now();
+    // Each pass waits on bounded reads, writes, and synchronous handling; a
+    // longer call runs on its own thread.
+    let heartbeat = muxscope_protocol::Heartbeat::new("App connection", CONNECTION_WATCH);
     while !shared.stop.load(Ordering::Acquire) {
+        heartbeat.beat();
         match read_json(socket) {
             Ok(Some(value)) => {
                 last_frame = Instant::now();

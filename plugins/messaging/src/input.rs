@@ -1012,6 +1012,7 @@ impl Router {
                     "Document exceeds the 20 MiB limit. Nothing was submitted.",
                 );
             }
+            self.beat();
             let bytes = self.transport.download_document(document);
             let bytes = self.input_preflight(update, bytes)?;
             document_bytes = document_bytes.saturating_add(bytes.len());
@@ -1076,6 +1077,7 @@ impl Router {
             {
                 return self.rejected_input(update, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
             }
+            self.beat();
             let image = match self.transport.download(photo) {
                 Ok(image) => image,
                 Err(error) => {

@@ -251,6 +251,7 @@ impl Router {
         let mut kinds = Vec::with_capacity(recordings.len());
         let mut clips = Vec::with_capacity(recordings.len());
         for (kind, label, voice) in recordings {
+            self.beat();
             let audio = match self.transport.download_voice(&voice) {
                 Ok(audio) => audio,
                 Err(error) if marked.is_some() => {
