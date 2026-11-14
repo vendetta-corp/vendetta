@@ -432,10 +432,23 @@ export function enterJump() {
     });
   });
   observer.observe(document.body, { childList: true, subtree: true });
+  // The box lost the caret with nothing chosen while the page kept focus: a listener ahead of
+  // ours (a browser extension's) took Escape and blurred it. Leave as Escape would, caret back.
+  // A box drawn anew lost it too, its node gone: the new one takes it back as the labels go.
+  const onFocusOut = (event: FocusEvent) => {
+    if (!jumping || event.target !== jumping.focus || event.relatedTarget) return;
+    requestAnimationFrame(() => {
+      if (!jumping || !document.hasFocus() || !(jumping.focus as Element | null)?.isConnected) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      leaveJump();
+    });
+  };
   const onScroll = () => jumping && placeChips(jumping.targets);
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("resize", onScroll);
   window.addEventListener("pointerdown", onPointer, true);
+  window.addEventListener("focusout", onFocusOut, true);
   window.addEventListener("blur", onPointer);
   window.addEventListener("hashchange", onPointer);
   document.documentElement.classList.add("is-jumping");
@@ -451,11 +464,14 @@ export function enterJump() {
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("focusout", onFocusOut, true);
       window.removeEventListener("blur", onPointer);
       window.removeEventListener("hashchange", onPointer);
     },
   };
 }
+
+const COMPOSER = ".chat .composer__field";
 
 /** Takes every label down; unless something was chosen, the focus stays where it was. */
 export function leaveJump(chosen = false) {
@@ -465,8 +481,10 @@ export function leaveJump(chosen = false) {
   was.off();
   document.documentElement.classList.remove("is-jumping");
   unlabel(was.targets);
-  const focus = was.focus;
-  if (!chosen && focus instanceof HTMLElement && focus !== document.body && focus.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
+  if (chosen) return;
+  // The chat's message box by what it is, not its node: a reply or a new chat may draw it anew.
+  const focus = was.focus instanceof HTMLElement && !was.focus.isConnected && was.focus.matches(".composer__field") ? document.querySelector<HTMLElement>(COMPOSER) : was.focus;
+  if (focus instanceof HTMLElement && focus !== document.body && focus.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
 }
 
 /** Does what clicking the target does, once it is scrolled into view. */
