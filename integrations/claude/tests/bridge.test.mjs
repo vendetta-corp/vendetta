@@ -1466,8 +1466,11 @@ test('the owner declines the main loop\'s permission dialog from Muxscope: the c
   let call;
   try {
     await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
-    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command: 'rm -f /tmp/scratch/archive.zip' }, () => local.promise);
-    await permission(harness, { id: 'root-bash', input: { command: 'rm -f /tmp/scratch/archive.zip' } });
+    // Claude checks the call's permission, and shows its dialog, inside the call.
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command: 'rm -f /tmp/scratch/archive.zip' }, async () => {
+      await permission(harness, { id: 'root-bash', input: { command: 'rm -f /tmp/scratch/archive.zip' } });
+      return local.promise;
+    });
     const asking = await harness.stateWhere(state => state.state === 'approval' && state.approval);
     assert.match(asking.approval.id, /^[a-f0-9]{32}$/);
     assert.equal(asking.approval.tool, 'Bash');
@@ -1484,6 +1487,8 @@ test('the owner declines the main loop\'s permission dialog from Muxscope: the c
     assert.equal((await settledWhere(harness, 3)).status, 'accepted');
     const after = await harness.stateWhere(state => state.state !== 'approval');
     assert.equal(after.approval, undefined);
+    // The turn goes on with the refusal: running, never unknown.
+    assert.equal(after.state, 'running');
     // The dialog's call is over: a second answer has nothing to answer.
     harness.poll(approve(asking.approval.id, true));
     assert.equal((await settledWhere(harness, 4)).status, 'rejected');
@@ -1513,13 +1518,17 @@ test('an approved call ends unrun, and the same call made again soon runs once, 
   };
   try {
     await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
-    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command }, () => local.promise);
-    await permission(harness, { id: 'root-bash', input: { command } });
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command }, async () => {
+      await permission(harness, { id: 'root-bash', input: { command } });
+      return local.promise;
+    });
     const asking = await harness.stateWhere(state => state.approval);
     harness.poll(approve(asking.approval.id, true));
     const result = await call;
     assert.match(result.deny, /approved this call from Muxscope, but it has not run/);
     assert.equal((await settledWhere(harness, 1)).status, 'accepted');
+    // The turn goes on to make the call again: running, never unknown.
+    assert.equal((await harness.stateWhere(state => state.state !== 'approval')).state, 'running');
     // Another call, or Claude's own deny, is not the approved one.
     assert.equal(await retry('other', { command: 'rm -rf /' }), 'ask');
     assert.equal(await retry('denied', { command }, 'deny'), 'deny');

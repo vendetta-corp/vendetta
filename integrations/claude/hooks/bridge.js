@@ -931,9 +931,11 @@ export class NativeBridge {
       if (this.pending === command) this.pending = null;
       await this.settle(api, command, !failed && sameNativeAnswer(result, expected) ? 'accepted' : 'uncertain', socket);
     }
-    // The dialog closed as the call ended with the owner's answer.
+    // The dialog closed as the call ended with the owner's answer, and the
+    // turn goes on: Claude tells the model how it ended.
     if (entry?.approval) {
       const { command, socket } = entry.approval;
+      if (!failed) this.state = 'running';
       if (this.pending === command) this.pending = null;
       await this.settle(api, command, failed ? 'uncertain' : 'accepted', socket);
     }
