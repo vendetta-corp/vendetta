@@ -59,6 +59,9 @@ pub(crate) struct Manifest {
     /// It runs no service, only the commands it registers: the worker never
     /// starts it, and it needs no table to be on.
     pub commands_only: bool,
+    /// The `muxscope` commands a plugin Muxscope ships registers; any other's
+    /// come from its table.
+    pub commands: &'static [crate::plugin_commands::Shipped],
 }
 
 const NONE: Manifest = Manifest {
@@ -69,6 +72,7 @@ const NONE: Manifest = Manifest {
     pairs: false,
     live_keys: false,
     commands_only: false,
+    commands: &[],
 };
 const HOST_ONLY: Manifest = Manifest {
     host_only: true,
@@ -85,6 +89,11 @@ const SHIPPED: [(&str, Manifest); 16] = [
         MESSAGING,
         Manifest {
             pairs: true,
+            commands: &[(
+                "messaging",
+                "Pair and manage app devices (app pair, devices, revoke) and inspect messaging recovery",
+                &[],
+            )],
             ..NONE
         },
     ),
@@ -124,6 +133,11 @@ const SHIPPED: [(&str, Manifest); 16] = [
         "tui",
         Manifest {
             commands_only: true,
+            commands: &[(
+                "tui",
+                "The chooser in this terminal: projects, agents, history, and preview",
+                &[],
+            )],
             ..NONE
         },
     ),
@@ -185,6 +199,7 @@ impl Plugin {
             pairs: self.pairs,
             live_keys: self.live_keys,
             commands_only: false,
+            commands: &[],
         })
     }
 
@@ -257,12 +272,12 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
         .map(|(name, _)| (*name, &implicit));
     let mut found = Vec::new();
     for (name, plugin) in listed.chain(unlisted).filter(|(_, plugin)| plugin.enabled) {
-        let commands: Vec<_> = if shipped_manifest(name).is_some() {
-            crate::plugin_commands::SHIPPED
+        let commands: Vec<_> = if let Some(manifest) = shipped_manifest(name) {
+            manifest
+                .commands
                 .iter()
-                .filter(|(owner, ..)| *owner == name)
                 .map(
-                    |(_, command, description, args)| crate::plugin_commands::Declared {
+                    |(command, description, args)| crate::plugin_commands::Declared {
                         name: (*command).to_owned(),
                         description: (*description).to_owned(),
                         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -862,13 +877,8 @@ mod tests {
         let config = load("[plugins.hud]\n[plugins.ntfy]\n[plugins.messaging]\n").unwrap();
         assert!(config.plugins["hud"].manifest("hud").host_only);
         assert!(config.plugins["ntfy"].manifest("ntfy").delivers_alerts);
-        assert_eq!(
-            config.plugins["messaging"].manifest("messaging"),
-            Manifest {
-                pairs: true,
-                ..Manifest::default()
-            }
-        );
+        let messaging = config.plugins["messaging"].manifest("messaging");
+        assert!(messaging.pairs && !messaging.host_only && !messaging.delivers_alerts);
         assert!(load("[plugins.hud]\nhost_only = true\n").is_err());
         assert!(load("[plugins.ntfy]\ndelivers_alerts = true\n").is_err());
         // Another plugin's is its table's.

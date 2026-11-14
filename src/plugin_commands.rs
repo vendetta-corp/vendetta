@@ -18,21 +18,9 @@ pub struct Declared {
     pub args: Vec<String>,
 }
 
-/// A command Muxscope's own plugins register: the plugin, then the command.
-pub(crate) const SHIPPED: &[(&str, &str, &str, &[&str])] = &[
-    (
-        "tui",
-        "tui",
-        "The chooser in this terminal: projects, agents, history, and preview",
-        &[],
-    ),
-    (
-        "messaging",
-        "messaging",
-        "Pair and manage app devices (app pair, devices, revoke) and inspect messaging recovery",
-        &[],
-    ),
-];
+/// A command Muxscope's own plugins register, in its manifest: the name, its
+/// one-line description, and the fixed arguments after the plugin's argv.
+pub(crate) type Shipped = (&'static str, &'static str, &'static [&'static str]);
 
 /// A command `muxscope` runs for a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
