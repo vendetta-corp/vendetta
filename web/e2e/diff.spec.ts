@@ -186,3 +186,14 @@ test("muxscope://page links in a reply open that plugin page", async ({ page }) 
   await expect(page).toHaveURL(/#\/p\/diff\/change-c91be$/);
   await expect(page.getByRole("main", { name: "Keep the HUD card on screen after a resize" })).toBeVisible();
 });
+
+test("jump mode gives the Changes nav entry a letter that opens it", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.keyboard.press("Alt+g");
+  const hint = page.locator('.sidebar .nav-item[data-jump-key="nav:diff/changes"] .jump-hint');
+  await expect(hint).toHaveText(/^[A-Z]{1,2}$/);
+  const letters = (await hint.textContent())!.toLowerCase();
+  for (const key of letters) await page.keyboard.press(key);
+  await expect(page.locator(".jump-hint:not(.is-out)")).toHaveCount(0);
+  await expect(changeRows(page)).toHaveCount(5);
+});
