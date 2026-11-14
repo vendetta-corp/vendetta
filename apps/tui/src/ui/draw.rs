@@ -2174,7 +2174,7 @@ fn deletion_lines(
         .iter()
         .any(|(_, topics)| !topics.is_empty())
     {
-        kept.push("Topic and chat cleanup finishes once the messaging worker runs.");
+        kept.push("Topic and chat cleanup finishes once the plugin serving them runs.");
     }
     lines.push(Line::styled(kept.join(" "), muted));
     lines
