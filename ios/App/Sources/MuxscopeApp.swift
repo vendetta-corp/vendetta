@@ -42,9 +42,18 @@ struct MuxscopeApp: App {
         #endif
     }
 
+    /// The app, or under `-UITestScenario liveactivity` the Live Activity views.
+    @ViewBuilder private var root: some View {
+        #if DEBUG
+            if let gallery = LiveActivityGallery.current { gallery } else { RootView() }
+        #else
+            RootView()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            root
                 .environment(model)
                 .environment(playback)
                 .preferredColorScheme(appearance.scheme)
