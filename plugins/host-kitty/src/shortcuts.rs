@@ -201,9 +201,15 @@ pub fn keys(config: &Config, program: &[String]) -> Result<String> {
          map shift+enter send_text normal,application \\x1b[13;2u\n",
     );
     for (action, key) in settings.keys.bindings() {
+        // A chooser's popup runs its finished command line, as host-kitty's own
+        // shortcut sends it; the kitten adds only the viewport.
+        let command = match muxscope_host::keys::ChooserView::of_action(action) {
+            Some(view) => muxscope_host::keys::chooser_command(program, view, None, None),
+            None => program.to_vec(),
+        };
         lines.push_str(&format!(
             "map --allow-fallback=shifted,ascii {key} kitten {kitten} route {key} {action} {style} {}\n",
-            program.join(" "),
+            command.join(" "),
         ));
     }
     Ok(lines)
@@ -264,13 +270,21 @@ mod tests {
     #[test]
     fn a_remapped_key_changes_its_line() {
         let config: Config = toml::from_str(
-            "[plugins.host-kitty]\npopup = 'overlay'\n[plugins.host-kitty.keys]\nchooser = 'alt+x'\nagents = ''\n",
+            "[plugins.host-kitty]\npopup = 'overlay'\n[plugins.host-kitty.keys]\nchooser = 'alt+x'\nhistory = 'alt+d'\nmaster = 'alt+shift+a'\nagents = ''\n",
         )
         .unwrap();
         let text = keys(&config, &["/bin/muxscope".into()]).unwrap();
         assert!(text.contains(" alt+x kitten "), "{text}");
         assert!(
-            text.contains(" route alt+x chooser overlay /bin/muxscope\n"),
+            text.contains(" route alt+x chooser overlay /bin/muxscope tui\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(" route alt+d history overlay /bin/muxscope tui --focus history\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(" route alt+shift+a master overlay /bin/muxscope\n"),
             "{text}"
         );
         assert!(!text.contains(" agents "), "{text}");
