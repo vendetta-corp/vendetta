@@ -3,7 +3,7 @@
 //! of its own in place of that pid, above every Linux PID, so what it matches
 //! by PID never confuses them with host agents or with each other. Whatever
 //! acts on one goes to the worker by its wrapped `process_key`, never the handle.
-use crate::tui_host::TerminalRef;
+use crate::host::TerminalRef;
 use anyhow::{Context, Result};
 use muxscope_protocol::MachineState;
 use serde_json::{Value, json};

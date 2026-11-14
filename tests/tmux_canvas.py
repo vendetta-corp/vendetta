@@ -88,6 +88,7 @@ os.execvp('sleep', ['sleep', '300'])
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
 SERVER = f'codex-tui-muxscope-canvas-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
@@ -233,7 +234,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
             global chooser
             config.write_text(f'tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n[tui.compact]\nmode = "{compact}"\n'
                               '[tui.keys]\npreview_enter = ["F4"]\n' + owned_worker.TREE_LAYOUT)
-            command = ['env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
+            command = ['env', f'XDG_STATE_HOME={state}', str(TUI), '--socket', socket,
                        '--client', client_name, '--config', str(config)]
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser', *command)
             tmux('switch-client', '-c', client_name, '-t', chooser)

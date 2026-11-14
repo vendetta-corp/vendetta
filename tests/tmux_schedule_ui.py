@@ -98,7 +98,7 @@ def main():
                 schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'codex',
                          '--new', '--cwd', str(root), '--tmux-session', project,
                          '--prompt', 'ISOLATED UI ONLY NEVER DISPATCH')
-            command = shlex.join([str(binary), '--socket', socket, '--config', str(config)])
+            command = shlex.join([str(binary.with_name("muxscope-tui")), '--socket', socket, '--config', str(config)])
             chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chooser', '-x', '100', '-y', '30', command)
             wait(lambda: 'cron alpha-job' in screen() and 'cron missing-job' in screen(), 'cron-only rows missing in agents view')
             rendered = screen()

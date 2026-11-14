@@ -1343,7 +1343,7 @@ def main():
                 chooser = subprocess.check_output(tmux + [
                     'new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:',
                     'env', 'XDG_RUNTIME_DIR=' + smoke.env['XDG_RUNTIME_DIR'],
-                    str(tmux_control.BINARY), '--socket', socket, '--client', client_name,
+                    str(tmux_control.BINARY.with_name("muxscope-tui")), '--socket', socket, '--client', client_name,
                     '--config', str(config)], env=env, text=True).strip()
                 subprocess.run(tmux + ['switch-client', '-c', client_name, '-t', chooser],
                                env=env, check=True)

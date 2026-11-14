@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn example_config_and_history_options_are_validated() {
-        let config = parsed(include_str!("../config.example.toml")).unwrap();
+        let config = parsed(include_str!("../../../config.example.toml")).unwrap();
         assert!(config.history.enabled);
         assert_eq!(config.layout, crate::chooser_layout::Layout::default());
         assert_eq!(config.keys.label(crate::keys::Action::FocusHistory), "g");

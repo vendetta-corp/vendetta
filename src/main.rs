@@ -1,14 +1,12 @@
-//! The `muxscope` binary: the CLI, and the worker, scheduler, and chooser it starts.
+//! The `muxscope` binary: the CLI, and the worker and scheduler it starts. The
+//! chooser is `muxscope-tui` (`apps/tui`).
 
 mod admin;
 mod agent_cli;
 mod alerts;
 mod auto_delete;
 mod canvas;
-mod canvas_ui;
 mod capabilities;
-mod chooser_config;
-mod chooser_layout;
 mod claude_bridge;
 mod claude_install;
 mod claude_proxy;
@@ -19,9 +17,7 @@ mod connections;
 mod control_server;
 mod deletion;
 mod desktop;
-mod dialog;
 mod file_wake;
-mod graphics;
 mod harnesses;
 mod history;
 mod hooks;
@@ -29,14 +25,10 @@ mod host;
 mod instances;
 mod interactive;
 mod kept;
-mod keys;
 mod launch;
-mod launch_options;
-mod launch_ui;
 mod lifecycle;
 mod listing;
 mod machines;
-mod machines_ui;
 mod master_start;
 mod mcp_bridge;
 mod mcp_control;
@@ -51,15 +43,12 @@ use muxscope_media as media;
 mod notifications;
 mod open;
 mod overview;
-mod overview_ui;
 mod pages;
 mod person;
 mod plugin_calls;
 mod plugin_ui;
 mod plugins;
-mod preview;
 mod project_file;
-mod project_file_ui;
 mod project_reconcile;
 mod prompts;
 mod providers;
@@ -67,21 +56,15 @@ mod relay;
 mod remote;
 mod schedule_dispatch;
 mod scheduling;
-mod scheduling_ui;
 mod screen;
-mod server;
 mod services;
 mod session_profiles;
-mod session_ui;
 mod shared_reload;
 mod shared_services;
 mod shared_tools;
 mod shortcut;
-mod tasks_ui;
 mod terminal;
 mod titles;
-mod tui_host;
-mod ui;
 mod visibility;
 
 #[cfg(test)]
@@ -115,12 +98,6 @@ struct Cli {
     /// Override ~/.config/muxscope/config.toml.
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Initially focus the tree (the projects, in the projects view) or activity history (overrides TOML).
-    #[arg(long, value_enum)]
-    focus: Option<chooser_config::Focus>,
-    /// Open on the overview dashboard; leaving it closes the chooser.
-    #[arg(long)]
-    overview: bool,
     #[command(subcommand)]
     command: Option<Action>,
 }
@@ -137,15 +114,6 @@ enum ClaudeProxyCommand {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
-    /// Open a popup on the explicit originating tmux client.
-    Popup {
-        /// Initially focus the tree (the projects, in the projects view) or activity history (overrides TOML).
-        #[arg(long, value_enum)]
-        focus: Option<chooser_config::Focus>,
-        /// Open on the overview dashboard; leaving it closes the chooser.
-        #[arg(long)]
-        overview: bool,
-    },
     /// Print a live snapshot as JSON.
     Snapshot,
     #[command(about = agent_cli::ABOUT, long_about = agent_cli::LONG_ABOUT)]
@@ -320,6 +288,13 @@ enum Action {
 fn main() -> Result<()> {
     muxscope_protocol::few_arenas();
     let cli = Cli::parse();
+    if cli.command.is_none() {
+        // The chooser is `muxscope-tui`; with no command this prints help.
+        use clap::CommandFactory;
+        Cli::command().print_help()?;
+        println!();
+        return Ok(());
+    }
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
         return claude_bridge::run();
     }
@@ -449,14 +424,6 @@ fn main() -> Result<()> {
     });
     let hosts = host::open(socket)?;
     match cli.command {
-        // Chooser options before `popup` count too.
-        Some(Action::Popup { focus, overview }) => navigation::popup(
-            &hosts,
-            cli.client.as_deref().context("popup requires --client")?,
-            cli.config.as_deref(),
-            focus.or(cli.focus).map(chooser_config::Focus::argument),
-            overview || cli.overview,
-        ),
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
             let mut panes = host::Host::panes(hosts.as_ref())?;
@@ -515,18 +482,7 @@ fn main() -> Result<()> {
         Some(Action::AgentsLayout) => {
             navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
         }
-        _ => {
-            let mut config = chooser_config::Config::load(cli.config.clone())?;
-            if let Some(focus) = cli.focus {
-                config.focus = focus;
-            }
-            ui::run(
-                tui_host::hosts(hosts.socket().to_path_buf()),
-                cli.client,
-                config,
-                cli.overview,
-            )
-        }
+        _ => anyhow::bail!("Unknown command; see `muxscope --help`"),
     }
 }
 

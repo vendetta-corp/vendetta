@@ -170,6 +170,19 @@ pub fn tmux_key(key: &str) -> Option<String> {
     Some(out)
 }
 
+/// The chooser's argv beside a `muxscope` argv: `muxscope-tui` in the same
+/// directory, with the same arguments, such as `--config`.
+pub fn chooser_program(program: &[String]) -> Vec<String> {
+    let mut chooser = program.to_vec();
+    if let Some(first) = chooser.first_mut() {
+        *first = std::path::Path::new(first.as_str())
+            .with_file_name("muxscope-tui")
+            .to_string_lossy()
+            .into_owned();
+    }
+    chooser
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -502,9 +502,9 @@ pub(super) fn event(
         }
         Some(Action::PreviewEnter) => {
             if let Some(pane) = app.selected_pane().cloned() {
-                match crate::preview::capture(hosts, &pane.location()).and_then(|preview| {
-                    crate::tui_host::pinned(&pane).map(|target| (target, preview))
-                }) {
+                match crate::preview::capture(hosts, &pane.location())
+                    .and_then(|preview| crate::host::pinned(&pane).map(|target| (target, preview)))
+                {
                     Ok((target, preview)) => {
                         app.interaction = Some(target);
                         app.preview = Some(preview);

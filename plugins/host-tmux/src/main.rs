@@ -259,13 +259,19 @@ fn quoted(word: &str) -> Result<String> {
     Ok(format!("\"{word}\""))
 }
 
-/// The tmux lines for every key of `table`, each running `program`.
+/// The tmux lines for every key of `table`, each running `program`, or the
+/// chooser beside it for the chooser's popups.
 fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
-    let program = program
-        .iter()
-        .map(|word| quoted(word))
-        .collect::<Result<Vec<_>>>()?
-        .join(" ");
+    let words = |program: &[String]| -> Result<String> {
+        Ok(program
+            .iter()
+            .map(|word| quoted(word))
+            .collect::<Result<Vec<_>>>()?
+            .join(" "))
+    };
+    // The chooser's popups run `muxscope-tui`; navigation runs `muxscope`.
+    let chooser = words(&muxscope_host::keys::chooser_program(program))?;
+    let program = words(program)?;
     let target = "--socket #{q:socket_path} --client #{q:client_name}";
     let mut lines = String::from(
         "# Muxscope's shortcuts, kept by muxscope-host-tmux from [plugins.host-tmux.keys].\n",
@@ -274,7 +280,7 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
         let key = tmux_key(key).with_context(|| format!("tmux has no key {key}"))?;
         let popup = |title: &str, extra: &str| {
             format!(
-                "bind-key -n {key} run-shell -C 'display-popup -c #{{q:client_name}} -E -w 95% -h 95% -T \" {title} \" -- {program} {target}{extra}'\n",
+                "bind-key -n {key} run-shell -C 'display-popup -c #{{q:client_name}} -E -w 95% -h 95% -T \" {title} \" -- {chooser} {target}{extra}'\n",
             )
         };
         lines.push_str(&match action {
@@ -375,7 +381,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            spaced.contains("-- \"/tmp/a b/muxscope\" \"--config\" \"/tmp/c.toml\" --socket"),
+            spaced.contains("-- \"/tmp/a b/muxscope-tui\" \"--config\" \"/tmp/c.toml\" --socket"),
             "{spaced}"
         );
     }
@@ -399,6 +405,14 @@ mod tests {
         ] {
             assert!(text.contains(binding), "{binding} missing from:\n{text}");
         }
+        assert!(
+            text.contains("-- \"/home/me/.local/bin/muxscope-tui\" --socket"),
+            "{text}"
+        );
+        assert!(
+            text.contains("'\"/home/me/.local/bin/muxscope\" --socket"),
+            "{text}"
+        );
     }
 
     #[test]

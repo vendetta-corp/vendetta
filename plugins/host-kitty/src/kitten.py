@@ -134,13 +134,15 @@ def forward(window, key):
 
 def route(boss, window, key, action, style, program):
     name = foreground(window)
-    if name in REMOTE or name == 'muxscope' or window.child_is_remote or window.ssh_kitten_cmdline():
+    if name in REMOTE or name in ('muxscope', 'muxscope-tui') or window.child_is_remote or window.ssh_kitten_cmdline():
         forward(window, key)
         return {'forwarded': name}
     place = viewport(boss, window)
     environment = {name: value for name, value in os.environ.items() if name not in ('TMUX', 'TMUX_PANE')}
     if action in POPUPS:
-        return {'popup': popup(boss, window, [*program, '--client', place, *POPUPS[action]], style)}
+        # The chooser is muxscope-tui beside muxscope, with the same arguments.
+        chooser = [os.path.join(os.path.dirname(program[0]), 'muxscope-tui'), *program[1:]]
+        return {'popup': popup(boss, window, [*chooser, '--client', place, *POPUPS[action]], style)}
     boss.run_background_process([*program, '--client', place, NAVIGATION[action]], env=environment)
     return {'navigate': action}
 

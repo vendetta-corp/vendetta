@@ -152,7 +152,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
             config.write_text('tui.view = "all"\ntui.focus = "history"\nicons = "text"\ntui.refresh_ms = 250\n' + extra
                               + '\n' + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}', 'env', f'XDG_STATE_HOME={state}',
-                           str(binary), '--socket', socket, '--client', client_name, '--config', str(config))
+                           str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
             wait_for(lambda: 'Activity history' in screen(), 'history did not render')
             raw(b'/' + name.encode() + b'\r')
             wait_for(lambda: 'PREVIEW INPUT FIXTURE' in screen(), 'fixture not selected')
@@ -193,7 +193,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 
         wire.clear()
         tmux('set-environment', '-t', name, 'XDG_STATE_HOME', str(state))
-        popup = subprocess.Popen([str(binary), '--socket', socket, '--client', client_name,
+        popup = subprocess.Popen([str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', client_name,
                                   '--config', str(config), '--focus', 'history', 'popup'],
                                  env={**env, 'XDG_STATE_HOME': str(state)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_for(lambda: b'Activity history' in wire, 'popup did not open')

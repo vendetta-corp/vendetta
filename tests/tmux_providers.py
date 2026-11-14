@@ -115,7 +115,8 @@ while True:
         tmux('kill-pane', '-t', ordinary_pane)
         print('PASS runtime entry point detection and prompt-argument false-positive exclusion')
 
-        chooser = tmux('new-window', '-d', '-t', 'providers:', '-n', 'chooser', '-P', '-F', '#{pane_id}', *base)
+        chooser = tmux('new-window', '-d', '-t', 'providers:', '-n', 'chooser', '-P', '-F', '#{pane_id}',
+                       str(BINARY.with_name('muxscope-tui')), *base[1:])
 
         def screen():
             return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')

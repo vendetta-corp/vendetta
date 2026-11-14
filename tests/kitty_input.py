@@ -134,7 +134,7 @@ min_width = 60
         config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
-        popup = subprocess.Popen([str(args.binary), '--socket', socket, '--client', client,
+        popup = subprocess.Popen([str(args.binary.with_name("muxscope-tui")), '--socket', socket, '--client', client,
                                   '--config', str(config), 'popup'], env=env,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -219,7 +219,7 @@ min_width = 60
                          f'{chord} did not switch the existing client to Master')
                 assert received.read_bytes() == expected, 'Master shortcut leaked to the application'
             tmux('switch-client', '-c', client, '-t', session)
-            popup = subprocess.Popen([str(args.binary), '--socket', socket, '--client', client,
+            popup = subprocess.Popen([str(args.binary.with_name("muxscope-tui")), '--socket', socket, '--client', client,
                                       '--config', str(config), 'popup'], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             wait_for(lambda: 'MUXSCOPE' in screen() and other_session in screen(),

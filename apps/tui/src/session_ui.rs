@@ -1,10 +1,10 @@
 //! The chooser's new-session dialog.
 
-use crate::tui_host::{Hosts, validate_session};
+use crate::host::{Hosts, validate_session};
 use crate::{
     dialog,
+    host::TerminalRef,
     keys::{Action, Keys},
-    tui_host::TerminalRef,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{prelude::*, widgets::Paragraph};
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn literal_input_validation_review_and_cancel_never_dispatch() {
         let keys = Keys::default();
-        let hosts = &crate::tui_host::tests::hosts("/unused".into());
+        let hosts = &crate::host::tests::hosts("/unused".into());
         let mut dialog = Dialog::new("/".into());
         dialog.key(key(KeyCode::Enter), &keys, hosts);
         assert!(!dialog.confirming && !dialog.error.is_empty());
@@ -331,7 +331,7 @@ mod tests {
     fn a_name_in_use_is_caught_before_creating_even_with_a_dot() {
         let dir = crate::test_support::tempdir().unwrap();
         let socket = dir.path().join("owned.sock");
-        let hosts = &crate::tui_host::tests::hosts(socket.clone());
+        let hosts = &crate::host::tests::hosts(socket.clone());
         let created = muxscope_tmux::Tmux {
             socket: socket.clone(),
         }
@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn pending_and_uncertain_creation_cannot_be_replayed() {
         let keys = Keys::default();
-        let hosts = &crate::tui_host::tests::hosts("/unused".into());
+        let hosts = &crate::host::tests::hosts("/unused".into());
         let mut dialog = Dialog::new("/".into());
         let (sender, receiver) = mpsc::channel();
         dialog.dispatched = true;
@@ -404,7 +404,7 @@ mod tests {
             "confirm = ['F7']\nnext_project = ['F8']\nprevious_project = ['F9']\ncancel = ['F10']",
         )
         .unwrap();
-        let hosts = &crate::tui_host::tests::hosts("/unused".into());
+        let hosts = &crate::host::tests::hosts("/unused".into());
         let mut dialog = Dialog::new("/".into());
         dialog.paste("session");
         dialog.key(key(KeyCode::F(8)), &keys, hosts);

@@ -126,7 +126,7 @@ def main():
             ordinary_pane, ordinary_pid = tmux(
                 'display-message', '-p', '-t', '=alpha:', '#{pane_id}\x1f#{pane_pid}').split('\x1f')
             chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chooser', '-x', '120', '-y', '32',
-                           str(binary), '--socket', socket, '--config', str(config))
+                           str(binary.with_name("muxscope-tui")), '--socket', socket, '--config', str(config))
             wait(lambda: 'alpha' in screen(), 'project not rendered')
             key('Home', 'n')
             wait(lambda: 'New agent' in screen() and re.search(r'Project\s+alpha', screen()), 'new agent did not seed project')
@@ -216,7 +216,7 @@ def main():
             client_name = attach('alpha')
             other_client = attach('alpha')
             # Reopen chooser with an explicit public client so Enter is exact.
-            tmux('respawn-pane', '-k', '-t', chooser, str(binary), '--socket', socket,
+            tmux('respawn-pane', '-k', '-t', chooser, str(binary.with_name("muxscope-tui")), '--socket', socket,
                  '--client', client_name, '--config', str(config))
             wait(lambda: 'beta' in screen(), 'managed projects missing after chooser reopen')
             key('/')

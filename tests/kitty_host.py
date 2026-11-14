@@ -20,6 +20,8 @@ import time
 import owned_worker
 from hostless_control import BINARY, wait_for
 
+TUI = BINARY.with_name('muxscope-tui')
+
 ROOT = Path(__file__).resolve().parents[1]
 HOST_PLUGIN = ROOT / 'target/release/muxscope-host-kitty'
 
@@ -205,7 +207,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     print('PASS agents-layout toggles the Kitty Agents tab between stack and its layout')
 
     # The chooser drawn in an ordinary Kitty tab, driven by its keys.
-    chooser = kitty.tab(env, str(BINARY), '--socket', socket, '--config', str(config),
+    chooser = kitty.tab(env, str(TUI), '--socket', socket, '--config', str(config),
                         '--client', viewport, cwd=str(project), title='chooser')
     wait_for(lambda: 'site' in kitty.text(chooser), f'Chooser never listed the project')
     # Its preview shows the agent's Kitty window; typing there reaches that window.
@@ -309,7 +311,7 @@ def key_routing(kitty, env, socket, config, temp):
     # With the chooser in front, the key is the chooser's.
     answer = json.loads(kitty.run('kitten', f'--match=id:{overlay}', str(kitten), 'route', 'alt+s', 'chooser',
                                   'overlay', *program))
-    assert answer == {'forwarded': 'muxscope'}, answer
+    assert answer == {'forwarded': 'muxscope-tui'}, answer
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'Overlay chooser did not close')
     print('PASS keys route to the remote, the overlay chooser, and an open chooser')
