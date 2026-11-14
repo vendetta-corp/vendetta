@@ -3257,7 +3257,9 @@ impl Transport for App {
                 question.resolved = true;
             }
             if let Some(approval) = current.approval.as_mut() {
-                approval.decision.get_or_insert(wire::ApprovalDecision::Closed);
+                approval
+                    .decision
+                    .get_or_insert(wire::ApprovalDecision::Closed);
             }
             state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
             drop(state);
