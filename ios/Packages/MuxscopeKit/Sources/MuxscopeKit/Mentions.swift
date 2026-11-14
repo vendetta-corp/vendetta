@@ -42,6 +42,16 @@ public struct Mention: Equatable, Sendable, Identifiable {
         return .array(named.map { ["kind": "photo", "id": .string(String($0))] })
     }
 
+    /// A message on its way as Muxscope will have it: its text, then the
+    /// references lines for the photos `mentions` (as a send carries them)
+    /// name, so they show as chips before the server's copy arrives.
+    public static func photoOutgoing(_ text: String, mentions: JSON, attachments: Int) -> String {
+        let named = (mentions.array ?? []).compactMap { mention -> UInt32? in
+            mention["kind"].string == "photo" ? mention["id"].string.flatMap { UInt32($0) } : nil
+        }
+        return MuxscopeKit.photoOutgoing(text: text, named: named, attachments: UInt32(attachments))
+    }
+
     /// The text once attachment `removed` (from 1) left the message: its
     /// references go, and later photos' count one lower.
     public static func photoRemoved(_ text: String, removed: Int) -> String {

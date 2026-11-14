@@ -1070,9 +1070,11 @@ final class AppModel {
                 id: id, mime: attachment.mime, size: size, width: attachment.width, height: attachment.height,
                 fileName: attachment.fileName, duration: attachment.duration, durationMs: attachment.durationMs))
         }
+        // Its photo references show as chips while it goes, as Muxscope's copy will.
+        let shown = Mention.photoOutgoing(trimmed, mentions: mentions, attachments: attachments.count)
         change {
             $0.addOutgoing(
-                clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo, page: page?.title)
+                clientId: clientId, topic: topic, text: shown, kind: kind, blobs: local, replyTo: replyTo, page: page?.title)
         }
         localUploads[clientId] = attachments.isEmpty ? nil : attachments
         var frame: [String: JSON] = [
@@ -1272,7 +1274,10 @@ final class AppModel {
                 toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
                 return
             }
-            guard post(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments) else {
+            guard post(
+                text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments,
+                mentions: Self.photoMentions(message.text, attachments))
+            else {
                 return
             }
             change { $0.discard(clientId: client) }
@@ -1285,10 +1290,18 @@ final class AppModel {
                 toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
                 return
             }
-            send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+            send(
+                text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments,
+                mentions: Self.photoMentions(message.text, attachments))
         default:
             return
         }
+    }
+
+    /// What a message sent again names of its photos, as it did the first time.
+    static func photoMentions(_ text: String, _ attachments: [OutgoingAttachment]) -> JSON {
+        Mention.photoReferences(
+            text, photos: attachments.enumerated().filter { $0.element.kind == .photo }.map { $0.offset + 1 })
     }
 
     /// A sent message's attachments, as this device cached them.

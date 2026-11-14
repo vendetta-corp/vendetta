@@ -82,6 +82,38 @@ pub fn photo_number(name: &str) -> Option<u32> {
         .filter(|&number| number > 0)
 }
 
+/// What the server's references block says of `@Photo N`, a message's Nth
+/// of `attachments` attachments: album member N when there are several.
+pub fn photo_reference(number: u32, attachments: usize) -> String {
+    if attachments > 1 {
+        format!("album member {number}, a {PHOTO_REFERENCE}")
+    } else {
+        format!("the {PHOTO_REFERENCE}")
+    }
+}
+
+/// A message still on its way as Muxscope will have it: the text, then the
+/// references block's lines for the photos it names, so they show as chips
+/// before the server's copy arrives.
+pub fn with_photo_references(text: &str, named: &[u32], attachments: usize) -> String {
+    let lines: Vec<String> = named
+        .iter()
+        .filter(|&&number| number >= 1 && number as usize <= attachments)
+        .map(|&number| {
+            format!(
+                "- @{}: {}",
+                photo_name(number),
+                photo_reference(number, attachments)
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{text}{REFERENCES}{}", lines.join("\n"))
+    }
+}
+
 /// The photos a message about to go names with `@Photo N`, once each in
 /// order, of `photos`, the numbers of its attachments that are photos.
 pub fn photo_references(text: &str, photos: &[u32]) -> Vec<u32> {
@@ -292,6 +324,27 @@ mod tests {
         assert_eq!(photo_number("Photo 0"), None);
         assert_eq!(photo_number("Photos 4"), None);
         assert_eq!(photo_name(2), "Photo 2");
+    }
+
+    #[test]
+    fn a_message_on_its_way_shows_its_photo_references_as_the_server_will() {
+        let album = with_photo_references("See @Photo 2", &[2, 5], 3);
+        assert_eq!(
+            album,
+            format!(
+                "See @Photo 2{BLOCK}- @Photo 2: album member 2, a photo attached to this message"
+            )
+        );
+        let (visible, links) = shown(&album).unwrap();
+        assert_eq!(
+            (visible.as_str(), links[0].link.as_str()),
+            ("See @Photo 2", "muxscope://photo/2")
+        );
+        assert_eq!(
+            with_photo_references("@Photo 1", &[1], 1),
+            format!("@Photo 1{BLOCK}- @Photo 1: the photo attached to this message")
+        );
+        assert_eq!(with_photo_references("plain", &[], 2), "plain");
     }
 
     #[test]

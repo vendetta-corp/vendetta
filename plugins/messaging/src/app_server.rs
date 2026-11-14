@@ -2895,12 +2895,10 @@ fn with_references(
                     number >= 1 && attachments.get(number - 1) == Some(&AttachmentKind::Photo),
                     "A mentioned photo is not attached"
                 );
-                let reference = if attachments.len() > 1 {
-                    format!("album member {number}, a photo attached to this message")
-                } else {
-                    "the photo attached to this message".to_owned()
-                };
-                (format!("Photo {number}"), reference)
+                (
+                    muxscope_kit::mentions::photo_name(number as u32),
+                    muxscope_kit::mentions::photo_reference(number as u32, attachments.len()),
+                )
             }
             _ => bail!("Invalid mention"),
         };

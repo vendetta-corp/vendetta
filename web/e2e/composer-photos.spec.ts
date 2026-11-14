@@ -1,6 +1,6 @@
 // The composer's photos: draft attachments kept on the device, @Photo N references, and editing a photo before it goes.
 import { type Page, expect, test } from "@playwright/test";
-import { open, row, sentFrames } from "./helpers";
+import { MOCK, open, row, sentFrames } from "./helpers";
 
 const library = (page: Page) => page.locator("input[type=file][accept='image/*,video/*']:not([capture])");
 const files = (page: Page) => page.locator("input[type=file]:not([accept])");
@@ -257,4 +257,47 @@ test("the photo editor draws every tool", async ({ page }) => {
   await editor.getByRole("button", { name: "Done" }).click();
   await expect(editor).toHaveCount(0);
   await expect.poll(() => traySizes(page)).toEqual(["1600x1000"]);
+});
+
+test("a failed message shows its @Photo chips before Muxscope has it, and Send again names the same photos", async ({ page }) => {
+  const frames = sentFrames(page, ["send"]);
+  await open(page, "#/topic/t5");
+  await fetch(`${MOCK}/fail?request=send&message=${encodeURIComponent("Not taken")}`);
+  const field = page.getByLabel("Message", { exact: true });
+  await files(page).setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+  await library(page).setInputFiles({ name: "a.png", mimeType: "image/png", buffer: await png(page, 40, 30) });
+  await expect(tray(page)).toHaveCount(2);
+  await field.pressSequentially("Look at @");
+  await page.getByRole("listbox", { name: "Mention" }).getByRole("option").first().click();
+  await field.press("Enter");
+  await expect.poll(() => frames.length).toBe(1);
+  // Refused: only this browser's copy shows, its chip from the mention it sent.
+  const sent = page.locator(".message--owner").last();
+  await expect(sent.locator(".failed-mark")).toBeVisible();
+  await expect(sent.getByRole("button", { name: "@Photo 2" })).toBeVisible();
+  await expect(sent).not.toContainText("Muxscope references");
+  await fetch(`${MOCK}/fail?request=send&clear`);
+  await sent.locator(".failed-mark").click();
+  await expect.poll(() => frames.length).toBe(2);
+  expect(frames[1]).toMatchObject({ text: "Look at @Photo 2", mentions: [{ kind: "photo", id: "2" }] });
+  await expect(page.locator(".message--owner").last().getByRole("button", { name: "@Photo 2" })).toBeVisible();
+});
+
+test("the new chat's attached photo opens in the editor, and Done puts the edited one in its place", async ({ page }) => {
+  await open(page, "#/");
+  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen).toBeVisible();
+  const buffer = await png(page, 400, 300);
+  await screen.locator("input[type=file][accept='image/*,video/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer });
+  await expect(screen.locator(".tray__item")).toHaveCount(1);
+  await expect.poll(() => traySizes(page)).toEqual(["400x300"]);
+  await screen.getByRole("button", { name: "Edit a.png" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit photo" });
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Turn" }).click();
+  await editor.getByRole("button", { name: "Done" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(screen).toBeVisible();
+  await expect.poll(() => traySizes(page)).toEqual(["300x400"]);
 });

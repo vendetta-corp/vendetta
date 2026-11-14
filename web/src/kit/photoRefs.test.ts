@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { photoLink, photoMention, photoName, photoNumbers, photoRefs, photoRemoved } from "./mentions";
+import { photoLink, photoMention, photoName, photoNumbers, photoOutgoing, photoRefs, photoRemoved } from "./mentions";
+import { mentionShown } from "./rust";
 import { markdownHtml, roundTrip } from "./richText";
 
 const photo = { kind: "photo" };
@@ -10,6 +11,15 @@ describe("a message's own photos named with @Photo N", () => {
     expect(photoName(2)).toBe("Photo 2");
     expect(photoNumbers([file, photo, { kind: "video" }, photo])).toEqual([2, 4]);
     expect(photoMention(2)).toEqual({ kind: "photo", id: "2", name: "Photo 2", details: [] });
+  });
+
+  it("show as chips while the message goes, as the server's copy will", () => {
+    const text = photoOutgoing("See @Photo 2", [{ kind: "agent", id: "t1" }, { kind: "photo", id: "2" }], 2);
+    expect(text).toBe("See @Photo 2\n\nMuxscope references:\n- @Photo 2: album member 2, a photo attached to this message");
+    const shown = JSON.parse(mentionShown(text)!) as { text: string; mentions: { link: string }[] };
+    expect(shown.text).toBe("See @Photo 2");
+    expect(shown.mentions.map((m) => m.link)).toEqual(["muxscope://photo/2"]);
+    expect(photoOutgoing("plain", [], 0)).toBe("plain");
   });
 
   it("go as photo mentions for what the text still names, photos only", () => {

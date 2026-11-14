@@ -7733,6 +7733,18 @@ public func photoName(number: UInt32) -> String  {
 })
 }
 /**
+ * A message on its way with the references lines for the photos it names.
+ */
+public func photoOutgoing(text: String, named: [UInt32], attachments: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_outgoing(
+        FfiConverterString.lower(text),
+        FfiConverterSequenceUInt32.lower(named),
+        FfiConverterUInt32.lower(attachments),$0
+    )
+})
+}
+/**
  * Of `photos`, the attachment numbers that are photos, those the text names.
  */
 public func photoReferences(text: String, photos: [UInt32]) -> [UInt32]  {
@@ -8670,6 +8682,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_photo_name() != 37215) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_outgoing() != 51981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_photo_references() != 31851) {

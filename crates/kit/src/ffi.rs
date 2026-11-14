@@ -1590,6 +1590,12 @@ pub fn photo_references(text: String, photos: Vec<u32>) -> Vec<u32> {
     mentions::photo_references(&text, &photos)
 }
 
+/// A message on its way with the references lines for the photos it names.
+#[uniffi::export]
+pub fn photo_outgoing(text: String, named: Vec<u32>, attachments: u32) -> String {
+    mentions::with_photo_references(&text, &named, attachments as usize)
+}
+
 /// The text once attachment `removed` (from 1) left the message.
 #[uniffi::export]
 pub fn photo_removed(text: String, removed: u32) -> String {
