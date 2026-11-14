@@ -610,7 +610,7 @@ spoken reply's copy has empty `text` and its transcript in `spoken`.
 ### Page marks
 
 A `send` may instead carry `page_marks`, the owner's notes on lines of a plugin page
-([Plugin UI](dev/plugin-ui.md#elements)), such as a diff, never with `marks`,
+([Plugin UI: diffs](dev/plugin-ui-diffs.md)), such as a diff, never with `marks`,
 `reply_to`'s media, or attachments:
 
 ```json

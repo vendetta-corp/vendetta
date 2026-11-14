@@ -37,6 +37,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | people, instances, sharing, machines, providers, `plugins/github` | `docs/dev/people.md` |
 | worker, control socket, plugin supervision, services, `crates/protocol`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugin_ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md` |
+| diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 
 ## Behavior every change preserves
 
