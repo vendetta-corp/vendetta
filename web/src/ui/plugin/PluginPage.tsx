@@ -644,6 +644,7 @@ function NoticeNode({ k, node }: { k: string; node: UiNode }) {
 
 function ListNode({ node }: { node: UiNode }) {
   const c = usePage();
+  const place = useContext(Place);
   const keys = shownChildren(c, node);
   const title = text(node.title);
   if (!keys.length && !text(node.empty)) return null;
@@ -654,6 +655,15 @@ function ListNode({ node }: { node: UiNode }) {
       <ul className="dash-notices" aria-label={title || "Notices"}>
         <Children node={node} />
       </ul>
+    );
+  }
+  // Outside a lane, rows are full rows under the list's title.
+  if (!place.lane) {
+    return (
+      <section className="ui-list" aria-label={title || undefined}>
+        {title && <h2 className="ui-section__title">{title}</h2>}
+        {keys.length ? <Children node={node} /> : text(node.empty) && <p className="ui-list__empty">{text(node.empty)}</p>}
+      </section>
     );
   }
   return (

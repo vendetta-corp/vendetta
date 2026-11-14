@@ -503,7 +503,7 @@ function listPage(): J {
       { id: "state", label: "State", style: "chips", options: ["open", "merged", "closed"].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) })) },
     ],
   };
-  nodes.rows = { kind: "stack", children: sorted.map((c) => `row:${c.id}`) };
+  nodes.rows = { kind: "list", empty: "No changes match", children: sorted.map((c) => `row:${c.id}`) };
   return { title: "Changes", root: "top", nodes };
 }
 
@@ -514,7 +514,7 @@ function agentPage(topic: string): J | undefined {
   for (const c of mine) nodes[`row:${c.id}`] = changeRow(c);
   nodes.top = { kind: "stack", children: ["head", "rows"] };
   nodes.head = { kind: "header", title: "Changes", subtitle: titleOf(topic) };
-  nodes.rows = mine.length ? { kind: "stack", children: mine.map((c) => `row:${c.id}`) } : { kind: "empty", title: "No changes yet", text: "This agent has opened none." };
+  nodes.rows = mine.length ? { kind: "list", children: mine.map((c) => `row:${c.id}`) } : { kind: "empty", title: "No changes yet", text: "This agent has opened none." };
   return { title: `Changes · ${titleOf(topic)}`, root: "top", nodes };
 }
 
@@ -548,7 +548,7 @@ function changePage(c: Change, n?: number): J | undefined {
   nodes["link:chat"] = { kind: "button", label: "Open chat", icon: { symbol: "list" }, style: "ghost", on: { navigate: { chat: { topic: c.topic } } } };
   links.push("link:commit", "link:chat");
   nodes.links = { kind: "stack", axis: "row", children: links };
-  nodes.revs = { kind: "section", title: "Revisions", children: [...c.revisions].reverse().map((r) => `rev:${r.n}`) };
+  nodes.revs = { kind: "list", title: "Revisions", children: [...c.revisions].reverse().map((r) => `rev:${r.n}`) };
   for (const r of c.revisions) {
     const showing = r.n === rev.n;
     nodes[`rev:${r.n}`] = {
@@ -558,7 +558,7 @@ function changePage(c: Change, n?: number): J | undefined {
       ...(showing ? {} : { on: { page: r.n === latest(c).n ? `change-${c.id}` : `change-${c.id}-r${r.n}` } }),
     };
   }
-  nodes.commits = { kind: "section", title: `Commits`, children: rev.commits.map((m) => `commit:${m.sha}`) };
+  nodes.commits = { kind: "list", title: plural(rev.commits.length, "commit"), children: rev.commits.map((m) => `commit:${m.sha}`) };
   for (const m of rev.commits)
     nodes[`commit:${m.sha}`] = { kind: "row", title: m.subject, spans: [{ text: m.sha.slice(0, 7), mono: true, faint: true }, AGE(m.time)], on: { url: `${c.remote}/commit/${m.sha}` } };
   const files: string[] = ["tree"];
