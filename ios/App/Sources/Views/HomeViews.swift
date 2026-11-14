@@ -309,7 +309,7 @@ struct HistoryList: View {
     private func row(_ entry: HistoryEntry) -> some View {
         // One this device is resuming opens its chat, if any, rather than resuming again.
         let exited = model.shownState(entry) == .exited
-        return Button {
+        return TagTapButton {
             if let topic = entry.topic, model.listing.topics[topic] != nil, !exited {
                 model.show(.topic(topic))
             } else if exited {
@@ -342,6 +342,7 @@ struct HistoryList: View {
             if let topic = entry.topic, model.listing.topics[topic] != nil {
                 Button { model.show(.topic(topic)) } label: { Label("Open Chat", systemImage: "bubble.left") }
             }
+            ManagerMenuItems(topic: entry.topic.flatMap { model.listing.topics[$0] })
             if canKeep(entry) {
                 let kept = model.shown(entry).kept
                 Button { Task { await model.setKept(entry, !kept) } } label: {
