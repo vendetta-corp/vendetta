@@ -85,6 +85,10 @@ pub(crate) struct Approval {
     pub(crate) id: String,
     pub(crate) tool: String,
     pub(crate) input: std::collections::BTreeMap<String, String>,
+    /// The command, or an edit's text and replacement, a write's content,
+    /// whole as far as the Mod clips them, for the owner deciding.
+    #[serde(default)]
+    pub(crate) full: std::collections::BTreeMap<String, String>,
     pub(crate) reason: Option<String>,
 }
 impl Approval {
@@ -111,6 +115,18 @@ impl Approval {
                     .iter()
                     .all(|(key, value)| !key.is_empty() && line(key, 64) && line(value, 200)),
             "Invalid approval input"
+        );
+        ensure!(
+            self.full.iter().all(|(key, value)| {
+                matches!(
+                    key.as_str(),
+                    "command" | "old_string" | "new_string" | "content"
+                ) && value.chars().count() <= 2000
+                    && !value
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t')
+            }),
+            "Invalid approval text"
         );
         ensure!(
             self.reason

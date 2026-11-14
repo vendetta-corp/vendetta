@@ -25,6 +25,9 @@ const APPROVAL_MS = 120000;
 // Tools whose dialog only a person in the terminal settles: a hook's allow
 // does not dismiss it.
 const PERSON_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode']);
+// The fields a permission dialog shows whole, and how many characters of each.
+const FULL_KEYS = ['command', 'old_string', 'new_string', 'content'];
+const MAX_FULL = 2000;
 const steering = text => `The user sent a new message while you were working:\n${text}`;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
@@ -39,6 +42,21 @@ const clip = (text, limit) => {
   const chars = [...line];
   return chars.length <= limit ? line : chars.slice(0, limit - 1).join('').trimEnd() + '\u2026';
 };
+
+/** What a permission dialog shows of its call in full, for the owner
+ * deciding from Muxscope: the command, or an edit's text and its
+ * replacement, a write's content, with their lines, each clipped. */
+export function approvalText(e) {
+  const full = {};
+  for (const key of FULL_KEYS) {
+    if (typeof e?.[key] !== 'string') continue;
+    const text = e[key].replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, ' ').replace(/\s+$/, '');
+    if (!text.trim()) continue;
+    const chars = [...text];
+    full[key] = chars.length <= MAX_FULL ? text : chars.slice(0, MAX_FULL - 1).join('') + '\u2026';
+  }
+  return full;
+}
 
 /** What a call shows of its input: each string field's first line, which
  * Muxscope's tool line picks from; the rest never leaves the session. */
@@ -271,7 +289,7 @@ export class NativeBridge {
     this.asks.set(e.tool_use_id, {
       agent: e.agentId ?? null, tool: e.tool, input: JSON.stringify(e.input ?? null), shown: false,
       remote, id: remote ? crypto.randomUUID().replaceAll('-', '') : null,
-      shownInput: remote ? shownInput(e.input) : null, reason: clip(result.reason ?? '', 300) || null,
+      shownInput: remote ? shownInput(e.input) : null, full: remote ? approvalText(e.input) : null, reason: clip(result.reason ?? '', 300) || null,
     });
   }
   // The one permission dialog the owner can answer from Muxscope: the main
@@ -281,7 +299,7 @@ export class NativeBridge {
     if (open.length !== 1) return null;
     const [toolUseId, ask] = open[0];
     if (!ask.remote || !this.tools.get(toolUseId)?.interrupt) return null;
-    return { id: ask.id, tool: ask.tool, input: ask.shownInput, reason: ask.reason };
+    return { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, reason: ask.reason };
   }
   // A call the owner approved from Muxscope, made again unchanged and soon,
   // is allowed once, where Claude would have asked; never past a deny.
