@@ -869,3 +869,73 @@ describe("the browser's own notifications", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("plugin pages", () => {
+  const page = { type: "ui_page", plugin: "dashboard", page: "overview", rev: 4, title: "Overview", root: "top", nodes: { top: { kind: "stack", children: ["a"] }, a: { kind: "text", text: "one" }, b: { kind: "text", text: "kept" } } };
+
+  it("routes a plugin page by its address", () => {
+    expect(parseRoute("#/p/dashboard/overview")).toEqual({ kind: "plugin", plugin: "dashboard", page: "overview" });
+    expect(routePath({ kind: "plugin", plugin: "dashboard", page: "overview" })).toBe("p/dashboard/overview");
+    expect(parseRoute("#/overview")).toEqual({ kind: "home" });
+  });
+
+  it("asks once for a page shown twice, takes only its newest ask's reply, and applies patches that follow on", () => {
+    const { store, sent, receive } = connected();
+    store.openUiPage("dashboard", "overview");
+    store.openUiPage("dashboard", "overview");
+    expect(sent.filter((f) => f.type === "ui_open")).toHaveLength(1);
+    expect(store.uiPages.get("dashboard/overview")?.status).toBe("loading");
+    receive({ ...page, request: "stale" });
+    expect(store.uiPages.get("dashboard/overview")?.status).toBe("loading");
+    receive({ ...page, request: sent[0].request });
+    const held = store.uiPages.get("dashboard/overview")!.data!;
+    expect(held.rev).toBe(4);
+    receive({ type: "ui_patch", plugin: "dashboard", page: "overview", rev: 5, set: { a: { kind: "text", text: "two" }, c: null }, title: "Now" });
+    const next = store.uiPages.get("dashboard/overview")!.data!;
+    expect(next).toMatchObject({ rev: 5, title: "Now", nodes: { a: { text: "two" } } });
+    // What the patch left alone stays the same object.
+    expect(next.nodes.b).toBe(held.nodes.b);
+    // One already held changes nothing.
+    receive({ type: "ui_patch", plugin: "dashboard", page: "overview", rev: 5, set: { a: { kind: "text", text: "old" } } });
+    expect(store.uiPages.get("dashboard/overview")!.data!.nodes.a.text).toBe("two");
+  });
+
+  it("asks for the page again after a gap, on a new connection, and stops when no screen shows it", () => {
+    const { store, sent, receive } = connected();
+    store.openUiPage("dashboard", "overview");
+    receive({ ...page, request: sent[0].request });
+    receive({ type: "ui_patch", plugin: "dashboard", page: "overview", rev: 7, set: { a: { kind: "text", text: "skipped" } } });
+    const opens = sent.filter((f) => f.type === "ui_open");
+    expect(opens).toHaveLength(2);
+    expect(store.uiPages.get("dashboard/overview")!.data!.rev).toBe(4);
+    store.reopenUiPages();
+    expect(sent.filter((f) => f.type === "ui_open")).toHaveLength(3);
+    store.closeUiPage("dashboard", "overview");
+    expect(sent.at(-1)).toEqual({ type: "ui_close", plugin: "dashboard", page: "overview" });
+    receive({ type: "ui_patch", plugin: "dashboard", page: "overview", rev: 5, set: { a: { kind: "text", text: "late" } } });
+    expect(store.uiPages.get("dashboard/overview")!.data!.nodes.a.text).toBe("one");
+  });
+
+  it("shows contributions only while the server offers the layer, and a gone page as gone", () => {
+    const { store, sent, receive } = connected();
+    receive({ type: "ui", version: 1, contributions: [{ plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } }, { plugin: "x", id: "bad", slot: "nav", label: "Bad", on: { navigate: { nowhere: {} } } }] });
+    expect(store.uiContributions()).toEqual([]);
+    receive({ type: "snapshot", epoch: "e", seq: 1, groups: [], topics: [], messages: [], root_read: "0", queues: [], device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, plugin_ui: 1 } });
+    expect(store.uiContributions().map((c) => c.id)).toEqual(["note"]);
+    store.openUiPage("dashboard", "overview");
+    receive({ type: "ui_page", plugin: "dashboard", page: "overview", gone: true });
+    expect(store.uiPages.get("dashboard/overview")?.status).toBe("gone");
+    expect(sent.some((f) => f.type === "ui_open")).toBe(true);
+  });
+
+  it("runs an action and shows its notice", async () => {
+    const { store, sent, receive } = connected();
+    const shown: string[] = [];
+    store.showToast = (text: string) => void shown.push(text);
+    const done = store.uiAction("notes", "note", { context: { topic: "t4" } });
+    expect(sent[0]).toMatchObject({ type: "ui_action", plugin: "notes", node: "note", context: { topic: "t4" } });
+    receive({ type: "ui_action_result", request: sent[0].request, ok: true, notice: "Noted" });
+    expect(await done).toBe(true);
+    expect(shown).toEqual(["Noted"]);
+  });
+});
