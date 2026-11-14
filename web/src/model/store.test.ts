@@ -815,6 +815,8 @@ describe("routes", () => {
     expect(appLink("muxscope://claude-login")).toBe("#/claude-login");
     expect(appLink("muxscope://pair?url=x&code=y")).toBeUndefined();
     expect(appLink("muxscope://nowhere")).toBeUndefined();
+    expect(appLink("muxscope://page/diff/change-c7f3a")).toBe("#/p/diff/change-c7f3a");
+    expect(appLink("muxscope://page/diff")).toBeUndefined();
     expect(appLink("https://example.com")).toBeUndefined();
   });
 });

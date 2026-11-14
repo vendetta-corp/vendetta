@@ -48,7 +48,7 @@ import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
-import { type UiContribution } from "../kit/ui";
+import { type UiContribution, pageLink } from "../kit/ui";
 
 const FETCH_PREFIX = "fetch:";
 
@@ -106,6 +106,9 @@ const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "sched
 
 /** This client's own address for a `muxscope://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
+  // A plugin's page: `muxscope://page/PLUGIN/PAGE`.
+  const page = pageLink(href);
+  if (page) return `#/${routePath({ kind: "plugin", ...page })}`;
   const match = /^muxscope:\/\/([^/?#]+)(\/[^?#]*)?$/i.exec(href.trim());
   if (!match || !LINK_ROUTES.has(match[1].toLowerCase())) return undefined;
   return `#/${match[1].toLowerCase()}${match[2] ?? ""}`;
@@ -1292,6 +1295,28 @@ export class AppStore {
     this.pageSends.set(clientId, { resolve: settle, timer });
     if (failed) this.settlePageSend(clientId, { kind: "failed", message: "Offline. Not sent." });
     return { clientId, accepted };
+  }
+
+  /**
+   * Sends the owner's marks on a plugin page to its chat, shown there at once
+   * with `shown`. Settles once Muxscope took or refused it; a refused or failed
+   * send leaves the chat, as its drafts stay on the page to send again.
+   */
+  sendPageMarks(topic: string, text: string, marks: Wire.PageMark[], shown: Wire.PageMarkShown[]): Promise<RequestOutcome> {
+    const clientId = crypto.randomUUID();
+    const trimmed = text.trim();
+    this.state = chat.addOutgoing(this.state, { clientId, topic, text: trimmed, kind: "text", blobs: [], pageMarks: shown });
+    this.scheduleSave();
+    this.changed();
+    const accepted = new Promise<RequestOutcome>((resolve) => {
+      const timer = setTimeout(() => this.settlePageSend(clientId, { kind: "uncertain", message: "Muxscope did not answer; check the chat before sending again." }), 30_000);
+      this.pageSends.set(clientId, { resolve, timer });
+    });
+    void this.sendOwned({ type: "send", client_id: clientId, topic, ...(trimmed ? { text: trimmed } : {}), page_marks: marks }, clientId);
+    return accepted.then((outcome) => {
+      if (outcome.kind === "failed") this.discardFailed(clientId);
+      return outcome;
+    });
   }
 
   private settlePageSend(clientId: string, outcome: RequestOutcome) {

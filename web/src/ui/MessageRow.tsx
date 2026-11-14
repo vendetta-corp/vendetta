@@ -15,6 +15,7 @@ import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu, StepTimeli
 import { type LinkHandler, linkified, Markdown, mentionLinked, mentionMarkdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid, UploadProgress } from "./Media";
 import { MarkedReply } from "./MarkedReply";
+import { PageMarksReply } from "./PageMarksReply";
 import { resendMarked } from "./markResend";
 import { markableItems, openMarks } from "./MarkEditor";
 import { PageCard } from "./Pages";
@@ -392,6 +393,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {/* The owner's marks, drawn over the media they mark, then their notes. */}
       {message.marks?.length ? <MarkedReply message={message} /> : null}
+      {message.pageMarks?.length ? <PageMarksReply message={message} /> : null}
       {/* A history copy of a reply carries its audio files. */}
       {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} topic={message.topic} />)}
       {pages.map((b) => (

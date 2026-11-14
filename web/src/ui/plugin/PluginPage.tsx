@@ -16,6 +16,7 @@ import { AgentCard, type CardAction } from "./AgentCard";
 import { type Facet, FilterBar, FilterSheetBody, SearchField, facetsOf } from "./filters";
 import { UiIcon } from "./icons";
 import { Age, Count, useFlip, useNow } from "./motion";
+import { DiffFileNode, DiffHostProvider, type DiffHost, FileTreeNode, OpenFilesProvider, PageMarks, ThreadNode } from "./Diff";
 import { UsagePart } from "./UsagePart";
 
 /** A card answered here comes back if the page still asks for its answers this long after. */
@@ -25,6 +26,11 @@ const text = (v: unknown) => (typeof v === "string" ? v : "");
 const TONE: Record<string, string> = { ask: "tone-ask-text", alarm: "tone-alarm-text", ok: "tone-live-text", accent: "ui-tone-accent", muted: "muted" };
 const toneClass = (tone: unknown) => (typeof tone === "string" ? TONE[tone] : undefined);
 const LANE_STATES: ReadonlySet<string> = new Set(["question", "running", "idle", "exited"]);
+/** How wide a page's content must be to show changes side by side. */
+const SPLIT_WIDTH = 860;
+
+/** Opens a web link outside the app. */
+const openUrl = (url: string) => void window.open(url, "_blank", "noopener,noreferrer");
 
 /** A lane and the keys of the cards it shows now, in order. */
 interface LaneCards {
@@ -118,6 +124,18 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   const root = useRef<HTMLElement>(null);
   const layer = useRef<HTMLDivElement>(null);
 
+  // Side by side when the content is wide enough, whatever the window.
+  const [split, setSplit] = useState(false);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => setSplit(el.clientWidth >= SPLIT_WIDTH);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const vis = useMemo<Visible>(() => (page ? visible(page, filter) : { hidden: new Set(), counts: {} }), [page, filter]);
 
   // An answered card stays collapsed while the page still asks for its answers, at most RESTORE_MS; then it comes back.
@@ -141,6 +159,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(
     (on: UiOn, node: string, item?: number) => {
+      if ("url" in on) return openUrl(on.url);
       if ("filter" in on) return setFilter((f) => ({ ...f, facets: { ...f.facets, ...on.filter } }));
       if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item });
       const target = targetOf(plugin, on);
@@ -255,7 +274,9 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   } else {
     body = (
       <Page.Provider value={context}>
-        <Root />
+        <DiffHost split={split}>
+          <Root />
+        </DiffHost>
       </Page.Provider>
     );
   }
@@ -275,12 +296,44 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   );
 }
 
-/** The root: a column stack's children straight in the screen, which lays them out. */
+/** What the diff elements need of the page, and the page's mark drafts and their tray. */
+function DiffHost({ split, children }: { split: boolean; children: React.ReactNode }) {
+  const c = usePage();
+  const host = useMemo<DiffHost>(
+    () => ({
+      plugin: c.plugin,
+      pageId: c.pageId,
+      page: c.page,
+      split,
+      shows: (key) => shown(c, key),
+      open: (key) => {
+        const on = knownOn(c.page.nodes[key]?.on);
+        if (on) c.follow(on, key);
+      },
+    }),
+    [c, split],
+  );
+  return (
+    <DiffHostProvider value={host}>
+      <OpenFilesProvider key={`${c.plugin}/${c.pageId}`}>
+        <PageMarks plugin={c.plugin} pageId={c.pageId} page={c.page}>
+          {children}
+        </PageMarks>
+      </OpenFilesProvider>
+    </DiffHostProvider>
+  );
+}
+
+/**
+ * The root: a column stack's children straight in the screen, which lays them
+ * out. A page without lanes scrolls as one, its file headers sticking to its top.
+ */
 function Root() {
   const c = usePage();
   const root = shown(c, c.page.root);
-  if (root?.kind === "stack" && root.axis !== "row" && !root.style) return <Children node={root} />;
-  return <Node k={c.page.root} />;
+  const body = root?.kind === "stack" && root.axis !== "row" && !root.style ? <Children node={root} /> : <Node k={c.page.root} />;
+  if (c.lanes.length || lanesOf(c.page, c.narrow)) return body;
+  return <div className="ui-scroll">{body}</div>;
 }
 
 function Children({ node, field = "children" }: { node: UiNode; field?: "children" | "footer" | "trailing" }) {
@@ -353,6 +406,13 @@ function Node({ k }: { k: string }) {
       return <AgentNode k={k} node={node} />;
     case "usage":
       return <UsagePart />;
+    case "file_tree":
+      return <FileTreeNode node={node} />;
+    case "diff_file":
+      return <DiffFileNode k={k} node={node} />;
+    case "thread":
+      // Drawn by its file, under its line; one elsewhere stands where it is.
+      return <ThreadNode node={node} />;
     default:
       return null;
   }
@@ -422,6 +482,15 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
   const on = knownOn(node.on);
   const label = text(node.label);
   const style = node.style === "primary" || node.style === "ghost" ? node.style : "secondary";
+  if (on && "url" in on) {
+    // A web link: a real link, opened outside the app.
+    return (
+      <a className={cx("btn", `btn--${style}`, "btn--sm")} href={on.url} target="_blank" rel="noopener noreferrer">
+        {node.icon ? <UiIcon icon={node.icon as { symbol?: string }} size={15} /> : null}
+        {label}
+      </a>
+    );
+  }
   const run = () => {
     if (!on) return;
     if (text(node.confirm)) c.onConfirm({ title: text(node.confirm), confirm: label, onConfirm: () => c.follow(on, k) });
@@ -511,13 +580,28 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
   const inner = (
     <>
       {project && <ProjectBar project={project} small />}
-      {text(node.kicker) && <span className={cx("ui-row__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>}
-      {text(node.title) && <span className="ui-row__title">{text(node.title)}</span>}
-      {spans.map((s, i) => (
-        <Span key={i} span={s} strip={false} />
-      ))}
+      <span className="ui-row__body">
+        {text(node.kicker) && <span className={cx("ui-row__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>}
+        <span className="ui-row__line">
+          {text(node.title) && <span className="ui-row__title">{text(node.title)}</span>}
+          {spans.length > 0 && (
+            <span className="ui-row__spans">
+              {spans.map((s, i) => (
+                <Span key={i} span={s} strip={false} />
+              ))}
+            </span>
+          )}
+        </span>
+      </span>
     </>
   );
+  if (on && "url" in on) {
+    return (
+      <a className="ui-row" href={on.url} target="_blank" rel="noopener noreferrer">
+        {inner}
+      </a>
+    );
+  }
   return click ? (
     <button type="button" className="ui-row" onClick={click}>
       {inner}

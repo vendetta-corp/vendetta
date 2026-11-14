@@ -23,6 +23,7 @@ export function useHome(): (UiContribution & { on: { page: string } }) | undefin
 /** Runs a contribution: its page, an app page, or its plugin's action with `context`. */
 export function runContribution(c: UiContribution, context?: Record<string, unknown>) {
   if ("action" in c.on) return void store.uiAction(c.plugin, c.id, context ? { context } : {});
+  if ("url" in c.on) return void window.open(c.on.url, "_blank", "noopener,noreferrer");
   const target = targetOf(c.plugin, c.on);
   if (target?.kind === "route") store.show(target.route);
   else if (target?.kind === "terminal") store.inspect(target.topic);
