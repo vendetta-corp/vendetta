@@ -177,17 +177,14 @@ pub fn parse(diff: &str) -> Vec<File> {
             continue;
         };
         let mut chars = line.chars();
-        match chars.next() {
-            Some(op @ ('+' | '-' | ' ')) => {
-                if op == '+' {
-                    file.add += 1;
-                } else if op == '-' {
-                    file.del += 1;
-                }
-                hunk.lines.push((op, chars.as_str().to_owned()));
+        // "\ No newline at end of file" and anything else is not a line.
+        if let Some(op @ ('+' | '-' | ' ')) = chars.next() {
+            if op == '+' {
+                file.add += 1;
+            } else if op == '-' {
+                file.del += 1;
             }
-            // "\ No newline at end of file" and anything else: not a line.
-            _ => {}
+            hunk.lines.push((op, chars.as_str().to_owned()));
         }
     }
     for file in &mut files {

@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod cli;
 mod comments;
 mod diff;
 mod git;
@@ -83,6 +84,16 @@ struct Plugins {
 }
 
 fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `muxscope diff …` runs `muxscope-diff cli …`.
+    if args.first().map(String::as_str) == Some("cli") {
+        args.remove(0);
+        if let Err(error) = cli::run(args) {
+            eprintln!("muxscope diff: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(error) = run() {
         eprintln!("muxscope-diff: {error:#}");
         std::process::exit(1);
@@ -258,10 +269,7 @@ impl Plugin {
         let files = diff::parse(&mirror.diff(&revision.merge_base, &revision.tip, None)?);
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
         let generated = mirror.generated(&revision.tip, &paths);
-        let generated = files
-            .iter()
-            .map(|f| generated.iter().any(|g| *g == f.path))
-            .collect();
+        let generated = files.iter().map(|f| generated.contains(&f.path)).collect();
         let linked = if change.repo.remote.is_some() {
             revision
                 .commits

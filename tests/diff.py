@@ -31,23 +31,6 @@ from fixtures.waiting import free_port  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
 
-# Run as the fixture agent's child: asks the diff plugin as `muxscope diff` would.
-COMMAND = r'''
-import json, os, socket, sys
-path, action, args = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-control = socket.socket(socket.AF_UNIX); control.connect(path)
-stream = control.makefile()
-def call(ident, method, params):
-    control.sendall((json.dumps({"type": "request", "id": ident, "method": method, "params": params}) + "\n").encode())
-    for line in stream:
-        frame = json.loads(line)
-        if frame.get("type") == "response" and frame["id"] == ident:
-            return frame
-call(1, "hello", {"plugin": "diff-test", "protocol": 1})
-print(json.dumps(call(2, "plugin_call", {"plugin": "diff", "action": action, "args": args})))
-'''
-
-
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
                            '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True,
@@ -122,34 +105,33 @@ def main():
                              'the fixture agent listed')
             key = agent['conversation_key']
 
-            asker = root / 'ask.py'
-            asker.write_text(COMMAND)
-
-            def as_agent(action, args):
+            def as_agent(*args):
+                # `muxscope diff ARGS` runs `muxscope-diff cli ARGS`, as the agent's tool would.
                 (root / 'agent-command.json').write_text(json.dumps(
-                    [sys.executable, str(asker), str(owned_worker.control_socket(env)), action, json.dumps(args)]))
+                    [str(BINARY.parent / 'muxscope-diff'), 'cli', '--json', *args]))
                 result = root / 'agent-result.json'
-                wait_for(result.exists, f'the agent running {action}')
+                wait_for(result.exists, f'the agent running {args[0]}')
                 ran = json.loads(result.read_text())
                 result.unlink()
-                assert ran['code'] == 0, ran
-                return json.loads(ran['out'])
+                return {'result': json.loads(ran['out'])} if ran['code'] == 0 else {'error': ran['err']}
 
             witness.unlink(missing_ok=True)
-            opened = as_agent('open', {'title': 'Retry the run'})
+            opened = as_agent('open', 'Retry the run')
             assert 'result' in opened, opened
             change = opened['result']
             assert change['owner'] == key and change['branch'] == 'retry' and change['base'] == 'main', change
             assert change['commits'] == 2 and change['revision'] == 1, change
             assert change['link'] == f'muxscope://page/diff/change-{change["id"]}', change
-            again = as_agent('open', {'title': 'Twice'})
+            again = as_agent('open', 'Twice')
             assert 'already has your open change' in again.get('error', ''), again
             listed = control.call('plugin_call', {'plugin': 'diff', 'action': 'list', 'args': {'all': True}})
             assert [c['id'] for c in listed['changes']] == [change['id']], listed
             refused = control.call('plugin_call', {'plugin': 'diff', 'action': 'open', 'args': {'title': 'x'}},
                                    error=True)
             assert 'agent' in refused, refused
-            print('PASS an agent opens a change through plugin_call, owned by the agent the worker found')
+            mine = as_agent('list')
+            assert [c['id'] for c in mine['result']['changes']] == [change['id']], mine
+            print('PASS an agent opens a change with muxscope diff, owned by the agent the worker found')
 
             pairing = subprocess.run([str(BINARY.parent / 'muxscope-messaging'), 'app', 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout
