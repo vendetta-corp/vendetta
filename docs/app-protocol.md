@@ -180,7 +180,8 @@ chat of that conversation when there is one, and `anchor` the reply it names.
 `origin` `{kind,name?,topic?}`, on an owner-side message (`from: "owner"`) the
 owner did not send, live and history copies alike, says who sent it in their
 place: `kind` `agent` (another agent's `muxscope agent send`), `worker`
-(Muxscope itself: a manager's brief and its team's updates), `schedule`, or
+(Muxscope itself: a manager's brief and its team's updates), `plugin` (a plugin's
+`plugin_prompt`, `name` its label, such as "Changes"), `schedule`, or
 `dictation`, or `person` (another person a project share lets prompt, `name` their display
 name, `via` `{kind,name?}` what of theirs sent it: `app`, `chooser`, `agent` with its
 title, `dictation`, or `schedule`); `name` what to call the sender ("Team update", the

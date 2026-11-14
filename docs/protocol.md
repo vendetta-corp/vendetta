@@ -153,7 +153,8 @@ The worker records who sent each accepted prompt other than a slash command:
 `owner` (the chooser, a supervised plugin, a caller no agent runs), `agent` (a
 caller an agent runs, with its `conversation_key` and title as `name`), or
 `worker` (a manager's brief, a team change, the relay's updates, named `Manager
-brief`, `Team change`, and `Team update`). A caller no agent runs may say it is
+brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
+`plugin_prompt`, named by its label). A caller no agent runs may say it is
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the
@@ -812,6 +813,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `ui_call {plugin, page?, node, item?, context?}` | any of this user's callers | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB). 10 s (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
 | `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context}`, once. |
 | `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
+| `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
 | `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
 | `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `muxscope diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and callers no agent runs. 30 s; `args` at most 64 KiB. |
 

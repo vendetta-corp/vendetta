@@ -503,7 +503,13 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, the board, live terminal screens, schedule snapshots, confirmed deletions |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules |
+| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name |
+
+A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
+with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
+under `label` (else the plugin's name), never as yours, and the agent reads it as a
+prompt like any other. A plugin's own command, run by an agent (`muxscope NAME`),
+reaches it with `plugin_call`, which says which agent asks.
 
 Being supervised keeps other clients from these methods by accident. It is not a
 security boundary, since anything running as you can do what you can.

@@ -894,6 +894,7 @@ pub fn origin_label(origin: &wire::Origin) -> (String, Option<String>) {
         },
         K::Schedule => ("Schedule".to_owned(), name),
         K::Dictation => ("Dictation".to_owned(), None),
+        K::Plugin => (name.unwrap_or_else(|| "A plugin".to_owned()), None),
         K::Person => match name {
             Some(name) => ("From".to_owned(), Some(name)),
             None => ("From someone else".to_owned(), None),
@@ -975,6 +976,7 @@ pub fn origin(kind: &str, name: Option<String>) -> wire::Origin {
         "schedule" => K::Schedule,
         "dictation" => K::Dictation,
         "person" => K::Person,
+        "plugin" => K::Plugin,
         _ => K::Agent,
     };
     wire::Origin {

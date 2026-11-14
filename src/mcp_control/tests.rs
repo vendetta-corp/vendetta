@@ -200,7 +200,12 @@ fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
     use crate::prompts::{Origin, OriginKind};
     assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("daily".into()))).is_ok());
     assert!(claimed_origin(&Origin::of(OriginKind::Dictation, None)).is_ok());
-    for kind in [OriginKind::Owner, OriginKind::Agent, OriginKind::Worker] {
+    for kind in [
+        OriginKind::Owner,
+        OriginKind::Agent,
+        OriginKind::Worker,
+        OriginKind::Plugin,
+    ] {
         assert!(claimed_origin(&Origin::of(kind, None)).is_err(), "{kind:?}");
     }
     let mut posing = Origin::of(OriginKind::Schedule, None);
@@ -216,6 +221,22 @@ fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("origin"), "{error:#}");
+}
+
+#[test]
+fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
+    let (_dir, mut control) = plugin_control(true);
+    // No such agent: nothing is sent, and the plugin's name goes with the call.
+    let _ = control.send_as_plugin("agent-1", "hi", "Changes", true);
+    assert!(control.sending_as.is_none());
+    control.sending_as = Some(crate::prompts::Origin::of(
+        crate::prompts::OriginKind::Plugin,
+        Some("Changes".into()),
+    ));
+    assert_eq!(
+        control.origin_for_machine(None).unwrap(),
+        json!({"kind": "plugin", "name": "Changes"})
+    );
 }
 
 #[test]

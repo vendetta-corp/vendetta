@@ -66,6 +66,8 @@ pub enum OriginKind {
     /// Another person, across a share: `name` is their display name, from
     /// the uid of the link it came over.
     Person,
+    /// A supervised plugin, through `plugin_prompt`: `name` is its label.
+    Plugin,
 }
 
 impl Origin {

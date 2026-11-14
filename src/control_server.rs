@@ -753,6 +753,31 @@ fn serve(
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     crate::plugin_ui::wait(call, &answer, crate::plugin_ui::CALL_TIME)
                 })(),
+                // A supervised plugin prompts an agent in its own name: the
+                // chat shows the prompt as its, never as the owner's.
+                "plugin_prompt" => (|| -> Result<Value> {
+                    let plugin = supervision
+                        .plugin(peer_pid)
+                        .context("plugin_prompt is only available to supervised plugins")?;
+                    let id = params["id"]
+                        .as_str()
+                        .context("plugin_prompt names an agent id")?;
+                    let text = params["text"].as_str().context("plugin_prompt has text")?;
+                    let label = match params["label"].as_str() {
+                        Some(label) => {
+                            let label = label.trim();
+                            ensure!(
+                                !label.is_empty()
+                                    && label.chars().count() <= 40
+                                    && !label.chars().any(char::is_control),
+                                "plugin_prompt's label is 1 to 40 characters, one line"
+                            );
+                            label.to_owned()
+                        }
+                        None => plugin,
+                    };
+                    control.send_as_plugin(id, text, &label, params["require_idle"] == true)
+                })(),
                 // Any caller of this user's, agents included: a plugin's own
                 // command, with who asks as the socket's peer shows it.
                 "plugin_call" => (|| -> Result<Value> {

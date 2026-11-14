@@ -51,6 +51,7 @@ final class OriginTests: XCTestCase {
         XCTAssertTrue(WireOrigin(kind: .schedule, name: "daily-seo", topic: nil, via: nil).label == ("Schedule", "daily-seo"))
         XCTAssertTrue(WireOrigin(kind: .schedule, name: nil, topic: nil, via: nil).label == ("Schedule", nil))
         XCTAssertTrue(WireOrigin(kind: .dictation, name: "x", topic: nil, via: nil).label == ("Dictation", nil))
+        XCTAssertTrue(WireOrigin(kind: .plugin, name: "Changes", topic: nil, via: nil).label == ("Changes", nil))
         XCTAssertEqual(WireOrigin(kind: .schedule, name: "daily-seo", topic: nil, via: nil).title, "Schedule daily-seo")
     }
 

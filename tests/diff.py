@@ -13,6 +13,7 @@ every revision; and the repo's hooks and fsmonitor never run.
 
 Usage, after cargo build --release --locked: tests/diff.py
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -61,7 +62,7 @@ def main():
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "diff-master"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n'
-            f'[plugins.diff]\nnudge = false\n')
+            f'[plugins.diff]\n')
 
         # The fixture repo: a branch of two commits off main, and a hook and
         # monitor that leave a witness if anything runs them.
@@ -237,11 +238,41 @@ def main():
             time.sleep(3)
             assert not witness.exists(), 'a hook or fsmonitor of the repo ran'
             print('PASS reading the repo runs none of its hooks or monitors')
+
+            # The agent ends a turn with a commit on a branch no change of its holds.
+            git(project, 'checkout', '-q', '-b', 'solo')
+            commit(project, 'solo.rs', 'solo\n', 'Solo work')
+            record = hooks / f'{fixture}.json'
+            for state in ('running', 'idle'):
+                hook = json.loads(record.read_text())
+                hook.update(state=state, detail=state, updated_ms=int(time.time() * 1000))
+                record.with_suffix('.tmp').write_text(json.dumps(hook))
+                record.with_suffix('.tmp').replace(record)
+                wait_for(lambda: any(a.get('conversation_key') == key and a.get('state') == state
+                                     for a in control.call('list_agents')['agents']), f'the agent {state}')
+                time.sleep(1)
+            device.send({'type': 'ui_open', 'request': 'mine', 'plugin': 'diff',
+                         'page': f'agent-{hashlib.sha256(key.encode()).hexdigest()[:16]}'})
+            mine = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == 'mine', 'the agent page')
+            nodes = dict(mine['nodes'])
+            page_id = mine['page']
+            rev = mine['rev']
+            follow(lambda n: '1 commit on solo' in n.get('uncovered', {}).get('text', ''),
+                   'the agent page noting the commit in no change')
+            # The prompt itself, under the plugin's label: tests/plugin_prompt.py, whose
+            # fixtures take prompts; this one takes none.
+            log.flush()
+            wait_for(lambda: f'{key} was not told of its commits' in (root / 'worker.log').read_text()
+                     or 'Changes' in json.dumps(control.call('prompts', {'conversation_key': key})),
+                     'the plugin prompting the agent')
+            print('PASS a turn ending with commits in no change is noted on the agent\'s page, and the agent is prompted')
             device.close()
             control.close()
         except BaseException:
             log.flush()
-            print((root / 'worker.log').read_text()[-4000:])
+            text = (root / 'worker.log').read_text()
+            print('\n'.join(line for line in text.splitlines() if 'muxscope-diff' in line)[-3000:])
+            print(text[-4000:])
             raise
         finally:
             if fixture:

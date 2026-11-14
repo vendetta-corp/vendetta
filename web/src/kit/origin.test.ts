@@ -30,6 +30,7 @@ describe("prompts the owner did not send", () => {
     expect(originLabel({ kind: "agent" })).toEqual({ lead: "From another agent" });
     expect(originLabel({ kind: "schedule", name: "daily-seo" })).toEqual({ lead: "Schedule", name: "daily-seo" });
     expect(originLabel({ kind: "dictation" })).toEqual({ lead: "Dictation" });
+    expect(originLabel({ kind: "plugin", name: "Changes" })).toEqual({ lead: "Changes" });
     expect(senderName(fromWire(owner({ origin: { kind: "agent", name: "Review agent" } })))).toBe("Review agent");
     expect(senderName(fromWire(owner({ origin: { kind: "schedule", name: "daily-seo" } })))).toBe("Schedule daily-seo");
     expect(senderName(fromWire(owner()))).toBe("You");
