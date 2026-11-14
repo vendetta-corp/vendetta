@@ -43,7 +43,7 @@ def call(ident, method, params):
         frame = json.loads(line)
         if frame.get("type") == "response" and frame["id"] == ident:
             return frame
-call(1, "hello", {"client": "diff-test", "protocol": 1})
+call(1, "hello", {"plugin": "diff-test", "protocol": 1})
 print(json.dumps(call(2, "plugin_call", {"plugin": "diff", "action": action, "args": args})))
 '''
 

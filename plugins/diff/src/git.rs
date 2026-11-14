@@ -493,11 +493,6 @@ pub fn web_base(url: &str) -> Option<String> {
     (ok(host) && ok(path) && !path.contains("..")).then(|| format!("https://{host}/{path}"))
 }
 
-/// Whether `url` names github.com.
-pub fn is_github(base: &str) -> bool {
-    base.starts_with("https://github.com/")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +513,5 @@ mod tests {
         );
         assert_eq!(web_base("/srv/repos/app"), None);
         assert_eq!(web_base("https://h/../x"), None);
-        assert!(is_github("https://github.com/me/app"));
     }
 }
