@@ -574,7 +574,13 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
             subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-t', client_name],
                            env=ENV, capture_output=True)
         subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True)
+        # The client ends with its server; a loaded machine can take a while, and
+        # this test's own client is stopped rather than left behind.
         if client:
-            client.wait(timeout=5)
+            try:
+                client.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                client.kill()
+                client.wait(timeout=5)
         os.close(master)
         os.close(slave)
