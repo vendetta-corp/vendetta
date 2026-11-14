@@ -231,7 +231,7 @@ keyboard keep the menus and buttons.
 With a mouse or trackpad, opening a chat puts the caret in its message box, unless you
 are typing somewhere else; Escape leaves the box. Ctrl+K (Cmd+K on a Mac) jumps to any
 chat by a few letters of its name or project, Alt+Shift+1 to 9 opens the list's first
-nine, and `?` outside a text box shows every shortcut. Alt+A starts jump mode, from a text
+nine, and `?` outside a text box shows every shortcut. Alt+G starts jump mode, from a text
 box too: a letter shows beside every screen, project, and chat in the sidebar, and a digit
 beside the open screen's buttons; press it to go there, or Escape to cancel. Overview (O),
 Calendar (C), Tasks (T), Schedules (R), History (H), Settings (S), Master (M), and New agent

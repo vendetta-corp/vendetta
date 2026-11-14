@@ -40,7 +40,7 @@ const NTH: Action[] = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => ({ id: `
 
 /** Every action, in the order Settings and the cheat sheet list them. */
 export const ACTIONS: readonly Action[] = [
-  { id: "leader", label: "Jump mode: a key on everything", group: "Go to", keys: ["Alt+A"] },
+  { id: "leader", label: "Jump mode: a key on everything", group: "Go to", keys: ["Alt+G"] },
   { id: "switcher", label: "Jump to a chat", group: "Go to", keys: ["Mod+K"] },
   { id: "overview", label: "Overview", group: "Go to", keys: ["Alt+O"] },
   { id: "master", label: "Master", group: "Go to", keys: ["Alt+Shift+M"] },
