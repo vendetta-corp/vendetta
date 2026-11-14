@@ -21,6 +21,7 @@ import "./styles/push.css";
 import "./styles/media.css";
 import "./styles/home.css";
 import "./styles/marks.css";
+import "./styles/photo-editor.css";
 import "./styles/sharing.css";
 import "./styles/quiet.css";
 import "./styles/phone.css";

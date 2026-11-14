@@ -15,6 +15,7 @@ import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { finePointer } from "./viewport";
 import { ReplyQuote } from "./MessageRow";
 import { press } from "./press";
+import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { focusComposerSoon, useShortcut } from "./shortcuts";
 
@@ -85,13 +86,18 @@ function usePhotoUrls(attachments: Outgoing[]): string[] {
   return urls;
 }
 
-export function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; onRemove: (index: number) => void }) {
+/** The attachments about to go; with `onEdit`, a photo opens to be drawn on, cropped, or turned. */
+export function AttachmentTray({ attachments, onRemove, onEdit }: { attachments: Outgoing[]; onRemove: (index: number) => void; onEdit?: (index: number) => void }) {
   const urls = usePhotoUrls(attachments);
   return (
     <div className="tray" aria-label="Attachments">
       {attachments.map((a, i) => (
         <div className="tray__item" key={i}>
-          {a.kind === "photo" && urls[i] ? (
+          {a.kind === "photo" && urls[i] && onEdit ? (
+            <button type="button" className="tray__edit" onClick={() => onEdit(i)} aria-label={`Edit ${a.fileName ?? "photo"}`} title="Draw on, crop, or turn">
+              <img src={urls[i]} alt="" />
+            </button>
+          ) : a.kind === "photo" && urls[i] ? (
             <img src={urls[i]} alt="" />
           ) : (
             <span className="tray__file">
@@ -439,6 +445,8 @@ export function Composer({
 }) {
   const [text, setText] = useState(() => store.draft(topic));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
+  /** The attached photo open in the editor, by place. */
+  const [editing, setEditing] = useState<number>();
   const [cancelling, setCancelling] = useState(false);
   const recorderRef = useRef<Recorder>(null);
   if (!recorderRef.current) {
@@ -511,6 +519,7 @@ export function Composer({
     setText(store.draft(topic));
     setAttachments([]);
     setMentioned([]);
+    setEditing(undefined);
     setRestored(null);
     let live = true;
     void store.draftAttachments(topic).then((kept) => {
@@ -667,6 +676,24 @@ export function Composer({
             setAttachments((a) => a.filter((_, j) => j !== i));
             // What the text names as `@Photo N` follows: the removed one goes, later ones move down.
             setText((t) => photoRemoved(t, i + 1));
+            setEditing(undefined);
+          }}
+          onEdit={setEditing}
+        />
+      )}
+      {editing !== undefined && attachments[editing]?.kind === "photo" && (
+        <PhotoEditor
+          photo={attachments[editing]}
+          onCancel={() => {
+            setEditing(undefined);
+            field.current?.focus();
+          }}
+          onDone={(edited) => {
+            // In place, so the text's `@Photo N` names still hold.
+            const at = editing;
+            setAttachments((a) => a.map((x, j) => (j === at ? edited : x)));
+            setEditing(undefined);
+            field.current?.focus();
           }}
         />
       )}
