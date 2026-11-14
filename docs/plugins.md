@@ -287,7 +287,7 @@ delivers_alerts = true    # it calls deliver_notifications: `muxscope notify tes
                           # while it is enabled and not running
 exposes = true            # a role, below
 proxies = true            # a role, below
-pairs = true              # a role, below
+serves_apps = true        # a role, below
 live_keys = true          # it reads its [plugins.NAME.keys] again itself when they change:
                           # a change to them alone does not restart it
 ```
@@ -332,7 +332,7 @@ holds each role, so turn Muxscope's off (`enabled = false`) when yours takes it.
 |---|---|---|
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
-| `pairs` | `messaging` | Nothing new: Muxscope runs its command with `app pair --json`, after `--config FILE` when it was given one, to pair a person's app device ([instances](instances.md)); it prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `messaging` | Nothing new. A person's Muxscope ([instances](instances.md)) sets its `[plugins.NAME.app]` `listen` and `public_url`, and pairs their devices by running its command with `--config FILE app pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed

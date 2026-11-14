@@ -173,6 +173,8 @@ struct Admin {
     people: crate::person::Limits,
     /// What people's copies of the admin's plugins take, as they declare it.
     inherited: toml::Table,
+    /// The plugin serving the apps, whose `app` table holds a person's endpoint.
+    apps: String,
 }
 
 impl Admin {
@@ -184,6 +186,7 @@ impl Admin {
         );
         let inherited = inherited_settings();
         Ok(Admin {
+            apps: crate::plugins::apps_plugin(&loaded).to_owned(),
             config,
             machines: loaded.machines,
             people: loaded.people,
@@ -474,6 +477,7 @@ impl Layout {
             machines: &admin.machines,
             limits: &admin.people,
             inherited: &admin.inherited,
+            apps: &admin.apps,
             master,
         }
     }
@@ -1550,8 +1554,8 @@ fn address_in_use(instance: &Instance) -> String {
 
 /// The Tailscale plugin's report moved `name`'s address (its name answers,
 /// or stopped answering): kept in their state, where their worker answers
-/// `app_address` from, then their worker restarted so their messaging plugin
-/// takes it. `switch` gives the new address for the current.
+/// `app_address` from, then their worker restarted so the plugin serving
+/// their apps takes it. `switch` gives the new address for the current.
 pub(crate) fn follow_address(
     name: &str,
     switch: impl FnOnce(&str) -> Option<String>,
