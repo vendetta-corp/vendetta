@@ -31,6 +31,7 @@
 		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
 		27722D0131AF4A31EE45CAB7 /* ShareQueue in Frameworks */ = {isa = PBXBuildFile; productRef = C2B2B425A09418DC0DC608BA /* ShareQueue */; };
 		296A855FD57D4640C591C3CD /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07DA5A796A5398430F004D60 /* ChatView.swift */; };
+		29C03CD73545021D4507E1FF /* MuxscopeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 561E97307CB002EECCB197CC /* MuxscopeWidgets.swift */; };
 		2E12CD30CFEDEE485B60950A /* PhotoEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A566A524EE098B576B92B41 /* PhotoEditor.swift */; };
 		30251F7D0CC1744879547D0D /* MarkSendFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C783F41210F1387E3C806B /* MarkSendFlowTests.swift */; };
 		326F108B9BDEE38D3B8253CE /* TimersModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B965334CEA02F1EFA78E340B /* TimersModel.swift */; };
@@ -49,6 +50,7 @@
 		54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE13AC499B1CAECEC4FE969 /* Accent.swift */; };
 		554F2AEF051209AFCC9B6DD7 /* LinkText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE12EAEF2AE27DD2C2204438 /* LinkText.swift */; };
 		55DCD2CA5399BA28E8698BEB /* AlertViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4F47FD6EE4003A43FADCF9 /* AlertViews.swift */; };
+		58F93878C8DF571A30ABA64F /* MuxscopeWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2E9CED464B0861762DB1C07F /* MuxscopeWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		59E70052CC03EC3BAB6E053D /* ShareQueue in Frameworks */ = {isa = PBXBuildFile; productRef = 3BA6B720AEB2D0F52CB50EC0 /* ShareQueue */; };
 		5AA8E8CC206F15633D80E40E /* Pages.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC0397985142518243B94E0C /* Pages.swift */; };
 		5CF33737CDE9C9B03BB11871 /* PluginUIModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B93A7A731DA44C11EB3EE4DE /* PluginUIModel.swift */; };
@@ -71,6 +73,7 @@
 		92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AF0E3A3CA47F661DB315C9 /* Theme.swift */; };
 		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
 		965C70DEB44EB0AE5CA7CDA9 /* Quiet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCE4201340B902EE3AAD45FD /* Quiet.swift */; };
+		9C61E656317F124B6F62B40C /* LiveActivity in Frameworks */ = {isa = PBXBuildFile; productRef = BEA479699124019F25C7CA90 /* LiveActivity */; };
 		9E39EABF9009ED672422314C /* StyledTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C495FDA7CEEA25154ADAA02 /* StyledTextTests.swift */; };
 		A0F88BC12B8554A0D35CD58C /* MarkSessionMediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 908FB9AD8DB4FA3692310F67 /* MarkSessionMediaTests.swift */; };
 		A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D00547046B8ED7E12A7F0F9 /* PageViews.swift */; };
@@ -104,6 +107,7 @@
 		CF0266888B49F8BBF52D9D14 /* AgentsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 079015857D71E8A188E4CAD2 /* AgentsModel.swift */; };
 		D081B4766F61153A08372300 /* SchedulesModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68AFE3FAA297C04021975D22 /* SchedulesModel.swift */; };
 		D14432FE09B244EE9E4E6062 /* CaptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578094087C171E2C5B40F9BA /* CaptionTests.swift */; };
+		D3409F1FC8FD5B694C232572 /* LiveActivity in Frameworks */ = {isa = PBXBuildFile; productRef = B8FC3024EF4D6574A5FD9FFD /* LiveActivity */; };
 		D341692344A7DA819E85FE45 /* NewChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD9FC68C675AFFD8896646A1 /* NewChatScreen.swift */; };
 		D424A3314529072F40C64837 /* MockProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5321A3084F53E0E4C575C9C /* MockProviders.swift */; };
 		D47C2B21640278A870E400C5 /* UploadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07183327F54FF0D914CD3FD7 /* UploadTests.swift */; };
@@ -131,6 +135,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		04FAB897090AE3E78192828B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 10164AA6AF397F82C6B2B686 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7FFA9C909F6EDD7FE69C7255;
+			remoteInfo = MuxscopeWidgets;
+		};
 		3B02719339036D741583FDAB /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 10164AA6AF397F82C6B2B686 /* Project object */;
@@ -162,6 +173,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				08F9C7AC34B127072098B745 /* MuxscopeShare.appex in Embed Foundation Extensions */,
+				58F93878C8DF571A30ABA64F /* MuxscopeWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -191,6 +203,7 @@
 		27B4D1D6C737F5C16114043C /* AgentCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCardView.swift; sourceTree = "<group>"; };
 		2ACDA10DEA036F5A8E00E96E /* VideoCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoCacheTests.swift; sourceTree = "<group>"; };
 		2DB647CFACF8C0D210DB7E1F /* MentionLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionLinkTests.swift; sourceTree = "<group>"; };
+		2E9CED464B0861762DB1C07F /* MuxscopeWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = MuxscopeWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		34C3DE4115AC4C2AE7BD12D4 /* ApprovalCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCardView.swift; sourceTree = "<group>"; };
 		35D994238681559C060158C6 /* PasteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteTests.swift; sourceTree = "<group>"; };
 		364C84EB9E24ECCAB429F3EA /* MockPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockPlanner.swift; sourceTree = "<group>"; };
@@ -212,6 +225,7 @@
 		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		51261EEAA3B2CD42DE8CCE23 /* DraftAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftAttachments.swift; sourceTree = "<group>"; };
 		544EEC830E34FD45ED804B1B /* tiny.mp4 */ = {isa = PBXFileReference; path = tiny.mp4; sourceTree = "<group>"; };
+		561E97307CB002EECCB197CC /* MuxscopeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxscopeWidgets.swift; sourceTree = "<group>"; };
 		573ADC886985ED2E070BAE14 /* alert-bell.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "alert-bell.wav"; sourceTree = "<group>"; };
 		578094087C171E2C5B40F9BA /* CaptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionTests.swift; sourceTree = "<group>"; };
 		578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerViews.swift; sourceTree = "<group>"; };
@@ -249,6 +263,7 @@
 		995CBD9AC11B744689A86304 /* VideoPlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlaybackTests.swift; sourceTree = "<group>"; };
 		9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MuxscopeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A22EA8D1B019467094777513 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
+		A440FCF946AEC5945C0CE00E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A5321A3084F53E0E4C575C9C /* MockProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockProviders.swift; sourceTree = "<group>"; };
 		A6979715744A0B53F872F918 /* FullComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullComposer.swift; sourceTree = "<group>"; };
 		A7B571565301ECD1DDF4DA32 /* ShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareTests.swift; sourceTree = "<group>"; };
@@ -302,6 +317,7 @@
 			files = (
 				E14E7494BF96AA253CE713AC /* MuxscopeKit in Frameworks */,
 				59E70052CC03EC3BAB6E053D /* ShareQueue in Frameworks */,
+				D3409F1FC8FD5B694C232572 /* LiveActivity in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -310,6 +326,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				27722D0131AF4A31EE45CAB7 /* ShareQueue in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEB11EAF8CBE711B9957904E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9C61E656317F124B6F62B40C /* LiveActivity in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -327,12 +351,22 @@
 			path = Sounds;
 			sourceTree = "<group>";
 		};
+		0FEC332140B71A43215E655C /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				A440FCF946AEC5945C0CE00E /* Info.plist */,
+				561E97307CB002EECCB197CC /* MuxscopeWidgets.swift */,
+			);
+			path = Widgets;
+			sourceTree = "<group>";
+		};
 		1DBC83A64E4C6986FCF77BE4 = {
 			isa = PBXGroup;
 			children = (
 				98786747F0BB04402C9B20CE /* App */,
 				4FB6D83EBF24F9964E40AF93 /* Packages */,
 				26C66B8768CCF6716E18DB62 /* Share */,
+				0FEC332140B71A43215E655C /* Widgets */,
 				60CB7E882A1F09AB26E26EB2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -418,6 +452,7 @@
 				20A2F91F394AC2C111699DA4 /* MuxscopeShare.appex */,
 				1CE1014388E726923812C9CE /* MuxscopeTests.xctest */,
 				9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */,
+				2E9CED464B0861762DB1C07F /* MuxscopeWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -582,11 +617,13 @@
 			);
 			dependencies = (
 				73809CF5AFA4F6687CF632CD /* PBXTargetDependency */,
+				36304399933E2F042D89F563 /* PBXTargetDependency */,
 			);
 			name = Muxscope;
 			packageProductDependencies = (
 				1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */,
 				3BA6B720AEB2D0F52CB50EC0 /* ShareQueue */,
+				B8FC3024EF4D6574A5FD9FFD /* LiveActivity */,
 			);
 			productName = Muxscope;
 			productReference = 02CFA339E40E1728C4414280 /* Muxscope.app */;
@@ -609,6 +646,25 @@
 			);
 			productName = MuxscopeShare;
 			productReference = 20A2F91F394AC2C111699DA4 /* MuxscopeShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		7FFA9C909F6EDD7FE69C7255 /* MuxscopeWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 43412E796D157C82D1D6BB5B /* Build configuration list for PBXNativeTarget "MuxscopeWidgets" */;
+			buildPhases = (
+				9F3DCE6D77E74C044F3FFE6D /* Sources */,
+				FEB11EAF8CBE711B9957904E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MuxscopeWidgets;
+			packageProductDependencies = (
+				BEA479699124019F25C7CA90 /* LiveActivity */,
+			);
+			productName = MuxscopeWidgets;
+			productReference = 2E9CED464B0861762DB1C07F /* MuxscopeWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 		C24A087EF00E1729B397E354 /* MuxscopeUITests */ = {
@@ -663,6 +719,9 @@
 					1508F7EBC68E240430B7FF22 = {
 						ProvisioningStyle = Automatic;
 					};
+					7FFA9C909F6EDD7FE69C7255 = {
+						ProvisioningStyle = Automatic;
+					};
 					C24A087EF00E1729B397E354 = {
 						TestTargetID = 13EF62B47AFEA929FFBA4A1B;
 					};
@@ -689,6 +748,7 @@
 				1508F7EBC68E240430B7FF22 /* MuxscopeShare */,
 				E4F358894C6F325CFD64452B /* MuxscopeTests */,
 				C24A087EF00E1729B397E354 /* MuxscopeUITests */,
+				7FFA9C909F6EDD7FE69C7255 /* MuxscopeWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -847,6 +907,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9F3DCE6D77E74C044F3FFE6D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				29C03CD73545021D4507E1FF /* MuxscopeWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D543BBB382C46F76EACD0930 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -859,6 +927,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		36304399933E2F042D89F563 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7FFA9C909F6EDD7FE69C7255 /* MuxscopeWidgets */;
+			targetProxy = 04FAB897090AE3E78192828B /* PBXContainerItemProxy */;
+		};
 		73809CF5AFA4F6687CF632CD /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 1508F7EBC68E240430B7FF22 /* MuxscopeShare */;
@@ -877,6 +950,23 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		16DA3CEEEB7F8D6F0973DBF8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.widgets;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		742D4DBE3683E50EA39124E2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1146,6 +1236,23 @@
 			};
 			name = Debug;
 		};
+		F3E6B163C131312E1685EA68 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.widgets;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1154,6 +1261,15 @@
 			buildConfigurations = (
 				D4A03600BEFB20061BFBFD61 /* Debug */,
 				B340BD7B163DF708919B2B08 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		43412E796D157C82D1D6BB5B /* Build configuration list for PBXNativeTarget "MuxscopeWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F3E6B163C131312E1685EA68 /* Debug */,
+				16DA3CEEEB7F8D6F0973DBF8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1211,6 +1327,14 @@
 		3BA6B720AEB2D0F52CB50EC0 /* ShareQueue */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ShareQueue;
+		};
+		B8FC3024EF4D6574A5FD9FFD /* LiveActivity */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LiveActivity;
+		};
+		BEA479699124019F25C7CA90 /* LiveActivity */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LiveActivity;
 		};
 		C2B2B425A09418DC0DC608BA /* ShareQueue */ = {
 			isa = XCSwiftPackageProductDependency;
