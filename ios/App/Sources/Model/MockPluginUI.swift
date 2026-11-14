@@ -14,9 +14,15 @@ extension MockSocket {
     /// The page as each open one was last sent, by page id.
     nonisolated(unsafe) static var uiSent: [String: (rev: Double, nodes: [String: JSON])] = [:]
     nonisolated(unsafe) static var uiBadge: Int?
+    /// The socket the app reads now: only it gets the plugin's frames, so a
+    /// socket a finished test left behind piles up nothing.
+    nonisolated(unsafe) static weak var uiOwner: MockSocket?
+    /// A reread is waiting: events within half a second make one.
+    nonisolated(unsafe) static var uiPending = false
 
     /// The `ui` frame: the dashboard's nav entry with its badge.
     func uiFrame() -> JSON {
+        Self.uiOwner = self
         let needs = overview()["attention"].array?.count ?? 0
         Self.uiBadge = needs
         return [
@@ -32,6 +38,7 @@ extension MockSocket {
     func handleUi(_ frame: JSON) -> Bool {
         switch frame["type"].string {
         case "ui_open":
+            Self.uiOwner = self
             let page = frame["page"].string ?? ""
             guard frame["plugin"] == "dashboard", page == "overview" else {
                 push(["type": "ui_page", "request": frame["request"], "plugin": frame["plugin"], "page": frame["page"], "gone": true])
@@ -56,9 +63,21 @@ extension MockSocket {
         }
     }
 
-    /// After anything changed: each open page's patch, and the nav entry when its badge moved.
+    /// After an event: one reread for every event within half a second, as
+    /// the plugin settles before it reads, never one per event.
+    func refreshUiSoon() {
+        guard Self.uiOn, Self.uiOwner === self, !Self.uiPending else { return }
+        Self.uiPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            Self.uiPending = false
+            self?.refreshUi()
+        }
+    }
+
+    /// Each open page's patch, and the nav entry when its badge moved.
     func refreshUi() {
-        guard Self.uiOn else { return }
+        guard Self.uiOn, Self.uiOwner === self else { return }
         let overview = overview()
         if let sent = Self.uiSent["overview"] {
             let built = Self.dashboardPage(overview)

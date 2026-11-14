@@ -19,6 +19,7 @@ extension AppModelTests {
             MockSocket.extraStates = [:]
             MockSocket.teams["t-x2"] = nil
             MockSocket.uiSent = [:]
+            MockSocket.uiOwner = nil
         }
         let model = model()
         model.start()
@@ -182,10 +183,12 @@ extension AppModelTests {
         let first = try await pageModel()
         first.setUiFilter("dashboard", "overview", UiFilter(facets: ["project": ["atlas-api"], "team": ["conv-t-x2"]], query: "cache"))
         XCTAssertEqual(first.uiFilter("dashboard", "overview").query, "cache")
+        // Another launch reads what this device kept (one more model: each costs isim a lot of memory).
+        let second = model()
         XCTAssertEqual(
-            model().uiFilter("dashboard", "overview"), UiFilter(facets: ["project": ["atlas-api"], "team": ["conv-t-x2"]]),
+            second.uiFilter("dashboard", "overview"), UiFilter(facets: ["project": ["atlas-api"], "team": ["conv-t-x2"]]),
             "the picks, not the search")
         first.setUiFilter("dashboard", "overview", UiFilter())
-        XCTAssertEqual(model().uiFilter("dashboard", "overview"), UiFilter())
+        XCTAssertEqual(second.uiFilter("dashboard", "overview"), UiFilter(), "cleared, it keeps nothing")
     }
 }
