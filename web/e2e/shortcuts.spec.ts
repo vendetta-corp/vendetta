@@ -1,7 +1,7 @@
 // The keyboard: a chat's message box takes the caret when it opens, the chat switcher, rebinding
 // a shortcut in Settings and using it, and the cheat sheet.
 import { type Page, expect, test } from "@playwright/test";
-import { open, row } from "./helpers";
+import { open, row, sentFrames } from "./helpers";
 
 const field = (page: Page) => page.locator(".chat .composer__field");
 
@@ -173,6 +173,7 @@ test.describe("on a touch screen", () => {
 });
 
 test("Shift+Enter sends the open chat's message from anywhere but a text box", async ({ page }) => {
+  const sends = sentFrames(page, ["send"]);
   await open(page, "#/topic/t4");
   const field = page.locator(".chat .composer__field");
   await expect(field).toBeFocused();
@@ -195,10 +196,10 @@ test("Shift+Enter sends the open chat's message from anywhere but a text box", a
   await page.keyboard.press("Shift+Enter");
   await expect(sent("from the page")).toHaveCount(1);
   // Nothing typed: nothing goes.
-  const bubbles = await page.locator(".chat .bubble").count();
+  expect(sends).toHaveLength(2);
   await page.keyboard.press("Shift+Enter");
   await page.waitForTimeout(300);
-  await expect(page.locator(".chat .bubble")).toHaveCount(bubbles);
+  expect(sends).toHaveLength(2);
   // Another text box keeps its own Shift+Enter.
   await field.focus();
   await page.keyboard.type("kept for later");
@@ -206,6 +207,7 @@ test("Shift+Enter sends the open chat's message from anywhere but a text box", a
   await page.keyboard.press("Shift+Enter");
   await page.waitForTimeout(300);
   await expect(sent("kept for later")).toHaveCount(0);
+  expect(sends).toHaveLength(2);
   // The cheat sheet says so.
   await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
