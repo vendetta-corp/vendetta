@@ -13,11 +13,13 @@ test.describe("on a computer", () => {
     await open(page, "#/topic/t4");
     const sidebar = page.locator(".sidebar");
     await expect(hint(sidebar.locator(".nav-item", { hasText: "Overview" }))).toHaveText("Alt+O");
-    await expect(hint(sidebar.locator(".sidebar__search"))).toHaveText("Ctrl+Shift+K");
+    await expect(hint(sidebar.locator(".sidebar__search .search"))).toHaveText("Ctrl+Shift+K");
     await expect(sidebar.locator(".sidebar__head .key-hint", { hasText: "Alt+N" })).toBeVisible();
     // The Master its own keys, then the list's first chats by their place.
-    await expect(hint(row(page, "Master").first())).toHaveText("Alt+Shift+M");
-    await expect(hint(row(page, "Release notes").first())).toHaveText("Alt+Shift+2");
+    await expect(hint(row(page, "Master").first())).toHaveText("Alt+Shift+M", { useInnerText: true });
+    await expect(hint(row(page, "Release notes").first())).toHaveText("Alt+Shift+2", { useInnerText: true });
+    // Wide, the rows say their keys whole: no legend.
+    await expect(sidebar.locator(".row-legend")).toBeHidden();
     // The chat's bar: search and the inspector.
     const bar = page.getByRole("main").locator(".chat__actions");
     await expect(bar.locator(".key-hint", { hasText: "/" })).toBeVisible();
@@ -75,21 +77,38 @@ test.describe("on a computer", () => {
     await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
     await open(page, "#/topic/t4");
     await expect(page.locator('.sidebar .nav-item[aria-label="Overview"] .key-hint')).toHaveText("⌥O");
-    await expect(page.locator(".sidebar__search .key-hint")).toHaveText("⌘⇧K");
-    await expect(hint(row(page, "Release notes").first())).toHaveText("⌥⇧2");
+    await expect(page.locator(".sidebar__search .search .key-hint")).toHaveText("⌘⇧K");
+    await expect(hint(row(page, "Release notes").first())).toHaveText("⌥⇧2", { useInnerText: true });
   });
 });
 
-test.describe("on a narrow window", () => {
-  test.use({ viewport: { width: 1280, height: 900 } });
+for (const width of [1600, 1280]) {
+  test.describe(`at ${width} pixels`, () => {
+    test.use({ viewport: { width, height: 900 } });
 
-  test("the sidebar keeps its room: long hints go from the rows and the header", async ({ page }) => {
-    await open(page, "#/topic/t4");
-    await expect(page.locator('.sidebar .nav-item[aria-label="Overview"] .key-hint')).toBeVisible();
-    await expect(page.locator(".sidebar .row .key-hint:visible")).toHaveCount(0);
-    await expect(page.locator(".sidebar__head .key-hint:visible")).toHaveCount(0);
+    test("nothing goes: rows shorten to their digit under a legend, the header's keys are captions", async ({ page }) => {
+      await open(page, "#/topic/t4");
+      await expect(hint(row(page, "Release notes").first())).toHaveText("2", { useInnerText: true });
+      await expect(hint(row(page, "Master").first())).toHaveText("M", { useInnerText: true });
+      await expect(page.locator(".sidebar .row-legend")).toHaveText("Alt+Shift+#");
+      await expect(page.locator(".sidebar .row-legend")).toBeVisible();
+      const head = page.locator(".sidebar__head");
+      await expect(head.locator(".key-hint", { hasText: "Alt+N" })).toBeVisible();
+      await expect(head.locator(".key-hint", { hasText: "Alt+J" })).toBeVisible();
+      await expect(page.locator(".sidebar__search .search .key-hint")).toBeVisible();
+      // Every hint in the sidebar lies inside it, and none overlaps another.
+      const boxes = await page.locator(".sidebar .key-hint:visible").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+      const side = (await page.locator(".sidebar").boundingBox())!;
+      for (const b of boxes) expect(b.right).toBeLessThanOrEqual(side.x + side.width + 0.5);
+      for (let a = 0; a < boxes.length; a++)
+        for (let b = a + 1; b < boxes.length; b++) {
+          const x = boxes[a], y = boxes[b];
+          const overlap = x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
+          expect(overlap, `${JSON.stringify(x)} and ${JSON.stringify(y)}`).toBe(false);
+        }
+    });
   });
-});
+}
 
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });

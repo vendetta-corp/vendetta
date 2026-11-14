@@ -91,19 +91,56 @@ export function KeyHint({ action, className }: { action: ActionId; className?: s
   return keys ? <HintChip keys={keys} className={className} /> : null;
 }
 
-/** The chip itself: decorative, as the control's name and tooltip already say its keys. */
-export function HintChip({ keys, className }: { keys: string; className?: string }) {
+/**
+ * The chip itself: decorative, as the control's name and tooltip already say its keys. With
+ * `short`, a narrow sidebar shows that instead, as a legend beside the list reads it.
+ */
+export function HintChip({ keys, short, className }: { keys: string; short?: string; className?: string }) {
   return (
     <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys} data-long={[...keys].length > 4 || undefined}>
-      {keys}
+      {short && short !== keys ? (
+        <>
+          <span className="key-hint__full">{keys}</span>
+          <span className="key-hint__short">{short}</span>
+        </>
+      ) : (
+        keys
+      )}
     </kbd>
   );
 }
 
+/** A header control with its keys as a small caption beneath it, which takes no room from the counts. */
+export function Hinted({ action, children, className }: { action: ActionId; children: React.ReactNode; className?: string }) {
+  return (
+    <span className={cx("hinted", className)}>
+      {children}
+      <KeyHint action={action} className="key-hint--caption" />
+    </span>
+  );
+}
+
+/** The keys Chat 1 to 9 share, with "#" for the digit, when they keep their pattern: the legend for the rows' short hints. */
+export function useRowLegend(): string | undefined {
+  const shown = useHintsShown();
+  const prefix = useApp((s) => {
+    void s.shortcuts;
+    const keys = currentKeys();
+    const first = keys.get("chat1")?.[0];
+    if (!first?.endsWith("+1")) return undefined;
+    for (let n = 2; n <= 9; n++) if (keys.get(`chat${n}` as ActionId)?.[0] !== `${first.slice(0, -1)}${n}`) return undefined;
+    return first.slice(0, -1);
+  });
+  return shown && prefix ? hint(`${prefix}1`, MAC).slice(0, -1) + "#" : undefined;
+}
+
 let order: { version: number; list: string[] } | undefined;
 
-/** The hint on a chat row: the Master's own keys on the Master, else Chat 1 to 9 on the first nine, as their keys count them. */
-export function useRowHint(topic: string): string | undefined {
+/**
+ * The hint on a chat row: the Master's own keys on the Master, else Chat 1 to 9 on the first nine,
+ * as their keys count them; and its short form, the key alone, where its modifiers are the legend's.
+ */
+export function useRowHint(topic: string): { keys: string; short: string } | undefined {
   const shown = useHintsShown();
   const keys = useApp((s) => {
     if (!shown) return undefined;
@@ -114,7 +151,12 @@ export function useRowHint(topic: string): string | undefined {
     const at = order.list.indexOf(topic);
     return at >= 0 && at < 9 ? bound.get(`chat${at + 1}` as ActionId)?.[0] : undefined;
   });
-  return keys ? hint(keys, MAC) : undefined;
+  const legend = useRowLegend();
+  if (!keys) return undefined;
+  const full = hint(keys, MAC);
+  const key = keys.split("+").at(-1) ?? keys;
+  const sameMods = legend !== undefined && full === legend.slice(0, -1) + hint(key, MAC);
+  return { keys: full, short: sameMods ? hint(key, MAC) : full };
 }
 
 /** A button's tooltip with its keys after it. */

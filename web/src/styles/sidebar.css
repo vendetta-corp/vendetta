@@ -904,16 +904,45 @@ a.team-tag--member:hover {
   font-size: var(--text-sm);
 }
 
-/* MARK: Key hints in the sidebar: beside the header's buttons, the nav, and on the first nine rows' second
-   line, which leaves the titles their room. A narrow sidebar keeps its room for the counts and the
-   subtitles: long hints (Alt+Shift+1) go there first, then the header's; the tooltips still say them. */
-.key-hint--head {
-  margin-left: -2px;
-  margin-right: 2px;
-  align-self: center;
+/* MARK: Key hints in the sidebar. The header's are captions beneath their buttons and the counts, so
+   they take no width; the nav's sit at the right; a row's on its second line, which leaves the title
+   its room. A narrow sidebar shortens the rows' to their digit, which the legend by the Chats tab reads. */
+.hinted {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
 }
-.key-hint--needs {
-  margin-left: 0;
+.hinted--status,
+.hinted--views {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hinted--views > .segmented {
+  flex: 1;
+}
+/* Captioned buttons keep apart, so their captions never run together. */
+.sidebar__actions .hinted:has(.key-hint) {
+  margin-inline: 3px;
+}
+.key-hint--caption {
+  position: absolute;
+  top: calc(100% - 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0;
+  box-shadow: none;
+  font-size: 10px;
+  line-height: 10px;
+  color: var(--q-muted);
+}
+.hinted--status .key-hint--caption,
+.hinted--views .key-hint--caption {
+  left: 0;
+  transform: none;
+}
+.hinted--views .key-hint--caption {
+  top: calc(100% + 1px);
+  left: 6px;
 }
 .nav-item__hint {
   margin-left: auto;
@@ -928,19 +957,18 @@ a.team-tag--member:hover {
 .row__hint + .row__time {
   margin-left: 0;
 }
-@container sidebar (max-width: 379px) {
-  .key-hint--needs {
-    display: none;
-  }
+.key-hint__short,
+.row-legend {
+  display: none;
 }
 @container sidebar (max-width: 339px) {
-  .key-hint--head[data-long],
-  .row__hint[data-long] {
+  .row__hint[data-long] .key-hint__full {
     display: none;
   }
-}
-@container sidebar (max-width: 299px) {
-  .key-hint--head {
-    display: none;
+  .row__hint[data-long] .key-hint__short {
+    display: inline;
+  }
+  .row-legend[data-long] {
+    display: inline-block;
   }
 }

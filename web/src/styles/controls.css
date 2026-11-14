@@ -262,6 +262,8 @@ input[type="range"] {
   min-height: 0 !important;
   outline: none !important;
   flex: 1;
+  /* Shrinks below its own width, so a key hint beside it stays whole. */
+  min-width: 0;
 }
 .search input::-webkit-search-cancel-button {
   display: none;
