@@ -1134,11 +1134,17 @@ pub fn file_view(file: String) -> Option<KitFileView> {
     })
 }
 
-/// The dashboard's lanes for the overview as the server sent it and a filter
-/// `{projects, providers, query}`, as JSON (`dashboard::Dashboard`).
+/// A plugin page with a patch applied, as JSON (`ui::Page`).
 #[uniffi::export]
-pub fn dashboard_lanes(overview: String, filter: String) -> String {
-    crate::dashboard::lanes_json(&overview, &filter)
+pub fn ui_apply(page: String, patch: String) -> String {
+    crate::ui::apply_json(&page, &patch)
+}
+
+/// What a filter `{facets, query}` hides on a plugin page, and each counting
+/// layout's visible children, as JSON (`ui::Visible`).
+#[uniffi::export]
+pub fn ui_visible(page: String, filter: String) -> String {
+    crate::ui::visible_json(&page, &filter)
 }
 
 #[uniffi::export]

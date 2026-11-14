@@ -1393,6 +1393,8 @@ struct ChatActions: ViewModifier {
             simple: model.simple, unread: model.hasUnread(chats: [topic.id]))
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
+            // The plugins' items, a group of their own before the last (stopping and deleting).
+            if index == sections.count - 1 { PluginMenuItems(topic: topic.id, live: topic.state != .exited, trailing: true) }
             ForEach(section, id: \.self) { action in
                 Button(role: action.destructive ? .destructive : nil) { perform(action) } label: {
                     Label(action.title(for: topic, under: under, in: model.listing.topics), systemImage: action.symbol)

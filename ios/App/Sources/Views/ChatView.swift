@@ -538,6 +538,7 @@ struct ChatView: View {
                         }
                         .disabled(model.muting.contains(topic))
                         .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
+                        PluginMenuItems(topic: topic, live: (info?.state ?? .unknown) != .exited)
                     }
                     if let topic, access.manages {
                         // Auto-delete never removes the Master, so it is never kept.

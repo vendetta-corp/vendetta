@@ -850,6 +850,8 @@ struct DockItem: Identifiable, Hashable {
     var label: String
     /// The button's accessibility identifier, where a screen keeps an older one; else `dock-<id>`.
     var identifier: String? = nil
+    /// A count beside its icon, such as agents needing the owner; 0 shows none.
+    var badge = 0
 }
 
 /// The floating bottom dock: one flat capsule of icons, the current one on a
@@ -868,6 +870,19 @@ struct QuietDock: View {
                 ForEach(items) { item in
                     Button { select(item) } label: {
                         icon(item.symbol)
+                            .overlay(alignment: .topTrailing) {
+                                if item.badge > 0 {
+                                    Text("\(item.badge)")
+                                        .font(Quiet.Fonts.count.weight(.semibold)).monospacedDigit()
+                                        .foregroundStyle(Quiet.paper)
+                                        .padding(.horizontal, 4)
+                                        .frame(minWidth: 16, minHeight: 16)
+                                        .background(Quiet.ask, in: Capsule())
+                                        .offset(x: 10, y: -6)
+                                        .contentTransition(.numericText())
+                                        .animation(.dashboardMove, value: item.badge)
+                                }
+                            }
                             .frame(maxWidth: .infinity)
                             .frame(height: height - 8)
                             .background(item.id == selected ? Quiet.paper3 : Color.clear, in: Capsule())
@@ -875,6 +890,7 @@ struct QuietDock: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.label)
+                    .accessibilityValue(item.badge > 0 ? "\(item.badge)" : "")
                     .accessibilityIdentifier(item.identifier ?? "dock-\(item.id)")
                     .accessibilityAddTraits(item.id == selected ? .isSelected : [])
                 }

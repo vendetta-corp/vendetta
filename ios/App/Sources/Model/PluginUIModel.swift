@@ -1,0 +1,206 @@
+import Foundation
+import MuxscopeKit
+import SwiftUI
+
+// Plugin UI (docs/dev/plugin-ui.md): the slots' contributions, the plugin
+// pages open on this device and their patches, each page's filter, and a
+// contribution's or node's action.
+
+/// A plugin page as this device holds it: asked for, drawn, or gone.
+struct UiHeld: Equatable {
+    enum Status: Equatable { case loading, open, gone }
+    var plugin: String
+    var page: String
+    var status: Status
+    var data: UiPage?
+}
+
+/// A new agent asked for from a page or a plugin's reply, with its project.
+struct NewAgentAsk: Identifiable, Equatable {
+    let id = UUID()
+    var project: String?
+}
+
+extension AppModel {
+    static func uiKey(_ plugin: String, _ page: String) -> String { "\(plugin)/\(page)" }
+
+    /// The contributions as the newest `ui` frame listed them; none from a server without the layer.
+    var uiContributions: [UiContribution] { state.pluginUi > 0 ? uiSlots : [] }
+
+    /// A slot's contributions in this mode.
+    func uiSlot(_ slot: String) -> [UiContribution] {
+        UiContribution.slotted(uiContributions, slot: slot, simple: simple)
+    }
+
+    /// The `nav` contribution whose page the wide layout shows when nothing is open.
+    var uiHome: UiContribution? { UiContribution.home(uiContributions, simple: simple) }
+
+    /// A `ui`, `ui_page`, `ui_patch`, or `ui_action_result` frame; true when it was one.
+    /// A patch that does not follow on from the page held means one was
+    /// missed: the page is asked for again.
+    @discardableResult
+    func takeUi(_ frame: JSON) -> Bool {
+        switch frame["type"].string {
+        case "ui":
+            let list = UiContribution.parse(frame["contributions"])
+            if list != uiSlots { uiSlots = list }
+            return true
+        case "ui_page":
+            let plugin = frame["plugin"].string ?? "", page = frame["page"].string ?? ""
+            let key = Self.uiKey(plugin, page)
+            // A reply to an earlier ask, overtaken by a newer one, is dropped.
+            if let request = frame["request"].string, uiAsked[key] != request { return true }
+            guard uiOpen[key] != nil else { return true }
+            let data = frame["gone"] == true ? nil : UiPage.parse(frame)
+            let held = UiHeld(plugin: plugin, page: page, status: data == nil ? .gone : .open, data: data)
+            if uiPages[key]?.data == nil {
+                uiPages[key] = held
+            } else {
+                withAnimation(.dashboardMove) { uiPages[key] = held }
+            }
+            settleAnswers()
+            return true
+        case "ui_patch":
+            let key = Self.uiKey(frame["plugin"].string ?? "", frame["page"].string ?? "")
+            guard var held = uiPages[key], let data = held.data, uiOpen[key] != nil else { return true }
+            let rev = UInt64(max(0, frame["rev"].number ?? 0))
+            // Already held: a page sent after this patch was made has it.
+            guard rev > data.rev else { return true }
+            guard data.follows(rev) else {
+                askUiPage(held.plugin, held.page)
+                return true
+            }
+            held.data = data.applying(frame)
+            withAnimation(.dashboardMove) { uiPages[key] = held }
+            settleAnswers()
+            return true
+        case "ui_action_result":
+            guard let request = frame["request"].string else { return true }
+            let ok = frame["ok"].bool == true
+            settle(request, ok ? .done(frame) : .failed(frame["message"].string ?? "The plugin did not answer"))
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// A screen shows a plugin page: asked for when first shown, its patches
+    /// taken while any screen shows it.
+    func openUiPage(_ plugin: String, _ page: String) {
+        let key = Self.uiKey(plugin, page)
+        let viewers = uiOpen[key] ?? 0
+        uiOpen[key] = viewers + 1
+        guard viewers == 0 else { return }
+        if uiPages[key] == nil { uiPages[key] = UiHeld(plugin: plugin, page: page, status: .loading) }
+        askUiPage(plugin, page)
+    }
+
+    /// The last screen showing it went: no more patches. What was drawn
+    /// stays, to show while it is asked for again.
+    func closeUiPage(_ plugin: String, _ page: String) {
+        let key = Self.uiKey(plugin, page)
+        let viewers = (uiOpen[key] ?? 0) - 1
+        guard viewers <= 0 else {
+            uiOpen[key] = viewers
+            return
+        }
+        uiOpen[key] = nil
+        uiAsked[key] = nil
+        send(["type": "ui_close", "plugin": .string(plugin), "page": .string(page)])
+    }
+
+    /// Asks for a page; offline, the next connection asks (`reopenUiPages`).
+    func askUiPage(_ plugin: String, _ page: String) {
+        guard link == .online else { return }
+        let request = UUID().uuidString
+        uiAsked[Self.uiKey(plugin, page)] = request
+        send(["type": "ui_open", "request": .string(request), "plugin": .string(plugin), "page": .string(page)])
+    }
+
+    /// A new connection: every page shown is asked for again, as the old one's patches stopped with it.
+    func reopenUiPages() {
+        for key in uiOpen.keys {
+            if let held = uiPages[key] { askUiPage(held.plugin, held.page) }
+        }
+    }
+
+    // MARK: Filters
+
+    /// What this device narrowed a page to; its picks are kept across launches.
+    func uiFilter(_ plugin: String, _ page: String) -> UiFilter {
+        let key = Self.uiKey(plugin, page)
+        if let filter = uiFilters[key] { return filter }
+        let kept = (UserDefaults.standard.object(forKey: "ui:\(key)") as? Data).flatMap { try? JSONDecoder().decode(UiFilter.self, from: $0) }
+        return kept ?? UiFilter()
+    }
+
+    func setUiFilter(_ plugin: String, _ page: String, _ filter: UiFilter) {
+        let key = Self.uiKey(plugin, page)
+        let old = uiFilter(plugin, page)
+        guard filter != old else { return }
+        uiFilters[key] = filter
+        if filter.kept != old.kept {
+            UserDefaults.standard.set(try? JSONEncoder().encode(filter.kept), forKey: "ui:\(key)")
+        }
+    }
+
+    // MARK: Clicks
+
+    /// Opens what a `page` or `navigate` names; true when it was one.
+    @discardableResult
+    func follow(_ on: UiOn, plugin: String, push: Bool = true) -> Bool {
+        let open: (Route) -> Void = { push ? self.push($0) : self.show($0) }
+        switch on {
+        case .page(let page):
+            open(.plugin(plugin: plugin, page: page))
+        case .navigate(let name, let fields):
+            switch name {
+            case "chat": fields["topic"].map { open(.topic($0)) }
+            case "terminal": fields["topic"].map { inspect(topic: $0) }
+            case "new_agent": newAgentAsk = NewAgentAsk(project: fields["project"])
+            case "schedules": open(.schedules)
+            case "schedule": fields["id"].map { open(.schedule($0)) }
+            case "tasks": open(.tasks)
+            case "task": fields["id"].map { open(.task($0)) }
+            case "project": fields["name"].map { open(.project($0)) }
+            case "settings": open(.settings)
+            case "home":
+                if wide { selection = nil } else { path = [] }
+            default: return false
+            }
+        case .action, .filter:
+            return false
+        }
+        return true
+    }
+
+    /// Runs a contribution: its page, an app page, or its plugin's action with `context`.
+    func run(_ contribution: UiContribution, context: [String: JSON]? = nil) {
+        Haptics.select()
+        if case .action = contribution.on {
+            Task { await uiAction(contribution.plugin, node: contribution.name, context: context) }
+        } else {
+            follow(contribution.on, plugin: contribution.plugin)
+        }
+    }
+
+    /// Calls a plugin's action through a contribution (by id) or a page's node
+    /// (by key); shows what its reply says and follows its `on`.
+    @discardableResult
+    func uiAction(_ plugin: String, node: String, page: String? = nil, item: Int? = nil, context: [String: JSON]? = nil) async -> Bool {
+        var frame: [String: JSON] = ["type": "ui_action", "plugin": .string(plugin), "node": .string(node)]
+        if let page { frame["page"] = .string(page) }
+        if let item { frame["item"] = .number(Double(item)) }
+        if let context { frame["context"] = .object(context) }
+        switch await request(frame, timeout: 15) {
+        case .done(let reply):
+            if let notice = reply["notice"].string, !notice.isEmpty { toast = Toast(text: notice) }
+            if let on = UiOn(reply["on"]) { follow(on, plugin: plugin) }
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
+    }
+}

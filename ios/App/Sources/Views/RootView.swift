@@ -21,6 +21,7 @@ struct RootView: View {
                 AccentStore.shared.applyToWindows()
             }
             .sheet(item: inspection) { InspectionSheet(request: $0) }
+            .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project).environment(model) }
             .overlay(alignment: .top) { ToastView() }
             .overlay(alignment: .top) { AlertBannerView() }
             .animation(.snappy, value: model.alertNotice?.id)
@@ -102,6 +103,10 @@ struct SplitLayout: View {
                 if let route = model.selection {
                     RouteDestination(route: route).id(route)
                         .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+                } else if let home = model.uiHome, case .page(let page) = home.on {
+                    // A plugin's home page, such as the dashboard's Overview, while no chat is open.
+                    PluginPageScreen(plugin: home.plugin, page: page, home: true).id(home.id)
+                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 } else {
                     ContentUnavailableView(
                         "Choose a Conversation", systemImage: "bubble.left.and.bubble.right",
@@ -131,7 +136,7 @@ struct RouteDestination: View {
         case .claudeLogin: ClaudeLoginView().modifier(AdvancedNote())
         case .connections: ConnectionsView()
         case .providerItems(let provider, let owner): ProviderEntriesScreen(provider: provider, owner: owner)
-        case .overview: DashboardScreen().modifier(AdvancedNote())
+        case .plugin(let plugin, let page): PluginPageScreen(plugin: plugin, page: page)
         }
     }
 }
@@ -181,6 +186,10 @@ extension RootView {
 extension RootView {
     var inspection: Binding<AppModel.Inspection?> {
         Binding(get: { model.inspection }, set: { model.inspection = $0 })
+    }
+
+    var newAgentAsk: Binding<NewAgentAsk?> {
+        Binding(get: { model.newAgentAsk }, set: { model.newAgentAsk = $0 })
     }
 }
 

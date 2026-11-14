@@ -248,55 +248,6 @@ fn team_updates_show_each_member_in_a_line() {
 }
 
 #[test]
-fn dashboard_lanes_keep_the_servers_order_and_the_filter() {
-    let fixture = fixture("dashboard");
-    let overview: muxscope_app_wire::Overview =
-        serde_json::from_value(fixture["overview"].clone()).unwrap();
-    for case in fixture["cases"].as_array().unwrap() {
-        let name = str_of(&case["name"]);
-        let filter: muxscope_kit::dashboard::Filter =
-            serde_json::from_value(case["filter"].clone()).unwrap();
-        let dashboard = muxscope_kit::dashboard::lanes(&overview, &filter);
-        let ids: Vec<&str> = dashboard
-            .lanes
-            .iter()
-            .map(|lane| lane.id.as_str())
-            .collect();
-        assert_eq!(ids, ["needs", "working", "ready", "ended"], "{name}");
-        for lane in &dashboard.lanes {
-            let keys: Vec<&str> = lane.cards.iter().map(|card| card.key.as_str()).collect();
-            assert_eq!(
-                keys,
-                strings(&case["lanes"][&lane.id]),
-                "{name}: {}",
-                lane.id
-            );
-            for card in &lane.cards {
-                let list = &fixture["overview"][&card.list];
-                let agent = &list[card.index as usize];
-                let key = match str_of(&agent["conversation_key"]) {
-                    "" => str_of(&agent["id"]),
-                    key => key,
-                };
-                assert_eq!(key, card.key, "{name}: a card names its agent");
-            }
-        }
-        assert_eq!(dashboard.projects, strings(&case["projects"]), "{name}");
-        assert_eq!(dashboard.providers, strings(&case["providers"]), "{name}");
-        assert_eq!(dashboard.managers, strings(&case["managers"]), "{name}");
-        let json = muxscope_kit::dashboard::lanes_json(
-            &fixture["overview"].to_string(),
-            &case["filter"].to_string(),
-        );
-        assert_eq!(
-            serde_json::from_str::<Value>(&json).unwrap(),
-            serde_json::to_value(&dashboard).unwrap(),
-            "{name}: the JSON call is the same"
-        );
-    }
-}
-
-#[test]
 fn approval_cards_fold_commands_and_edits_and_group_in_runs() {
     use muxscope_kit::approval;
     let cases = fixture("approvals");

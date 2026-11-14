@@ -2,7 +2,7 @@ import Foundation
 import MuxscopeKit
 import SwiftUI
 
-/// A needs-you card answered from the dashboard: the message pressed, and when.
+/// A needs-you card answered in place: the message pressed, and when.
 struct DashboardAnswer: Equatable {
     var message: String
     var at: Date
@@ -20,52 +20,13 @@ extension WireOverviewAgent {
     var cardKey: String { conversation_key.isEmpty ? id : conversation_key }
 }
 
-/// The dashboard: its lanes, answering cards in place, and project colours.
+/// Agent cards on plugin pages answering in place, and project colours.
 extension AppModel {
     /// How long a card answered in place waits for its question to close
     /// before it comes back, saying so.
     static let answerPatience: TimeInterval = 10
     /// How long it stays out of Needs you at most while the overview has not moved it.
     static let answerLongest: TimeInterval = 60
-
-    /// The dashboard for the overview and `filter`, laid out again only when either changed.
-    func dashboard(_ filter: DashboardFilter) -> Dashboard {
-        guard let wire = overview?.wire else { return Dashboard() }
-        let filter = filter.following(listing.topics)
-        if let laidOut, laidOut.filter == filter, laidOut.overview == wire { return laidOut.dashboard }
-        let dashboard = Dashboard.read(wire, filter: filter)
-        laidOut = (wire, filter, dashboard)
-        return dashboard
-    }
-
-    /// Narrows the dashboard to a manager and its whole team, as its card's Show Team does.
-    func showTeam(_ manager: String) {
-        Haptics.select()
-        guard !dashboardFilter.managers.contains(manager) else { return }
-        withAnimation(.dashboardMove) { dashboardFilter.managers.append(manager) }
-    }
-
-    /// Drops one active part of the dashboard's filter.
-    func removeFilter(_ chip: DashboardFilter.Chip) {
-        Haptics.select()
-        withAnimation(.dashboardMove) { dashboardFilter = dashboardFilter.removing(chip) }
-    }
-
-    /// Drops every part of the dashboard's filter.
-    func clearFilters() {
-        Haptics.select()
-        withAnimation(.dashboardMove) { dashboardFilter = DashboardFilter() }
-    }
-
-    /// A team chip's or menu's name: its manager's title.
-    func teamName(_ manager: String) -> String { listing.topics[manager]?.title ?? manager }
-
-    /// A lane's cards as shown: Needs you without those just answered here.
-    func shown(_ lane: DashboardLane, in dashboard: Dashboard) -> [DashboardCard] {
-        let cards = dashboard.cards(lane)
-        guard lane == .needs, !answered.isEmpty else { return cards }
-        return cards.filter { answered[$0.key] == nil }
-    }
 
     /// What a needs-you card answers in place, from its chat's newest open menu.
     func cardAnswer(_ agent: WireOverviewAgent) -> CardAnswer? {
@@ -93,15 +54,18 @@ extension AppModel {
             try? await Task.sleep(nanoseconds: UInt64(Self.answerPatience * 1_000_000_000) + 100_000_000)
             self?.settleAnswers()
         }
-        await refreshOverview()
     }
 
-    /// Brings back the cards answered here that the overview moved on, that
+    /// Brings back the cards answered here that the page moved on, that
     /// ask again, or whose answer was not taken (with why).
     func settleAnswers(now: Date = .now) {
         guard !answered.isEmpty else { return }
-        let asking = Dictionary(
-            (overview?.wire.attention ?? []).map { ($0.cardKey, $0) }, uniquingKeysWith: { first, _ in first })
+        var asking: [String: WireOverviewAgent] = [:]
+        for held in uiPages.values {
+            for agent in (held.data?.agents.values).map(Array.init) ?? [] where agent.state == .question || agent.state == .approval {
+                if asking[agent.cardKey] == nil { asking[agent.cardKey] = agent }
+            }
+        }
         var next = answered
         var errors = answerErrors
         for (key, answer) in answered {
@@ -204,7 +168,7 @@ extension AppModel {
     }
 
     /// Reads the overview for the home list's colours when one of `projects`
-    /// has none yet, at most once a minute; the dashboard keeps its own rereads.
+    /// has none yet, at most once a minute.
     func readColors(for projects: [String]) async {
         guard link == .online else { return }
         let colors = projectColors
