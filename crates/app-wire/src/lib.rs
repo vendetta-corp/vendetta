@@ -1713,6 +1713,10 @@ pub struct Features {
     /// Master's own row stands for it. Absent without a Master.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_project: Option<String>,
+    /// The plugin UI layer's version (slots and plugin pages,
+    /// docs/dev/plugin-ui.md); absent from a server without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_ui: Option<u32>,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.

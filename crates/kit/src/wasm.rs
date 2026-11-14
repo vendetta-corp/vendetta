@@ -842,6 +842,19 @@ pub fn dashboard_lanes(overview: &str, filter: &str) -> String {
     crate::dashboard::lanes_json(overview, filter)
 }
 
+/// A plugin page with a patch applied, as JSON (`ui::Page`).
+#[wasm_bindgen(js_name = uiApply)]
+pub fn ui_apply(page: &str, patch: &str) -> String {
+    crate::ui::apply_json(page, patch)
+}
+
+/// What a filter `{facets, query}` hides on a plugin page, and each counting
+/// layout's visible children, as JSON (`ui::Visible`).
+#[wasm_bindgen(js_name = uiVisible)]
+pub fn ui_visible(page: &str, filter: &str) -> String {
+    crate::ui::visible_json(page, filter)
+}
+
 #[wasm_bindgen(js_name = scheduleRunLabel)]
 pub fn schedule_run_label(status: &str) -> String {
     crate::schedules::run_label(status)

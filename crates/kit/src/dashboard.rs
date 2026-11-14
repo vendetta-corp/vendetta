@@ -3,6 +3,9 @@
 //! search.
 //! Lanes keep the server's order; a card's `key` follows its conversation
 //! from lane to lane, so clients animate it moving.
+//! Only iOS's native dashboard uses this, until its plugin page renderer
+//! lands; it goes then (docs/dev/plugin-ui.md). The dashboard itself is
+//! `plugins/dashboard`.
 
 use crate::fold::Matcher;
 use muxscope_app_wire::{Overview, OverviewAgent};

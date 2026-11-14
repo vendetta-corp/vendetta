@@ -1642,8 +1642,11 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The project the Master runs in: the apps list it as no project, as the
 	/// Master's own row stands for it. Absent without a Master.
 	public let master_project: String?
+	/// The plugin UI layer's version (slots and plugin pages,
+	/// docs/dev/plugin-ui.md); absent from a server without it.
+	public let plugin_ui: UInt32?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?, master_project: String?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?, master_project: String?, plugin_ui: UInt32?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -1653,6 +1656,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.admin = admin
 		self.providers = providers
 		self.master_project = master_project
+		self.plugin_ui = plugin_ui
 	}
 }
 
