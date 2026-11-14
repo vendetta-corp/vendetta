@@ -184,7 +184,7 @@ def main():
             wait_for(lambda: 'muxscope.toml waits for you to trust its folder' in screen(),
                      'the overview did not list the project file')
             show('overview, a file waiting for trust')
-            key('Home')
+            key('Down')
             key('Enter')
             wait_for(lambda: "shop's muxscope.toml" in screen() and 'Folder' in screen(),
                      'Enter in the overview did not show the file')
