@@ -595,6 +595,12 @@ paths = ["src/plugins.rs", "src/control_server.rs", "crates/protocol/**", "docs/
 before = ["release"]
 
 [[test]]
+run = "python3 tests/plugin_commands.py"
+note = "muxscope NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and muxscope tui in an owned session."
+paths = ["src/plugin_commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/messaging/src/main.rs", "docs/plugins.md"]
+before = ["release"]
+
+[[test]]
 run = "python3 tests/config_reload.py"
 paths = ["src/config_reload.rs", "src/config.rs", "src/plugins.rs", "src/notifications.rs", "src/file_wake.rs"]
 before = ["release"]
