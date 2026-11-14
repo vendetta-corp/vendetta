@@ -111,6 +111,16 @@ def hyprland():
                 time.sleep(2)
                 assert len(desktop.arms) == arms, 'A key set twice changed the binds'
                 write({**KEYS, 'muxscope:chooser': 'alt+x'})
+                # Applied now, and the restart it asks for over before going on: a call
+                # made while the old process is still stopping fails with service_gone.
+                def restarts():
+                    return (temp / 'worker.log').read_text(errors='replace').count(
+                        'Plugin shortcuts: config changed; restarted')
+                before = restarts()
+                reloaded = subprocess.run([str(BINARY), '--config', str(config), 'config', 'reload'], env=env,
+                                          check=True, capture_output=True, text=True, timeout=60)
+                if 'shortcuts' in reloaded.stdout:
+                    wait_for(lambda: restarts() > before, f'The plugin did not restart: {reloaded.stdout}')
                 desktop.reload()
                 wait_for(lambda: len(desktop.arms) > arms and desktop.armed, 'Binds Hyprland dropped did not come back')
                 print('PASS a key set twice keeps the binds, and binds Hyprland dropped come back')
