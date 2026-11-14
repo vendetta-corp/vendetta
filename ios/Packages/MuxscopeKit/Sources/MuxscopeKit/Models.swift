@@ -501,6 +501,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// On the receipt of an answer the agent took: each question with what
     /// was picked or typed, or that it was cancelled. Its text says the same.
     public var answered: WireAnswered?
+    /// A permission dialog, on the message holding its buttons: the call
+    /// it asks about, and how it ended.
+    public var approval: WireApproval?
     /// Web links in the text.
     public var links: [String]?
     /// Content keys: a history message sharing one with a live message is the same message.
@@ -776,6 +779,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         plan = wire.plan
         question = wire.question
         answered = wire.answered
+        approval = wire.approval
         links = wire.links
         same = wire.same
         alert = wire.alert.map(AlertSound.init)

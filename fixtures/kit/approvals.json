@@ -1,0 +1,227 @@
+{
+  "cards": [
+    {
+      "approval": {
+        "tool": "Bash",
+        "title": "List all call/request sites and topics",
+        "code": "cd ~/projects/muxscope-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |\n  sort |\n  uniq -c",
+        "reason": "This command could not be checked for dangerous rm operations: the shell may read it differently than it was parsed. This requires explicit approval."
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "List all call/request sites and topics",
+        "code": "cd ~/projects/muxscope-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |\n  sort |\n  uniq -c",
+        "code_folded": "cd ~/projects/muxscope-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |",
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": "This command could not be checked for dangerous rm operations: the shell may read it differently than it was parsed. This requires explicit approval.",
+        "open": true,
+        "outcome": null
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "git push origin main",
+        "title": "  ",
+        "decision": "allowed"
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "git push origin main",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": false,
+        "outcome": "Allowed · runs once"
+      }
+    },
+    {
+      "approval": {
+        "tool": "Edit",
+        "path": "/src/a.rs",
+        "old": "fn a() {\n    let x = 1;\n    x\n}",
+        "new": "fn a() {\n    let x = 2;\n    x\n}",
+        "reason": "Edits need approval",
+        "decision": "denied"
+      },
+      "card": {
+        "kind": "edit",
+        "tool": "Edit",
+        "title": "a.rs",
+        "code": null,
+        "code_folded": null,
+        "path": "/src/a.rs",
+        "diff": [
+          {
+            "sign": " ",
+            "text": "fn a() {"
+          },
+          {
+            "sign": "-",
+            "text": "    let x = 1;"
+          },
+          {
+            "sign": "+",
+            "text": "    let x = 2;"
+          },
+          {
+            "sign": " ",
+            "text": "    x"
+          }
+        ],
+        "diff_folded": 4,
+        "reason": "Edits need approval",
+        "open": false,
+        "outcome": "Denied"
+      }
+    },
+    {
+      "approval": {
+        "tool": "Write",
+        "path": "/tmp/notes.md",
+        "new": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8",
+        "decision": "closed"
+      },
+      "card": {
+        "kind": "edit",
+        "tool": "Write",
+        "title": "notes.md",
+        "code": null,
+        "code_folded": null,
+        "path": "/tmp/notes.md",
+        "diff": [
+          {
+            "sign": "+",
+            "text": "line 1"
+          },
+          {
+            "sign": "+",
+            "text": "line 2"
+          },
+          {
+            "sign": "+",
+            "text": "line 3"
+          },
+          {
+            "sign": "+",
+            "text": "line 4"
+          },
+          {
+            "sign": "+",
+            "text": "line 5"
+          },
+          {
+            "sign": "+",
+            "text": "line 6"
+          },
+          {
+            "sign": "+",
+            "text": "line 7"
+          },
+          {
+            "sign": "+",
+            "text": "line 8"
+          }
+        ],
+        "diff_folded": 4,
+        "reason": null,
+        "open": false,
+        "outcome": "Closed"
+      }
+    },
+    {
+      "approval": {
+        "tool": "Edit",
+        "path": "/src/b.rs",
+        "old": "a\nb",
+        "new": "a\nb\nc"
+      },
+      "card": {
+        "kind": "edit",
+        "tool": "Edit",
+        "title": "b.rs",
+        "code": null,
+        "code_folded": null,
+        "path": "/src/b.rs",
+        "diff": [
+          {
+            "sign": " ",
+            "text": "b"
+          },
+          {
+            "sign": "+",
+            "text": "c"
+          }
+        ],
+        "diff_folded": 2,
+        "reason": null,
+        "open": true,
+        "outcome": null
+      }
+    },
+    {
+      "approval": {
+        "tool": "mcp__brave__navigate",
+        "code": "https://example.com"
+      },
+      "card": {
+        "kind": "other",
+        "tool": "mcp__brave__navigate",
+        "title": "mcp__brave__navigate",
+        "code": "https://example.com",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": true,
+        "outcome": null
+      }
+    }
+  ],
+  "groups": [
+    {
+      "approvals": [
+        false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true
+      ],
+      "places": [
+        "none",
+        "first",
+        "middle",
+        "last",
+        "none",
+        "alone",
+        "none",
+        "first",
+        "last"
+      ]
+    },
+    {
+      "approvals": [],
+      "places": []
+    },
+    {
+      "approvals": [
+        true
+      ],
+      "places": [
+        "alone"
+      ]
+    }
+  ]
+}

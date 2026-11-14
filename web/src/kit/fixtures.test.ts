@@ -11,6 +11,7 @@ interface Fixture {
   progress?: Record<string, Record<string, { rev: number; responses: string[] }>>;
   /** Chosen messages' question card at the end, by chat and ID. */
   questions?: Record<string, Record<string, unknown>>;
+  approvals?: Record<string, Record<string, unknown>>;
   /** The `get_message` requests the client sends, in order. */
   requests?: { topic?: string; id: string }[];
 }
@@ -57,6 +58,11 @@ describe("server fixtures", () => {
       for (const [topic, messages] of Object.entries(fixture.questions ?? {})) {
         for (const [id, expected] of Object.entries(messages)) {
           expect(state.messages[topic]?.find((m) => m.id === id)?.question).toEqual(expected);
+        }
+      }
+      for (const [topic, messages] of Object.entries(fixture.approvals ?? {})) {
+        for (const [id, expected] of Object.entries(messages)) {
+          expect(state.messages[topic]?.find((m) => m.id === id)?.approval).toEqual(expected);
         }
       }
       for (const [topic, messages] of Object.entries(fixture.progress ?? {})) {

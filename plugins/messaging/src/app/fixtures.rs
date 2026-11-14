@@ -9,8 +9,9 @@
 //! A fixture may also list, beside `expect`, `progress`: for chosen messages
 //! by chat and ID, the `rev` and `responses` they end with; and `requests`:
 //! the `get_message` requests (`{topic, id}`) the client sends while applying
-//! the frames, in order (none when absent); and `questions`: for chosen
-//! messages by chat and ID, the question card they end with.
+//! the frames, in order (none when absent); `questions`: for chosen
+//! messages by chat and ID, the question card they end with; and
+//! `approvals`: likewise, the approval card.
 use super::*;
 use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
 use std::path::Path;
@@ -1189,6 +1190,96 @@ fn question() -> Value {
     })
 }
 
+/// Permission dialogs in a row as the app transport shows them: one
+/// answered in place, one closed in the terminal, one still open.
+fn approval() -> Value {
+    let card = |id: &str, approval: wire::Approval| {
+        let mut message = message(id, Some("t1"), Sender::Agent, "Approval needed");
+        message.format = TextFormat::Plain;
+        message.buttons = vec![vec![
+            wire::Button {
+                text: "Allow once".into(),
+                data: format!("a:{id}:allow"),
+                role: None,
+            },
+            wire::Button {
+                text: "Deny".into(),
+                data: format!("a:{id}:deny"),
+                role: Some(wire::ButtonRole::Cancel),
+            },
+        ]];
+        message.approval = Some(approval);
+        crate::app_wire::derive(&mut message);
+        message
+    };
+    let bash = wire::Approval {
+        tool: "Bash".into(),
+        title: Some("List the call sites".into()),
+        code: Some("rg -n 'call\\(' src |\n  sort".into()),
+        path: None,
+        old: None,
+        new: None,
+        reason: Some("This requires explicit approval.".into()),
+        decision: None,
+    };
+    let edit = wire::Approval {
+        tool: "Edit".into(),
+        title: None,
+        code: None,
+        path: Some("/src/a.rs".into()),
+        old: Some("let a = 1;".into()),
+        new: Some("let a = 2;".into()),
+        reason: None,
+        decision: None,
+    };
+    let first = card("301", bash.clone());
+    let mut allowed = first.clone();
+    allowed.buttons.clear();
+    allowed.approval.as_mut().unwrap().decision = Some(wire::ApprovalDecision::Allowed);
+    allowed.rev = 2;
+    let second = card("302", edit.clone());
+    let third = card("303", bash);
+    let mut asking = topic("t1", "⚠ muxscope / Survey", Some("g1"), 0);
+    asking.state = TopicState::Approval;
+    let mut closed = second.approval.clone().unwrap();
+    closed.decision = Some(wire::ApprovalDecision::Closed);
+    let frames = vec![
+        snapshot(
+            "a",
+            10,
+            vec![topic("t1", "▶ muxscope / Survey", Some("g1"), 0)],
+            Vec::new(),
+        ),
+        event(11, json!({"type": "topic", "topic": asking})),
+        event(12, json!({"type": "message", "message": first})),
+        event(13, json!({"type": "edit", "message": allowed})),
+        event(14, json!({"type": "message", "message": second})),
+        event(15, json!({"type": "buttons_cleared", "topic": "t1", "id": "302"})),
+        event(16, json!({"type": "message", "message": third})),
+    ];
+    json!({
+        "description": "Approvals in a row: one answered in place by an edit, one closed by `buttons_cleared`, one open; `approvals` holds the card each must end with.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Survey", "state": "approval", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "301", "from": "agent", "text": "Approval needed", "history": false},
+                    {"id": "302", "from": "agent", "text": "Approval needed", "history": false},
+                    {"id": "303", "from": "agent", "text": "Approval needed", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 3},
+        },
+        "approvals": {"t1": {
+            "301": allowed.approval,
+            "302": closed,
+            "303": third.approval,
+        }},
+    })
+}
+
 #[test]
 fn client_fixtures_are_current() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
@@ -1206,6 +1297,7 @@ fn client_fixtures_are_current() {
         ("progress", progress()),
         ("progress-catch-up", progress_catch_up()),
         ("question", question()),
+        ("approval", approval()),
     ] {
         let path = directory.join(format!("{name}.json"));
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";

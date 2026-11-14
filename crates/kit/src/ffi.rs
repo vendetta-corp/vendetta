@@ -37,6 +37,20 @@ pub fn tool_kind(name: String) -> markdown::ToolKind {
     markdown::tool_kind(&name)
 }
 
+/// A permission dialog's card, from its wire JSON; none when it is not one.
+#[uniffi::export]
+pub fn approval_card(approval: String) -> Option<crate::approval::ApprovalCard> {
+    serde_json::from_str(&approval)
+        .ok()
+        .map(|approval| crate::approval::card(&approval))
+}
+
+/// Where each message sits among the approvals next to it.
+#[uniffi::export]
+pub fn approval_group_places(approvals: Vec<bool>) -> Vec<crate::approval::GroupPlace> {
+    crate::approval::group_places(&approvals)
+}
+
 /// The text without its tool-call lines; empty when it held only those.
 #[uniffi::export]
 pub fn without_tool_calls(text: String) -> String {

@@ -30,6 +30,34 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    func testApprovalCardsFoldCommandsAndEditsAndGroupInRuns() throws {
+        let cases = try fixture("approvals")
+        let cards = cases["cards"].array ?? []
+        XCTAssertFalse(cards.isEmpty)
+        for item in cards {
+            let wire = try JSONDecoder().decode(WireApproval.self, from: Data(item["approval"].serialized().utf8))
+            let card = try XCTUnwrap(Approvals.card(wire))
+            let expected = item["card"]
+            let name = expected["tool"].string ?? ""
+            XCTAssertEqual("\(card.kind)", expected["kind"].string, name)
+            XCTAssertEqual(card.tool, expected["tool"].string, name)
+            XCTAssertEqual(card.title, expected["title"].string, name)
+            XCTAssertEqual(card.code, expected["code"].string, name)
+            XCTAssertEqual(card.codeFolded, expected["code_folded"].string, name)
+            XCTAssertEqual(card.path, expected["path"].string, name)
+            XCTAssertEqual(card.diff.map { "\($0.sign)\($0.text)" },
+                           (expected["diff"].array ?? []).map { ($0["sign"].string ?? "") + ($0["text"].string ?? "") }, name)
+            XCTAssertEqual(Double(card.diffFolded), expected["diff_folded"].number, name)
+            XCTAssertEqual(card.reason, expected["reason"].string, name)
+            XCTAssertEqual(card.open, expected["open"].bool, name)
+            XCTAssertEqual(card.outcome, expected["outcome"].string, name)
+        }
+        for item in cases["groups"].array ?? [] {
+            let flags = (item["approvals"].array ?? []).map { $0.bool ?? false }
+            XCTAssertEqual(approvalGroupPlaces(approvals: flags).map { "\($0)" }, (item["places"].array ?? []).compactMap(\.string))
+        }
+    }
+
     func testPreviewsNeverShowToolCallLines() throws {
         let cases = try fixture("tool_previews").array ?? []
         XCTAssertFalse(cases.isEmpty)

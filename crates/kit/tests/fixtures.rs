@@ -295,3 +295,25 @@ fn dashboard_lanes_keep_the_servers_order_and_the_filter() {
         );
     }
 }
+
+#[test]
+fn approval_cards_fold_commands_and_edits_and_group_in_runs() {
+    use muxscope_kit::approval;
+    let cases = fixture("approvals");
+    for case in cases["cards"].as_array().unwrap() {
+        let wire = serde_json::from_value(case["approval"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(approval::card(&wire)).unwrap(),
+            case["card"],
+            "{}",
+            case["approval"]
+        );
+    }
+    for case in cases["groups"].as_array().unwrap() {
+        let flags: Vec<bool> = serde_json::from_value(case["approvals"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(approval::group_places(&flags)).unwrap(),
+            case["places"]
+        );
+    }
+}

@@ -33,6 +33,29 @@ pub fn tool_kind(name: &str) -> String {
     markdown::tool_kind(name).name().to_owned()
 }
 
+/// A permission dialog's card as JSON, from its wire JSON; none when it is not one.
+#[wasm_bindgen(js_name = approvalCard)]
+pub fn approval_card(approval: &str) -> Option<String> {
+    let approval = serde_json::from_str(approval).ok()?;
+    serde_json::to_string(&crate::approval::card(&approval)).ok()
+}
+
+/// Where each message sits among the approvals next to it: `none`, `alone`,
+/// `first`, `middle`, or `last`; the flags say which are approvals (1).
+#[wasm_bindgen(js_name = approvalGroupPlaces)]
+pub fn approval_group_places(approvals: &[u8]) -> Vec<String> {
+    let approvals: Vec<bool> = approvals.iter().map(|flag| *flag != 0).collect();
+    crate::approval::group_places(&approvals)
+        .iter()
+        .map(|place| {
+            serde_json::to_value(place)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
 /// The text without its tool-call lines; empty when it held only those.
 #[wasm_bindgen(js_name = withoutToolCalls)]
 pub fn without_tool_calls(text: &str) -> String {

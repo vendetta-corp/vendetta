@@ -705,6 +705,12 @@ impl Chat {
                         if let Some(question) = m.question.as_mut() {
                             question.resolved = true;
                         }
+                        // As does a permission dialog: it closed.
+                        if let Some(approval) = m.approval.as_mut() {
+                            approval
+                                .decision
+                                .get_or_insert(wire::ApprovalDecision::Closed);
+                        }
                     });
                 }
             }

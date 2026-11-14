@@ -347,6 +347,16 @@ RustBuffer uniffi_muxscope_kit_fn_method_chatengine_save_meta(void*_Nonnull ptr,
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_upsert(void*_Nonnull ptr, RustBuffer messages, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_CARD
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_CARD
+RustBuffer uniffi_muxscope_kit_fn_func_approval_card(RustBuffer approval, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_GROUP_PLACES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_GROUP_PLACES
+RustBuffer uniffi_muxscope_kit_fn_func_approval_group_places(RustBuffer approvals, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CRON_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CRON_WORDS
 RustBuffer uniffi_muxscope_kit_fn_func_cron_words(RustBuffer cron, RustCallStatus *_Nonnull out_status
@@ -1363,6 +1373,18 @@ void ffi_muxscope_kit_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_MUXSCOPE_KIT_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_MUXSCOPE_KIT_RUST_FUTURE_COMPLETE_VOID
 void ffi_muxscope_kit_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_CARD
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_CARD
+uint16_t uniffi_muxscope_kit_checksum_func_approval_card(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_GROUP_PLACES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_GROUP_PLACES
+uint16_t uniffi_muxscope_kit_checksum_func_approval_group_places(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
