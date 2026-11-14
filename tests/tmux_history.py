@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         def open_history(extra="", width=160, height=44, compact=False, focus=None):
             global chooser
-            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + extra + '\n'
+            config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + extra + '\n'
                               + owned_worker.TREE_LAYOUT)
             command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)]
             if focus:
@@ -244,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: current().endswith(second), "history jump did not open its exact pane")
         print("PASS history focus, relative hints, previews, project navigation, needs-you filter, and exact pane jump")
 
-        open_history('[keys]\npreview_enter = ["F4"]\n')
+        open_history('[tui.keys]\npreview_enter = ["F4"]\n')
         key("w")
         wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen()
                  and "● alpha" in screen(), "w did not open the overview's board and panel with the live agents")
@@ -306,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
         print("PASS one latest event per agent, fixed order and selection across turns, request filtering, and search")
 
-        open_history('confirm_jumps = false\n[keys]\nfocus_history = ["F4"]\n')
+        open_history('tui.confirm_jumps = false\n[tui.keys]\nfocus_history = ["F4"]\n')
         key("F4")
         key("1")  # Alpha's latest interruption follows beta's new question.
         wait_for(lambda: current().endswith(first), "remapped history focus / immediate hint failed")
@@ -340,12 +340,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "History" in screen() and "MUXSCOPE" not in screen(), "compact layout did not return")
         key("Enter")
         wait_for(lambda: current().endswith(second), "compact history opened the wrong pane")
-        open_history('[compact]\nmode = "always"\n', compact=True)
+        open_history('[tui.compact]\nmode = "always"\n', compact=True)
         assert "MUXSCOPE" not in screen() and "Preview" not in screen()
         key("q")
         print("PASS compact startup, history hints, search, scrollable help, resizing, forced mode, and exact pane jump")
 
-        open_history('[compact]\nmode = "never"\n', width=80, height=12)
+        open_history('[tui.compact]\nmode = "never"\n', width=80, height=12)
         key("g")
         wait_for(lambda: "Activity history" in screen() and "Projects / tabs / panes" not in screen(), "short terminal did not switch list areas")
         key("Home")
@@ -360,7 +360,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         tmux("kill-pane", "-t", second)
         key("q")
         print("PASS remapped history key, immediate jumps, short-terminal layout, and retained exited agent")
-        for extra, focus in [('focus = "history"\n', None), ('focus = "tree"\n', 'history')]:
+        for extra, focus in [('tui.focus = "history"\n', None), ('tui.focus = "tree"\n', 'history')]:
             open_history(extra, focus=focus)
             key('1')
             history_selected(2)
@@ -458,7 +458,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         def deletion_receipts():
             return [json.loads(path.read_text()) for path in (notifications / "lifecycle").glob("*.json")]
 
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         wait_for(lambda: "Activity history  1/6" in screen(), "exited fixtures were discarded or duplicated")
         # Even a newer archived event must not displace the first running agent.
         wait_for(lambda: f"Preview · {beta}" in screen(), "archives were ordered ahead of live history")
@@ -480,7 +480,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         topic_checkpoint([(deleted, 777)])
         app_checkpoint(deleted, "55", "■ project / Owned app chat")
         journal.write_text(json.dumps(entries))
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         search_history(deleted["title"])
         panes_before = pane_ids()
         reused_pid = deleted["pid"]
@@ -501,7 +501,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert all(receipt["state"] == "ready" for receipt in receipts), receipts
         assert sorted(receipt["topics"][0]["destination"]["thread"] for receipt in receipts) == ["55", "777"], receipts
         key("q")
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         key("/")
         text(deleted["title"])
         key("Enter")
@@ -509,7 +509,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
         print("PASS default x, durable tombstone, live process and conversation-file preservation")
 
-        open_history('focus = "history"\n[keys]\nclose = ["F6"]\n')
+        open_history('tui.focus = "history"\n[tui.keys]\nclose = ["F6"]\n')
         search_history(archives[0]["title"])
         key("x")
         assert "Activity history  1/1" in screen(), "remapping left default x enabled"
@@ -519,7 +519,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
 
         # Live history cannot be deleted; live tree x keeps its confirmation.
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         key("Home")
         live_before = current()
         count_before = re.search(r"Activity history\s+\d/(\d+)", screen()).group(1)
@@ -554,7 +554,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             invalid = {**archive_base, "pid": 42424300 + index, "pane": "%99998",
                        "session_id": f"invalid-{index}", "title": title, **override}
             (history_dir / f"invalid-{index}.json").write_text(json.dumps([invalid]))
-            open_history('focus = "history"\n')
+            open_history('tui.focus = "history"\n')
             search_history(title)
             panes_before = pane_ids()
             footer_before = screen().splitlines()[-1]
@@ -604,9 +604,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             preserved_panes = tmux("list-panes", "-s", "-t", preserved_session,
                                    "-F", "#{pane_id} #{pane_pid}").splitlines()
             preserved_windows = tmux("list-windows", "-t", preserved_session, "-F", "#{window_id}").splitlines()
-            extra = 'focus = "history"\n'
+            extra = 'tui.focus = "history"\n'
             if remapped:
-                extra += '[keys]\nconfirm = ["F5"]\nclose = ["F6"]\n'
+                extra += '[tui.keys]\nconfirm = ["F5"]\nclose = ["F6"]\n'
             open_history(extra)
             search_history(title, "F5" if remapped else "Enter")
             assert "(exited)" in screen()
@@ -630,7 +630,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             physical(launch, "select-pane", "-t", launch["target"], "-T", title)
             # Before its provider reports, the process Muxscope resumed is
             # already that conversation: one live row, no exited one beside it.
-            open_history('focus = "history"\n')
+            open_history('tui.focus = "history"\n')
             search_history(title)
             wait_for(lambda: "(exited)" not in screen() and f'Preview · {launch["pane"]}' in screen(),
                      "the resumed process was not its conversation before the provider reported")
@@ -644,7 +644,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                     "process_start": Path(f'/proc/{launch["pid"]}/stat').read_text().rsplit(")", 1)[1].split()[19],
                     "cwd": "", "session_file": ""}
             update_agent(live)
-            open_history('focus = "history"\n')
+            open_history('tui.focus = "history"\n')
             search_history(title)
             wait_for(lambda: "(exited)" not in screen() and f'Preview · {launch["pane"]}' in screen(),
                      "restored conversation did not replace its archived process")
@@ -660,7 +660,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         native_env = {"MUXSCOPE_NATIVE_FIXTURE": "restore value; $HOME #{pane_id}"}
         inherited_env = "inherited restore value"
         tmux("set-environment", "-g", "MUXSCOPE_NATIVE_FIXTURE", inherited_env)
-        open_history('focus = "history"\n[harnesses.omp]\nargs = '
+        open_history('tui.focus = "history"\n[harnesses.omp]\nargs = '
                      + json.dumps(native_args) + '\nenv = {MUXSCOPE_NATIVE_FIXTURE = '
                      + json.dumps(native_env["MUXSCOPE_NATIVE_FIXTURE"]) + '}\n')
         search_history("RestoreCase1Task")
@@ -704,7 +704,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                                   stdin=slave, stdout=slave, stderr=slave, env=ENV,
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: tmux("list-clients", "-F", "#{client_name}"), "no restarted test client")
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         search_history("RestartArchiveTask")
         assert "(exited)" in screen(), "restart archive vanished"
         assert "Preview · %" not in screen(), "restarted IDs previewed an unrelated pane"
@@ -737,7 +737,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                          "project": "shell-project", "tab": "1: old-agent",
                          "title": "ShellArchiveTask"}
         (history_dir / "shell.json").write_text(json.dumps([shell_archive]))
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         search_history("ShellArchiveTask")
         wait_for(lambda: "1: ShellArchiveTask" in screen().split("Activity history", 1)[0],
                  "shell-only location did not show its archive")
@@ -756,7 +756,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert "ShellArchiveTask" in screen().split("Activity history", 1)[1], "occupied archive lost from history"
         key("q")
         tmux("respawn-pane", "-k", "-t", shell_pane, "sh")
-        open_history('focus = "tree"\n')
+        open_history('tui.focus = "tree"\n')
         key("/")
         text("ShellArchiveTask")
         key("Enter")
@@ -771,7 +771,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                  "tree x did not delete archive")
         assert pane_ids() == panes_before and shell_pane in pane_ids(), "tree archive deletion killed shell"
         key("q")
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         key("/")
         text("ShellArchiveTask")
         key("Enter")
@@ -791,7 +791,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                        "session_id": recovery_id, "cwd": "", "session_file": "",
                        "title": "RecoverMetadataTask", "project": "recovery-project"}
         (history_dir / "recovery.json").write_text(json.dumps([recoverable]))
-        open_history('focus = "history"\n')
+        open_history('tui.focus = "history"\n')
         search_history("RecoverMetadataTask")
         launch_count = len(launches())
         key("Enter")
@@ -811,7 +811,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                       "project": f"hint-project-{index}", "title": title,
                       "session_id": f"hint-exact-{index}"}
             (history_dir / f"hint-{index}.json").write_text(json.dumps([hinted]))
-            open_history(f'focus = "{focus}"\nconfirm_jumps = false\n')
+            open_history(f'tui.focus = "{focus}"\ntui.confirm_jumps = false\n')
             search_history(title)
             if focus == "tree":
                 key("Home")
@@ -869,7 +869,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                         "project": project, "title": title, "tab": "1: original",
                         "session_id": f"placement-exact-{index}"}
             (history_dir / f"placement-{index}.json").write_text(json.dumps([archived]))
-            open_history('focus = "history"\n')
+            open_history('tui.focus = "history"\n')
             search_history(title)
             launch_count = len(launches())
             key("Enter")
@@ -915,7 +915,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                 capture_output=True, text=True, check=True)
             if closed:
                 tmux("kill-session", "-t", origin)
-            open_history('focus = "tree"\n' + ('confirm_jumps = false\n' if immediate else ''))
+            open_history('tui.focus = "tree"\n' + ('tui.confirm_jumps = false\n' if immediate else ''))
             key("/")
             text(project)
             key("Enter")
@@ -935,7 +935,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             else:
                 assert destination == origin and current().endswith(active_shell)
                 assert tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines() == shells
-            open_history('focus = "tree"\n')
+            open_history('tui.focus = "tree"\n')
             key("/")
             text(project)
             key("Enter")
@@ -963,7 +963,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             update_agent(entry)
             selected.append(entry)
         topic_checkpoint([(selected[0], 778), (selected[1], 779)])
-        open_history('focus = "tree"\n')
+        open_history('tui.focus = "tree"\n')
         key("/")
         text(project)
         key("Enter")

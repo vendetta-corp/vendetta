@@ -580,7 +580,7 @@ impl App {
                 let now = chrono::Utc::now();
                 let (past, current): (Vec<usize>, Vec<usize>) = indices
                     .iter()
-                    .partition(|i| crate::scheduling_ui::finished(&self.schedules[**i], now));
+                    .partition(|i| crate::scheduling::finished(&self.schedules[**i], now));
                 let schedule_row = |index: usize, parent: &str, kind: Kind| {
                     let record = &self.schedules[index];
                     Row {

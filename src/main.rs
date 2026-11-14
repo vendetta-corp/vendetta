@@ -7,6 +7,7 @@ mod auto_delete;
 mod canvas;
 mod canvas_ui;
 mod capabilities;
+mod chooser_config;
 mod chooser_layout;
 mod claude_bridge;
 mod claude_install;
@@ -115,7 +116,7 @@ struct Cli {
     config: Option<PathBuf>,
     /// Initially focus the tree (the projects, in the projects view) or activity history (overrides TOML).
     #[arg(long, value_enum)]
-    focus: Option<config::Focus>,
+    focus: Option<chooser_config::Focus>,
     /// Open on the overview dashboard; leaving it closes the chooser.
     #[arg(long)]
     overview: bool,
@@ -139,7 +140,7 @@ enum Action {
     Popup {
         /// Initially focus the tree (the projects, in the projects view) or activity history (overrides TOML).
         #[arg(long, value_enum)]
-        focus: Option<config::Focus>,
+        focus: Option<chooser_config::Focus>,
         /// Open on the overview dashboard; leaving it closes the chooser.
         #[arg(long)]
         overview: bool,
@@ -452,7 +453,7 @@ fn main() -> Result<()> {
             &hosts,
             cli.client.as_deref().context("popup requires --client")?,
             cli.config.as_deref(),
-            focus.or(cli.focus),
+            focus.or(cli.focus).map(chooser_config::Focus::argument),
             overview || cli.overview,
         ),
         Some(Action::Snapshot) => {
@@ -514,7 +515,7 @@ fn main() -> Result<()> {
             navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
         }
         _ => {
-            let mut config = config;
+            let mut config = chooser_config::Config::load(cli.config.clone())?;
             if let Some(focus) = cli.focus {
                 config.focus = focus;
             }

@@ -112,7 +112,7 @@ impl Group {
 fn group(record: &Record, now: DateTime<Utc>) -> Group {
     if record.recovery_needed {
         Group::Attention
-    } else if finished(record, now) {
+    } else if crate::scheduling::finished(record, now) {
         Group::Finished
     } else if record.schedule.enabled {
         Group::Active
@@ -244,70 +244,6 @@ fn when(at: DateTime<Utc>) -> String {
     }
 }
 
-fn number(text: &str) -> Option<u32> {
-    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
-}
-
-/// Common cron patterns in words; anything else stays as cron.
-pub(crate) fn describe_cron(cron: &str) -> Option<String> {
-    const DAYS: [&str; 7] = [
-        "Sunday",
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-    ];
-    let f: Vec<_> = cron.split_whitespace().collect();
-    if f.len() != 5 {
-        return None;
-    }
-    let Some(minute) = number(f[0]) else {
-        if f.iter().all(|x| *x == "*") {
-            return Some("Every minute".into());
-        }
-        if let Some(step) = f[0].strip_prefix("*/").and_then(number)
-            && f[1..].iter().all(|x| *x == "*")
-        {
-            return Some(format!("Every {step} minutes"));
-        }
-        return None;
-    };
-    if minute > 59 {
-        return None;
-    }
-    if f[1..].iter().all(|x| *x == "*") {
-        return Some(format!("Every hour at :{minute:02}"));
-    }
-    let hour = number(f[1]).filter(|h| *h < 24)?;
-    if f[3] != "*" {
-        return None;
-    }
-    let time = format!("{hour:02}:{minute:02}");
-    if f[2] == "*" {
-        return match f[4] {
-            "*" => Some(format!("Every day at {time}")),
-            "1-5" => Some(format!("Weekdays at {time}")),
-            "0,6" | "6,0" | "6-7" => Some(format!("Weekends at {time}")),
-            days => {
-                let names = days
-                    .split(',')
-                    .map(|d| number(d).filter(|d| *d <= 7).map(|d| DAYS[d as usize % 7]))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(format!("Every {} at {time}", names.join(", ")))
-            }
-        };
-    }
-    if f[4] == "*" {
-        let day = number(f[2]).filter(|d| (1..=31).contains(d))?;
-        return Some(format!("Monthly on day {day} at {time}"));
-    }
-    None
-}
-
 /// The timing of a schedule in words.
 fn timing(schedule: &Schedule) -> String {
     if schedule.at.is_none() && schedule.cron.is_none() {
@@ -320,7 +256,7 @@ fn timing(schedule: &Schedule) -> String {
         };
     }
     let cron = schedule.cron.as_deref().unwrap_or("invalid timing");
-    let words = describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+    let words = crate::scheduling::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
     format!(
         "{words} ({})",
         schedule.timezone.as_deref().unwrap_or("UTC")
@@ -758,7 +694,7 @@ impl Manager {
                 }
                 if record.schedule.enabled {
                     items.push(Item::new('p', "Pause", Act::Pause));
-                } else if !record.recovery_needed && !completed(record) {
+                } else if !record.recovery_needed && !crate::scheduling::completed(record) {
                     items.push(Item::new('p', "Enable", Act::Enable));
                 }
                 if !file {
@@ -1106,7 +1042,7 @@ impl Manager {
             match next {
                 Some(at) if at <= now => "at the worker's next check".into(),
                 Some(at) => when(at),
-                None if completed(record) => "already ran".into(),
+                None if crate::scheduling::completed(record) => "already ran".into(),
                 None if schedule.cron.is_none() && schedule.at.is_none() => {
                     "when run now, or by a webhook".into()
                 }
@@ -1385,7 +1321,8 @@ impl Manager {
                     match scheduling::next_run(&draft, Utc::now()) {
                         Some(next) => Ok(format!(
                             "{} ({}) · next {}",
-                            describe_cron(&cron).unwrap_or_else(|| format!("cron {cron}")),
+                            crate::scheduling::describe_cron(&cron)
+                                .unwrap_or_else(|| format!("cron {cron}")),
                             zone.as_deref().unwrap_or("UTC"),
                             when(next)
                         )),
@@ -1646,23 +1583,6 @@ impl Manager {
     }
 }
 
-fn completed(record: &Record) -> bool {
-    record.schedule.at.is_some() && record.schedule.at == record.last_claimed_at
-}
-
-/// One-time schedules that will not run again: completed, or paused past their time.
-pub(crate) fn finished(record: &Record, now: chrono::DateTime<chrono::Utc>) -> bool {
-    !record.recovery_needed
-        && (completed(record)
-            || (!record.schedule.enabled
-                && record
-                    .schedule
-                    .at
-                    .as_deref()
-                    .and_then(|at| scheduling::parse_at(at).ok())
-                    .is_some_and(|at| at <= now)))
-}
-
 /// Marks a schedule a project's `muxscope.toml` declares.
 pub(crate) const FILE_MARK: &str = "≡";
 
@@ -1694,7 +1614,7 @@ pub(crate) fn row_label(record: &Record) -> String {
         },
         if record.recovery_needed {
             "RECOVERY"
-        } else if completed(record) {
+        } else if crate::scheduling::completed(record) {
             "completed"
         } else if record.schedule.enabled {
             "enabled"

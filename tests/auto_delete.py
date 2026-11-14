@@ -284,7 +284,7 @@ def main():
 
                 # The chooser: exited rows say when they go; its key keeps them, with a bookmark.
                 chooser_config = temp / 'chooser.toml'
-                chooser_config.write_text('icons = "text"\nrefresh_ms = 250\nfocus = "history"\n'
+                chooser_config.write_text('icons = "text"\ntui.refresh_ms = 250\ntui.focus = "history"\n'
                                           + owned_worker.tmux_table(socket))
                 pane = subprocess.check_output([*tmux, 'new-window', '-t', 'work:', '-n', 'chooser', '-P', '-F',
                                                 '#{pane_id}', str(BINARY), '--socket', socket,

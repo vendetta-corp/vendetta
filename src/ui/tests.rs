@@ -2502,7 +2502,7 @@ fn archive_tree_uses_provider_search_and_namespace_filters_not_history_visibilit
 #[test]
 fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
     let mut app = App::new(Config {
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.server = "/tmp/muxscope-test,200,2000".into();
@@ -2534,7 +2534,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
 #[test]
 fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
     let mut app = App::new(Config {
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.server = "/tmp/muxscope-test,200,2000".into();
@@ -2592,7 +2592,7 @@ fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
 #[test]
 fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
     let mut app = App::new(Config {
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.server = "/tmp/muxscope-test,200,2000".into();
@@ -2637,7 +2637,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
     let mut app = App::new(Config {
         view: View::All,
         expand: Expand::Panes,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     let base = panes().remove(0);
@@ -2708,7 +2708,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
 fn compact_preserves_names_statuses_history_and_navigation_after_resizing() {
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -2755,7 +2755,7 @@ fn compact_preserves_names_statuses_history_and_navigation_after_resizing() {
 fn typing_a_search_shows_only_the_keys_that_act_while_typing() {
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = panes();
@@ -2779,7 +2779,7 @@ fn typing_a_search_shows_only_the_keys_that_act_while_typing() {
 fn a_compact_chooser_says_why_the_worker_is_unavailable() {
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = panes();
@@ -2801,7 +2801,7 @@ fn a_compact_chooser_says_why_the_worker_is_unavailable() {
 fn compact_visibility_small_heights_queries_errors_and_forced_modes() {
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = panes();
@@ -2825,16 +2825,16 @@ fn compact_visibility_small_heights_queries_errors_and_forced_modes() {
     rendered(&mut app, 40, 24);
     assert_eq!(app.tree_area.height, 23);
     assert_eq!(app.history_area, Rect::default());
-    app.config.compact.mode = crate::config::CompactMode::Never;
+    app.config.compact.mode = crate::chooser_config::CompactMode::Never;
     assert!(rendered(&mut app, 40, 24).contains("MUXSCOPE"));
-    app.config.compact.mode = crate::config::CompactMode::Always;
+    app.config.compact.mode = crate::chooser_config::CompactMode::Always;
     assert!(!rendered(&mut app, 160, 44).contains("MUXSCOPE"));
 }
 
 #[test]
 fn compact_help_wraps_and_scrolls_to_the_last_shortcut() {
     let mut app = App::new(Config {
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.mode = Mode::Help;
@@ -2852,7 +2852,7 @@ fn compact_help_wraps_and_scrolls_to_the_last_shortcut() {
 fn history_hints_preview_filtering_and_closed_targets() {
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -2942,7 +2942,7 @@ fn history_order_stays_fixed_until_the_chooser_is_reopened() {
 #[test]
 fn history_targets_the_recorded_session_for_linked_panes() {
     let mut app = App::new(Config {
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -2962,7 +2962,7 @@ fn history_layout_is_optional_and_uses_the_lower_half() {
     use ratatui::{Terminal, backend::TestBackend};
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = panes();
@@ -2978,7 +2978,7 @@ fn history_layout_is_optional_and_uses_the_lower_half() {
     terminal.draw(|f| app.draw(f)).unwrap();
     assert_eq!(app.history_area, Rect::default());
     app.config.history.enabled = true;
-    app.config.compact.mode = crate::config::CompactMode::Never;
+    app.config.compact.mode = crate::chooser_config::CompactMode::Never;
     app.focus = Focus::History;
     let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
     terminal.draw(|f| app.draw(f)).unwrap();
@@ -3171,7 +3171,7 @@ fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
 #[test]
 fn session_shows_each_status_in_tab_pane_and_process_order() {
     let mut app = App::new(Config {
-        icons: crate::config::Icons::Text,
+        icons: crate::chooser_config::Icons::Text,
         ..tree()
     });
     app.panes = panes();

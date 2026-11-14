@@ -257,7 +257,7 @@ for count in range(900):
             assert "Preview" not in screen() and "ANSI COLOR FIXTURE" not in screen(), screen()
             key("q")
             preview_config = Path(temp) / "preview-config.toml"
-            preview_config.write_text('view = "all"\n' + owned_worker.TREE_LAYOUT)
+            preview_config.write_text('tui.view = "all"\n' + owned_worker.TREE_LAYOUT)
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "preview-chooser",
                            str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(preview_config))
             tmux("switch-client", "-c", client_name, "-t", chooser)
@@ -352,7 +352,7 @@ for count in range(900):
         # Keep all direct-jump targets visible for the 18-row alphabet test.
         jump_config = Path(temp) / "jump-config.toml"
         # All sessions: the jump targets are plain terminals, not agents.
-        jump_config.write_text('view = "all"\n[history]\nenabled = false\n' + owned_worker.TREE_LAYOUT)
+        jump_config.write_text('tui.view = "all"\n[tui.history]\nenabled = false\n' + owned_worker.TREE_LAYOUT)
         command = [str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)

@@ -33,9 +33,9 @@ with tempfile.TemporaryDirectory(prefix='muxscope-providers-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     config = temp / 'config.toml'
-    config.write_text('icons = "text"\nview = "agents"\nrefresh_ms = 250\n'
-                      'large_openai_icon = false\nlarge_pi_icon = false\n'
-                      '[preview]\nenabled = false\n' + owned_worker.TREE_LAYOUT)
+    config.write_text('icons = "text"\ntui.view = "agents"\ntui.refresh_ms = 250\n'
+                      'tui.large_openai_icon = false\ntui.large_pi_icon = false\n'
+                      '[tui.preview]\nenabled = false\n' + owned_worker.TREE_LAYOUT)
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, sys, time
 ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)

@@ -83,8 +83,8 @@ while True:
         host = owned_worker.tmux_host(binary, socket, env, temp)
         host.__enter__()
         config = temp / 'config.toml'
-        config.write_text('view = "all"\nicons = "text"\n[history]\nenabled = false\n'
-                          '[preview]\n' + (f'fps = {args.fps}\n' if args.fps else '')
+        config.write_text('tui.view = "all"\nicons = "text"\n[tui.history]\nenabled = false\n'
+                          '[tui.preview]\n' + (f'fps = {args.fps}\n' if args.fps else '')
                           + owned_worker.TREE_LAYOUT)
 
         def controlling_terminal():

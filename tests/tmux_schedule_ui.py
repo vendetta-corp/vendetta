@@ -30,10 +30,10 @@ def main():
         env.pop('TMUX', None)
         socket = str(root / 'tmux.sock')
         config = root / 'chooser.toml'
-        config.write_text('view = "agents"\nicons = "text"\nexpand = "panes"\nsort = "name"\n'
-                          'refresh_ms = 250\nrelative_jumps = true\nconfirm_jumps = true\n'
-                          '[history]\nenabled = false\n[preview]\nenabled = false\n'
-                          '[compact]\nmode = "always"\n[keys]\npreview_enter = ["F8"]\n'
+        config.write_text('tui.view = "agents"\nicons = "text"\ntui.expand = "panes"\ntui.sort = "name"\n'
+                          'tui.refresh_ms = 250\ntui.relative_jumps = true\ntui.confirm_jumps = true\n'
+                          '[tui.history]\nenabled = false\n[tui.preview]\nenabled = false\n'
+                          '[tui.compact]\nmode = "always"\n[tui.keys]\npreview_enter = ["F8"]\n'
                           + owned_worker.TREE_LAYOUT)
 
         def tmux(*values):

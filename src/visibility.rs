@@ -1,4 +1,4 @@
-//! Chooser registration and Master-key forwarding over the shared visibility records.
+//! Master-key forwarding to a registered chooser, over the shared visibility records.
 
 use crate::{
     codex::process_start,
@@ -6,17 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use muxscope_ui_common::visibility::{Record, live_records};
-use std::path::Path;
 
-pub use muxscope_ui_common::visibility::Chooser;
-
-pub use muxscope_ui_common::runtime::runtime_file;
-
-/// Advertise this full chooser to the desktop panel and the worker, in a file
-/// named for the user's hosts at `socket`.
-pub fn advertise(socket: &Path, viewport: Option<&str>) -> Result<Chooser> {
-    Chooser::new(socket, viewport)
-}
+use muxscope_ui_common::runtime::runtime_file;
 
 fn active_pane<'a>(viewports: &'a [Viewport], id: &str) -> Result<(&'a str, &'a str)> {
     viewports

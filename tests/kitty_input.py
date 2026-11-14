@@ -70,16 +70,16 @@ with open(sys.argv[1], "ab", buffering=0) as log:
     while True: log.write(os.read(0, 4096))
 ''')
         config = temp / 'config.toml'
-        config.write_text('''view = "all"
-focus = "history"
+        config.write_text('''tui.view = "all"
+tui.focus = "history"
 icons = "text"
-large_openai_icon = false
-large_pi_icon = false
-[history]
+tui.large_openai_icon = false
+tui.large_pi_icon = false
+[tui.history]
 enabled = true
-[compact]
+[tui.compact]
 mode = "never"
-[preview]
+[tui.preview]
 min_width = 60
 ''' + owned_worker.TREE_LAYOUT)
         # The owned worker's tmux host binds Muxscope's keys and extended keys.

@@ -228,7 +228,7 @@ def main():
     config = scratch / 'config.toml'
     config.write_text(owned_worker.tmux_table(tmux_socket))
     chooser_config = scratch / 'chooser.toml'
-    chooser_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
+    chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     people = People(scratch, binary, env, config)
     sharer = Sharer(people.links() / 'georgi' / f'{ADMIN}.sock')
     client = None

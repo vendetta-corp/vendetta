@@ -82,10 +82,10 @@ def main():
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         config = root / 'chooser.toml'
-        config.write_text('view = "all"\nicons = "text"\nexpand = "panes"\nrefresh_ms = 250\n'
-                          'confirm_jumps = true\n[preview]\nenabled = false\n'
+        config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "panes"\ntui.refresh_ms = 250\n'
+                          'tui.confirm_jumps = true\n[tui.preview]\nenabled = false\n'
                           # The tree: every project's agents in one list.
-                          '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
+                          '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
         socket = str(root / 'tmux.sock')
         prefix = [str(root / 'bin/tmux'), '-S', socket]
         clients = []

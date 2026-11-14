@@ -6,24 +6,9 @@
 # Enter selects and zooms an agent; switching preserves each pane's scrollback.
 # Manually started terminals stay in place. Press n to create; Shift+Enter enters preview.
 
-# Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
-view = "agents"
-focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening
-# Visible depth: sessions, tabs, panes. Left/Right change individual branches.
-expand = "tabs"
-# Jump hints select a row; Enter opens it. Set false to open immediately.
-confirm_jumps = true
-# Number hints from the selection: current row 0, following rows 1, 2, 3...
-relative_jumps = true
+# Shared by the TUI and the HUD.
 # Icons: auto detects each Nerd Font glyph; nerd or text overrides detection.
 icons = "auto"
-# Draw larger provider badges when the terminal supports graphics.
-# Image preparation runs in the background; ordinary badges remain usable.
-large_openai_icon = true
-large_pi_icon = true
-refresh_ms = 1000
-# name, activity, or status (approval/input first)
-sort = "activity"
 
 [schedules]
 # Completed one-time schedules fold under "Past schedules" in the tree. The
@@ -460,7 +445,26 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # command = ["/home/you/bin/disk-hud"]
 # interval_seconds = 60 # Run again this long after it exits.
 
-[layout]
+[tui]
+# The terminal chooser, `muxscope-tui`, which checks these when it opens.
+# Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
+view = "agents"
+focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening
+# Visible depth: sessions, tabs, panes. Left/Right change individual branches.
+expand = "tabs"
+# Jump hints select a row; Enter opens it. Set false to open immediately.
+confirm_jumps = true
+# Number hints from the selection: current row 0, following rows 1, 2, 3...
+relative_jumps = true
+# Draw larger provider badges when the terminal supports graphics.
+# Image preparation runs in the background; ordinary badges remain usable.
+large_openai_icon = true
+large_pi_icon = true
+refresh_ms = 1000
+# name, activity, or status (approval/input first)
+sort = "activity"
+
+[tui.layout]
 # Where the chooser's panels go and how big they are. Columns run left to right, each
 # stacking its panels top to bottom; or write rows, top to bottom, each placing its
 # panels side by side. Panels: projects with the selected project's agents beneath
@@ -477,19 +481,19 @@ columns = [
 # The preview along the bottom:
 # rows = [{ panels = ["tree", "history 35%"] }, { height = 45, panels = ["preview"] }]
 
-[compact]
+[tui.compact]
 # auto: compact below either threshold; always or never overrides size detection.
 mode = "auto"
 width_threshold = 100
 height_threshold = 24
 
-[preview]
+[tui.preview]
 enabled = true # v shows or hides it
 fps = 30 # 1–60; independent of agent refresh_ms
 # Hidden below this many terminal columns, and in compact mode.
 min_width = 120
 
-[history]
+[tui.history]
 # Activity history; g switches focus to it. Gray tree archives remain if disabled.
 enabled = true
 # Start with live agents in HUD order, then recorded exited conversations.
@@ -543,7 +547,7 @@ ephemeral_after = "30m" # 1m to 6d
 # machines = 5   # per person
 # master = true  # each person's Master, in their `master` container project
 
-[keys]
+[tui.keys]
 # Omitted actions keep their defaults. [] unbinds an action.
 jump_digits = "0123456789"
 jump_alphabet = "abcdefghijklmnopqrstuvwxyz"

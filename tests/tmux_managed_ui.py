@@ -52,10 +52,10 @@ def main():
             executable.chmod(0o755)
         socket = str(root / 'tmux.sock')
         config = root / 'chooser.toml'
-        config.write_text('view = "all"\nicons = "text"\nexpand = "panes"\nsort = "name"\n'
-                          'refresh_ms = 250\nconfirm_jumps = true\n[history]\nenabled = false\n'
-                          '[preview]\nenabled = true\nmin_width = 60\n[compact]\nmode = "never"\n'
-                          '[keys]\npreview_enter = ["F8"]\n'
+        config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "panes"\ntui.sort = "name"\n'
+                          'tui.refresh_ms = 250\ntui.confirm_jumps = true\n[tui.history]\nenabled = false\n'
+                          '[tui.preview]\nenabled = true\nmin_width = 60\n[tui.compact]\nmode = "never"\n'
+                          '[tui.keys]\npreview_enter = ["F8"]\n'
                           + owned_worker.TREE_LAYOUT +
                           f'[plugins.host-tmux]\nsocket = {socket!r}\n'
                           '[[master.sessions.profiles]]\nname = "limited"\ntools = []\nskills = []\n')

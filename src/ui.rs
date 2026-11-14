@@ -1,9 +1,9 @@
 //! The chooser: tree, selection, search, jump hints, commands, help, and rendering.
 
 use crate::{
+    chooser_config::{Config, Expand, Focus, Sort, View},
     chooser_layout::Panel,
     codex::{Discovered, State},
-    config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
     host::{Host, Hosts, KeyPress, Pane, Pin, TerminalRef, Typed},
     icons::{Icon, IconSet},

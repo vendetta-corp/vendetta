@@ -41,7 +41,7 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         }
         result => result
             .map_err(|error| error.to_string())
-            .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot))
+            .and_then(|snapshot| muxscope_ui_common::tasks::TaskList::parse(&snapshot))
             .map_or_else(
                 |error| crate::overview::no_tasks(Some(error)),
                 |list| list.today(now),

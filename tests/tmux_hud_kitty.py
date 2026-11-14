@@ -128,7 +128,7 @@ if sys.argv[1] == 'panel':
     def write_config(hud=''):
         # The chooser's tree layout, whose history it reads.
         config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = "{socket}"\n'
-                          '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
+                          '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
                           f'[plugins.hud-kitty]\n{hud}')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, select, sys

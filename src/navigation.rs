@@ -208,7 +208,7 @@ pub(crate) fn popup(
     hosts: &Hosts,
     viewport: &str,
     config: Option<&std::path::Path>,
-    focus: Option<crate::config::Focus>,
+    focus: Option<&str>,
     overview: bool,
 ) -> Result<()> {
     let command = chooser_command(hosts, Some(viewport), config, focus, overview)?;
@@ -222,7 +222,7 @@ pub(crate) fn chooser_command(
     hosts: &Hosts,
     viewport: Option<&str>,
     config: Option<&std::path::Path>,
-    focus: Option<crate::config::Focus>,
+    focus: Option<&str>,
     overview: bool,
 ) -> Result<Vec<String>> {
     let mut command = vec![
@@ -237,7 +237,7 @@ pub(crate) fn chooser_command(
         command.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
     }
     if let Some(focus) = focus {
-        command.extend(["--focus".to_owned(), focus.argument().to_owned()]);
+        command.extend(["--focus".to_owned(), focus.to_owned()]);
     }
     if overview {
         command.push("--overview".to_owned());

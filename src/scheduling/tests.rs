@@ -2030,3 +2030,20 @@ fn worker_acquisition_distinguishes_transient_probe_from_live_worker() {
     drop(acquired);
     assert!(!snapshot_at(&paths).unwrap().running);
 }
+
+#[test]
+fn cron_reads_as_words_only_for_common_patterns() {
+    assert_eq!(describe_cron("0 9 * * 1-5").unwrap(), "Weekdays at 09:00");
+    assert_eq!(describe_cron("5 * * * *").unwrap(), "Every hour at :05");
+    assert_eq!(describe_cron("*/15 * * * *").unwrap(), "Every 15 minutes");
+    assert_eq!(
+        describe_cron("30 18 * * 1,3").unwrap(),
+        "Every Monday, Wednesday at 18:30"
+    );
+    assert_eq!(
+        describe_cron("0 9 1 * *").unwrap(),
+        "Monthly on day 1 at 09:00"
+    );
+    assert!(describe_cron("0 9 1 1 *").is_none());
+    assert!(describe_cron("0 9 * *").is_none());
+}

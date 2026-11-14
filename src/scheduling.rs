@@ -930,13 +930,8 @@ fn request_at(
                         next_run(record, now)
                             .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
                     );
-                    value["description"] = serde_json::json!(
-                        record
-                            .schedule
-                            .cron
-                            .as_deref()
-                            .and_then(crate::scheduling_ui::describe_cron)
-                    );
+                    value["description"] =
+                        serde_json::json!(record.schedule.cron.as_deref().and_then(describe_cron));
                     Ok(value)
                 })
                 .collect::<Result<_>>()?;
@@ -2286,7 +2281,7 @@ pub(crate) fn preview(
     };
     Ok(serde_json::json!({
         "next_run": next.map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
-        "description": cron.and_then(crate::scheduling_ui::describe_cron),
+        "description": cron.and_then(describe_cron),
     }))
 }
 
@@ -2328,6 +2323,91 @@ fn zone(schedule: &Schedule) -> Result<Option<chrono_tz::Tz>> {
                 .map_err(|_| anyhow::anyhow!("Unknown IANA time zone: {name}"))
         })
         .transpose()
+}
+
+fn cron_number(text: &str) -> Option<u32> {
+    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// Common cron patterns in words; anything else stays as cron.
+pub(crate) fn describe_cron(cron: &str) -> Option<String> {
+    const DAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let f: Vec<_> = cron.split_whitespace().collect();
+    if f.len() != 5 {
+        return None;
+    }
+    let Some(minute) = cron_number(f[0]) else {
+        if f.iter().all(|x| *x == "*") {
+            return Some("Every minute".into());
+        }
+        if let Some(step) = f[0].strip_prefix("*/").and_then(cron_number)
+            && f[1..].iter().all(|x| *x == "*")
+        {
+            return Some(format!("Every {step} minutes"));
+        }
+        return None;
+    };
+    if minute > 59 {
+        return None;
+    }
+    if f[1..].iter().all(|x| *x == "*") {
+        return Some(format!("Every hour at :{minute:02}"));
+    }
+    let hour = cron_number(f[1]).filter(|h| *h < 24)?;
+    if f[3] != "*" {
+        return None;
+    }
+    let time = format!("{hour:02}:{minute:02}");
+    if f[2] == "*" {
+        return match f[4] {
+            "*" => Some(format!("Every day at {time}")),
+            "1-5" => Some(format!("Weekdays at {time}")),
+            "0,6" | "6,0" | "6-7" => Some(format!("Weekends at {time}")),
+            days => {
+                let names = days
+                    .split(',')
+                    .map(|d| {
+                        cron_number(d)
+                            .filter(|d| *d <= 7)
+                            .map(|d| DAYS[d as usize % 7])
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(format!("Every {} at {time}", names.join(", ")))
+            }
+        };
+    }
+    if f[4] == "*" {
+        let day = cron_number(f[2]).filter(|d| (1..=31).contains(d))?;
+        return Some(format!("Monthly on day {day} at {time}"));
+    }
+    None
+}
+
+pub(crate) fn completed(record: &Record) -> bool {
+    record.schedule.at.is_some() && record.schedule.at == record.last_claimed_at
+}
+
+/// One-time schedules that will not run again: completed, or paused past their time.
+pub(crate) fn finished(record: &Record, now: chrono::DateTime<chrono::Utc>) -> bool {
+    !record.recovery_needed
+        && (completed(record)
+            || (!record.schedule.enabled
+                && record
+                    .schedule
+                    .at
+                    .as_deref()
+                    .and_then(|at| parse_at(at).ok())
+                    .is_some_and(|at| at <= now)))
 }
 
 #[cfg(test)]
