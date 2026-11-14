@@ -294,7 +294,7 @@
   .composer__row > .btn,
   .composer__row > .send-button,
   .composer__row > .stop-button,
-  .composer__row .queue-button,
+  .composer__row > .queue-button,
   .composer__row > .voice-button,
   .composer__row .modes .btn,
   .composer .btn--icon,

@@ -74,7 +74,7 @@ for (const size of [
       if (size.name === "desktop") {
         // Its key shows beneath it, and jump mode reaches it by its own label.
         await field.fill("by its label");
-        await expect(row(page).locator(".composer__queue .key-hint")).toHaveText(/^(Ctrl|⌘)\+Enter$/);
+        await expect(row(page).locator(".composer__hints--queue .key-hint")).toHaveText(/^(Ctrl|⌘)\+Enter$/);
         await field.blur();
         await page.keyboard.press("Alt+g");
         const label = await expect.poll(() => queue.getAttribute("data-jump-label")).toMatch(/^[0-9A-Za-z]+$/).then(() => queue.getAttribute("data-jump-label"));

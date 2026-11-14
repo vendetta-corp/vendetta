@@ -383,10 +383,7 @@ li.file-info__pending .file-info__detail {
 .stop-button > svg {
   display: block;
 }
-/* Queue, beside Send while the turn runs: Stop's square, its key captioned beneath. */
-.composer__queue {
-  flex: none;
-}
+
 /* A turn this device interrupted: said under it, quietly. */
 .interrupted-mark {
   display: flex;

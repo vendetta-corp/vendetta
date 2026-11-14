@@ -786,6 +786,12 @@ export function Composer({
                 <HintChip keys="Esc" className="composer__hint--in" />
               </span>
             )}
+            {/* With text typed while the turn runs: the key that queues it, beside Queue. */}
+            {queues && !expanded && !multiLine && hintsOn && (
+              <span className="composer__hints composer__hints--queue">
+                <HintChip keys={`${mod}+Enter`} />
+              </span>
+            )}
             {/* In the box's top-right corner, as Telegram's: Expand once the text is multi-line, Collapse full screen. */}
             {(multiLine || expanded) && (
               <button
@@ -811,12 +817,9 @@ export function Composer({
         )}
         {/* While the turn runs with text typed: Queue, where the voice button was, beside Send. */}
         {queues && !recording && (
-          <span className="hinted composer__queue">
-            <button type="button" className="stop-button queue-button" onClick={() => void enqueue()} aria-label="Queue for after this turn" title={`Queue for after this turn (${mod}+Enter)`}>
-              <ListPlus size={17} />
-            </button>
-            {hintsOn && <HintChip keys={`${mod}+Enter`} className="key-hint--caption" />}
-          </span>
+          <button type="button" className="stop-button queue-button" onClick={() => void enqueue()} aria-label="Queue for after this turn" title={`Queue for after this turn (${mod}+Enter)`}>
+            <ListPlus size={17} />
+          </button>
         )}
         {stops && !voiceOn ? null : canSend && !recording ? (
           <button

@@ -568,3 +568,7 @@ button.photo-ref:hover {
 .composer__row:not(:focus-within) .composer__hint--in {
   display: none;
 }
+/* Ctrl/Cmd+Enter queues only from inside the box. */
+.composer__row:not(:focus-within) .composer__hints--queue {
+  display: none;
+}

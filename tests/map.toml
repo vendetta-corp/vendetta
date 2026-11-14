@@ -362,6 +362,12 @@ paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
 note = "Exits 2 when they are missing. `--isim` also runs MuxscopeTests in isim."
 
+[[test]]
+run = "ios/scripts/isim-composer-queue.sh --build"
+paths = ["ios/App/Sources/Views/Composer.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/scripts/isim-composer-queue.sh"]
+needs = "isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
+note = "Each case is its own isim process under MemoryMax=8G."
+
 # Claude (integrations/claude/AGENTS.md)
 
 [[test]]
