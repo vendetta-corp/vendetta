@@ -46,7 +46,7 @@ pub struct Via {
 #[serde(rename_all = "snake_case")]
 pub enum ViaKind {
     App,
-    Chooser,
+    Terminal,
     Agent,
     Dictation,
     Schedule,

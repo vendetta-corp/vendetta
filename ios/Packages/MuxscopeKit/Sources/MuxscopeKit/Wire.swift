@@ -494,13 +494,13 @@ public enum WireOriginKind: String, Codable, Equatable, Sendable {
 
 public enum WireOriginViaKind: String, Codable, Equatable, Sendable {
 	case app
-	case chooser
+	case terminal
 	case agent
 	case dictation
 	case schedule
 }
 
-/// What of a person's sent a prompt: their app or chooser, dictation, a
+/// What of a person's sent a prompt: their app or terminal, dictation, a
 /// schedule, or one of their agents, named.
 public struct WireOriginVia: Codable, Equatable, Sendable {
 	public let kind: WireOriginViaKind

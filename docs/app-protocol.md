@@ -183,7 +183,7 @@ place: `kind` `agent` (another agent's `muxscope agent send`), `worker`
 (Muxscope itself: a manager's brief and its team's updates), `plugin` (a plugin's
 `plugin_prompt`, `name` its label, such as "Changes"), `schedule`, or
 `dictation`, or `person` (another person a project share lets prompt, `name` their display
-name, `via` `{kind,name?}` what of theirs sent it: `app`, `chooser`, `agent` with its
+name, `via` `{kind,name?}` what of theirs sent it: `app`, `terminal`, `agent` with its
 title, `dictation`, or `schedule`); `name` what to call the sender ("Team update", the
 sending agent's title, the schedule's ID); `topic` the sending agent's chat when it
 has one. In a shared chat, history copies of prompts carry `origin` `person` too, read

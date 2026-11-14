@@ -204,7 +204,7 @@ fn via(control: &mut Control, args: &Value) -> Result<Value> {
         OriginKind::Schedule => json!({"kind": "schedule"}),
         OriginKind::Dictation => json!({"kind": "dictation"}),
         _ if control.supervised_caller() => json!({"kind": "app"}),
-        _ => json!({"kind": "chooser"}),
+        _ => json!({"kind": "terminal"}),
     })
 }
 

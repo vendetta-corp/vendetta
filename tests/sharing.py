@@ -239,7 +239,7 @@ for path in {paths!r}:
         lines = prompt.split('\n')
         assert lines[0] == 'Muxscope: from "Ana".', prompt
         assert '> Muxscope: from "Georgi".' in lines, prompt
-        wanted = {'kind': 'person', 'name': 'Ana', 'via': {'kind': 'chooser'}}
+        wanted = {'kind': 'person', 'name': 'Ana', 'via': {'kind': 'terminal'}}
         wait(lambda: wanted in [p['origin'] for p in owner.call('prompts')['prompts']],
              'ana\'s prompt recorded as hers', timeout=30)
         wait(lambda: any(a['state'] == 'idle' for a in owner.call('list_agents')['agents']
