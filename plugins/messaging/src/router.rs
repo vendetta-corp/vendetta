@@ -1382,6 +1382,9 @@ pub(crate) struct Router {
     idle_timeout: super::IdleTimeoutSettings,
     /// When each live process was first seen in the Unknown state.
     unknown_since: HashMap<String, Instant>,
+    /// Processes whose permission dialog the owner answered from the app: the
+    /// approval is over, whatever they report next; memory only.
+    answered_approvals: HashSet<String>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -1508,6 +1511,7 @@ impl Router {
             reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             unknown_since: HashMap::new(),
+            answered_approvals: HashSet::new(),
             observed: events::Observed::default(),
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
@@ -2164,6 +2168,8 @@ impl Router {
         let master = self.master(agents).map(|agent| agent.id.clone());
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
+        self.answered_approvals
+            .retain(|key| agents.iter().any(|agent| &agent.process_key == key));
         let mut failed = false;
         for index in 0..self.state.topics.len() {
             if matches!(

@@ -386,6 +386,7 @@ impl Router {
             .settle_approval(&update.destination, &menu.message, decision);
         match answer {
             Ok(receipt) if receipt["answered"] == true => {
+                self.answered_approvals.insert(agent.process_key.clone());
                 self.callback_notice(update, if allow { "Allowed" } else { "Denied" });
             }
             Ok(_) => self.callback_notice(
