@@ -1,0 +1,204 @@
+# Live Activities
+
+Agent status, and agents' own content, on the iPhone's lock screen and in the Dynamic
+Island. Web and Telegram get nothing this round.
+
+Status: plan. Items marked **Decide** wait for the owner; the rest is settled here.
+
+## Two kinds of activity
+
+- **Status**: one per paired iPhone, built by messaging. Counts (needs you · working ·
+  ready), the agent that most needs the owner, and its question or approval. Tapping
+  opens that chat (`muxscope://topic/ID`, the existing deep link).
+- **Agent**: published by an agent (`muxscope live`) or a plugin, from a small typed
+  schema. The coach's "Squats · set 3 of 5", a rest countdown, progress. Tapping opens
+  the agent's chat.
+
+They are separate activities (**Decide** D2). Both use one ActivityKit attributes type
+with a `kind` field, so one widget extension draws both and one push-to-start token
+starts either.
+
+## Content schema
+
+Typed, small, no free-form SwiftUI, no markup. Lives in `crates/kit` (`live.rs`:
+types, bounds, validation) with its wire shape in `crates/app-wire`, so Swift and TS get
+generated types and the worker, messaging, and plugins validate with one function.
+
+```
+LiveContent {
+  title: String            // ≤ 40 chars, required
+  subtitle?: String        // ≤ 60
+  status?: {text ≤ 20, tone: ask|alarm|ok|accent|muted}   // the badge
+  progress?: {value, total}                                  // 0 ≤ value ≤ total ≤ 10_000
+  timer?: {ends_ms} | {starts_ms}                            // countdown / count-up, run on the phone
+  counters?: [{label ≤ 12, value ≤ 8}]                       // at most 3
+  icon?: {symbol}           // the plugin UI symbol list; unknown → box
+  tone?: tone               // accent of the island
+}
+```
+
+- Tones and symbols are plugin UI's (`docs/dev/plugin-ui.md`); the widget maps them to
+  Quiet's colours and SF Symbols, as the app does.
+- No images this round: a widget cannot fetch, and sharing files means an App Group on
+  the widget's App ID (an owner portal step). Symbols cover the coach. (**Decide** D6.)
+- Timers run locally (`Text(timerInterval:)`), so a countdown costs no pushes.
+- Encoded size is checked against APNs's 4 KB live-activity payload with room for `aps`.
+
+## Agents publishing: `muxscope live`
+
+A core worker store like `src/alerts.rs`: in memory, generic, no agent logic.
+
+```sh
+muxscope live start "Squats" --subtitle "Set 3 of 5" --progress 3/5 --icon figure.strengthtraining
+muxscope live update --countdown 90s --status "Rest" --tone accent
+muxscope live update --subtitle "Set 4 of 5" --progress 4/5 --count-up
+muxscope live end [--after 5m]
+```
+
+- One activity per caller (the agent's conversation; a plugin's own id), so `update`
+  and `end` need no id. Start again replaces. At most 4 at once worker-wide; a fifth is
+  refused with a message.
+- Worker methods `live_set {content}` and `live_end {dismiss_ms?}`, a `live` event, and
+  `live` listing, through the same caller routing as `alert`. Plugins call the same
+  methods, so a plugin can publish one (`docs/protocol.md`).
+- Ends on its own when the agent's process exits, and after 8 hours (Apple's limit).
+- `muxscope timer` stays as is: it rings. The coach runs both, `live update --countdown
+  90s` for the lock screen and `timer 90s` for the sound. The `muxscope-alerts` skill
+  (and `muxscope`) teach it.
+
+## Status activity: when it runs
+
+**Decide** D1. Recommended: it starts when any agent starts working or needs the owner,
+and ends 2 minutes after everything is ready or idle (so a quick next turn does not
+flicker it), with a dismissal of 15 minutes so the final "all ready" stays readable.
+Muted agents count only while they need the owner.
+
+- Starts with **push-to-start** (iOS 17.2+), so it works with the app closed; while the
+  app is in the foreground it starts locally instead and sends its token.
+- **8 hours**: at 7h45m of a running activity, messaging ends it and push-starts a new
+  one with the same content.
+- **Budget**: content is coalesced: at most one push per 20 s, priority 5 (not
+  budgeted against high priority). Priority 10, sent at once, only when something
+  newly needs the owner (a question or approval opens, the top agent changes to one
+  that asks). `NSSupportsLiveActivitiesFrequentUpdates` in the app's Info.plist raises
+  the budget. Every push sets `stale-date` 30 minutes out, so a lost update shows as
+  stale rather than wrong. Pushes that would not change the content are not sent.
+- Lock-screen text follows `[plugins.messaging.app.apns] preview`: off, the question
+  text becomes "Question waiting" (**Decide** D4).
+- iPad: same; Dynamic Island only exists on iPhone.
+
+## Server: messaging
+
+New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type.
+
+- Tokens on the device record (`app_devices`): `live_start_token` (push-to-start, one
+  per device and attributes type) and `live_tokens {activity_id → update token}`. New
+  app frames: `live_token {kind:"start"|"update", token, activity?}` and `live_ended
+  {activity}` (the owner swiped it away). `docs/app-protocol.md` documents them; old
+  app builds just never send them.
+- The status content comes from what messaging already keeps for the app: chat states,
+  open questions and approvals with their text, topics. The ordering matches the
+  dashboard's Needs you lane (oldest question first). Agent content comes from the
+  worker's `live` event; messaging maps the conversation to the chat's topic for the tap.
+- One coalescer per device and activity: last content, last sent, next allowed send,
+  priority wanted, a 1 s tick. It owns the 8 h rotation and the end delay.
+- APNs: `apns-push-type: liveactivity`, `apns-topic: <bundle>.push-type.liveactivity`,
+  `apns-priority` 5 or 10, the existing token JWT (the APNs key `9UL66394J9` already
+  covers it). Payload `aps {timestamp, event: start|update|end, content-state,
+  stale-date, dismissal-date?, relevance-score, attributes-type, attributes, alert}`;
+  `alert` is required on start and only lights the screen when something needs the
+  owner. `410`/`BadDeviceToken` drops that token, as now.
+- Device tokens and sending stay in the one `app-push` thread, its loop watched like
+  today; every request keeps curl's 15 s limit.
+- Tests reach a loopback mock: `deliver` takes its base URL from the settings struct,
+  which a test builds with `http://127.0.0.1:PORT` (curl `--http2-prior-knowledge`);
+  config can't set it.
+
+### Update path
+
+**Decide** D3. A push-started activity's own update token is created on the phone, and
+iOS wakes the app briefly to hand it over. The app sends it over its connection; with the
+phone off the tailnet at that moment, the server can't update or end that activity until
+the app next connects (stale-date and the 8 h limit bound the damage).
+
+- **Per-activity tokens** (recommended for this round): iOS 17.2+, no portal change.
+- **Broadcast channels** (iOS 18+): messaging creates one APNs channel per device and
+  kind, start pushes name it, updates go to the channel, so no token has to come back.
+  Needs the Broadcast capability on both app App IDs (developer portal; invalidates their
+  profiles, which `profiles.py` recreates) and APNs's channel management API. Worth it
+  only if tokens prove unreliable on the owner's phone.
+
+## iOS
+
+- New target `MuxscopeWidgets` (widget extension, `com.apple.widgetkit-extension`),
+  WidgetKit + ActivityKit, an `ActivityConfiguration` with lock-screen, expanded,
+  compact, and minimal views for both kinds. iOS 17.0 deployment as now; push-to-start
+  code under `@available(iOS 17.2, *)`.
+- Shared code: a MuxscopeKit library `LiveActivity` (plain Foundation + ActivityKit, like
+  `ShareQueue`): the attributes, `ContentState` (the generated wire type), and the views,
+  so the app can draw them too (and isim can shoot them).
+- App: `NSSupportsLiveActivities` and `NSSupportsLiveActivitiesFrequentUpdates` in
+  Info.plist; `Model/LiveActivities.swift` watches `pushToStartTokenUpdates`,
+  `activityUpdates`, and each activity's `pushTokenUpdates` and state, sends
+  `live_token`/`live_ended`, and resends tokens on every connect. A Settings row: Live
+  Activities on/off (and D1's choice if the owner wants it there). iOS's own per-app
+  switch in Settings also turns them off.
+- Tap: `widgetURL` to `muxscope://topic/ID`, handled as today.
+
+### Signing and CI: what's needed
+
+| Item | Who | How |
+|---|---|---|
+| App IDs `dev.gngeorgiev.muxscope.widgets` and `dev.gngeorgiev.muxscope.dev.widgets` | agent | ASC API `POST /v1/bundleIds` with the Admin key we already use. No capabilities: Live Activities is an Info.plist key, not an entitlement, and the widget needs no push or App Group. |
+| Profiles: widgets ad hoc (owner iPhone) and widgets App Store | agent | `profiles.py` gets two rows; the existing four stay valid (no capability changes on the app IDs). |
+| CI identity secrets | agent | `set-signing-secret.py` adds `widget_profile` to `IOS_SIGNING_ADHOC` and `IOS_APPSTORE_SIGNING`; `ci-sign.sh` unpacks it to `widget.mobileprovision`; `sign-ipa.sh` signs `PlugIns/MuxscopeWidgets.appex`, checks it's the app's ID plus `.widgets`, and leaves it out without a profile, as with share. |
+| App's push | none | The app's existing `aps-environment` and APNs key serve live-activity pushes. |
+| Broadcast capability | owner, only with D3 = channels | Developer portal, Push Notifications on both app App IDs. |
+| App Group on the widget | owner, only with D6 = images | Portal, as for the share extension. |
+
+So with the recommended choices the owner does nothing in the portal. TestFlight takes
+the new extension in the same IPA; no review step is involved for internal testers.
+
+`ios/scripts/linux-check.sh` builds and links the widget extension too, and
+`project.yml` gets the target, embedded in the app like `MuxscopeShare`.
+
+## Tests
+
+- Kit: `live.rs` bounds and validation, the size check, round trips; `fixtures/kit`
+  cases replayed by the Swift side.
+- Worker: `live_set`/`live_end` caller routing, the 4-activity cap, ending with the
+  process; the CLI's parsing (`--countdown 90s`, `--progress 3/5`).
+- Messaging: the coalescer and budget (fake clock: bursts merge, priority 10 only on a
+  new ask, unchanged content not sent, 7h45m rotation, end delay), status content from
+  fixture chats (preview on and off, mutes), APNs payloads and headers against a
+  loopback mock (never Apple), token drop on 410.
+- `tests/app_live_activity.py` (in `tests/map.toml`): owned worker, real messaging, a
+  paired stand-in device sending tokens, a loopback APNs mock; an owned agent runs
+  `muxscope live start/update/end` and a fixture agent asks a question; checks each push.
+- iOS: MuxscopeKit tests decode the content state; isim shoots the views through a
+  `-UITestScenario liveactivity` screen that draws them in the app. isim cannot run
+  WidgetKit, the lock screen, or the island, and can't prove push-to-start: the first
+  real check is a TestFlight/ad hoc build on the owner's phone.
+
+## Order of work
+
+Schema in the kit and wire → worker store and CLI → messaging (tokens, coalescer, APNs)
+→ iOS widget and token flow → signing scripts and profiles → skills and docs. Kit +
+worker and the iOS widget can go in parallel once the schema is committed.
+
+## Decisions for the owner
+
+- **D1 When the status activity runs.** (a) while any agent works or needs you, ends 2
+  min after all are quiet (recommended); (b) only while something needs you; (c) off
+  by default, a Settings switch.
+- **D2 Agent activities and status together.** (a) separate activities, the agent's
+  ranked higher so it takes the island while it runs, status stays on the lock screen
+  (recommended); (b) an agent's content replaces the status activity while it runs.
+- **D3 Update path.** (a) per-activity tokens, no portal step (recommended); (b)
+  broadcast channels, more reliable off-tailnet, portal step and iOS 18+.
+- **D4 Question text on the lock screen.** (a) follow the push `preview` setting
+  (recommended); (b) never, always "Question waiting".
+- **D5 How many agent activities at once.** (a) 4 worker-wide (recommended); (b) 1, a new
+  one replaces the old.
+- **D6 Images in agent activities.** (a) symbols only (recommended); (b) small images,
+  needing an App Group on the widget's App ID (portal step).
