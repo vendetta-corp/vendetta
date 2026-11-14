@@ -3,14 +3,14 @@ import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, 
 import { useEffect } from "react";
 import { machineDown, stateLabel } from "../kit/models";
 import { type HistoryEntry, historyMatches, shownEntry } from "../kit/support";
-import { isManager } from "../kit/teams";
+import { isManager, memberTags } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Empty, Menu, type MenuItem, DeletesIn, EphemeralMark, KeptMark, MachineMark, MutedMark, TeamTags, SkeletonRows, Spinner, StateDot, cx, separator, useMenu, ChatMark, age, ManagerMark, ProjectBar, ProviderIcon } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark } from "./Sharing";
 import { groupTitle } from "../kit/sharing";
 import { highlight } from "./TopicRow";
-import { deleteConfirmation } from "./chatActions";
+import { deleteConfirmation, withManagerItems } from "./chatActions";
 
 export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
@@ -32,7 +32,8 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   const remove = () => onConfirm(deleteConfirmation([{ ...(chat ? { topic: chat } : { conversationKey: entry.conversationKey }), title: entry.title }]));
   const ephemeraling = useApp((s) => s.ephemeraling.has(chat ?? entry.conversationKey));
   const keep = () => void store.keepAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.kept);
-  const items: MenuItem[] = [
+  const leads = useApp((s) => (live && entry.topic && !s.simple ? memberTags(s.state, entry.topic).map((t) => `${t.id}\t${t.name}`).join("\n") : ""));
+  const items: MenuItem[] = withManagerItems([
     ...(entry.exited ? [{ label: "Resume", icon: <Play size={15} />, disabled: !!deleting, onSelect: open }] : live ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open }] : []),
     // Without a key there is no conversation to keep.
     ...((entry.conversationKey || chat) && !master
@@ -43,7 +44,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         ]
       : []),
     ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: remove }] : []),
-  ];
+  ], leads, live && !entry.exited ? 1 : undefined);
   // A finger's swipe to the left, as the iOS history: Resume and Delete for an ended conversation, and Keep.
   const swipe = useSwipeActions({
     trailing: deleting

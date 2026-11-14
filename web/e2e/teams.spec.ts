@@ -703,3 +703,51 @@ test("tags that are no buttons look like none: Manager, declared, and a chat's s
   await plain(".declared-mark");
   await plain(".project-file__state");
 });
+
+// A member's manager on its row's details line opens the manager's chat only where it is drawn:
+// a press just past its last letter, just below it, or on the dot before it opens the row's own.
+for (const touch of [false, true]) {
+  test.describe(touch ? "on a touch screen" : "with a mouse", () => {
+    if (touch) test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test("History: the member tag's drawn glyph and names open its manager, nothing around them", async ({ page }) => {
+      const press = async (x: number, y: number) => (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+      const history = (title: string) => page.locator(".row--history").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
+      const cases: [string, (names: DOMRect, tag: DOMRect) => [number, number], RegExp][] = [
+        ["just past its last letter", (n) => [n.right + 3, n.top + n.height / 2], /#\/topic\/t1$/],
+        ["just below it", (n) => [n.left + n.width / 2, n.bottom + 3], /#\/topic\/t1$/],
+        ["on the dot before it", (_, t) => [t.left + 3, t.top + t.height / 2], /#\/topic\/t1$/],
+        ["on its names", (n) => [n.left + n.width / 2, n.top + n.height / 2], /#\/topic\/t2$/],
+        ["on its glyph", (n, t) => [t.left + (n.left - t.left) - 6, n.top + n.height / 2], /#\/topic\/t2$/],
+      ];
+      for (const [place, at, opens] of cases) {
+        await open(page, "#/");
+        await page.getByRole("radio", { name: "History" }).click();
+        const tag = history("Web client parity").locator(".team-tag--member");
+        await expect(tag).toBeVisible();
+        const names = (await tag.locator(".team-tag__names").evaluate((el) => el.getBoundingClientRect().toJSON())) as DOMRect;
+        const box = (await tag.evaluate((el) => el.getBoundingClientRect().toJSON())) as DOMRect;
+        const [x, y] = at(names, box);
+        await press(x, y);
+        await expect(page, `a press ${place}`).toHaveURL(opens);
+      }
+    });
+  });
+}
+
+test("a member's row menu opens its manager", async ({ page }) => {
+  await open(page, "#/");
+  await page.getByRole("radio", { name: "History" }).click();
+  const history = (title: string) => page.locator(".row--history").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
+  await history("Web client parity").click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Open manager");
+  await menu.getByRole("menuitem", { name: "Open manager" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t2$/);
+  // The chat list's own menu has it too, where the row is away from its manager: as a search lists it.
+  await page.getByRole("radio", { name: "Chats" }).click();
+  await page.getByLabel("Search chats").fill("Changelog");
+  const alone = page.locator(".sidebar .row", { has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) }).filter({ has: page.locator(".team-tag--member") });
+  await alone.click({ button: "right" });
+  await expect(page.getByRole("menu").getByRole("menuitem", { name: "Open manager" })).toBeVisible();
+});
