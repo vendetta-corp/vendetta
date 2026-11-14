@@ -2090,6 +2090,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-dashboard"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muxscope-app-wire",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "muxscope-dictation"
 version = "0.1.0"
 dependencies = [

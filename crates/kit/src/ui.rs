@@ -121,7 +121,7 @@ pub fn passes(node: &Value, filter: &Filter, search: &Matcher) -> bool {
     }
     let query = filter.query.trim();
     if !query.is_empty()
-        && let Some(texts) = node.get("search")
+        && let Some(texts) = node.get("search").filter(|texts| texts.is_array())
     {
         return strings(texts).any(|text| search.matches(text));
     }
@@ -223,7 +223,7 @@ mod tests {
             "lane": {"kind": "lane", "count": "visible", "children": ["one", "two", "three", "missing"]},
             "one": {"kind": "agent", "facets": {"project": ["web"], "team": ["m1", "m0"]}, "search": ["Fix the login"]},
             "two": {"kind": "agent", "facets": {"project": ["api"], "team": []}, "search": ["Écrire la doc"]},
-            "three": {"kind": "text", "text": "always"},
+            "three": {"kind": "header", "search": true},
         }));
         let all = visible(&held, &Filter::default());
         assert!(all.hidden.is_empty());

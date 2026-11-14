@@ -1,0 +1,19 @@
+[package]
+name = "muxscope-dashboard"
+version = "0.1.0"
+edition = "2024"
+description = "The Muxscope apps' Overview, as a plugin page"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-dashboard"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+muxscope-app-wire = { path = "../../crates/app-wire" }
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-ui-common = { path = "../../crates/ui-common" }

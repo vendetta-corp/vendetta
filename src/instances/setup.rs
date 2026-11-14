@@ -69,6 +69,7 @@ impl Person<'_> {
         let text = format!(
             "[master]\nproject = \"{}\"\n{}\n\
              [plugins.messaging.app]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
+             [plugins.dashboard]\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
             if self.master { MASTER } else { "" },
             // Off, their Master's project is kept for it, out of their lists.
@@ -268,6 +269,7 @@ mod tests {
         assert_eq!(config.machines.checkouts, root.join("home/projects"));
         assert_eq!(config.master.project, MASTER);
         assert!(!config.plugins["host-tmux"].enabled);
+        assert!(config.plugins["dashboard"].enabled);
         assert_eq!(
             config.plugins["github"].settings::<toml::Table>().unwrap()["client_id"].as_str(),
             Some("Iv1.abc")
