@@ -167,7 +167,7 @@ final class MarkSendFlowTests: XCTestCase {
     func testARestartSettlesASendAcceptedMeanwhile() async throws {
         let first = model()
         first.start()
-        _ = await wait { first.isOnline }
+        _ = await wait { first.isOnline && first.synced }
         MockSocket.rejectsMarks = true
         let (send, clip, client) = prepare(first)
         first.postMarks(send, pictures: [(picture, [1])], clientId: client)

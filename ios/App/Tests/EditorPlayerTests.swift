@@ -35,7 +35,7 @@ final class EditorPlayerTests: XCTestCase {
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
         model.start()
         let deadline = Date().addingTimeInterval(5)
-        while !model.isOnline && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        while !(model.isOnline && model.synced) && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         return model
     }
 

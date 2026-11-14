@@ -41,7 +41,7 @@ final class VideoHandoverTests: XCTestCase {
         models.append(model)
         model.start()
         let deadline = Date().addingTimeInterval(5)
-        while !model.isOnline && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        while !(model.isOnline && model.synced) && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         return model
     }
 
