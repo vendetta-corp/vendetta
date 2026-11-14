@@ -4,7 +4,7 @@
 
 ## Using the chooser
 
-Press **Alt+s** ([set it up](terminals.md)), or run `muxscope` in any terminal. Agents
+Press **Alt+s** ([set it up](terminals.md)), or run `muxscope-tui` in any terminal. Agents
 outside every host are listed too (see [Without a host](#without-a-host)). tmux is the
 server in [`[plugins.host-tmux]`](terminals.md#tmux).
 

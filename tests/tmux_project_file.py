@@ -28,6 +28,7 @@ import owned_worker  # noqa: E402
 from project_file import FAKE  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
 SHOW = '--screens' in sys.argv
 
 FILE = '''
@@ -164,7 +165,7 @@ def main():
             config.write_text('icons = "text"\ntui.refresh_ms = 250\n')
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
                            'env', f'XDG_STATE_HOME={state}', f'XDG_CONFIG_HOME={config_home}',
-                           str(BINARY), '--socket', socket, '--client', client_name,
+                           str(TUI), '--socket', socket, '--client', client_name,
                            '--config', str(config))
             tmux('switch-client', '-c', client_name, '-t', chooser)
 

@@ -1,12 +1,12 @@
 //! The chooser: tree, selection, search, jump hints, commands, help, and rendering.
 
 use crate::{
-    chooser_config::{Config, Expand, Focus, Sort, View},
     chooser_layout::Panel,
+    config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
+    host::{Hosts, KeyPress, Pane, Pin, TerminalRef, Typed},
     keys::Action,
     preview::{Preview, Scroll},
-    tui_host::{Hosts, KeyPress, Pane, Pin, TerminalRef, Typed},
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -426,7 +426,7 @@ fn archive_location(
             pane.managed_project.is_none()
                 && pane.window_index == index
                 && !pane.dead
-                && (!pane.agents.is_empty() || !crate::tui_host::is_shell(&pane.command))
+                && (!pane.agents.is_empty() || !crate::host::is_shell(&pane.command))
         })
     {
         return None;
@@ -1517,7 +1517,7 @@ impl App {
             self.error = "Select a window whose agent runs in a tmux pane.".into();
             return;
         };
-        match crate::tui_host::pinned(&pane) {
+        match crate::host::pinned(&pane) {
             Ok(target) => {
                 self.interaction = Some(target);
                 self.preview_scroll = Scroll::default();

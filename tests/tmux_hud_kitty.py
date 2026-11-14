@@ -21,6 +21,7 @@ import time
 import owned_worker
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
 PLUGIN = BINARY.with_name('muxscope-hud-kitty')
 SERVER = f'codex-tui-muxscope-hud-kitty-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
@@ -316,7 +317,7 @@ while True:
         print('PASS real terminal rectangle, colored state/provider icons, titles, and narrow rendering')
 
         chooser = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'chooser-test', '-P', '-F', '#{pane_id}',
-                       str(BINARY), '--socket', socket, '--client', client_name, '--config', str(config))
+                       str(TUI), '--socket', socket, '--client', client_name, '--config', str(config))
         wait_for(lambda: 'MUXSCOPE' in tmux('capture-pane', '-p', '-t', chooser), 'chooser did not render')
 
         def history_rows():
@@ -360,7 +361,7 @@ while True:
         registry = data.with_suffix('.choosers')
         wait_for(lambda: not list(registry.glob('*.json')), 'chooser registration did not clean up')
         for killed in (False, True):
-            popup = subprocess.Popen([str(BINARY), '--socket', socket, '--client', client_name,
+            popup = subprocess.Popen([str(TUI), '--socket', socket, '--client', client_name,
                                       '--config', str(config), 'popup'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             popups.append(popup)
             record = wait_for(lambda: next(iter(registry.glob('*.json')), None), 'popup did not register')

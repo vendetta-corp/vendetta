@@ -1,10 +1,10 @@
 //! The chooser's new-agent dialog: provider, model, effort, and team members.
 
-use crate::tui_host::Hosts;
+use crate::host::Hosts;
 use crate::{
     dialog,
+    host::LaunchReceipt,
     keys::{Action, Keys},
-    tui_host::LaunchReceipt,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
@@ -39,7 +39,7 @@ pub(crate) struct Launched {
 /// here: it opens through `open_machine`, the worker's `focus_machine_agent`.
 fn launched(
     value: &serde_json::Value,
-    open_machine: impl FnOnce(&str) -> anyhow::Result<crate::tui_host::TerminalRef>,
+    open_machine: impl FnOnce(&str) -> anyhow::Result<crate::host::TerminalRef>,
 ) -> anyhow::Result<Launched> {
     let warning = (value["briefed"] == false).then(|| {
         let reason = value["brief_error"].as_str().unwrap_or("no reason given");

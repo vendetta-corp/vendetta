@@ -2020,17 +2020,13 @@ dependencies = [
 name = "muxscope"
 version = "0.1.0"
 dependencies = [
- "ab_glyph",
  "anyhow",
  "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "clap",
  "crossterm",
- "flate2",
- "futures-core",
  "libc",
- "muxscope-app-wire",
  "muxscope-credentials",
  "muxscope-host",
  "muxscope-kit",
@@ -2040,7 +2036,6 @@ dependencies = [
  "muxscope-tmux",
  "muxscope-ui-common",
  "png",
- "ratatui",
  "regex",
  "serde",
  "serde_json",
@@ -2479,6 +2474,33 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "ureq",
+]
+
+[[package]]
+name = "muxscope-tui"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "crossterm",
+ "flate2",
+ "futures-core",
+ "muxscope-app-wire",
+ "muxscope-host",
+ "muxscope-protocol",
+ "muxscope-schedule",
+ "muxscope-tmux",
+ "muxscope-ui-common",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tui-term",
 ]
 
 [[package]]

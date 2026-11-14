@@ -1,0 +1,36 @@
+[package]
+name = "muxscope-tui"
+version = "0.1.0"
+edition = "2024"
+description = "The Muxscope chooser in the terminal: a client of the worker and the terminal hosts"
+repository = "https://git.example.com/gngeorgiev/muxscope"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-tui"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+flate2.workspace = true
+futures-core.workspace = true
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tui-term.workspace = true
+muxscope-app-wire = { path = "../../crates/app-wire" }
+muxscope-host = { path = "../../crates/host" }
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-schedule = { path = "../../crates/schedule" }
+muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+muxscope-tmux = { path = "../../crates/tmux" }
+tempfile.workspace = true

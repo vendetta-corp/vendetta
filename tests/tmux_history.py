@@ -23,6 +23,7 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
+TUI = BINARY.with_name('muxscope-tui')
 SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
@@ -198,7 +199,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             global chooser
             config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + extra + '\n'
                               + owned_worker.TREE_LAYOUT)
-            command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)]
+            command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(TUI), "--socket", socket, "--client", client_name, "--config", str(config)]
             if focus:
                 command.extend(['--focus', focus])
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", *command)

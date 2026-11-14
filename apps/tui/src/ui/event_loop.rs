@@ -746,12 +746,7 @@ fn load_file_open() -> HashMap<String, bool> {
 /// per pane and size, again after a while if it still is not: a client that
 /// showed its window meanwhile sized it back. Hosts leave panes they may not
 /// size as they are, and a failure leaves the preview showing the pane as is.
-fn fit_preview(
-    app: &mut App,
-    hosts: &crate::tui_host::Hosts,
-    pane: &TerminalRef,
-    size: (u16, u16),
-) {
+fn fit_preview(app: &mut App, hosts: &crate::host::Hosts, pane: &TerminalRef, size: (u16, u16)) {
     let area = app.preview_area;
     if area.is_empty() || size == (area.width, area.height) {
         return;

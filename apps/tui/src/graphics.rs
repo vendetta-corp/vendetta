@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::tui_host::Hosts;
+use crate::host::Hosts;
 
 const PLACEHOLDER: &str = "\u{10eeee}\u{305}\u{305}\u{10eeee}\u{305}\u{30d} ";
 

@@ -1,27 +1,27 @@
 # Chooser
 
-Rules for the chooser: `src/ui.rs`, the `*_ui.rs` screens, `src/chooser_layout.rs`, `src/keys.rs`, `src/preview.rs`, `src/navigation.rs`, `src/history.rs`, `src/visibility.rs`, `crates/ui-common`.
+Rules for the chooser, `muxscope-tui` (`apps/tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/visibility.rs`, `crates/ui-common`. `muxscope` with no command prints its help; the hosts' chooser, history, and overview keys run `muxscope-tui` beside it, their navigation keys `muxscope`.
 
 ## Files
 
-- `src/ui.rs` and `src/ui/`: the chooser's state and tree; `event_loop.rs` (background reads, polling, capture, drawing, events), `keys.rs` (what keys, pastes, and clicks do), `rebuild.rs` (rows from what the worker lists), `draw.rs` (rendering), and `screen.rs`, the `Screen` trait the dialogs and the tasks and schedules screens implement.
-- `src/chooser_config.rs`: `[tui]`, the chooser's settings, with the shared `icons` and `[master]`; the worker ignores `[tui]`.
-- `src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
-- `src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`muxscope-protocol`, `muxscope-schedule`, `muxscope-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
-- `src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
-- `src/tui_host.rs`: the chooser's `muxscope_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
-- `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
-- `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
-- `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.
-- `src/canvas.rs` and `src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
+- `apps/tui/src/ui.rs` and `apps/tui/src/ui/`: the chooser's state and tree; `event_loop.rs` (background reads, polling, capture, drawing, events), `keys.rs` (what keys, pastes, and clicks do), `rebuild.rs` (rows from what the worker lists), `draw.rs` (rendering), and `screen.rs`, the `Screen` trait the dialogs and the tasks and schedules screens implement.
+- `apps/tui/src/config.rs`: `[tui]`, the chooser's settings, with the shared `icons` and `[master]`; the worker ignores `[tui]`.
+- `apps/tui/src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
+- `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`muxscope-protocol`, `muxscope-schedule`, `muxscope-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
+- `apps/tui/src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
+- `apps/tui/src/host.rs`: the chooser's `muxscope_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
+- `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
+- `apps/tui/src/tasks_ui.rs` and `apps/tui/src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
+- `src/overview.rs` and `apps/tui/src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.
+- `src/canvas.rs` and `apps/tui/src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
 - `src/navigation.rs`: the CLI's navigation (`master-focus`, `agent-focus`, `last-agent`, `agents-layout`): the worker's `master_location`, `agent_location`, and `previous_agent` name the pane, and the command shows it; the worker's `open_project` opens a project header's session for the chooser.
 - `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser registration records (the worker reads them), Hyprland access (`desktop.rs`, and `hyprland.rs`, its request socket), runtime files, and the plugin feed shared by the chooser and presentation plugins.
-- `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
+- `src/visibility.rs`: Master-key forwarding to a registered chooser over the shared visibility records; the chooser registers through `muxscope_ui_common::visibility::Chooser`.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
-- `src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
-- `src/preview.rs`: terminal emulator and viewport scrolling.
-- `src/chooser_config.rs`, `src/keys.rs`, and `config.example.toml`: the chooser's configuration, shortcuts, and defaults.
+- `apps/tui/src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
+- `apps/tui/src/preview.rs`: terminal emulator and viewport scrolling.
+- `apps/tui/src/config.rs`, `apps/tui/src/keys.rs`, and `config.example.toml`: the chooser's configuration, shortcuts, and defaults.
 
 ## Behavior to preserve
 
@@ -99,7 +99,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   select by default and Enter opens; `confirm_jumps = false` opens immediately.
 - Relative hints default on: selection is 0, following visible rows are 1, 2, 3,
   wrapping through rows above. Freeze the hint mapping while a hint is being typed.
-- Route keyboard actions through `src/keys.rs`. Derive help and footer keys from
+- Route keyboard actions through `apps/tui/src/keys.rs`. Derive help and footer keys from
   configuration and exclude bound characters from hint prefixes. Keep text input
   separate from ordinary commands.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks

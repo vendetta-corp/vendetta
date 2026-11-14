@@ -17,6 +17,7 @@ import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
+TUI = BINARY.with_name('muxscope-tui')
 SERVER = f"codex-tui-muxscope-smoke-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
@@ -77,7 +78,7 @@ def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, ke
     relative = "" if relative_jumps is None else f"tui.relative_jumps = {str(relative_jumps).lower()}\n"
     config.write_text(f'tui.view = "all"\nicons = "text"\ntui.expand = "{"panes" if expanded else "sessions"}"\ntui.sort = "name"\ntui.refresh_ms = 250\n' + confirmation + relative + f"\n[tui.history]\nenabled = {str(history).lower()}\n[tui.compact]\nmode = '{compact}'\n" + ("\n[tui.keys]\n" + keys if keys else "") + "\n" + layout)
     tmux("switch-client", "-c", client_name, "-t", "chooser-home")
-    arguments = [str(BINARY), "--socket", socket, "--config", str(config)]
+    arguments = [str(TUI), "--socket", socket, "--config", str(config)]
     if origin_client:
         arguments += ["--client", client_name]
     if inherited_pane is not None:

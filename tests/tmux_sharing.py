@@ -268,7 +268,7 @@ def main():
 
     def open_chooser(focus=None):
         command = ['env', f'XDG_STATE_HOME={env["XDG_STATE_HOME"]}', f'XDG_RUNTIME_DIR={runtime_dir}',
-                   str(binary), '--socket', str(tmux_socket), '--client', client_name,
+                   str(binary.with_name("muxscope-tui")), '--socket', str(tmux_socket), '--client', client_name,
                    '--config', str(chooser_config)]
         if focus:
             command += ['--focus', focus]

@@ -147,7 +147,7 @@ def main():
                               + owned_worker.TREE_LAYOUT
                               + ('[tui.keys]\nnew_session = ["F6"]\nconfirm = ["F7"]\n'
                                  if remapped else ''))
-            args = [str(binary), '--socket', socket, '--client', origin, '--config', str(config)]
+            args = [str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', origin, '--config', str(config)]
             if chooser is None:
                 chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}',
                                '-s', 'chooser', '-c', str(root), '-x', '160', '-y', '44', *args)

@@ -229,7 +229,8 @@ pub(crate) fn popup(
     hosts.popup(viewport, title, &command)
 }
 
-/// The chooser's argv, for `viewport` or for none.
+/// The chooser's argv (`muxscope-tui` beside this binary), for `viewport` or
+/// for none.
 pub(crate) fn chooser_command(
     hosts: &Hosts,
     viewport: Option<&str>,
@@ -238,7 +239,10 @@ pub(crate) fn chooser_command(
     overview: bool,
 ) -> Result<Vec<String>> {
     let mut command = vec![
-        std::env::current_exe()?.to_string_lossy().into_owned(),
+        std::env::current_exe()?
+            .with_file_name("muxscope-tui")
+            .to_string_lossy()
+            .into_owned(),
         "--socket".to_owned(),
         hosts.socket().to_string_lossy().into_owned(),
     ];

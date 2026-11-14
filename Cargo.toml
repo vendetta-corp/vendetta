@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/*", "plugins/*"]
+members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "plugins/messaging", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard"]
+default-members = [".", "apps/tui", "plugins/messaging", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -41,22 +41,18 @@ tempfile = "3"
 name = "muxscope"
 version = "0.1.0"
 edition = "2024"
-description = "An agent chooser for tmux with live Codex, omp, Claude Code, OpenCode, Gemini, and Aider status"
+description = "The Muxscope worker, scheduler, and CLI, with live Codex, omp, Claude Code, OpenCode, Gemini, and Aider status"
 repository = "https://git.example.com/gngeorgiev/muxscope"
 license = "AGPL-3.0-only"
 
 [dependencies]
-ab_glyph.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true
 crossterm.workspace = true
-flate2.workspace = true
-futures-core.workspace = true
 libc.workspace = true
-muxscope-app-wire = { path = "crates/app-wire" }
 muxscope-host = { path = "crates/host" }
 muxscope-media = { path = "crates/media" }
 muxscope-kit = { path = "crates/kit" }
@@ -65,7 +61,6 @@ muxscope-credentials = { path = "crates/credentials" }
 muxscope-schedule = { path = "crates/schedule" }
 muxscope-ui-common = { path = "crates/ui-common" }
 png.workspace = true
-ratatui.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

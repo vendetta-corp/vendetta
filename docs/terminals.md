@@ -6,7 +6,7 @@ chooser, its keys, the overview, and the apps are the same in all of them.
 | Setup | What shows the chooser | Where agents run | Over SSH |
 |---|---|---|---|
 | [tmux](#tmux) | tmux's popup, in any terminal | tmux panes, which outlive the terminal | Works, with the same keys |
-| [Kitty](#kitty) | A floating Kitty panel | Kitty windows, which close with Kitty | Run `muxscope` by hand; preview and type only |
+| [Kitty](#kitty) | A floating Kitty panel | Kitty windows, which close with Kitty | Run `muxscope-tui` by hand; preview and type only |
 | [Both](#kitty-and-tmux) | Kitty on the desktop, tmux over SSH | Your choice | Works, with the same keys |
 
 Agents you start by hand stay where you started them, in any terminal. With no
@@ -114,7 +114,7 @@ What differs from tmux:
   Kitty window.
 - **Launches need a desktop.** If Kitty isn't running, a schedule or the Master starts
   it. With no display, the launch fails and says so.
-- **Over SSH**, run `muxscope` by hand. **Shift+Enter** types into a Kitty agent's preview;
+- **Over SSH**, run `muxscope-tui` by hand. **Shift+Enter** types into a Kitty agent's preview;
   **Enter** can't bring a desktop window to you.
 - **Sessions keep their names.** `R` renames tabs and windows, not sessions.
 - **The chooser floats** on Hyprland and other compositors with layer-shell panels. On

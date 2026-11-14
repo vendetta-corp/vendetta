@@ -26,6 +26,7 @@ parser.add_argument("--kitty", action="store_true", help="Check Kitty graphics p
 parser.add_argument("--binary", type=Path, default=Path.home() / ".local/bin/muxscope")
 args = parser.parse_args()
 BINARY = args.binary
+TUI = BINARY.with_name('muxscope-tui')
 SESSION = f"codex-tui-muxscope-live-{os.getpid()}"
 # Provider badges in text and Nerd Font form, for whichever agents are live.
 BADGES = ("Codex", "pi", "Claude", "OpenCode", "Gemini", "Aider",
@@ -110,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: next((line for line in tmux("list-clients", "-F", "#{client_name}").splitlines()
                                              if line == tty), None), "temporary client did not attach")
-        command = [str(BINARY), "--socket", SOCKET, "--client", client_name, "--focus", "tree"]
+        command = [str(TUI), "--socket", SOCKET, "--client", client_name, "--focus", "tree"]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen() and "AGENTS" in screen(), "installed default view did not render")
@@ -259,7 +260,7 @@ for count in range(900):
             preview_config = Path(temp) / "preview-config.toml"
             preview_config.write_text('tui.view = "all"\n' + owned_worker.TREE_LAYOUT)
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "preview-chooser",
-                           str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(preview_config))
+                           str(TUI), "--socket", SOCKET, "--client", client_name, "--config", str(preview_config))
             tmux("switch-client", "-c", client_name, "-t", chooser)
             wait_for(lambda: "MUXSCOPE" in screen(), "tree chooser did not render")
             key("/")
@@ -320,7 +321,7 @@ for count in range(900):
         history_env.pop("MUXSCOPE_CONFIG", None)
         with owned_worker.worker(BINARY, SOCKET, history_config, history_env, Path(temp) / "history-worker.log"):
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
-                           "env", "XDG_STATE_HOME=" + str(history_state), str(BINARY), "--socket", SOCKET, "--client", client_name)
+                           "env", "XDG_STATE_HOME=" + str(history_state), str(TUI), "--socket", SOCKET, "--client", client_name)
             tmux("switch-client", "-c", client_name, "-t", chooser)
             wait_for(lambda: "Activity history" in screen() and "History live fixture" in screen(), "live history fixture missing")
             key("g")
@@ -353,7 +354,7 @@ for count in range(900):
         jump_config = Path(temp) / "jump-config.toml"
         # All sessions: the jump targets are plain terminals, not agents.
         jump_config.write_text('tui.view = "all"\n[tui.history]\nenabled = false\n' + owned_worker.TREE_LAYOUT)
-        command = [str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)]
+        command = [str(TUI), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen(), "direct-jump chooser did not render")

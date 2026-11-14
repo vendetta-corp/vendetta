@@ -97,7 +97,7 @@ while True:
         client_name = os.ttyname(slave)
         wait_for(lambda: client_name in tmux('list-clients', '-F', '#{client_name}'), 'no test client')
         chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}',
-                       str(binary), '--socket', socket, '--client', client_name, '--config', str(config))
+                       str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
         wait_for(lambda: 'MUXSCOPE' in screen(), 'chooser did not render')
         tmux('send-keys', '-t', chooser, '/')
         tmux('send-keys', '-t', chooser, '-l', 'animated-fixture')

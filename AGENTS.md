@@ -9,7 +9,8 @@ messaging is explicitly configured.
 
 ## Map
 
-- `src/`: the `muxscope` binary: worker, scheduler, chooser, and CLI. Each file starts with a `//!` line saying what it holds.
+- `src/`: the `muxscope` binary: worker, scheduler, and CLI. Each file starts with a `//!` line saying what it holds.
+- `apps/tui`: `muxscope-tui`, the chooser: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something).
 - `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `muxscope` skills (`skills/`), prompts, and units.
@@ -31,7 +32,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | dictation and speech: `plugins/dictation*`, `plugins/speech`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
 | `plugins/claude-proxy`, `src/claude_proxy.rs`, shared skills and MCP servers | `plugins/claude-proxy/AGENTS.md` |
 | `plugins/tailscale`, `src/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
-| the chooser: `src/ui.rs`, `src/*_ui.rs`, layout, keys, preview, history, `crates/ui-common` | `docs/dev/chooser.md` |
+| the chooser: `apps/tui`, `crates/ui-common` | `docs/dev/chooser.md` |
 | agents: discovery, providers, launch, control, CLI, teams, mutes, auto-delete, schedules, webhooks | `docs/dev/agents.md` |
 | people, instances, sharing, machines, providers, `plugins/github` | `docs/dev/people.md` |
 | worker, control socket, plugin supervision, services, `crates/protocol`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |

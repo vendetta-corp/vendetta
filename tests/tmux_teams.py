@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 for name in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'MUXSCOPE_NATIVE_FIXTURE', 'NO_COLOR'):
     ENV.pop(name, None)
@@ -222,7 +223,7 @@ def main():
             config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n[tui.history]\nenabled = false\n'
                               + harness + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
-                           'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
+                           'env', f'XDG_STATE_HOME={state}', str(TUI), '--socket', socket,
                            '--client', client_name, '--config', str(config))
             tmux('switch-client', '-c', client_name, '-t', chooser)
 
@@ -253,7 +254,7 @@ def main():
                                       + harness + owned_worker.TREE_LAYOUT)
             tree_chooser = chooser
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'tags',
-                           'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
+                           'env', f'XDG_STATE_HOME={state}', str(TUI), '--socket', socket,
                            '--client', client_name, '--config', str(history_config))
             tmux('switch-client', '-c', client_name, '-t', chooser)
 

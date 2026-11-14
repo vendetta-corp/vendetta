@@ -15,6 +15,7 @@ from fixtures import waiting  # noqa: E402
 
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
 
 # Detach twice so no tmux server is an ancestor, then hold a pty for the agent.
 LAUNCHER = r'''
@@ -159,7 +160,7 @@ def main():
             subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',
                             f'XDG_STATE_HOME={state}', '-e', f'PATH={env["PATH"]}',
                             '-e', f'CLAUDE_CONFIG_DIR={env["CLAUDE_CONFIG_DIR"]}',
-                            'env', '-u', 'TMUX', '-u', 'TMUX_PANE', str(BINARY), '--socket', socket,
+                            'env', '-u', 'TMUX', '-u', 'TMUX_PANE', str(TUI), '--socket', socket,
                             '--config', str(config)], env=env, check=True, timeout=10)
             capture = lambda: subprocess.check_output([*screen, 'capture-pane', '-p', '-t', '=0:'], env=env,
                                                       text=True)

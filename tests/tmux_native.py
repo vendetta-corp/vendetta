@@ -167,7 +167,7 @@ def main():
 
         def open_agent(receipt, client):
             # Search is the production chooser path; native pane IDs disambiguate agents.
-            tmux('respawn-pane', '-k', '-t', chooser, str(tmux_control.BINARY), '--socket', socket,
+            tmux('respawn-pane', '-k', '-t', chooser, str(tmux_control.BINARY.with_name("muxscope-tui")), '--socket', socket,
                  '--client', client, '--config', str(config))
             # Agent rows show their titles; the search below matches the exact pane ID.
             wait(lambda: 'MUXSCOPE' in capture(chooser) and 'native-project' in capture(chooser),

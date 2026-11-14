@@ -165,6 +165,7 @@ main() {
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
+    install_binary target/release/muxscope-tui "$HOME/.local/bin/muxscope-tui"
     install_binary target/release/muxscope-messaging "$HOME/.local/bin/muxscope-messaging"
     install_binary target/release/muxscope-hud-kitty "$HOME/.local/bin/muxscope-hud-kitty"
     install_binary target/release/muxscope-host-tmux "$HOME/.local/bin/muxscope-host-tmux"

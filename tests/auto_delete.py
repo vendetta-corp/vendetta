@@ -22,6 +22,7 @@ import teams  # noqa: E402
 
 os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 DAY = 24 * 60 * 60 * 1000
 HOUR = 60 * 60 * 1000
@@ -287,7 +288,7 @@ def main():
                 chooser_config.write_text('icons = "text"\ntui.refresh_ms = 250\ntui.focus = "history"\n'
                                           + owned_worker.tmux_table(socket))
                 pane = subprocess.check_output([*tmux, 'new-window', '-t', 'work:', '-n', 'chooser', '-P', '-F',
-                                                '#{pane_id}', str(BINARY), '--socket', socket,
+                                                '#{pane_id}', str(TUI), '--socket', socket,
                                                 '--config', str(chooser_config)], env=env, text=True).strip()
 
                 def screen():

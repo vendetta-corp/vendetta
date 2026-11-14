@@ -17,7 +17,7 @@ fn overview() -> Value {
 fn the_side_panel_marks_a_muted_agent() {
     let mut overview = overview();
     overview["running"][0]["muted"] = true.into();
-    let icons = IconSet::detect(crate::chooser_config::Icons::Text);
+    let icons = IconSet::detect(crate::config::Icons::Text);
     let muted = icons.get(Icon::Muted);
     let (mut lines, mut places, mut index) = (Vec::new(), Vec::new(), 0);
     for key in ["attention", "running"] {
@@ -53,7 +53,7 @@ fn the_side_panel_tags_managers_and_names_each_members_manager() {
     let mut teams = team::Roster::default();
     teams.add("lead", true, &[], "Work");
     teams.add("member", false, &["lead".into()], "Ask");
-    let icons = IconSet::detect(crate::chooser_config::Icons::Text);
+    let icons = IconSet::detect(crate::config::Icons::Text);
     let (mut lines, mut places, mut index) = (Vec::new(), Vec::new(), 0);
     for key in ["attention", "running"] {
         agent_section(
@@ -116,7 +116,7 @@ fn screen() -> (Screen, mpsc::SyncSender<Read>, Log) {
 }
 
 fn drawn(screen: &Screen, width: u16, height: u16, compact: bool) -> Buffer {
-    let icons = IconSet::detect(crate::chooser_config::Icons::Text);
+    let icons = IconSet::detect(crate::config::Icons::Text);
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     terminal

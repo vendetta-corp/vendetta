@@ -31,6 +31,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import BINARY, RELAY, Owner, machine_agents, proxy_fixture, run, wait  # noqa: E402
 
+TUI = BINARY.with_name('muxscope-tui')
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -132,7 +134,7 @@ listen = "{relay_socket}"
 
     def open_chooser(focus=None):
         command = ['env', f'XDG_STATE_HOME={env["XDG_STATE_HOME"]}', f'XDG_RUNTIME_DIR={runtime_dir}',
-                   str(BINARY), '--socket', str(tmux_socket), '--client', client_name,
+                   str(TUI), '--socket', str(tmux_socket), '--client', client_name,
                    '--config', str(chooser_config)]
         if focus:
             command += ['--focus', focus]

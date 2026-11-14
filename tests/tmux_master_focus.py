@@ -19,6 +19,7 @@ import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
+TUI = BINARY.with_name('muxscope-tui')
 SERVER = f"muxscope-master-focus-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
@@ -123,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         binding = temp / "binding.conf"
         binding.write_text(owned_worker.tmux_bindings(ENV, config))
         tmux("source-file", str(binding))
-        command = shlex.join([str(BINARY), "--socket", socket, "--config", str(config)])
+        command = shlex.join([str(TUI), "--socket", socket, "--config", str(config)])
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "alpha:", command)
         tmux("switch-client", "-c", first_client, "-t", chooser)
         def screen():
