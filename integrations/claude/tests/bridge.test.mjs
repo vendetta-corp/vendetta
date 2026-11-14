@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, commandList, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, approvalText, commandList, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -865,6 +865,14 @@ test('a call shows only the first line of its input\'s string fields', () => {
   { command: 'git status', paths: 'a b', empty: '', file_path: 'x'.repeat(200) });
 });
 
+test('a permission dialog shows its command and edit text whole, clipped', () => {
+  const long = 'y'.repeat(2100);
+  assert.deepEqual(approvalText({ command: 'cd /tmp &&\r\n  ls\u0007 -la\n\n', description: 'List it', file_path: '/a',
+    old_string: 'a\n\tb', new_string: '   ', content: long, timeout: 5 }),
+  { command: 'cd /tmp &&\n  ls  -la', old_string: 'a\n\tb', content: 'y'.repeat(1999) + '\u2026' });
+  assert.deepEqual(approvalText(null), {});
+});
+
 test('native answers match regardless of key order', () => {
   const e = input();
   const expected = { questions: e.questions, answers: { 'Which?': 'A' }, annotations: undefined };
@@ -1464,6 +1472,7 @@ test('the owner declines the main loop\'s permission dialog from Muxscope: the c
     assert.match(asking.approval.id, /^[a-f0-9]{32}$/);
     assert.equal(asking.approval.tool, 'Bash');
     assert.deepEqual(asking.approval.input, { command: 'rm -f /tmp/scratch/archive.zip' });
+    assert.deepEqual(asking.approval.full, { command: 'rm -f /tmp/scratch/archive.zip' });
     // A stale or malformed answer changes nothing.
     harness.poll(approve('f'.repeat(32), false));
     assert.equal((await settledWhere(harness, 1)).status, 'rejected');
