@@ -13,7 +13,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, mod, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
@@ -26,6 +26,7 @@ import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { highlight, teamProps, TopicRow, LaunchRow } from "./TopicRow";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
+import { useKeys, useShortcut, withKeys } from "./shortcuts";
 
 type Tab = "chats" | "history";
 
@@ -680,9 +681,9 @@ function StatusSummary() {
   );
 }
 
-function NavItem({ label, icon, count, current, onClick }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void }) {
+function NavItem({ label, icon, count, current, onClick, keys }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; keys?: string }) {
   return (
-    <button type="button" className="nav-item" aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button type="button" className="nav-item" aria-label={label} title={keys ? withKeys(label, keys) : undefined} aria-current={current ? "page" : undefined} onClick={onClick}>
       {icon}
       <span>{label}</span>
       {!!count && <span className="nav-item__count num">{count}</span>}
@@ -804,17 +805,18 @@ export function Sidebar() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [selecting]);
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        search.current?.focus();
-        search.current?.select();
-      }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+  useShortcut("searchChats", () => {
+    search.current?.focus();
+    search.current?.select();
+  });
+  useShortcut("newAgent", () => setNewAgent({}));
+  const searchKeys = useKeys("searchChats");
+  const newAgentKeys = useKeys("newAgent");
+  const talkKeys = useKeys("talkToMaster");
+  const overviewKeys = useKeys("overview");
+  const settingsKeys = useKeys("settings");
+  const tasksKeys = useKeys("tasks");
+  const schedulesKeys = useKeys("schedules");
   const showExited = useApp((s) => s.showExited);
   // Pulled down, the chat list reconnects at once and the history rereads, as on iOS.
   const pull = usePullToRefresh(() => (tab === "history" ? store.refreshHistory() : store.reconnectNow()), { scroller: list });
@@ -827,9 +829,9 @@ export function Sidebar() {
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <StatusSummary />
         <div className="sidebar__actions">
-          {voiceOn && !simple && <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />}
+          {voiceOn && !simple && <Button variant="ghost" label="Talk to Master" title={withKeys("Talk to Master", talkKeys)} icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />}
           {/* On a phone the dock starts agents and the menu selects them, as on iOS. */}
-          {!phone && <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />}
+          {!phone && <Button variant="ghost" label="New agent" title={withKeys("New agent", newAgentKeys)} icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />}
           {(!phone || selecting) && !simple && (
             <Button
               variant="ghost"
@@ -884,17 +886,18 @@ export function Sidebar() {
                   ]),
               { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
               separator,
-              { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
+              { label: "Settings", icon: <Settings size={15} />, hint: settingsKeys, onSelect: () => store.show({ kind: "settings" }) },
             ]}
           />
         )}
       </header>
       {!simple && (
       <div className="sidebar__nav">
-        <NavItem label="Overview" icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
+        <NavItem label="Overview" keys={overviewKeys} icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
         {personalHub && (
           <NavItem
             label="Tasks"
+            keys={tasksKeys}
             icon={<ListChecks size={15} />}
             count={openTasks}
             current={route.kind === "tasks" && !route.project}
@@ -914,7 +917,7 @@ export function Sidebar() {
             }}
           />
         )}
-        <NavItem label="Schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />
+        <NavItem label="Schedules" keys={schedulesKeys} icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />
       </div>
       )}
       <div className="sidebar__search">
@@ -947,7 +950,7 @@ export function Sidebar() {
               <X size={14} />
             </button>
           ) : (
-            <kbd className="kbd">{mod} K</kbd>
+            searchKeys && <kbd className="kbd">{searchKeys}</kbd>
           )}
         </span>
         {tab === "chats" && !projectsLayout && query && !simple && (

@@ -223,6 +223,13 @@ row left for Resume, Delete, and Keep; a task right for Done or left to snooze i
 tomorrow; swipe the calendar to change the day; pull the lists, Tasks, and Schedules
 down to refresh; and drag pins by their grip to reorder them. A mouse and the
 keyboard keep the menus and buttons.
+With a mouse or trackpad, opening a chat puts the caret in its message box, unless you
+are typing somewhere else; Escape leaves the box. Ctrl+K (Cmd+K on a Mac) jumps to any
+chat by a few letters of its name or project, Alt+Shift+1 to 9 opens the list's first
+nine, and `?` outside a text box shows every shortcut. Settings → Shortcuts rebinds,
+clears, or resets each one, and warns of a key another action has or the browser uses;
+this browser keeps them. Keys without Ctrl, Alt, or Cmd wait while you type in a box.
+In the composer, Cmd+K links selected text only.
 Its address with `?conversation=HASH&reply=ANCHOR` (`reply` optional) opens that chat
 at that reply; Telegram and Discord link there when they have no message of their own.
 

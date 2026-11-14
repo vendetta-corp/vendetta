@@ -1,0 +1,131 @@
+/* Keyboard shortcuts: the chat switcher, the cheat sheet, and Settings' list of them. */
+.switcher .dialog__body {
+  display: grid;
+  gap: var(--space-sm);
+}
+.switcher__list {
+  max-height: min(56vh, 460px);
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 1px;
+}
+.switcher__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 6px var(--space-xs);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+.switcher__option.is-active {
+  background: var(--color-selected);
+}
+.switcher__option.is-exited .switcher__title {
+  color: var(--color-muted);
+}
+.switcher__text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.switcher__title,
+.switcher__where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.switcher__where {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.switcher__state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-muted);
+}
+.switcher__none {
+  padding: var(--space-sm) var(--space-xs);
+}
+.switcher__help {
+  margin: 0;
+}
+
+.cheat-sheet__groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-md) var(--space-lg);
+}
+.cheat-sheet__group h3 {
+  margin: 0 0 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.cheat-sheet__group dl {
+  margin: 0;
+}
+.cheat-sheet__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+  padding: 4px 0;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-sm);
+}
+.cheat-sheet__row dd {
+  margin: 0;
+  flex: none;
+}
+
+.shortcut-group__title {
+  margin: var(--space-md) 0 0;
+  font-weight: 600;
+}
+.shortcut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px var(--space-sm);
+  padding: 6px 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule, var(--color-rule));
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+}
+.shortcut.is-recording {
+  background: var(--color-hover);
+}
+.shortcut__keys {
+  justify-self: end;
+  white-space: nowrap;
+}
+.shortcut__prompt {
+  color: var(--color-ink);
+}
+.shortcut__actions {
+  display: flex;
+  gap: 2px;
+  justify-content: end;
+  min-width: 13.5rem;
+}
+.shortcut__note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .shortcut {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .shortcut__actions {
+    grid-column: 1 / -1;
+    justify-content: start;
+    min-width: 0;
+  }
+}

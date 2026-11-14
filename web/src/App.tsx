@@ -3,9 +3,6 @@ import { ContextAccent } from "./ui/ContextAccent";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import * as chat from "./kit/chatState";
-import { arrange } from "./kit/support";
-import { above, foldTeams } from "./kit/teams";
 import { store, useApp } from "./model/store";
 import { AlertBanner } from "./ui/AlertBanner";
 import { Home } from "./ui/Dashboard";
@@ -23,6 +20,7 @@ import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
 import { MediaViewerHost } from "./ui/MediaViewer";
 import { MarkEditorHost } from "./ui/MarkEditor";
+import { KeyboardHost } from "./ui/shortcuts";
 import "./ui/markViewer";
 
 /** How wide the window is when the inspector first has room beside a chat. */
@@ -95,12 +93,6 @@ function Toast() {
   );
 }
 
-/** Chats in the list's order, members beneath their managers unless their team is folded, for stepping with the keyboard. */
-function orderedTopics(): string[] {
-  const tree = arrange(chat.tree(store.view, "", store.showExited), store.pins);
-  return [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : foldTeams(s.rows, store.foldedTeams).rows.map((r) => r.topic.id)))];
-}
-
 export function App() {
   const loaded = useApp((s) => s.loaded);
   const paired = useApp((s) => s.hasCredentials);
@@ -116,29 +108,6 @@ export function App() {
   const inspectorRoom = !simple && width >= INSPECTOR_FROM && route.kind === "topic";
   const inspector = inspectorRoom && inspectorOpen;
   const narrow = width < 900;
-
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-        event.preventDefault();
-        const list = orderedTopics();
-        const open = store.route.kind === "topic" ? store.route.topic ?? "" : "";
-        // A member of a folded team steps from the nearest of its managers shown.
-        const at = list.indexOf(open);
-        const shown = above(store.view, open).find((id) => list.includes(id));
-        const current = at >= 0 ? at : shown ? list.indexOf(shown) : -1;
-        const next = list[(current + (event.key === "ArrowDown" ? 1 : -1) + list.length) % list.length];
-        if (next) store.show({ kind: "topic", topic: next });
-      }
-      if (event.altKey && event.key.toLowerCase() === "m" && !event.ctrlKey && !event.metaKey) {
-        event.preventDefault();
-        if (store.voiceMode) store.endVoiceMode();
-        else store.startVoiceMode(store.masterTopic);
-      }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
 
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
@@ -213,6 +182,7 @@ export function App() {
       <MediaViewerHost />
       <AlertBanner />
       <MarkEditorHost />
+      <KeyboardHost />
     </div>
   );
 }

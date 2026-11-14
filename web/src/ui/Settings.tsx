@@ -7,6 +7,7 @@ import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ConnectionsPanel } from "./Connections";
 import { ClaudeLoginPanel, PeopleRow, SharingRow } from "./Sharing";
+import { ShortcutsPanel } from "./shortcuts";
 
 function deviceName(): string {
   const ua = navigator.userAgent;
@@ -138,11 +139,11 @@ function AccentPicker() {
   );
 }
 
-export function Settings({ section }: { section?: "connections" | "claude-login" }) {
+export function Settings({ section }: { section?: "connections" | "claude-login" | "shortcuts" }) {
   // `#/connections` and `#/claude-login` open here, at that panel, as iOS opens their screens.
   useEffect(() => {
     if (!section) return;
-    const label = section === "connections" ? "Connections" : "Claude login";
+    const label = section === "connections" ? "Connections" : section === "shortcuts" ? "Shortcuts" : "Claude login";
     let tries = 0;
     const find = () => {
       const panel = document.querySelector<HTMLElement>(`.settings section[aria-label="${label}"]`);
@@ -432,20 +433,7 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
               </RuledRow>
             </RuledTable>
           </section>
-          {!simple && (
-          <section className="panel">
-              <SectionLabel title="Keyboard" />
-              <RuledTable label="Keyboard" className="shortcuts">
-                <RuledRow label="Search chats"><kbd className="kbd">Ctrl K</kbd></RuledRow>
-                <RuledRow label="Search in chat"><kbd className="kbd">/</kbd></RuledRow>
-                <RuledRow label="Next or previous chat"><kbd className="kbd">Alt ↓</kbd> <kbd className="kbd">Alt ↑</kbd></RuledRow>
-                <RuledRow label="Send"><kbd className="kbd">Enter</kbd></RuledRow>
-                <RuledRow label="New line"><kbd className="kbd">Shift Enter</kbd></RuledRow>
-                <RuledRow label="Add to queue"><kbd className="kbd">Ctrl Enter</kbd></RuledRow>
-                <RuledRow label="Talk to Master"><kbd className="kbd">Alt M</kbd></RuledRow>
-              </RuledTable>
-            </section>
-          )}
+          <ShortcutsPanel />
         </div>
       </div>
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
