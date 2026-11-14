@@ -20,6 +20,8 @@ import { markableItems, openMarks } from "./MarkEditor";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
+import { ApprovalCard } from "./ApprovalCard";
+import { type GroupPlace, cardOf } from "../kit/approval";
 import { canShare, shareText } from "./share";
 
 /** Collapsed long messages show about this much; they start expanded. */
@@ -488,6 +490,7 @@ export const MessageRow = memo(function MessageRow({
   onRead,
   onJump,
   preview,
+  place = "none",
 }: {
   message: Message;
   target?: Message;
@@ -503,6 +506,8 @@ export const MessageRow = memo(function MessageRow({
   onRead?: (m: Message) => void;
   onJump?: (id: string) => void;
   preview?: boolean;
+  /** Where a permission dialog sits among the approvals next to it. */
+  place?: GroupPlace;
 }) {
   const collapsed = useApp((s) => s.collapsed.includes(message.id));
   const speaking = useApp((s) => s.speaker.current?.id === message.id);
@@ -517,6 +522,7 @@ export const MessageRow = memo(function MessageRow({
   const origin = message.from === "owner" ? message.origin : undefined;
   const owner = message.from === "owner" && !origin;
   const card = message.format === "question" ? questionCard(message) : undefined;
+  const approval = owner ? undefined : cardOf(message.approval);
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
   const canListen = !owner && !!spoken(message);
   const markable = message.blobs.find((b) => markableItems(message.topic, b.id))?.id;
@@ -591,6 +597,7 @@ export const MessageRow = memo(function MessageRow({
   // A question that takes no more answers is a quiet line, never its text; the answer the agent took, a card.
   else if (!owner && isResolvedMenu(message)) bubble = <ResolvedQuestion message={message} highlighted={highlighted} />;
   else if (!owner && message.answered) bubble = <AnsweredCard answered={message.answered} run={preview ? undefined : message.questionRun} highlighted={highlighted} />;
+  else if (approval) bubble = <ApprovalCard card={approval} message={message} place={place} />;
   else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
     bubble = imagesOnly ? (
@@ -625,7 +632,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
-        {message.buttons.length > 0 && (card ? <QuestionCard card={card} message={message} /> : <ChoiceButtons message={message} />)}
+        {message.buttons.length > 0 && !approval && (card ? <QuestionCard card={card} message={message} /> : <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>
             <CornerUpLeft size={14} aria-hidden /> Reply
