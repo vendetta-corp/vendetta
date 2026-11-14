@@ -227,9 +227,11 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         counts.insert(id, cards.len());
         let mut lane = json!({
             "kind": "lane", "id": id, "title": lane_title, "state": state,
-            "count": if id == "ended" { "none" } else { "visible" },
-            "empty": empty, "children": cards,
+            "count": "visible", "empty": empty, "children": cards,
         });
+        if id == "ended" {
+            lane["tab_count"] = json!(false);
+        }
         if tab_title != lane_title {
             lane["tab_title"] = json!(tab_title);
         }
@@ -439,7 +441,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     );
     nodes.insert(
         "top".into(),
-        json!({"kind": "stack", "children": ["head", "notices", "filters", "lanes", "strip"]}),
+        json!({"kind": "stack", "children": ["head", "filters", "notices", "lanes", "strip"]}),
     );
     Built {
         page: json!({"page": PAGE, "title": "Overview", "root": "top", "nodes": nodes}),

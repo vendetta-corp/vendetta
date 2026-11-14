@@ -26,6 +26,8 @@ export interface CardAction {
   label: string;
   icon?: { symbol?: string };
   on: UiOn;
+  /** Its place among the node's `actions`, which a plugin call names. */
+  item: number;
 }
 
 // MARK: What a card reads from its chat
@@ -141,7 +143,7 @@ export interface CardProps {
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
-  onAction: (on: UiOn) => void;
+  onAction: (action: CardAction) => void;
 }
 
 const sameCard = (a: CardProps, b: CardProps) =>
@@ -185,7 +187,7 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
   const items: MenuItem[] = [
     ...(agent.topic ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: () => openChat(agent.topic) }] : []),
     ...(live ? [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(live.id) }] : []),
-    ...actions.map((a) => ({ label: a.label, icon: <UiIcon icon={a.icon} size={15} />, onSelect: () => onAction(a.on) })),
+    ...actions.map((a) => ({ label: a.label, icon: <UiIcon icon={a.icon} size={15} />, onSelect: () => onAction(a) })),
     ...(ended && agent.id && !resuming ? [{ label: "Resume", icon: <RotateCcw size={15} />, onSelect: resume }] : []),
     ...(live && !live.shared && !live.master ? [{ label: live.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(live)) }] : []),
   ];
@@ -277,7 +279,7 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
               </button>
             )}
             {actions.map((a) => (
-              <button key={a.label} type="button" className="icon-button" onClick={() => onAction(a.on)} aria-label={`${a.label}: ${agent.title}`} title={a.label}>
+              <button key={a.label} type="button" className="icon-button" onClick={() => onAction(a)} aria-label={`${a.label}: ${agent.title}`} title={a.label}>
                 <UiIcon icon={a.icon} size={14} />
               </button>
             ))}
