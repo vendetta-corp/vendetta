@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type UiPage, applyPatch, follows, homeOf, keptUiFilter, knownOn, narrows, needsUpdate, parseContributions, showsFor, slotted, visible } from "./ui";
+import { type UiPage, URL_MAX, applyPatch, chatOf, drawable, follows, homeOf, hunkLines, keptPageMarks, keptUiFilter, knownOn, markOf, markRange, markWhere, narrows, needsUpdate, pageLink, pageMarksOf, pageMarksProblem, parseContributions, showsFor, slotted, splitRows, treeRows, visible } from "./ui";
 
 const page = (nodes: UiPage["nodes"], root = "top"): UiPage => ({ rev: 1, title: "T", root, nodes });
 
@@ -65,5 +65,88 @@ describe("plugin UI", () => {
     expect(needsUpdate(page(nodes))).toBe(false);
     expect(needsUpdate(page({ ...nodes, new: { kind: "hologram", required: true } }))).toBe(true);
     expect(needsUpdate(page({ ...nodes, new: { kind: "button", required: true, on: { navigate: { hologram: {} } } } }))).toBe(true);
+  });
+
+  it("opens only https links of at most 2,000 characters", () => {
+    expect(knownOn({ url: "https://git.example/u/r/commit/3f2a" })).toEqual({ url: "https://git.example/u/r/commit/3f2a" });
+    expect(knownOn({ url: "http://git.example/" })).toBeUndefined();
+    expect(knownOn({ url: "javascript:alert(1)" })).toBeUndefined();
+    expect(knownOn({ url: "not a link" })).toBeUndefined();
+    expect(knownOn({ url: `https://a.example/${"x".repeat(URL_MAX)}` })).toBeUndefined();
+    expect(drawable({ kind: "button", on: { url: "ftp://a.example" } })).toBe(false);
+    expect(drawable({ kind: "diff_hunk", lines: [] })).toBe(true);
+    expect(drawable({ kind: "thread", items: [] })).toBe(true);
+  });
+
+  it("numbers a hunk's lines from its starts, and a headerless part on from the one before", () => {
+    const first = hunkLines({ kind: "diff_hunk", header: "@@", old_start: 10, new_start: 20, lines: [[" ", "a"], ["-", "b"], ["+", "c"], ["+", "d"], ["?", "bad"], [" ", "e"]] });
+    expect(first.lines.map((l) => [l.index, l.op, l.old, l.new])).toEqual([
+      [0, " ", 10, 20],
+      [1, "-", 11, undefined],
+      [2, "+", undefined, 21],
+      [3, "+", undefined, 22],
+      [5, " ", 12, 23],
+    ]);
+    expect(first.next).toEqual({ old: 13, new: 24 });
+    const part = hunkLines({ kind: "diff_hunk", lines: [["+", "f"]] }, first.next);
+    expect(part.lines[0].new).toBe(24);
+    expect(part.lines[0].old).toBeUndefined();
+  });
+
+  it("pairs removals with the additions after them side by side", () => {
+    const { lines } = hunkLines({ kind: "diff_hunk", old_start: 1, new_start: 1, lines: [[" ", "a"], ["-", "b"], ["-", "c"], ["+", "B"], [" ", "d"], ["+", "e"]] });
+    expect(splitRows(lines).map((r) => [r.left?.text, r.right?.text])).toEqual([
+      ["a", "a"],
+      ["b", "B"],
+      ["c", undefined],
+      ["d", "d"],
+      [undefined, "e"],
+    ]);
+  });
+
+  it("folds folders to their common path", () => {
+    const rows = treeRows([
+      { path: "crates/kit/src/ui.rs", status: "modified", add: 3, del: 1 },
+      { path: "crates/kit/src/diff.rs", status: "added", add: 40, del: 0 },
+      { path: "web/src/kit/ui.ts", status: "modified", add: 2, del: 2 },
+      { path: "README.md", status: "modified", add: 1, del: 0 },
+    ]);
+    expect(rows.map((r) => `${"  ".repeat(r.depth)}${r.name}`)).toEqual(["crates/kit/src", "  ui.rs", "  diff.rs", "web/src/kit", "  ui.ts", "README.md"]);
+  });
+
+  it("words where a mark is, and keeps a range within 50 lines", () => {
+    const mark = markOf({ kind: "diff_hunk", mark: { item: "change c1 r2 · src/a.rs", labels: ["old 3", "new 4", "new 5"] } })!;
+    expect(mark.item).toBe("change c1 r2 · src/a.rs");
+    expect(markWhere(mark)).toBeUndefined();
+    expect(markWhere(mark, 1)).toBe("new 4");
+    expect(markWhere(mark, 0, 2)).toBe("old 3 to new 5");
+    expect(markOf({ kind: "diff_hunk" })).toBeUndefined();
+    expect(markRange(6, 2)).toEqual({ line: 2, endLine: 6 });
+    expect(markRange(4, 4)).toEqual({ line: 4 });
+    expect(markRange(0, 90)).toEqual({ line: 0, endLine: 50 });
+  });
+
+  it("sends page marks numbered in order, each with a note", () => {
+    const drafts = [
+      { id: "a", node: "h:1", line: 2, endLine: 4, note: " Read it from the config " },
+      { id: "b", node: "f:1", note: "Split this file" },
+    ];
+    expect(pageMarksOf("p", "change-1", drafts)).toEqual([
+      { number: 1, plugin: "p", page: "change-1", node: "h:1", line: 2, end_line: 4, note: "Read it from the config" },
+      { number: 2, plugin: "p", page: "change-1", node: "f:1", note: "Split this file" },
+    ]);
+    expect(pageMarksProblem(drafts)).toBeUndefined();
+    expect(pageMarksProblem([])).toBeDefined();
+    expect(pageMarksProblem([{ ...drafts[1], note: " " }])).toBe("Write a note for mark 1");
+    expect(pageMarksProblem([{ ...drafts[1], note: "x".repeat(1001) }])).toBeDefined();
+    expect(keptPageMarks([{ id: "a", node: "n", line: 1, endLine: 3, note: "x" }, { node: "lost" }, "junk"])).toEqual([{ id: "a", node: "n", line: 1, endLine: 3, note: "x" }]);
+  });
+
+  it("reads a page's chat and page links", () => {
+    expect(chatOf(page({ top: { kind: "stack", chat: "42" } }))).toBe("42");
+    expect(chatOf(page({ top: { kind: "stack" } }))).toBeUndefined();
+    expect(pageLink("muxscope://page/diff/change%3Ac-7f3a")).toEqual({ plugin: "diff", page: "change:c-7f3a" });
+    expect(pageLink("muxscope://page/diff")).toBeUndefined();
+    expect(pageLink("muxscope://conversation/abc")).toBeUndefined();
   });
 });

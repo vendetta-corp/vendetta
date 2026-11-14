@@ -3,6 +3,7 @@
 // the renderer needs to know about each kind, route, and icon.
 import { type OverviewAgent } from "./overview";
 import * as kit from "./rust";
+import type * as Wire from "./wire";
 
 /** The layer's version this client draws. */
 export const UI_VERSION = 1;
@@ -10,7 +11,7 @@ export const UI_VERSION = 1;
 export type UiRoute = Record<string, Record<string, unknown>>;
 
 /** What a click does. */
-export type UiOn = { page: string } | { navigate: UiRoute } | { action: string } | { filter: Record<string, string[]> };
+export type UiOn = { page: string } | { navigate: UiRoute } | { action: string } | { filter: Record<string, string[]> } | { url: string };
 
 export interface UiContribution {
   plugin: string;
@@ -81,6 +82,10 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
   "empty",
   "agent",
   "usage",
+  "file_tree",
+  "diff_file",
+  "diff_hunk",
+  "thread",
 ]);
 
 /** The app pages a `navigate` names. */
@@ -97,10 +102,24 @@ export function uiSymbol(symbol: unknown): UiSymbol {
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+/** The longest web link an `on` may open. */
+export const URL_MAX = 2000;
+
+/** Whether a web link may be opened from a page: https, at most URL_MAX characters. */
+export function webUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > URL_MAX) return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /** A click's `on` this client can follow; nothing for an unknown kind or route. */
 export function knownOn(value: unknown): UiOn | undefined {
   const on = obj(value);
   if (typeof on.page === "string") return { page: on.page };
+  if ("url" in on) return webUrl(on.url) ? { url: on.url } : undefined;
   if (typeof on.action === "string") return { action: on.action };
   if (on.filter && typeof on.filter === "object") {
     const facets: Record<string, string[]> = {};
@@ -246,4 +265,220 @@ export function todoShare(todo: { done: number; total: number }): number {
 export function teamBadge(manager: boolean, members: number, firstManager?: string): string | undefined {
   if (manager) return `Manages ${members}`;
   return firstManager ? `↳ ${firstManager}` : undefined;
+}
+
+// MARK: Diffs
+
+/** A line of a `diff_hunk`: its op (`" "`, `"+"`, `"-"`), its text, and its numbers on each side. */
+export type DiffOp = " " | "+" | "-";
+export interface DiffLine {
+  /** Its index in the node's `lines`. */
+  index: number;
+  op: DiffOp;
+  text: string;
+  old?: number;
+  new?: number;
+}
+
+const OPS: ReadonlySet<string> = new Set([" ", "+", "-"]);
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+
+/** Where a hunk's numbers start: its own, else on from where the one before it ended. */
+export interface HunkStart {
+  old: number;
+  new: number;
+}
+
+/** A hunk's lines, numbered from its starts (or `from`, for a part that continues one), and where the next part would start. */
+export function hunkLines(node: UiNode, from?: HunkStart): { lines: DiffLine[]; next: HunkStart } {
+  let old = typeof node.old_start === "number" ? count(node.old_start) : (from?.old ?? 1);
+  let now = typeof node.new_start === "number" ? count(node.new_start) : (from?.new ?? 1);
+  const lines: DiffLine[] = [];
+  (Array.isArray(node.lines) ? node.lines : []).forEach((entry, index) => {
+    if (!Array.isArray(entry) || !OPS.has(entry[0]) || typeof entry[1] !== "string") return;
+    const op = entry[0] as DiffOp;
+    const line: DiffLine = { index, op, text: entry[1] };
+    if (op !== "+") line.old = old++;
+    if (op !== "-") line.new = now++;
+    lines.push(line);
+  });
+  return { lines, next: { old, new: now } };
+}
+
+/** One row of a side-by-side hunk: the old line on the left, the new on the right. */
+export interface SplitRow {
+  left?: DiffLine;
+  right?: DiffLine;
+}
+
+/** A hunk side by side: context on both sides, each run of removals paired with the additions after it. */
+export function splitRows(lines: readonly DiffLine[]): SplitRow[] {
+  const rows: SplitRow[] = [];
+  for (let i = 0; i < lines.length; ) {
+    if (lines[i].op === " ") {
+      rows.push({ left: lines[i], right: lines[i] });
+      i++;
+      continue;
+    }
+    const removed: DiffLine[] = [];
+    const added: DiffLine[] = [];
+    while (i < lines.length && lines[i].op === "-") removed.push(lines[i++]);
+    while (i < lines.length && lines[i].op === "+") added.push(lines[i++]);
+    for (let k = 0; k < Math.max(removed.length, added.length); k++) rows.push({ ...(removed[k] ? { left: removed[k] } : {}), ...(added[k] ? { right: added[k] } : {}) });
+  }
+  return rows;
+}
+
+/** A file a `file_tree` lists. */
+export interface TreeFile {
+  path: string;
+  status: string;
+  add: number;
+  del: number;
+  node?: string;
+}
+
+/** A `file_tree` drawn as rows: folders folded to their common path, then their files, each at its depth. */
+export type TreeRow = { kind: "folder"; key: string; name: string; depth: number } | { kind: "file"; key: string; name: string; depth: number; file: TreeFile };
+
+export function treeFiles(value: unknown): TreeFile[] {
+  return (Array.isArray(value) ? value : []).flatMap((e): TreeFile[] => {
+    const f = obj(e);
+    if (typeof f.path !== "string" || !f.path) return [];
+    return [{ path: f.path, status: typeof f.status === "string" ? f.status : "modified", add: count(f.add), del: count(f.del), ...(typeof f.node === "string" ? { node: f.node } : {}) }];
+  });
+}
+
+interface Folder {
+  folders: Map<string, Folder>;
+  files: { name: string; file: TreeFile }[];
+}
+
+export function treeRows(files: readonly TreeFile[]): TreeRow[] {
+  const root: Folder = { folders: new Map(), files: [] };
+  for (const file of files) {
+    const parts = file.path.split("/").filter(Boolean);
+    let at = root;
+    for (const part of parts.slice(0, -1)) {
+      let next = at.folders.get(part);
+      if (!next) at.folders.set(part, (next = { folders: new Map(), files: [] }));
+      at = next;
+    }
+    at.files.push({ name: parts.at(-1) ?? file.path, file });
+  }
+  const rows: TreeRow[] = [];
+  const walk = (folder: Folder, depth: number, prefix: string) => {
+    for (const [name, child] of [...folder.folders].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      // A folder holding only one folder folds into it: `src/kit` rather than `src`, then `kit`.
+      let label = name;
+      let inner = child;
+      while (!inner.files.length && inner.folders.size === 1) {
+        const [[more, next]] = [...inner.folders];
+        label += `/${more}`;
+        inner = next;
+      }
+      const key = `${prefix}${label}/`;
+      rows.push({ kind: "folder", key, name: label, depth });
+      walk(inner, depth + 1, key);
+    }
+    for (const { name, file } of folder.files) rows.push({ kind: "file", key: file.path, name, depth, file });
+  };
+  walk(root, 0, "");
+  return rows;
+}
+
+// MARK: Marks on page nodes
+
+/** What a node with `mark` says of itself: the item the plugin names it by, and a label per line. */
+export interface UiMark {
+  item: string;
+  labels: string[];
+}
+
+export function markOf(node: UiNode | undefined): UiMark | undefined {
+  const mark = obj(node?.mark);
+  return typeof mark.item === "string" ? { item: mark.item, labels: strings(mark.labels) } : undefined;
+}
+
+/** A range's lines past its first, at most. */
+export const MARK_SPAN = 50;
+export const PAGE_MARKS_MAX = 20;
+export const PAGE_NOTE_MAX = 1000;
+
+/** Where a mark is, in its node's labels: `new 42`, `new 42 to new 44`; nothing for the node itself. */
+export function markWhere(mark: UiMark, line?: number, endLine?: number): string | undefined {
+  if (line === undefined) return undefined;
+  const first = mark.labels[line] ?? `line ${line + 1}`;
+  if (endLine === undefined || endLine === line) return first;
+  return `${first} to ${mark.labels[endLine] ?? `line ${endLine + 1}`}`;
+}
+
+/** A page mark as the owner drafts it on this device. */
+export interface PageMarkDraft {
+  id: string;
+  node: string;
+  line?: number;
+  endLine?: number;
+  note: string;
+}
+
+/** A range the owner picked, first line first, within MARK_SPAN of where it began. */
+export function markRange(from: number, to: number): { line: number; endLine?: number } {
+  const end = to > from ? Math.min(to, from + MARK_SPAN) : Math.max(to, from - MARK_SPAN);
+  const [line, last] = from <= end ? [from, end] : [end, from];
+  return last === line ? { line } : { line, endLine: last };
+}
+
+/** Why these drafts can't go yet, else nothing: the server's limits. */
+export function pageMarksProblem(drafts: readonly PageMarkDraft[]): string | undefined {
+  if (!drafts.length) return "Mark a line first";
+  if (drafts.length > PAGE_MARKS_MAX) return `At most ${PAGE_MARKS_MAX} marks in one send`;
+  const empty = drafts.findIndex((d) => !d.note.trim());
+  if (empty >= 0) return `Write a note for mark ${empty + 1}`;
+  if (drafts.some((d) => [...d.note.trim()].length > PAGE_NOTE_MAX)) return `A note is at most ${PAGE_NOTE_MAX} characters`;
+  return undefined;
+}
+
+/** The `page_marks` of a send, numbered 1 to N in the order drafted. */
+export function pageMarksOf(plugin: string, page: string, drafts: readonly PageMarkDraft[]): Wire.PageMark[] {
+  return drafts.map((d, i) => ({
+    number: i + 1,
+    plugin,
+    page,
+    node: d.node,
+    ...(d.line !== undefined ? { line: d.line } : {}),
+    ...(d.line !== undefined && d.endLine !== undefined && d.endLine !== d.line ? { end_line: d.endLine } : {}),
+    note: d.note.trim(),
+  }));
+}
+
+/** Drafts as this device kept them; anything it cannot read is dropped. */
+export function keptPageMarks(value: unknown): PageMarkDraft[] {
+  return (Array.isArray(value) ? value : []).flatMap((v): PageMarkDraft[] => {
+    const d = obj(v);
+    if (typeof d.id !== "string" || typeof d.node !== "string") return [];
+    const line = typeof d.line === "number" ? count(d.line) : undefined;
+    const endLine = line !== undefined && typeof d.endLine === "number" ? count(d.endLine) : undefined;
+    return [{ id: d.id, node: d.node, ...(line !== undefined ? { line } : {}), ...(endLine !== undefined ? { endLine } : {}), note: typeof d.note === "string" ? d.note : "" }];
+  });
+}
+
+/** Where a page's mark drafts are kept on this device. */
+export const marksKey = (plugin: string, page: string) => `ui-marks:${plugin}:${page}`;
+
+/** The chat a page's marks go to: its root node's `chat`. */
+export function chatOf(page: UiPage): string | undefined {
+  const chat = page.nodes[page.root]?.chat;
+  return typeof chat === "string" && chat ? chat : undefined;
+}
+
+/** The plugin page a `muxscope://page/PLUGIN/PAGE` link names. */
+export function pageLink(href: string): { plugin: string; page: string } | undefined {
+  const match = /^muxscope:\/\/page\/([^/?#\s]+)\/([^/?#\s]+)$/i.exec(href.trim());
+  if (!match) return undefined;
+  try {
+    return { plugin: decodeURIComponent(match[1]), page: decodeURIComponent(match[2]) };
+  } catch {
+    return undefined;
+  }
 }
