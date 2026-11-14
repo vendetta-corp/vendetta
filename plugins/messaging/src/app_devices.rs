@@ -53,13 +53,30 @@ pub(crate) struct Device {
 }
 
 /// A device's push-to-start token and the activities it shows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LiveTokens {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
     #[serde(default)]
     pub activities: Vec<LiveInstance>,
+    /// The device's switch for the status activity.
+    #[serde(default = "on")]
+    pub status: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for LiveTokens {
+    fn default() -> Self {
+        Self {
+            start: None,
+            activities: Vec::new(),
+            status: true,
+        }
+    }
 }
 
 /// One activity on the device: `key` is its id and when it started,
