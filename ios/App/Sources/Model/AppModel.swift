@@ -229,6 +229,9 @@ final class AppModel {
     private(set) var synced = false
     /// Each chat's part of the state, by chat key.
     @ObservationIgnored private var feeds: [String: ChatFeed] = [:]
+    /// What Mark as Read covers, by target, as menus ask while they draw:
+    /// cleared whenever the chats or their groups change.
+    @ObservationIgnored private var covers: [String: [String]] = [:]
     private(set) var link: LinkState = .idle
     private(set) var server: URL?
     private(set) var hasCredentials = false
@@ -581,6 +584,7 @@ final class AppModel {
         for (key, feed) in feeds where every || changes.chats.contains(key) || changes.topics.contains(key) || key == ChatState.rootKey {
             feed.update(chat, messages: changes.chats.contains(key))
         }
+        if !changes.topics.isEmpty || changes.groups { covers = [:] }
         if changed {
             let next = Listing(chat)
             if next != listing { listing = next }
@@ -1433,7 +1437,14 @@ final class AppModel {
 
     /// Whether Mark as Read for these would mark anything.
     func hasUnread(chats: [String] = [], projects: [String] = []) -> Bool {
-        state.readCovers(chats: chats, projects: projects).contains { state.unreadUpto($0) != nil }
+        // A chat with no team covers itself: no need to ask the kit.
+        if projects.isEmpty && chats.allSatisfy({ state.topics[$0]?.manager != true }) {
+            return chats.contains { state.unreadUpto($0) != nil }
+        }
+        let key = chats.joined(separator: "\u{1}") + "\u{2}" + projects.joined(separator: "\u{1}")
+        let covered = covers[key] ?? state.readCovers(chats: chats, projects: projects)
+        covers[key] = covered
+        return covered.contains { state.unreadUpto($0) != nil }
     }
 
     /// Mark as Read for chats, managers, projects, or a selection: every chat
