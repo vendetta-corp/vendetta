@@ -188,7 +188,7 @@ export function peekOf(e: J): J[] {
 }
 
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
-function overview(): J {
+export function overview(): J {
   const entries = historyEntries();
   const agent = (e: J) => ({
     id: e.id,

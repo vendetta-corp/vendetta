@@ -684,7 +684,7 @@ export const INITIAL_PROJECT_FILES: J[] = [
 ];
 export const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
 
-export const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true, providers: 1 };
+export const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true, providers: 1, plugin_ui: 1 };
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 export const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */

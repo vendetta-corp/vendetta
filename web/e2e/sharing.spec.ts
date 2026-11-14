@@ -528,7 +528,7 @@ test.describe("shares", () => {
   });
 
   test("the overview shows a shared agent's card, which opens its chat", async ({ page }) => {
-    await open(page, "#/overview");
+    await open(page, "#/p/dashboard/overview");
     const agent = page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Shopping list", exact: true }).first();
     await expect(agent).toBeVisible();
     await agent.locator(".dash-card__title").click();

@@ -98,7 +98,11 @@ export function change(next: J): J {
   return after;
 }
 
+/** Called after every event, as plugins that watch the world see it change. */
+export const emitted = new Set<() => void>();
+
 export function emit(frame: J) {
+  for (const watch of emitted) watch();
   seq += 1;
   const text = JSON.stringify({ ...(frame.type === "topic" ? { ...frame, topic: wireTopic(frame.topic) } : frame), seq });
   log.push({ seq, frame: text });

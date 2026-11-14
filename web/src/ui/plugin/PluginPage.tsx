@@ -441,9 +441,10 @@ function TimeSpan({ span }: { span: Record<string, unknown> }) {
   const now = useNow();
   const ms = Number(span.time);
   const zone = text(span.zone) || undefined;
-  if (span.style === "age") return <Age ms={ms} className="ui-time" />;
-  const words = span.style === "due" ? taskDue({ id: "", title: "", all_day: span.all_day === true, deadline: false, overdue: false, due_ms: ms }, zone, now) : when(ms, now, zone).split(" · ")[0];
-  return <span className="num">{words}</span>;
+  if (span.style === "age") return <Age ms={ms} className={cx("ui-time", toneClass(span.tone))} />;
+  // A due time in the alarm's tone is past its deadline: it says so, as the tasks do.
+  const words = span.style === "due" ? taskDue({ id: "", title: "", all_day: span.all_day === true, deadline: false, overdue: span.tone === "alarm", due_ms: ms }, zone, now) : when(ms, now, zone).split(" · ")[0];
+  return <span className={cx("num", toneClass(span.tone))}>{words}</span>;
 }
 
 function Span({ span, strip }: { span: Record<string, unknown>; strip: boolean }) {
@@ -488,6 +489,7 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
           {rest.map((s, i) => (
             <Span key={i} span={s} strip={false} />
           ))}
+          {project && <span className="dash-strip__faint"> · {project}</span>}
         </span>
       </>
     );
@@ -562,7 +564,8 @@ function ListNode({ node }: { node: UiNode }) {
   const title = text(node.title);
   if (!keys.length && !text(node.empty)) return null;
   // Notices are a list of their own, as the screens' notices are.
-  if (keys.length && keys.every((k) => c.page.nodes[k].kind === "notice")) {
+  if (node.style === "notices" || (keys.length && keys.every((k) => c.page.nodes[k].kind === "notice"))) {
+    if (!keys.length) return null;
     return (
       <ul className="dash-notices" aria-label={title || "Notices"}>
         <Children node={node} />
