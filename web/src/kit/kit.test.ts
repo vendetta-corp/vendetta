@@ -6,7 +6,7 @@ import { questionCard } from "./question";
 import { type Overview, parseOverview, taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
-import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
+import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -671,15 +671,15 @@ describe("starting agents", () => {
       { id: "b", project: "shop", since: 2000, known },
       { id: "c", project: "dot", since: 3000, known },
     ];
-    expect(pendingLaunches(launches, state, 4000)).toBe(launches);
+    expect(claimLaunches(launches, state, 4000).pending).toBe(launches);
     state = step(state, { type: "topic", seq: 6, topic: topic("t7", "elsewhere", "idle", "g1") });
-    expect(pendingLaunches(launches, state, 4000)).toBe(launches);
+    expect(claimLaunches(launches, state, 4000).pending).toBe(launches);
     state = step(state, { type: "topic", seq: 7, topic: topic("t8", "New codex", "starting", "g2") });
-    const left = pendingLaunches(launches, state, 4000);
+    const left = claimLaunches(launches, state, 4000).pending;
     expect(left.map((l) => l.id)).toEqual(["b", "c"]);
     // The chat that ended one launch never ends another.
-    expect(pendingLaunches(left, state, 4000)).toBe(left);
-    expect(pendingLaunches(left, state, 2000 + LAUNCH_WAIT).map((l) => l.id)).toEqual(["c"]);
+    expect(claimLaunches(left, state, 4000).pending).toBe(left);
+    expect(claimLaunches(left, state, 2000 + LAUNCH_WAIT).pending.map((l) => l.id)).toEqual(["c"]);
   });
 
   it("opens a started agent's chat once it appears, unless the owner opened another chat since", () => {

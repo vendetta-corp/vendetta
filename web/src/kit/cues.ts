@@ -13,24 +13,12 @@ export function scalars(text: string): number {
   return count;
 }
 
-/** Control characters (Cc) but newline, as Muxscope refuses them. */
-export function hasControl(text: string): boolean {
-  return /[^\P{Cc}\n]/u.test(text);
-}
-
 export const MAX_NOTE = 1000;
 export const MAX_MARKS = 20;
-/** What Muxscope takes of the marks' typed parts. */
-export const MAX_BYTES = 48 * 1024;
 
 /** Wording as Muxscope compares it: each line trimmed, outer blank lines gone. */
 export function normalized(text: string): string {
   return kit.subtitleNormalized(text);
-}
-
-/** Whether a mark is on a subtitle cue. */
-export function isCueMark(mark: Wire.Mark): boolean {
-  return mark.track !== undefined || mark.cue !== undefined || mark.cue_edit !== undefined || mark.suggest !== undefined;
 }
 
 /**
@@ -84,38 +72,6 @@ export function cueProblem(mark: Wire.Mark, blob: Wire.BlobRef | undefined, cues
 /** Across the send: one change, remove, or note per video, track and cue, and the size Muxscope takes. */
 export function cueSendProblem(marks: Wire.Mark[], media: Wire.BlobRef[], cues: Record<string, Cue[]>): string | undefined {
   return kit.subtitleSendProblem(JSON.stringify(marks), JSON.stringify(media), JSON.stringify(cues));
-}
-
-/**
- * Every check on a send's cue marks, as Muxscope makes them: each cue mark,
- * then across the send. `spoken` are the numbers of marks with a spoken note.
- */
-export function cueMarksProblem(marks: Wire.Mark[], media: Wire.BlobRef[], cues: Record<string, Cue[]>, spoken: number[] = []): string | undefined {
-  if (marks.length === 0) return "Add a mark first.";
-  if (marks.length > MAX_MARKS) return `At most ${MAX_MARKS} marks.`;
-  for (const mark of marks) {
-    if (!isCueMark(mark)) continue;
-    // As the whole draft checks every mark's note first.
-    if (scalars(mark.note ?? "") > MAX_NOTE) return `Mark ${mark.number}'s note is longer than ${MAX_NOTE} characters.`;
-    if (hasControl(mark.note ?? "")) return `Mark ${mark.number}'s note has a control character.`;
-    const problem = cueProblem(
-      mark,
-      media.find((blob) => blob.id === mark.blob),
-      mark.track ? cues[mark.track] : undefined,
-      spoken.includes(mark.number),
-    );
-    if (problem) return problem;
-  }
-  return cueSendProblem(marks, media, cues);
-}
-
-/**
- * A generous estimate of the marks block Muxscope renders from the typed
- * parts: each mark's line and notes, a cue's current and suggested text as
- * JSON strings, and each item's and track's header.
- */
-export function renderedBytes(marks: Wire.Mark[], media: Wire.BlobRef[], cues: Record<string, Cue[]>): number {
-  return kit.subtitleRenderedBytes(JSON.stringify(marks), JSON.stringify(media), JSON.stringify(cues));
 }
 
 // MARK: The editor's marks

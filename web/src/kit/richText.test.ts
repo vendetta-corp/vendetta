@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { END, type Line, START, linesHtml, markdownHtml, parseInline, parseMarkdown, putMarkers, roundTrip, setLink, takeMarkers, toggleCode, toggleCodeBlock, toggleLines, writeInline, writeMarkdown } from "./richText";
+import { END, type Line, START, linesHtml, markdownHtml, parseInline, parseMarkdown, putMarkers, setLink, takeMarkers, toggleCode, toggleCodeBlock, toggleLines, writeInline, writeMarkdown } from "./richText";
 
 describe("rich text", () => {
   it("reads inline Markdown into styled runs", () => {
@@ -47,7 +47,7 @@ describe("rich text", () => {
       "```\ncode *not styled*\n```",
       "2 * 3 and snake_case_name",
     ])
-      expect(roundTrip(md)).toBe(md);
+      expect(writeMarkdown(parseMarkdown(md))).toBe(md);
   });
 
   it("writes the editor's HTML for each kind of line", () => {

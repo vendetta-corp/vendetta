@@ -201,14 +201,6 @@ export const pendingCount = (file: ProjectFile): string | undefined => (file.pen
 /** Whether a file waits on the owner: trust, a fix, or approving what it added. A missing one does not. */
 export const fileNeedsOwner = (file: ProjectFile): boolean => file.state === "untrusted" || !!file.error || file.pending.length > 0;
 
-/** Whether its section shows folded: the owner's choice for the folder, else folded unless it waits on the owner. */
-export const fileFolded = (file: ProjectFile, chosen: Readonly<Record<string, boolean>>): boolean => chosen[file.folder] ?? !fileNeedsOwner(file);
-
-/** A five-field cron in words for the common patterns ("Daily at 10:30", "Every 15 minutes"); others as "On cron". */
-export function cronInWords(cron: string): string {
-  return kit.cronWords(cron);
-}
-
 /**
  * When a file schedule runs, in words with its raw timing: "Daily at 10:30,
  * Europe/Athens (30 10 * * *)". A cron without a timezone runs in UTC, and says so.

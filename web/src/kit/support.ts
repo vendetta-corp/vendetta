@@ -253,11 +253,6 @@ export function claimLaunches(launches: Launch[], state: Pick<ChatState, "groups
   return { pending: kept.map((launch) => (claimed.length ? { ...launch, known: [...launch.known, ...claimed] } : launch)), claims };
 }
 
-/** Launches still waiting for their chats; see `claimLaunches`. */
-export function pendingLaunches(launches: Launch[], state: Pick<ChatState, "groups" | "topics">, now = Date.now()): Launch[] {
-  return claimLaunches(launches, state, now).pending;
-}
-
 /**
  * The chat to open once launches are claimed: the newest started from here
  * whose owner has not opened another chat since.

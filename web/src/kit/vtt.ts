@@ -21,11 +21,6 @@ export function trackTitle(track: Wire.Subtitle): string {
   return kit.subtitleTrackTitle(track.label, track.language ?? undefined);
 }
 
-/** A role as the agent's prompt words it. */
-export function roleWords(role: Wire.SubtitleRole | undefined): string {
-  return kit.subtitleRoleWords(role);
-}
-
 /**
  * The normalized WebVTT Muxscope serves a track as: `WEBVTT`, a blank line,
  * then per cue its number, `hh:mm:ss.mmm --> hh:mm:ss.mmm`, and its text with
