@@ -1609,7 +1609,8 @@ export function PeopleRow() {
   );
 }
 
-const LOGIN_TONE: Record<LoginTarget["state"], string> = { waiting: "muted", ready: "muted", active: "tone-live-text", refused: "tone-alarm-text", error: "tone-alarm-text" };
+/** Trouble in the alarm's tone, an active login live, the rest muted. */
+const loginTone = (state: LoginTarget["state"]) => (kit.loginTrouble(state) ? "tone-alarm-text" : state === "active" ? "tone-live-text" : "muted");
 
 /** Settings' Claude login (admin): the source's expiry and refresh, and each target's state and use; never a token. */
 export function ClaudeLoginPanel() {
@@ -1650,7 +1651,7 @@ export function ClaudeLoginPanel() {
                 </span>
               )}
               {t.last_used_ms !== undefined && <span className="small muted">{relative(t.last_used_ms)}</span>}
-              <span className={cx("small", LOGIN_TONE[t.state])} title={t.error}>
+              <span className={cx("small", loginTone(t.state))} title={t.error}>
                 {kit.loginStateLabel(t.state)}
               </span>
             </li>

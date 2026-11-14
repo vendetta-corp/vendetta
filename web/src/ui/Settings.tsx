@@ -371,7 +371,7 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
               <div className="alert-tries">
                 {ALERT_SOUNDS.map((sound) => (
                   <Button key={sound} size="sm" icon={<Volume2 size={14} />} onClick={() => store.alerts.play(sound)}>
-                    {alertLabel[sound]}
+                    {alertLabel(sound)}
                   </Button>
                 ))}
               </div>

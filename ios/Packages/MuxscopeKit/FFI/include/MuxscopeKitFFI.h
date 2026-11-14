@@ -347,6 +347,16 @@ RustBuffer uniffi_muxscope_kit_fn_method_chatengine_save_meta(void*_Nonnull ptr,
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_upsert(void*_Nonnull ptr, RustBuffer messages, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_AGENT_NEEDS_ATTENTION
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_AGENT_NEEDS_ATTENTION
+int8_t uniffi_muxscope_kit_fn_func_agent_needs_attention(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ALERT_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ALERT_LABEL
+RustBuffer uniffi_muxscope_kit_fn_func_alert_label(RustBuffer sound, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_CARD
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_CARD
 RustBuffer uniffi_muxscope_kit_fn_func_approval_card(RustBuffer approval, RustCallStatus *_Nonnull out_status
@@ -355,6 +365,21 @@ RustBuffer uniffi_muxscope_kit_fn_func_approval_card(RustBuffer approval, RustCa
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_GROUP_PLACES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_APPROVAL_GROUP_PLACES
 RustBuffer uniffi_muxscope_kit_fn_func_approval_group_places(RustBuffer approvals, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_BLOB_ASPECT_RATIO
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_BLOB_ASPECT_RATIO
+RustBuffer uniffi_muxscope_kit_fn_func_blob_aspect_ratio(RustBuffer width, RustBuffer height, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_BLOB_IS_GONE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_BLOB_IS_GONE
+int8_t uniffi_muxscope_kit_fn_func_blob_is_gone(uint32_t size, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_BLOB_IS_MARKABLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_BLOB_IS_MARKABLE
+int8_t uniffi_muxscope_kit_fn_func_blob_is_markable(RustBuffer mime, RustBuffer id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_CRON_WORDS
@@ -407,6 +432,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_file_state_label(RustBuffer state, RustCa
 RustBuffer uniffi_muxscope_kit_fn_func_file_view(RustBuffer file, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILES_MOST_PRESSING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FILES_MOST_PRESSING
+RustBuffer uniffi_muxscope_kit_fn_func_files_most_pressing(RustBuffer needs, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_FOLD_MATCHES
 int8_t uniffi_muxscope_kit_fn_func_fold_matches(RustBuffer query, RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -452,6 +482,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_login_state_label(RustBuffer state, RustC
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_TARGET_TITLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_TARGET_TITLE
 RustBuffer uniffi_muxscope_kit_fn_func_login_target_title(RustBuffer id, RustBuffer person, RustBuffer machine, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_TROUBLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_TROUBLE
+int8_t uniffi_muxscope_kit_fn_func_login_trouble(RustBuffer state, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_USAGE
@@ -589,6 +624,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_mention_shown(RustBuffer text, RustCallSt
 RustBuffer uniffi_muxscope_kit_fn_func_mention_typing(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MESSAGE_LIVE_ALERT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MESSAGE_LIVE_ALERT
+RustBuffer uniffi_muxscope_kit_fn_func_message_live_alert(RustBuffer from, int8_t history, RustBuffer alert, int64_t ts, RustBuffer timer_ends_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NAME_CLONE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NAME_CLONE
 RustBuffer uniffi_muxscope_kit_fn_func_name_clone(RustBuffer url, RustCallStatus *_Nonnull out_status
@@ -617,6 +657,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_name_shared_with(RustBuffer names_, RustC
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_LABEL
 RustBuffer uniffi_muxscope_kit_fn_func_origin_label(RustBuffer kind, RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_TITLE
+RustBuffer uniffi_muxscope_kit_fn_func_origin_title(RustBuffer kind, RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PAGE_REPLY
@@ -939,6 +984,16 @@ RustBuffer uniffi_muxscope_kit_fn_func_team_shown(RustBuffer text, RustCallStatu
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_CLOCK
 RustBuffer uniffi_muxscope_kit_fn_func_timer_clock(int64_t seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_ELAPSED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_ELAPSED
+double uniffi_muxscope_kit_fn_func_timer_elapsed(int64_t ends_ms, int64_t now_ms, int64_t start_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_REMAINING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_REMAINING
+int64_t uniffi_muxscope_kit_fn_func_timer_remaining(int64_t ends_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TIMER_WIDEST
@@ -1361,6 +1416,18 @@ void ffi_muxscope_kit_rust_future_free_void(uint64_t handle
 void ffi_muxscope_kit_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_AGENT_NEEDS_ATTENTION
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_AGENT_NEEDS_ATTENTION
+uint16_t uniffi_muxscope_kit_checksum_func_agent_needs_attention(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ALERT_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ALERT_LABEL
+uint16_t uniffi_muxscope_kit_checksum_func_alert_label(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_CARD
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_CARD
 uint16_t uniffi_muxscope_kit_checksum_func_approval_card(void
@@ -1370,6 +1437,24 @@ uint16_t uniffi_muxscope_kit_checksum_func_approval_card(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_GROUP_PLACES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_APPROVAL_GROUP_PLACES
 uint16_t uniffi_muxscope_kit_checksum_func_approval_group_places(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_BLOB_ASPECT_RATIO
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_BLOB_ASPECT_RATIO
+uint16_t uniffi_muxscope_kit_checksum_func_blob_aspect_ratio(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_BLOB_IS_GONE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_BLOB_IS_GONE
+uint16_t uniffi_muxscope_kit_checksum_func_blob_is_gone(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_BLOB_IS_MARKABLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_BLOB_IS_MARKABLE
+uint16_t uniffi_muxscope_kit_checksum_func_blob_is_markable(void
     
 );
 #endif
@@ -1433,6 +1518,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_file_view(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILES_MOST_PRESSING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FILES_MOST_PRESSING
+uint16_t uniffi_muxscope_kit_checksum_func_files_most_pressing(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_FOLD_MATCHES
 uint16_t uniffi_muxscope_kit_checksum_func_fold_matches(void
@@ -1484,6 +1575,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_login_state_label(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_TARGET_TITLE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_TARGET_TITLE
 uint16_t uniffi_muxscope_kit_checksum_func_login_target_title(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_TROUBLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_TROUBLE
+uint16_t uniffi_muxscope_kit_checksum_func_login_trouble(void
     
 );
 #endif
@@ -1649,6 +1746,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_mention_typing(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MESSAGE_LIVE_ALERT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MESSAGE_LIVE_ALERT
+uint16_t uniffi_muxscope_kit_checksum_func_message_live_alert(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NAME_CLONE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NAME_CLONE
 uint16_t uniffi_muxscope_kit_checksum_func_name_clone(void
@@ -1682,6 +1785,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_name_shared_with(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ORIGIN_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ORIGIN_LABEL
 uint16_t uniffi_muxscope_kit_checksum_func_origin_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ORIGIN_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_ORIGIN_TITLE
+uint16_t uniffi_muxscope_kit_checksum_func_origin_title(void
     
 );
 #endif
@@ -2066,6 +2175,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_team_shown(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_CLOCK
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_CLOCK
 uint16_t uniffi_muxscope_kit_checksum_func_timer_clock(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_ELAPSED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_ELAPSED
+uint16_t uniffi_muxscope_kit_checksum_func_timer_elapsed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_REMAINING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TIMER_REMAINING
+uint16_t uniffi_muxscope_kit_checksum_func_timer_remaining(void
     
 );
 #endif

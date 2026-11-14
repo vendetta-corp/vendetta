@@ -3,7 +3,7 @@
 import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, unread } from "./chatState";
 import type { AgentState } from "./models";
 import * as kit from "./rust";
-import type { ProjectFile } from "./projectFiles";
+import { type ProjectFile, fileView } from "./projectFiles";
 import type { HistoryEntry } from "./support";
 
 /** The states a project row counts, in the order it shows them: what needs the owner first. */
@@ -28,17 +28,19 @@ export interface ProjectSummary {
   fileNeed?: FileNeed;
 }
 
-export type FileNeed = "untrusted" | "invalid" | "approval";
+export type FileNeed = "trust" | "invalid" | "approval";
 
 /** The most pressing need among a project's files: trust first, then a broken file, then approvals. */
 export function fileNeed(files: readonly ProjectFile[], project: string): FileNeed | undefined {
-  const mine = files.filter((f) => f.project === project);
-  // A file that does not check needs fixing before anything else, trusted or not.
-  if (mine.some((f) => f.state === "untrusted" && !f.error)) return "untrusted";
-  if (mine.some((f) => f.error)) return "invalid";
-  if (mine.some((f) => f.state === "trusted" && f.pending.length)) return "approval";
-  return undefined;
+  const needs = files.filter((f) => f.project === project).flatMap((f) => fileView(f)?.need ?? []);
+  return needs.length ? (kit.filesMostPressing(needs) as FileNeed | undefined) : undefined;
 }
+
+/** A need's tag beside a project's name. */
+export const fileNeedTag = (need: FileNeed): string => kit.fileNeedWords(need)[0] ?? "";
+
+/** What a screen reader says of a need's tag. */
+export const fileNeedSpoken = (need: FileNeed): string => kit.fileNeedWords(need)[1] ?? "";
 
 /** A section's chats counted, with history's exited conversations for the same project that it does not list. */
 export function summarize(state: ChatState, name: string, section: TreeSection | undefined, history: readonly HistoryEntry[] = []): ProjectSummary {

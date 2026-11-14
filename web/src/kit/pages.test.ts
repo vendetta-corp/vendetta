@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALERT_SOUNDS, ALERT_WINDOW, alertNotes, soundFor } from "./alerts";
+import { ALERT_SOUNDS, alertNotes, soundFor } from "./alerts";
 import * as chat from "./chatState";
 import { type Message, fromWire } from "./models";
 import { PAGE_STATE_LIMIT, exchange, linkedPageName, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
@@ -83,8 +83,8 @@ describe("messages from pages and alerts", () => {
     const now = 1_000_000;
     const alert = fromWire(wire({ id: "9", from: "agent", ts: now - 5_000, text: "Next set", alert: "chime" }));
     expect(soundFor(alert, now)).toBe("chime");
-    expect(soundFor({ ...alert, ts: now - ALERT_WINDOW }, now)).toBe("chime");
-    expect(soundFor({ ...alert, ts: now - ALERT_WINDOW - 1 }, now)).toBeUndefined();
+    expect(soundFor({ ...alert, ts: now - 60_000 }, now)).toBe("chime");
+    expect(soundFor({ ...alert, ts: now - 60_001 }, now)).toBeUndefined();
     // A clock behind the server's still sounds it.
     expect(soundFor({ ...alert, ts: now + 3_000 }, now)).toBe("chime");
     expect(soundFor({ ...alert, history: true }, now)).toBeUndefined();

@@ -544,11 +544,89 @@ pub fn timer_clock(seconds: f64) -> String {
     crate::models::timer_clock(seconds as i64)
 }
 
+/// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
+#[wasm_bindgen(js_name = timerRemaining)]
+pub fn timer_remaining(ends_ms: f64, now_ms: f64) -> f64 {
+    crate::models::timer_remaining(ends_ms as i64, now_ms as i64) as f64
+}
+
+/// How much of a countdown that started at `start_ms` has passed, 0 to 1.
+#[wasm_bindgen(js_name = timerElapsed)]
+pub fn timer_elapsed(ends_ms: f64, now_ms: f64, start_ms: f64) -> f64 {
+    crate::models::timer_elapsed(ends_ms as i64, now_ms as i64, start_ms as i64)
+}
+
+fn named<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::from(name)).ok()
+}
+
+fn name_of<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// An alert sound's name as settings show it; `sound` as the wire names it.
+#[wasm_bindgen(js_name = alertLabel)]
+pub fn alert_label(sound: &str) -> String {
+    named(sound).map_or_else(String::new, |sound| {
+        crate::models::alert_label(sound).to_owned()
+    })
+}
+
+/// The sound an agent's alert makes when it arrives live at `now_ms`, as
+/// the wire names it: within a minute of when it was due, never as history.
+#[wasm_bindgen(js_name = messageLiveAlert)]
+pub fn message_live_alert(
+    from: &str,
+    history: bool,
+    alert: Option<String>,
+    ts: f64,
+    timer_ends_ms: Option<f64>,
+    now_ms: f64,
+) -> Option<String> {
+    let from = named(from)?;
+    let alert = alert.as_deref().and_then(named);
+    let ends = timer_ends_ms.map(|ms| ms as i64);
+    crate::models::live_alert(from, history, alert, ts as i64, ends, now_ms as i64)
+        .map(|sound| name_of(&sound))
+}
+
+/// Whether a chat in `state` needs the owner: an approval or a question.
+#[wasm_bindgen(js_name = agentNeedsAttention)]
+pub fn agent_needs_attention(state: &str) -> bool {
+    crate::models::AgentState::parse(state).needs_attention()
+}
+
+/// What marks can go on: a photo, a video, or an audio file.
+#[wasm_bindgen(js_name = blobIsMarkable)]
+pub fn blob_is_markable(mime: &str, id: &str) -> bool {
+    crate::models::is_markable(mime, id)
+}
+
+/// Listed but no longer kept by Muxscope.
+#[wasm_bindgen(js_name = blobIsGone)]
+pub fn blob_is_gone(size: u32) -> bool {
+    crate::models::is_gone(size)
+}
+
+#[wasm_bindgen(js_name = blobAspectRatio)]
+pub fn blob_aspect_ratio(width: Option<u32>, height: Option<u32>) -> Option<f64> {
+    crate::models::aspect_ratio(width, height)
+}
+
 /// The lead, then the sender's name when there is one.
 #[wasm_bindgen(js_name = originLabel)]
 pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
     let (lead, name) = crate::models::origin_label(&crate::models::origin(kind, name));
     std::iter::once(lead).chain(name).collect()
+}
+
+/// The origin's label as one line, for screen readers and quotes.
+#[wasm_bindgen(js_name = originTitle)]
+pub fn origin_title(kind: &str, name: Option<String>) -> String {
+    crate::models::origin_title(&crate::models::origin(kind, name))
 }
 
 #[wasm_bindgen(js_name = sharingComposerNote)]
@@ -646,6 +724,12 @@ pub fn login_target_title(id: &str, person: Option<String>, machine: Option<Stri
 #[wasm_bindgen(js_name = loginStateLabel)]
 pub fn login_state_label(state: &str) -> String {
     crate::sharing::login_state_label(state)
+}
+
+/// Whether a login target's state is trouble worth showing as such.
+#[wasm_bindgen(js_name = loginTrouble)]
+pub fn login_trouble(state: &str) -> bool {
+    crate::sharing::login_trouble(state)
 }
 
 #[wasm_bindgen(js_name = loginUsage)]
@@ -800,6 +884,23 @@ pub fn subtitle_cue_words(
 pub fn file_view(file: &str) -> Option<String> {
     let file: muxscope_app_wire::ProjectFile = serde_json::from_str(file).ok()?;
     serde_json::to_string(&crate::files::view(&file)).ok()
+}
+
+/// The most pressing of a project's files' needs (`trust`, `invalid`, `approval`).
+#[wasm_bindgen(js_name = filesMostPressing)]
+pub fn files_most_pressing(needs: Vec<String>) -> Option<String> {
+    let needs = needs
+        .iter()
+        .filter_map(|need| named::<crate::files::Need>(need));
+    crate::files::most_pressing(needs).map(|need| name_of(&need))
+}
+
+/// A file need's tag, then what a screen reader says of it.
+#[wasm_bindgen(js_name = fileNeedWords)]
+pub fn file_need_words(need: &str) -> Vec<String> {
+    named::<crate::files::Need>(need).map_or_else(Vec::new, |need| {
+        vec![need.tag().to_owned(), need.spoken().to_owned()]
+    })
 }
 
 /// A `FileSchedule` as the wire has it, in JSON: `[run, when, target]`.

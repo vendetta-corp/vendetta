@@ -68,13 +68,13 @@ fn messages_read_and_derive_as_on_ios() {
             "imagesOnly": message.is_images_only(), "inBetween": message.is_in_between(),
             "final": message.is_final(), "status": message.is_status(), "resendText": message.resend_text(),
             "offersSendAgain": message.offers_send_again(), "mayBeSpoken": message.may_be_spoken(),
-            "spokenText": message.spoken_text(), "liveAlert": opt(message.live_alert(now_ms)),
+            "spokenText": message.spoken_text(), "liveAlert": opt(models::live_alert(message.from, message.history, message.alert, message.ts, message.timer.as_ref().map(|t| t.ends_ms), now_ms)),
             "isOwn": message.is_own(),
             "displayed": message.displayed().iter().map(view).collect::<Vec<_>>(),
             "media": message.media().map(|b| b.id.clone()).collect::<Vec<_>>(),
             "blobs": message.blobs.iter().map(|b| json!({
-                "id": b.id, "aspect": models::aspect_ratio(b).map(|a| if a.fract() == 0.0 { json!(a as i64) } else { json!(a) }), "audioFile": models::is_audio_file(b),
-                "markable": models::is_markable(b), "gone": models::is_gone(b), "page": models::page_name(b),
+                "id": b.id, "aspect": models::aspect_ratio(b.width, b.height).map(|a| if a.fract() == 0.0 { json!(a as i64) } else { json!(a) }), "audioFile": models::is_audio_file(b),
+                "markable": models::is_markable(&b.mime, &b.id), "gone": models::is_gone(b.size), "page": models::page_name(b),
                 "tracks": models::tracks(b).iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         });
