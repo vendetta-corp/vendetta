@@ -5,12 +5,8 @@ edition = "2024"
 description = "Wire types and client for Muxscope's local control socket"
 license = "AGPL-3.0-only"
 
-[features]
-clap = ["dep:clap"]
-
 [dependencies]
 anyhow.workspace = true
-clap = { workspace = true, optional = true }
 libc.workspace = true
 muxscope-kit = { path = "../kit" }
 serde.workspace = true

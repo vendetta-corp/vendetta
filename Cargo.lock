@@ -2386,7 +2386,6 @@ name = "muxscope-protocol"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "libc",
  "muxscope-kit",
  "serde",
