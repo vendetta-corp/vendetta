@@ -484,12 +484,6 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return hooks::install_opencode();
     }
-    if let Some(Action::Notify {
-        command: command @ notifications::Command::Recovery { .. },
-    }) = cli.command
-    {
-        return notifications::command(cli.config, command);
-    }
     if let Some(Action::Config { command }) = cli.command {
         return config_reload::command(cli.config, command);
     }

@@ -63,7 +63,7 @@ pub struct Settings {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Start one detached notification and messaging worker for this state directory.
+    /// Start one detached worker for this state directory.
     Start,
     /// Request a clean stop, without signalling a PID.
     Stop,
@@ -77,14 +77,6 @@ pub enum Command {
     /// Send a test alert to the desktop and every plugin that delivers alerts;
     /// fail if any of them fails.
     Test,
-    /// Inspect or retire exact messaging fences offline (`list`, or `retire
-    /// --checkpoint C --revision R --operation O --without-replay`); runs
-    /// `muxscope messaging recovery`.
-    #[command(disable_help_flag = true)]
-    Recovery {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        arguments: Vec<String>,
-    },
 }
 
 fn visible(character: char) -> bool {
@@ -107,7 +99,6 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     match command {
         Command::Stop => stop(&paths),
         Command::Status => status(&paths),
-        Command::Recovery { arguments } => recovery(&arguments),
         Command::Start => {
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
@@ -172,13 +163,6 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Ok(())
         }
     }
-}
-
-/// Replace this process with the messaging plugin's own offline recovery command.
-fn recovery(arguments: &[String]) -> Result<()> {
-    let plugin = crate::plugins::sibling("muxscope-messaging")?;
-    let error = Process::new(&plugin).arg("recovery").args(arguments).exec();
-    Err(error).with_context(|| format!("Run {}", plugin.display()))
 }
 
 /// The worker serves the chooser and plugins even with no alert backend.
