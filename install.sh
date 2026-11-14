@@ -180,6 +180,7 @@ main() {
     install_binary target/release/muxscope-tailscale "$HOME/.local/bin/muxscope-tailscale"
     install_binary target/release/muxscope-github "$HOME/.local/bin/muxscope-github"
     install_binary target/release/muxscope-dashboard "$HOME/.local/bin/muxscope-dashboard"
+    install_binary target/release/muxscope-diff "$HOME/.local/bin/muxscope-diff"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Muxscope app; this is its core.
         cargo build --release --locked -p muxscope-hud

@@ -113,6 +113,10 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
+[plugins.diff]
+# Changes: agents' committed work on their branches, read and marked in the apps.
+# See docs/changes.md.
+# nudge = true # Tell an agent ending its turn with commits in no change, once per tip.
 
 # Optional agent messaging: the muxscope-messaging plugin, supervised by the existing
 # `muxscope notify start` worker. The core owns [master]; the plugin owns
