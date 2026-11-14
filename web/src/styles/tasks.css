@@ -53,8 +53,9 @@
 /* A project's shortcuts as plain words in a row, as on iOS: a count is a small badge only when there is any; New agent sits at the right. */
 .shortcuts-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-lg);
+  gap: 0 var(--space-lg);
 }
 .shortcut {
   display: inline-flex;
