@@ -748,6 +748,8 @@ impl Screen {
 
     pub(crate) fn key(&mut self, key: KeyEvent, keys: &Keys, icons: &IconSet) -> Outcome {
         self.status = None;
+        // A key before the frame that shows the selection acts on it too.
+        self.settle();
         let action = keys.page_action(key);
         if self.help {
             if matches!(action, Some(Action::Cancel | Action::Help | Action::Quit)) {
@@ -1402,6 +1404,14 @@ impl Screen {
     }
 
     // MARK: Drawing
+
+    /// Once drawn, selects the page's first card or notice while nothing is
+    /// selected.
+    pub(crate) fn settle(&mut self) {
+        if let Some(view) = self.view.as_mut() {
+            view.settle();
+        }
+    }
 
     pub(crate) fn draw(
         &self,

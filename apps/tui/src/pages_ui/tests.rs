@@ -147,7 +147,9 @@ fn the_overview_is_the_home_page_with_the_other_nav_pages_as_tabs() {
 fn a_card_opens_its_pane_and_takes_the_trees_actions() {
     let (mut screen, _sender, _log) = screen();
     draw(&screen, 140, 30);
-    press(&mut screen, KeyCode::Right);
+    // The page opens on its first card; Right is the next lane's.
+    screen.settle();
+    assert_eq!(screen.focus().as_deref(), Some("agent:ask"));
     press(&mut screen, KeyCode::Right);
     assert_eq!(screen.focus().as_deref(), Some("agent:one"));
     let Outcome::Open(Entry::Agent {
@@ -180,7 +182,7 @@ fn a_card_opens_its_pane_and_takes_the_trees_actions() {
 fn a_question_is_answered_on_its_card_by_number_once() {
     let (mut screen, _sender, log) = screen();
     draw(&screen, 140, 30);
-    press(&mut screen, KeyCode::Down);
+    screen.settle();
     assert_eq!(screen.focus().as_deref(), Some("agent:ask"));
     until(&mut screen, |screen| screen.answers.is_some());
     let shown = draw(&screen, 140, 30);
@@ -221,7 +223,7 @@ fn an_approval_is_approved_or_denied_on_its_card() {
         .unwrap();
     screen.poll();
     draw(&screen, 140, 30);
-    press(&mut screen, KeyCode::Down);
+    screen.settle();
     until(&mut screen, |screen| screen.answers.is_some());
     assert!(draw(&screen, 140, 30).contains("1 Approve Bash"));
     press(&mut screen, KeyCode::Char('1'));

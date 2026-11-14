@@ -1390,6 +1390,31 @@ impl View {
     /// Moves the focus that way: along a lane's cards and between lanes by
     /// their order, as the apps do, else to the nearest node drawn there.
     /// Narrow, Left and Right with nothing that way switch lanes.
+    /// The first card drawn, else the first notice: what the page selects
+    /// as it opens.
+    fn opening(&self, drawn: &[(String, Rect)]) -> Option<String> {
+        let first = |kind: &str| {
+            drawn
+                .iter()
+                .find(|(key, _)| {
+                    self.page
+                        .nodes
+                        .get(key)
+                        .is_some_and(|node| node["kind"] == kind)
+                })
+                .map(|(key, _)| key.clone())
+        };
+        first("agent").or_else(|| first("notice"))
+    }
+
+    /// Selects what the page opens on once it is drawn, while nothing is
+    /// selected.
+    pub(crate) fn settle(&mut self) {
+        if self.focus.is_none() {
+            self.focus = self.opening(&self.focusable());
+        }
+    }
+
     pub(crate) fn step(&mut self, direction: Direction, look: &Look) {
         let drawn = self.focusable();
         let lanes = self.lanes(look);
@@ -1397,19 +1422,9 @@ impl View {
             drawn.iter().any(|(key, _)| key == focus)
                 || lanes.iter().any(|(_, cards)| cards.contains(focus))
         }) else {
-            // The first card drawn, else the first notice, else the first node.
-            let first = |kind: &str| {
-                drawn.iter().find(|(key, _)| {
-                    self.page
-                        .nodes
-                        .get(key)
-                        .is_some_and(|node| node["kind"] == kind)
-                })
-            };
-            self.focus = first("agent")
-                .or_else(|| first("notice"))
-                .or_else(|| drawn.first())
-                .map(|(key, _)| key.clone());
+            self.focus = self
+                .opening(&drawn)
+                .or_else(|| drawn.first().map(|(key, _)| key.clone()));
             return;
         };
         let at_lane = lanes.iter().position(|(_, cards)| cards.contains(&focus));
