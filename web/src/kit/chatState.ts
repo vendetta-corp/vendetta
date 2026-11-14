@@ -465,10 +465,11 @@ export function removeWhere(state: ChatState, topic: string | undefined, matches
 /**
  * The owner's sends still waiting for Muxscope read as failed, "Not
  * confirmed": a dropped connection hears nothing more of them. Muxscope's
- * echo of one it had after all clears the failure. With their client IDs.
+ * echo of one it had after all clears the failure. Sends still uploading
+ * go on: their upload resumes on the next connection. With their client IDs.
  */
-export function failUnconfirmed(state: ChatState): [ChatState, string[]] {
-  const [next, report] = call(state, (e) => e.failUnconfirmed());
+export function failUnconfirmed(state: ChatState, uploading: string[] = []): [ChatState, string[]] {
+  const [next, report] = call(state, (e) => e.failUnconfirmed(uploading));
   return [next, report.failed ?? []];
 }
 

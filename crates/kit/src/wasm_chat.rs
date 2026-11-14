@@ -429,8 +429,8 @@ impl WebChatEngine {
 
     /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.
     #[wasm_bindgen(js_name = failUnconfirmed)]
-    pub fn fail_unconfirmed(&mut self) -> String {
-        let failed = self.chat.fail_unconfirmed();
+    pub fn fail_unconfirmed(&mut self, keep: Vec<String>) -> String {
+        let failed = self.chat.fail_unconfirmed_except(&keep);
         let mut extra = Map::new();
         extra.insert("failed".into(), json!(failed));
         report(&mut self.chat, vec![], false, extra)

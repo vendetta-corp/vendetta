@@ -37,7 +37,8 @@ test("a send still waiting when the page closed reads Not confirmed after a relo
   await fetch(`${MOCK}/delay?request=send&ms=6000`);
   await send(page, "Sent as the tab closed");
   await expect(mine(page, "Sent as the tab closed")).toHaveCount(1);
-  await page.waitForTimeout(500);
+  // Past the page's save of its chats.
+  await page.waitForTimeout(1_500);
   await fetch(`${MOCK}/delay?request=send&ms=0`);
   await page.reload();
   await expect(mine(page, "Sent as the tab closed").locator(".failed-mark")).toContainText("Not confirmed", { timeout: 3_000 });
