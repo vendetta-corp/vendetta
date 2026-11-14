@@ -1124,6 +1124,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "Nothing unread")
     }
 
+    /// Mark all as read marks every unread chat, teams included, in one
+    /// `read`, and says how many.
+    func testMarkAllAsReadMarksEveryUnreadChatInOneRequest() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let all = model.state.readAll()
+        XCTAssertEqual(Set(all), Set(model.state.topics.keys), "every chat, each once")
+        XCTAssertEqual(all.count, Set(all).count)
+        let unread = all.filter { model.state.unreadUpto($0) != nil }
+        XCTAssertGreaterThan(unread.count, 1, "the mock has several unread chats")
+        XCTAssertEqual(model.unreadChats, unread.count)
+        MockSocket.reads = []
+        XCTAssertEqual(model.markAllRead(), unread.count)
+        XCTAssertEqual(model.toast?.text, "Marked \(unread.count) chats as read")
+        XCTAssertEqual(model.unreadChats, 0)
+        XCTAssertTrue(model.state.topics.keys.allSatisfy { model.state.unreadUpto($0) == nil })
+        let sent = await wait { !MockSocket.reads.isEmpty }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(MockSocket.reads.count, 1, "one request")
+        XCTAssertEqual(MockSocket.reads[0]["reads"].array?.compactMap { $0["topic"].string }, unread)
+        XCTAssertEqual(model.markAllRead(), 0)
+        XCTAssertEqual(model.toast?.text, "Nothing unread")
+        XCTAssertEqual(MockSocket.reads.count, 1)
+    }
+
     func testDeleteAsksTheServerDirectlyAndShowsItsRefusals() async throws {
         let seeded = (MockSocket.teams, MockSocket.kept, MockSocket.deleted, MockSocket.deletedTopics)
         defer { (MockSocket.teams, MockSocket.kept, MockSocket.deleted, MockSocket.deletedTopics) = seeded }

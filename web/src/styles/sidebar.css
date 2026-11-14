@@ -39,6 +39,12 @@
   width: var(--control-sm);
   min-height: var(--control-sm);
 }
+/* Mark all as read asking in place: one line, strong, so it reads as the second click. */
+.mark-all-read--asking {
+  white-space: nowrap;
+  color: var(--color-ink);
+  font-weight: 600;
+}
 /* What needs the owner, in the header where a title would be: tinted words, no fills, never wrapping. */
 .sidebar__summary {
   display: flex;

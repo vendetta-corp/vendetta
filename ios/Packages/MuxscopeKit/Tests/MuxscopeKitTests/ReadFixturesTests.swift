@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import MuxscopeKit
 
-/// Replays fixtures/kit/read.json: which chats Mark as Read covers, through the shared Rust kit.
+/// Replays fixtures/kit/read.json: which chats Mark as Read and Mark all as read cover, through the shared Rust kit.
 final class ReadFixturesTests: XCTestCase {
     func testMarkAsReadCoversEachTargetRecursively() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -26,5 +26,6 @@ final class ReadFixturesTests: XCTestCase {
                 chats: c["chats"].array!.compactMap(\.string), projects: c["projects"].array!.compactMap(\.string))
             XCTAssertEqual(covered, c["covers"].array!.compactMap(\.string), c["name"].string!)
         }
+        XCTAssertEqual(state.readAll(), fixture["all"]["covers"].array!.compactMap(\.string), "mark all as read")
     }
 }

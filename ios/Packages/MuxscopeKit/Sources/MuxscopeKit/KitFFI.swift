@@ -8193,6 +8193,18 @@ public func treeMatching(rows: [KitTreeRow], titles: [String], query: String) ->
 })
 }
 /**
+ * What Mark all as read covers, by ID, each once: every chat, as home lists
+ * them with exited chats shown, the Master first.
+ */
+public func treeReadAll(topics: [KitTreeTopic], groups: [KitGroup]) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_tree_read_all(
+        FfiConverterSequenceTypeKitTreeTopic.lower(topics),
+        FfiConverterSequenceTypeKitGroup.lower(groups),$0
+    )
+})
+}
+/**
  * Which chats Mark as Read covers, by ID, each once: each of `chats` with its
  * team at any depth, and each of `projects` as entering it shows it.
  */
@@ -8729,6 +8741,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_tree_matching() != 13204) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_tree_read_all() != 41054) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_tree_read_covers() != 438) {

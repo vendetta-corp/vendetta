@@ -262,6 +262,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var deleted: Set<String> = []
     /// Chats deleted in this run.
     nonisolated(unsafe) static var deletedTopics: Set<String> = []
+    /// The `read` frames the app sent, for tests.
+    nonisolated(unsafe) static var reads: [JSON] = []
     /// Pages pinned to each chat, in pin order, as the server keeps them.
     nonisolated(unsafe) static var pins: [String: [JSON]] = [
         "t-running": [page("page-retry")],
@@ -976,6 +978,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(.object(copy))
         case "ping":
             push(["type": "pong"])
+        case "read":
+            Self.reads.append(frame)
         default:
             break
         }

@@ -68,3 +68,57 @@ test.describe("on a phone", () => {
     await expect.poll(() => unreadIn(page, team)).toEqual(["", "", "", "", ""]);
   });
 });
+
+/** The `read` frames the page sends. */
+function readFrames(page: Page) {
+  const frames: { reads?: { topic: string }[] }[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes('"read"')) return;
+      const frame = JSON.parse(payload);
+      if (frame.type === "read") frames.push(frame);
+    }),
+  );
+  return frames;
+}
+
+async function markAll(page: Page, press: (button: ReturnType<Page["getByRole"]>) => Promise<void>) {
+  const frames = readFrames(page);
+  await open(page);
+  await expect.poll(() => unreadIn(page, ["Docs lead", "Checkout copy"])).toEqual(["1", "2"]);
+  const head = page.locator(".sidebar__head");
+  await press(head.getByRole("button", { name: "Mark all as read" }));
+  // Asked in place: nothing is marked yet.
+  const confirm = head.getByRole("button", { name: /^Mark \d+ chats as read$/ });
+  await expect(confirm).toBeVisible();
+  const count = Number((await confirm.textContent())!.match(/\d+/)![0]);
+  expect(count).toBeGreaterThan(5);
+  expect(await unreadIn(page, ["Docs lead", "Checkout copy"])).toEqual(["1", "2"]);
+  await press(confirm);
+  await expect(page.locator(".toast")).toHaveText(`Marked ${count} chats as read`);
+  await expect(page.locator(".sidebar .badge")).toHaveCount(0);
+  await expect(head.getByRole("button", { name: /Mark all as read|chats as read/ })).toHaveCount(0);
+  await expect.poll(() => frames.length).toBe(1);
+  expect(frames[0].reads).toHaveLength(count);
+}
+
+test("Mark all as read asks in place, then marks every unread chat in one request", async ({ page }) => {
+  await markAll(page, (button) => button.click());
+});
+
+test("Mark all as read stops asking after a while, marking nothing", async ({ page }) => {
+  await open(page);
+  const head = page.locator(".sidebar__head");
+  await head.getByRole("button", { name: "Mark all as read" }).click();
+  await expect(head.getByRole("button", { name: /^Mark \d+ chats as read$/ })).toBeVisible();
+  await expect(head.getByRole("button", { name: "Mark all as read" })).toBeVisible({ timeout: 6_000 });
+  await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("2");
+});
+
+test.describe("Mark all as read on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 });
+
+  test("two taps mark every unread chat", async ({ page }) => {
+    await markAll(page, (button) => button.tap());
+  });
+});

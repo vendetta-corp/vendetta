@@ -444,15 +444,24 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// team at any depth, wherever its members run, and each of `projects`
     /// as entering it shows it, exited and muted chats included.
     public func readCovers(chats: [String] = [], projects: [String] = []) -> [String] {
-        let list = topics.values.sorted { $0.id < $1.id }
-        return treeReadCovers(
-            topics: list.map {
-                KitTreeTopic(
-                    id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
-                    managers: $0.managers, activity: activity($0), declared: $0.declared != nil)
-            },
-            groups: groups.values.map { KitGroup(id: $0.id, title: $0.name) }, chats: chats, projects: projects)
+        treeReadCovers(topics: kitTopics(), groups: kitGroups(), chats: chats, projects: projects)
     }
+
+    /// What Mark all as read covers, each once, as the shared kit says: every
+    /// chat, the Master first, then as home lists them with exited chats shown.
+    public func readAll() -> [String] {
+        treeReadAll(topics: kitTopics(), groups: kitGroups())
+    }
+
+    private func kitTopics() -> [KitTreeTopic] {
+        topics.values.sorted { $0.id < $1.id }.map {
+            KitTreeTopic(
+                id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
+                managers: $0.managers, activity: activity($0), declared: $0.declared != nil)
+        }
+    }
+
+    private func kitGroups() -> [KitGroup] { groups.values.map { KitGroup(id: $0.id, title: $0.name) } }
 
     /// The project a chat runs in, as its section is titled.
     public func projectName(_ topic: Topic) -> String {

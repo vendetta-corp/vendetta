@@ -1,4 +1,4 @@
-// Replays fixtures/kit/read.json: which chats Mark as Read covers, as the shared kit says.
+// Replays fixtures/kit/read.json: which chats Mark as Read and Mark all as read cover, as the shared kit says.
 import { describe, expect, it } from "vitest";
 import fixture from "../../../fixtures/kit/read.json";
 import * as chat from "./chatState";
@@ -35,5 +35,6 @@ describe("Mark as Read", () => {
     });
     expect(fixture.cases.length).toBeGreaterThan(0);
     for (const c of fixture.cases) expect(chat.readCovers(state, c.chats, c.projects), c.name).toEqual(c.covers);
+    expect(chat.readAll(state), "mark all as read").toEqual(fixture.all.covers);
   });
 });

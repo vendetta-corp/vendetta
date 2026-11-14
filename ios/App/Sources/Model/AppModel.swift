@@ -1444,8 +1444,20 @@ final class AppModel {
     /// `read`. The toast says how many had anything unread.
     @discardableResult
     func markRead(chats: [String] = [], projects: [String] = []) -> Int {
+        markRead(covering: state.readCovers(chats: chats, projects: projects))
+    }
+
+    /// How many chats have anything unread: what Mark all as read would mark.
+    var unreadChats: Int { state.topics.keys.reduce(0) { $0 + (state.unreadUpto($1) == nil ? 0 : 1) } }
+
+    /// Mark all as read: every chat with anything unread, teams and shared
+    /// chats included, as `ChatState.readAll` lists them, in one `read`.
+    @discardableResult
+    func markAllRead() -> Int { markRead(covering: state.readAll()) }
+
+    private func markRead(covering topics: [String]) -> Int {
         var reads: [(topic: String, upto: UInt64)] = []
-        for topic in state.readCovers(chats: chats, projects: projects) {
+        for topic in topics {
             if let upto = state.unreadUpto(topic) { reads.append((topic, upto)) }
         }
         if !reads.isEmpty {

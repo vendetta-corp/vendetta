@@ -1681,9 +1681,23 @@ export class AppStore {
    * anything unread; returns that.
    */
   markReadAll(targets: { chats?: string[]; projects?: string[] }): number {
+    return this.markReadCovering(chat.readCovers(this.state, targets.chats, targets.projects));
+  }
+
+  /** How many chats have anything unread: what Mark all as read would mark. */
+  unreadChats(): number {
+    return Object.keys(this.state.topics).filter((topic) => chat.unreadUpto(this.state, topic) !== undefined).length;
+  }
+
+  /** Mark all as read: every chat with anything unread, teams and shared chats included, in one `read`. */
+  markAllRead(): number {
+    return this.markReadCovering(chat.readAll(this.state));
+  }
+
+  private markReadCovering(topics: string[]): number {
     const reads: { topic: string; upto: string }[] = [];
     let state = this.state;
-    for (const topic of chat.readCovers(state, targets.chats, targets.projects)) {
+    for (const topic of topics) {
       const [next, upto] = chat.markAllRead(state, topic);
       if (upto === undefined) continue;
       state = next;

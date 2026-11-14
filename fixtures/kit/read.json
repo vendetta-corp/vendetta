@@ -231,5 +231,20 @@
    ],
    "covers": []
   }
- ]
+ ],
+ "all": {
+  "about": "Mark all as read: every chat once, as home lists them with exited chats shown, the Master first.",
+  "covers": [
+   "m",
+   "a1",
+   "lead",
+   "x1",
+   "x2",
+   "sub",
+   "boss",
+   "b1",
+   "b2",
+   "c1"
+  ]
+ }
 }

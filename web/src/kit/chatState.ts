@@ -518,14 +518,22 @@ export function unreadUpto(state: ChatState, topic?: string): number | undefined
  * `projects` as entering it shows it, exited and muted chats included.
  */
 export function readCovers(state: ChatState, chats: readonly string[] = [], projects: readonly string[] = []): string[] {
+  return askReadCovers(state, { chats, projects });
+}
+
+/** What Mark all as read covers, each once, as the shared kit says: every chat, the Master first, then as home lists them with exited chats shown. */
+export function readAll(state: ChatState): string[] {
+  return askReadCovers(state, { all: true });
+}
+
+function askReadCovers(state: ChatState, targets: { chats?: readonly string[]; projects?: readonly string[]; all?: boolean }): string[] {
   const topics = Object.values(state.topics).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return JSON.parse(
     kit.treeReadCovers(
       JSON.stringify({
         topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared })),
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
-        chats,
-        projects,
+        ...targets,
       }),
     ),
   ) as string[];

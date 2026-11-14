@@ -681,13 +681,15 @@ struct TopicListChrome: ViewModifier {
     var editPins: () -> Void
     var newProject: () -> Void = {}
     @State private var width: CGFloat = 0
+    @State private var markAllConfirming = false
     /// Each round button in the bar, grown with Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var button: CGFloat = 44
 
     /// What the counts may take: the bar less its margins, the buttons at the
     /// right, and the padding of the glass behind each side on iOS 26.
     private var titleRoom: CGFloat {
-        let buttons: CGFloat = selecting ? button * 1.8 : model.simple ? button : model.listing.transcription ? button * 2 : button
+        var buttons: CGFloat = selecting ? button * 1.8 : model.simple ? button : model.listing.transcription ? button * 2 : button
+        if !selecting && model.unreadChats > 0 { buttons += markAllConfirming ? 190 : button }
         return width - 32 - buttons - 56
     }
 
@@ -737,6 +739,9 @@ struct TopicListChrome: ViewModifier {
                     .accessibilityIdentifier("select-done")
                 }
             } else {
+                if model.unreadChats > 0 {
+                    ToolbarItem(placement: .topBarTrailing) { MarkAllReadButton(confirming: $markAllConfirming) }
+                }
                 items(listing)
             }
         }
@@ -815,6 +820,51 @@ struct TopicListChrome: ViewModifier {
 }
 
 /// The end of a conversation, shown when a row is held.
+/// Mark all as read, at the home screen's top right while anything is
+/// unread. The first tap asks in place, "Mark N chats as read", so a stray
+/// tap clears nothing; a second does it, and the question goes after a while.
+struct MarkAllReadButton: View {
+    @Environment(AppModel.self) private var model
+    @Binding var confirming: Bool
+    @State private var expiry: Task<Void, Never>?
+
+    var body: some View {
+        let count = model.unreadChats
+        Button {
+            if confirming {
+                expiry?.cancel()
+                withAnimation(.quietMotion) { confirming = false }
+                model.markAllRead()
+            } else {
+                Haptics.select()
+                withAnimation(.quietMotion) { confirming = true }
+                expiry?.cancel()
+                expiry = Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.quietMotion) { confirming = false }
+                }
+            }
+        } label: {
+            if confirming {
+                Text(count == 1 ? "Mark 1 chat as read" : "Mark \(count) chats as read")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            } else {
+                Image(systemName: "checkmark.message")
+            }
+        }
+        .accessibilityLabel(confirming ? (count == 1 ? "Mark 1 chat as read" : "Mark \(count) chats as read") : "Mark all as read")
+        .accessibilityHint(confirming ? "" : "Asks before marking every unread chat read")
+        .accessibilityIdentifier(confirming ? "mark-all-read-confirm" : "mark-all-read")
+        .onDisappear {
+            expiry?.cancel()
+            confirming = false
+        }
+    }
+}
+
 struct ChatPreview: View {
     @Environment(AppModel.self) private var model
     let topic: String?
