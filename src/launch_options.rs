@@ -11,6 +11,7 @@ struct Options {
     default_provider: Provider,
     providers: Vec<(Provider, Vec<String>, &'static [&'static str], Choice)>,
     terminal: bool,
+    host: String,
 }
 
 static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
@@ -19,12 +20,16 @@ static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
 pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
     let value = server.call("launch_options", serde_json::json!({}))?;
     let terminal = value["terminal"] == true;
+    let host = value["host"]
+        .as_str()
+        .unwrap_or(muxscope_host::TMUX)
+        .to_owned();
     let launch: LaunchOptions = serde_json::from_value(value)?;
-    set(&launch, terminal);
+    set(&launch, terminal, host);
     Ok(())
 }
 
-fn set(launch: &LaunchOptions, terminal: bool) {
+fn set(launch: &LaunchOptions, terminal: bool, host: String) {
     let mut options = OPTIONS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -71,6 +76,7 @@ fn set(launch: &LaunchOptions, terminal: bool) {
         default_provider: Provider::parse(&launch.default_provider).unwrap_or(Provider::Claude),
         providers,
         terminal,
+        host,
     });
 }
 
@@ -88,6 +94,7 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
             default_provider: Provider::Claude,
             providers: Vec::new(),
             terminal: false,
+            host: muxscope_host::TMUX.to_owned(),
         }),
     }
 }
@@ -132,6 +139,11 @@ pub(crate) fn team(provider: Provider) -> Choice {
     })
 }
 
+/// The kind of host a launch with no place to follow goes to (`[launch] host`).
+pub(crate) fn host() -> String {
+    with(|options| options.host.clone())
+}
+
 /// Whether agents start in a terminal window of their own outside tmux
 /// (`[launch] terminal`).
 pub(crate) fn terminal() -> bool {
@@ -173,6 +185,7 @@ pub(crate) mod tests {
                 ],
             },
             false,
+            muxscope_host::TMUX.to_owned(),
         );
     }
 }

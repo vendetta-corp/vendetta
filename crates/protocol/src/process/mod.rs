@@ -193,6 +193,24 @@ pub fn server_identity(server: &str) -> String {
     }
 }
 
+/// Whether `ancestor` is `pid` or one of its parents.
+pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
+    if ancestor == 0 {
+        return false;
+    }
+    for _ in 0..64 {
+        if pid == ancestor {
+            return true;
+        }
+        let parent = info(pid).map(|(parent, _)| parent);
+        let Some(parent) = parent.filter(|parent| *parent > 0 && *parent != pid) else {
+            return false;
+        };
+        pid = parent;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -162,7 +162,10 @@ fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
 /// The session of an archived conversation's project: the existing one, or
 /// an ordinary shell session in the recorded directory. A project header never
 /// resumes one of its conversations.
-pub(crate) fn open_project(hosts: &Hosts, entry: &crate::history::Entry) -> Result<TerminalRef> {
+pub(crate) fn open_project(
+    hosts: &muxscope_host::client::Hosts,
+    entry: &crate::history::Entry,
+) -> Result<TerminalRef> {
     let project = &entry.project;
     ensure!(
         !project.is_empty() && !project.chars().any(char::is_control) && !project.contains(':'),
@@ -198,6 +201,8 @@ pub(crate) fn open_project(hosts: &Hosts, entry: &crate::history::Entry) -> Resu
             && std::path::Path::new(&cwd).is_dir(),
         "The saved working directory is missing or unavailable: {cwd}"
     );
+    crate::person::refuse_host("a terminal session")?;
+    crate::machines::refuse_clone(&cwd)?;
     // A project header opens an ordinary session, not one of its archived
     // conversations. Leave provider/session IDs out of the launch path.
     backend.create_session(project, &cwd)

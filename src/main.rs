@@ -80,6 +80,7 @@ mod shortcut;
 mod tasks_ui;
 mod terminal;
 mod titles;
+mod tui_host;
 mod ui;
 mod visibility;
 
@@ -519,7 +520,12 @@ fn main() -> Result<()> {
             if let Some(focus) = cli.focus {
                 config.focus = focus;
             }
-            ui::run((*hosts).clone(), cli.client, config, cli.overview)
+            ui::run(
+                tui_host::hosts(hosts.socket().to_path_buf()),
+                cli.client,
+                config,
+                cli.overview,
+            )
         }
     }
 }
