@@ -23,10 +23,6 @@ use std::{
 
 /// The status activity's id among the worker's.
 pub(crate) const STATUS: &str = "status";
-/// How long all must stay quiet before the status activity ends.
-const QUIET_MS: i64 = 2 * 60 * 1000;
-/// How long the ended status activity stays on the lock screen.
-const STATUS_DISMISS_MS: i64 = 15 * 60 * 1000;
 /// The status activity's updates, at most one per this.
 const STATUS_GAP_MS: i64 = 20 * 1000;
 /// An agent's updates, at most one per this.
@@ -42,6 +38,16 @@ const TOKEN_WAIT_MS: i64 = 10 * 60 * 1000;
 /// The soonest one activity id starts again on a device.
 const RESTART_MS: i64 = 60 * 1000;
 const MAX_REPORTED: usize = 16;
+/// The `info` keys the app's `live` frame may carry, logged as given.
+const INFO_KEYS: &[&str] = &[
+    "os",
+    "enabled",
+    "frequent",
+    "push_to_start",
+    "start_token",
+    "start_token_seen",
+    "request",
+];
 
 /// One activity that should show, or just ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,26 +202,25 @@ fn newly_asks(last: Option<&Content>, now: &Content) -> bool {
     needs(now) > 0 && last.is_none_or(|last| needs(now) > needs(last) || now.topic != last.topic)
 }
 
-/// The status activity: while anything works or needs the owner, and for
-/// [`QUIET_MS`] after, then ended for [`STATUS_DISMISS_MS`]. `quiet_since`
-/// is when all went quiet, `None` while something works.
-pub(crate) fn status_wanted(
-    status: crate::app::live::StatusLive,
-    quiet_since: &mut Option<i64>,
-    now_ms: i64,
-) -> Wanted {
-    if status.active {
-        *quiet_since = None;
-    } else if quiet_since.is_none() {
-        *quiet_since = Some(now_ms);
-    }
-    let active = quiet_since.is_none_or(|since| now_ms - since < QUIET_MS);
+/// The status activity: always on, "All quiet" when nothing happens, for
+/// every device that has not turned it off.
+pub(crate) fn status_wanted(status: crate::app::live::StatusLive) -> Wanted {
     Wanted {
         id: STATUS.into(),
         content: status.content,
-        active,
-        dismiss_ms: Some(now_ms + STATUS_DISMISS_MS),
+        active: true,
+        dismiss_ms: None,
     }
+}
+
+/// What one device should show: a device that turned the status activity
+/// off gets only agents', and its status activity ends.
+pub(crate) fn for_device(wanted: &[Wanted], tokens: &LiveTokens) -> Vec<Wanted> {
+    wanted
+        .iter()
+        .filter(|want| tokens.status || want.id != STATUS)
+        .cloned()
+        .collect()
 }
 
 /// The APNs payload for a push.
@@ -262,6 +267,10 @@ pub(crate) fn payload(push: &Push, now_ms: i64) -> String {
 pub(crate) struct Report {
     start: Option<String>,
     activities: Vec<(String, Option<String>)>,
+    /// The device's switch for the status activity; on unless it says off.
+    status: bool,
+    /// What the app says of iOS's state, for the log: known keys only.
+    info: Vec<(String, String)>,
 }
 
 fn hex_token(value: &Value) -> Result<Option<String>> {
@@ -300,7 +309,61 @@ impl Report {
                 Ok((key.to_owned(), hex_token(&activity["token"])?))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { start, activities })
+        let status = value["status"].as_bool().unwrap_or(true);
+        let info = INFO_KEYS
+            .iter()
+            .filter_map(|key| {
+                let shown = match &value["info"][*key] {
+                    Value::Bool(flag) => flag.to_string(),
+                    Value::String(text) => {
+                        text.chars().filter(|c| !c.is_control()).take(64).collect()
+                    }
+                    _ => return None,
+                };
+                Some(((*key).to_owned(), shown))
+            })
+            .collect();
+        Ok(Self {
+            start,
+            activities,
+            status,
+            info,
+        })
+    }
+
+    /// One log line for this report, without a token: what the device has
+    /// and what it says of iOS, so a log shows which step fails.
+    pub(crate) fn describe(&self) -> String {
+        let tokens = self
+            .activities
+            .iter()
+            .filter(|(_, token)| token.is_some())
+            .count();
+        let mut line = format!(
+            "start token {}, {} activities ({} with update tokens), status {}",
+            if self.start.is_some() {
+                "present"
+            } else {
+                "absent"
+            },
+            self.activities.len(),
+            tokens,
+            if self.status { "on" } else { "off" },
+        );
+        for (key, value) in &self.info {
+            line.push_str(&format!(", {key} {value}"));
+        }
+        line
+    }
+
+    /// The reply: what the server now holds for the device.
+    pub(crate) fn registered(&self) -> Value {
+        json!({
+            "type": "live_registered",
+            "start": self.start.is_some(),
+            "activities": self.activities.len(),
+            "status": self.status,
+        })
     }
 
     /// The device's tokens after this report: what the phone lists, with
@@ -335,6 +398,7 @@ impl Report {
         LiveTokens {
             start: self.start,
             activities,
+            status: self.status,
         }
     }
 }
@@ -360,18 +424,12 @@ fn run(
     stop: Arc<AtomicBool>,
 ) {
     let mut sent: HashMap<String, HashMap<String, Sent>> = HashMap::new();
-    // Quiet since long ago: nothing shows until something works.
-    let mut quiet_since = Some(0);
     while !stop.load(Ordering::Acquire) {
         thread::sleep(Duration::from_secs(1));
         let now = crate::app_devices::now_ms();
         let wanted = {
             let state = hub.lock();
-            let mut wanted = vec![status_wanted(
-                state.live_status(settings.preview),
-                &mut quiet_since,
-                now,
-            )];
+            let mut wanted = vec![status_wanted(state.live_status(settings.preview))];
             wanted.extend(state.live.iter().map(|agent| Wanted {
                 id: agent.id.clone(),
                 content: agent.content.clone(),
@@ -391,7 +449,7 @@ fn run(
                 continue;
             };
             let device_sent = sent.entry(device.id.clone()).or_default();
-            let (pushes, next) = plan(now, &wanted, &tokens, device_sent);
+            let (pushes, next) = plan(now, &for_device(&wanted, &tokens), &tokens, device_sent);
             if pushes.is_empty() && next == tokens {
                 continue;
             }
@@ -415,6 +473,16 @@ fn run(
                 });
                 match delivered {
                     Ok(crate::apns::Delivery::Sent) => {
+                        if push.event != Event::Update {
+                            eprintln!(
+                                "Live Activity {:?} of {} sent to device {}",
+                                push.event,
+                                push.key
+                                    .rsplit_once('@')
+                                    .map_or(push.key.as_str(), |(id, _)| id),
+                                device.id
+                            );
+                        }
                         if push.event == Event::End {
                             device_sent.remove(&push.key);
                         } else {
@@ -428,6 +496,10 @@ fn run(
                         }
                     }
                     Ok(crate::apns::Delivery::Unregistered) => {
+                        eprintln!(
+                            "Live Activity {:?} for device {}: APNs no longer knows the token; it is dropped",
+                            push.event, device.id
+                        );
                         // A gone start token, or an activity that ended.
                         if push.event == Event::Start {
                             next.start = None;
@@ -438,7 +510,10 @@ fn run(
                         if status == 403 {
                             signer.lock().unwrap().forget();
                         }
-                        eprintln!("Live Activity push rejected by APNs (HTTP {status})");
+                        eprintln!(
+                            "Live Activity {:?} for device {} rejected by APNs (HTTP {status})",
+                            push.event, device.id
+                        );
                         if push.event == Event::Start {
                             next.activities.retain(|instance| instance.key != push.key);
                         }

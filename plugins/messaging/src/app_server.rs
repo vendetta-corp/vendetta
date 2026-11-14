@@ -1339,6 +1339,11 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     "Live Activities need APNs on this server"
                 );
                 let report = crate::live_activity::Report::read(value)?;
+                eprintln!(
+                    "Live Activities: device {device} reports {}",
+                    report.describe()
+                );
+                let reply = report.registered();
                 shared.store.update(|devices| {
                     let record = devices
                         .devices
@@ -1351,7 +1356,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     ));
                     Ok(())
                 })?;
-                Ok(None)
+                Ok(Some(reply))
             }
             "web_push_subscribe" => {
                 let key = shared

@@ -6,10 +6,12 @@ After cargo build --release --locked -p muxscope-messaging:
 Runs the real muxscope-messaging plugin as a stand-in worker's supervised
 plugin (as tests/app_machine.py does), with APNs set up with a throwaway key
 and `MUXSCOPE_APNS_URL` pointing its pushes at a loopback stand-in. Pairs a
-device that reports its push-to-start token, then checks: an agent starting
-work push-starts the status activity; an agent's own activity starts with its
-chat, updates at once, and ends with its dismissal; the agent going quiet
-updates the status at low priority; a token APNs disowns is dropped. Never
+device that reports its push-to-start token, then checks: the server confirms
+the registration and logs it without tokens; the status activity push-starts at
+once, "All quiet" (always on); an agent's own activity starts with its chat,
+updates at once, and ends with its dismissal; work updates the status at low
+priority; a token APNs disowns is dropped and the status activity starts again;
+a device that turns it off gets it ended and never restarted. Never
 reaches Apple. No credentials, tmux, or network.
 """
 import argparse
@@ -33,6 +35,7 @@ DEVICE = 'ab' * 32
 START = 'cd' * 32
 STATUS_TOKEN = 'ef' * 32
 COACH_TOKEN = '12' * 32
+NEW_TOKEN = '34' * 32
 
 
 class Worker(StandIn):
@@ -133,14 +136,13 @@ def main():
                 lambda f: f['type'] == 'topic' and f['topic']['title'] == 'Shopping', 'the chat', timeout=30)['topic']
             client.send({'type': 'push_token', 'token': DEVICE, 'sandbox': True, 'bundle': BUNDLE})
             client.until(lambda f: f['type'] == 'push_registered', 'push_registered')
-            client.send({'type': 'live', 'start': START, 'activities': []})
-            time.sleep(2)
-            assert not apns.live(), apns.live()
-            print('PASS the server offers Live Activities and starts none while all is idle')
+            client.send({'type': 'live', 'start': START, 'activities': [],
+                         'info': {'os': '26.1', 'enabled': True, 'start_token_seen': True}})
+            registered = client.until(lambda f: f['type'] == 'live_registered', 'live_registered')
+            assert registered == {'type': 'live_registered', 'start': True, 'activities': 0, 'status': True}, registered
+            print('PASS the server offers Live Activities and confirms the device registered')
 
-            # The agent starts work: the status activity push-starts.
-            worker.working = True
-            worker.emit('agents')
+            # Always on: the status activity push-starts with nothing happening.
             path, headers, body = apns.next(0, 'the status start')
             assert path == f'/3/device/{START}', path
             assert headers['apns-topic'] == f'{BUNDLE}.push-type.liveactivity', headers
@@ -148,11 +150,15 @@ def main():
             aps = body['aps']
             assert aps['event'] == 'start' and aps['attributes-type'] == 'MuxscopeActivity', aps
             assert aps['attributes']['kind'] == 'status' and aps['input-push-token'] == 1, aps
-            assert aps['content-state']['summary'] == {'needs': 0, 'working': 1, 'ready': 0}, aps
-            assert aps['content-state']['topic'] == chat['id'], aps
+            assert aps['content-state']['title'] == 'All quiet', aps
+            assert aps['content-state']['summary'] == {'needs': 0, 'working': 0, 'ready': 1}, aps
             assert 'sound' not in aps['alert'] and aps['stale-date'] > time.time(), aps
             status_key = aps['attributes']['key']
-            print('PASS an agent starting work push-starts the status activity')
+            log.flush()
+            logged = (root / 'plugin.log').read_text()
+            assert 'reports start token present, 0 activities (0 with update tokens), status on, os 26.1' in logged, logged
+            assert START not in logged, 'a token reached the log'
+            print('PASS the status activity starts with nothing happening, and the log says what the device reported')
 
             # The phone reports it with its token; the agent's own activity starts.
             client.send({'type': 'live', 'start': START,
@@ -201,21 +207,21 @@ def main():
             assert body['aps']['dismissal-date'] == (ended_ms + 300_000) // 1000, body
             print('PASS an ended activity ends with its dismissal')
 
-            # The agent goes quiet: the status says so, at low priority, once the gap has passed.
-            seen = len(apns.live())
-            worker.working = False
-            worker.emit('agents')
-            path, headers, body = apns.next(seen, 'the quiet status', timeout=40)
-            assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
-            assert body['aps']['event'] == 'update', body
-            assert body['aps']['content-state']['summary'] == {'needs': 0, 'working': 0, 'ready': 1}, body
-            assert body['aps']['content-state']['title'] == 'All quiet', body
-            print('PASS a quiet agent updates the status activity at priority 5')
-
-            # APNs disowns the status token: the server forgets that activity.
-            apns.statuses[STATUS_TOKEN] = 410
+            # The agent starts work: the status says so, at low priority, once the gap has passed.
             seen = len(apns.live())
             worker.working = True
+            worker.emit('agents')
+            path, headers, body = apns.next(seen, 'the working status', timeout=40)
+            assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
+            assert body['aps']['event'] == 'update', body
+            assert body['aps']['content-state']['summary'] == {'needs': 0, 'working': 1, 'ready': 0}, body
+            assert body['aps']['content-state']['topic'] == chat['id'], body
+            print('PASS work updates the status activity at priority 5')
+
+            # APNs disowns the status token: the server forgets that activity, and starts another.
+            apns.statuses[STATUS_TOKEN] = 410
+            seen = len(apns.live())
+            worker.working = False
             worker.emit('agents')
             apns.next(seen, 'the update to a gone token', timeout=40)
             [devices] = list(Path(env['XDG_STATE_HOME']).rglob('app-devices.json'))
@@ -224,8 +230,22 @@ def main():
                 live = json.loads(devices.read_text())['devices'][0].get('live') or {}
                 return all(a['key'] != status_key for a in live.get('activities', []))
             wait_for(forgotten, 'the disowned activity stayed')
-            assert all(DEVICE not in r[0] or r[1]['apns-push-type'] == 'alert' for r in apns.requests)
-            print('PASS a token APNs disowns is dropped')
+            path, _, body = apns.next(seen + 1, 'a new status activity', timeout=90)
+            assert path == f'/3/device/{START}' and body['aps']['event'] == 'start', (path, body)
+            new_key = body['aps']['attributes']['key']
+            print('PASS a token APNs disowns is dropped and the status activity starts again')
+
+            # The device turns the status activity off: it ends and does not start again.
+            seen = len(apns.live())
+            client.send({'type': 'live', 'start': START, 'status': False,
+                         'activities': [{'key': new_key, 'token': NEW_TOKEN}]})
+            registered = client.until(lambda f: f['type'] == 'live_registered' and f['status'] is False, 'live_registered off')
+            assert registered['status'] is False, registered
+            path, _, body = apns.next(seen, 'the status end')
+            assert path == f'/3/device/{NEW_TOKEN}' and body['aps']['event'] == 'end', (path, body)
+            time.sleep(3)
+            assert all(r[2]['aps']['event'] != 'start' for r in apns.live()[seen:]), apns.live()[seen:]
+            print('PASS a device that turns the status activity off gets it ended and never restarted')
             client.close()
             print('live activity smoke passed')
         except BaseException:

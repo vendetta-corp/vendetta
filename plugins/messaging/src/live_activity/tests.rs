@@ -29,6 +29,7 @@ fn wanted(id: &str, content: Content, active: bool) -> Wanted {
 
 fn showing(key: &str, started_ms: i64) -> LiveTokens {
     LiveTokens {
+        status: true,
         start: Some(START.into()),
         activities: vec![LiveInstance {
             key: key.into(),
@@ -46,7 +47,7 @@ fn sent(key: &str, content: Content, at_ms: i64) -> HashMap<String, Sent> {
 fn a_wanted_activity_starts_once_with_the_start_token() {
     let tokens = LiveTokens {
         start: Some(START.into()),
-        activities: Vec::new(),
+        ..LiveTokens::default()
     };
     let want = [wanted(STATUS, status(0, 1, "t1"), true)];
     let (pushes, next) = plan(NOW, &want, &tokens, &HashMap::new());
@@ -160,26 +161,34 @@ fn activities_end_with_their_dismissal_and_restart_before_8_hours() {
 }
 
 #[test]
-fn the_status_activity_stays_two_minutes_after_all_are_quiet() {
-    let live = |active| crate::app::live::StatusLive {
-        content: status(0, u32::from(active), "t1"),
-        active,
+fn the_status_activity_is_always_on_and_restarts_when_gone() {
+    let quiet = crate::app::live::StatusLive {
+        content: status(0, 0, "t1"),
+        active: false,
     };
-    // As the thread starts: quiet long ago, so nothing shows.
-    let mut quiet = Some(0);
-    assert!(!status_wanted(live(false), &mut quiet, NOW).active);
-    assert!(status_wanted(live(true), &mut quiet, NOW).active);
-    assert!(status_wanted(live(false), &mut quiet, NOW + 1_000).active);
-    assert!(status_wanted(live(false), &mut quiet, NOW + 1_000 + QUIET_MS - 1).active);
-    let ended = status_wanted(live(false), &mut quiet, NOW + 1_000 + QUIET_MS);
-    assert!(!ended.active);
-    assert_eq!(
-        ended.dismiss_ms,
-        Some(NOW + 1_000 + QUIET_MS + STATUS_DISMISS_MS)
+    let want = status_wanted(quiet);
+    assert!(want.active);
+    // Nothing running on the phone: it starts, quiet or not.
+    let tokens = LiveTokens {
+        start: Some(START.into()),
+        ..LiveTokens::default()
+    };
+    let (pushes, _) = plan(NOW, std::slice::from_ref(&want), &tokens, &HashMap::new());
+    assert_eq!(pushes[0].event, Event::Start);
+    // Showing and unchanged: nothing is sent, and it never ends on quiet.
+    let key = format!("status@{NOW}");
+    let showing = showing(&key, NOW);
+    let last = sent(&key, want.content.clone(), NOW);
+    assert!(
+        plan(
+            NOW + 3_600_000,
+            std::slice::from_ref(&want),
+            &showing,
+            &last
+        )
+        .0
+        .is_empty()
     );
-    // Work again resets the wait.
-    assert!(status_wanted(live(true), &mut quiet, NOW + 10 * QUIET_MS).active);
-    assert_eq!(quiet, None);
 }
 
 #[test]
@@ -230,6 +239,7 @@ fn payloads_follow_apples_live_activity_format() {
 #[test]
 fn reports_replace_the_devices_list_but_keep_fresh_starts() {
     let held = LiveTokens {
+        status: true,
         start: Some(START.into()),
         activities: vec![
             LiveInstance {
@@ -249,7 +259,13 @@ fn reports_replace_the_devices_list_but_keep_fresh_starts() {
         "activities": [{"key": "agent:b@1700000000000", "token": TOKEN}],
     }))
     .unwrap();
+    assert_eq!(
+        report.describe(),
+        "start token present, 1 activities (1 with update tokens), status on"
+    );
+    assert_eq!(report.registered()["type"], "live_registered");
     let merged = report.merge(held, NOW + 1_000);
+    assert!(merged.status);
     assert_eq!(merged.start.as_deref(), Some(START));
     let keys: Vec<_> = merged
         .activities
@@ -270,4 +286,68 @@ fn reports_replace_the_devices_list_but_keep_fresh_starts() {
     ] {
         assert!(Report::read(&bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn reports_carry_the_status_switch_and_log_what_ios_says_without_tokens() {
+    let report = Report::read(&json!({
+        "start": START,
+        "activities": [],
+        "status": false,
+        "info": {"os": "26.1", "enabled": true, "frequent": false, "start_token_seen": true,
+                 "request": "failed: ActivityAuthorizationError 2", "secret": "never logged"},
+    }))
+    .unwrap();
+    let line = report.describe();
+    assert_eq!(
+        line,
+        "start token present, 0 activities (0 with update tokens), status off, os 26.1, enabled true, \
+         frequent false, start_token_seen true, request failed: ActivityAuthorizationError 2"
+    );
+    assert!(!line.contains(START) && !line.contains("never logged"));
+    assert_eq!(report.registered()["status"], false);
+    assert!(!report.merge(LiveTokens::default(), NOW).status);
+}
+
+#[test]
+fn a_device_with_the_status_switch_off_gets_its_status_activity_ended() {
+    let key = format!("status@{NOW}");
+    let mut tokens = showing(&key, NOW);
+    tokens.status = false;
+    let wanted = [
+        status_wanted(crate::app::live::StatusLive {
+            content: status(1, 0, "t1"),
+            active: true,
+        }),
+        wanted(
+            "agent:coach",
+            Content {
+                title: "Squats".into(),
+                ..Content::default()
+            },
+            true,
+        ),
+    ];
+    let mine = for_device(&wanted, &tokens);
+    assert_eq!(
+        mine.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+        ["agent:coach"]
+    );
+    let (pushes, next) = plan(NOW + 10, &mine, &tokens, &HashMap::new());
+    let events: Vec<_> = pushes
+        .iter()
+        .map(|p| (p.event, p.key.split('@').next().unwrap().to_owned()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (Event::End, "status".into()),
+            (Event::Start, "agent:coach".into())
+        ]
+    );
+    assert!(
+        next.activities
+            .iter()
+            .all(|a| !a.key.starts_with("status@"))
+    );
 }
