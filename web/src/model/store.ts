@@ -243,8 +243,6 @@ function currentPath(): NetworkPath {
 
 /** A send whose connection dropped before Muxscope confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
-/** Seconds a dropped connection's sends wait for the next one to say whether Muxscope has them. */
-const UNCONFIRMED_WAIT = 10;
 
 type Listener = () => void;
 
@@ -473,13 +471,6 @@ export class AppStore {
   private keptReady = false;
   /** The voice limit last saved, so it is written only when it changes. */
   private voiceLimit = readLocal<number | undefined>("voiceMaxSeconds", undefined);
-  /** Sends handed to the connection that Muxscope has not confirmed or refused yet, by client ID. */
-  private inFlight = new Set<string>();
-  /** Sends whose connection dropped before Muxscope answered: once the next one's missed events are in, those still unconfirmed read as failed. */
-  private unconfirmed = new Set<string>();
-  private unconfirmedTimer?: ReturnType<typeof setTimeout>;
-  /** The seq a resumed connection's missed events reach. */
-  private replayTo?: number;
   /** Failed messages being sent again, so a second click does not send them twice. */
   private retrying = new Set<string>();
   /** Callers waiting for the full state a refresh asked for. */
@@ -525,9 +516,9 @@ export class AppStore {
     void this.blobs.prune();
     persistence.load().then((saved) => {
       if (saved && this.state.epoch === "") {
-        this.state = saved;
-        // Sends this page never made: the first connection's missed events say whether Muxscope has them.
-        this.awaitConfirmation(chat.unconfirmed(saved));
+        // A send the page ended before Muxscope answered is no longer on its way:
+        // it waits as failed for the owner to send again or discard.
+        this.state = chat.failUnconfirmed(saved)[0];
       }
       this.loaded = true;
       this.changed();
@@ -862,9 +853,14 @@ export class AppStore {
   private linkChanged(state: LinkState) {
     this.link = state;
     if (state.kind !== "online") {
-      this.awaitConfirmation([...this.inFlight]);
-      this.inFlight.clear();
-      this.replayTo = undefined;
+      // Sends the old connection carried will hear nothing more: each waits as
+      // failed for the owner, cleared if Muxscope had it after all.
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state);
+      if (unconfirmed.length) {
+        this.state = failed;
+        this.updateBadge();
+        this.scheduleSave();
+      }
       // Replies to fetches and requests on the old connection will not arrive.
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
@@ -947,7 +943,6 @@ export class AppStore {
     // A batch's events are applied in one pass, so views redraw once.
     const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
     for (const event of events) this.observeInspection(event);
-    if (frame.type === "welcome") this.replayTo = Number(frame.seq) || 0;
     const sharesBefore = this.state.shares;
     const jobsBefore = this.state.jobs;
     const [next, effects] = chat.apply(this.state, frame, text);
@@ -965,15 +960,10 @@ export class AppStore {
       }
       // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
-      if (event.type === "sent" || event.type === "send_failed") this.inFlight.delete(String(event.client_id));
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
-      if (message?.from === "owner" && client) {
-        this.inFlight.delete(client);
-        this.unconfirmed.delete(client);
-      }
       const uploads = client ? this.localUploads.get(client) : undefined;
       // A kept voice note follows its message and its attachments' new names, after a reload too.
       const note = message?.from === "owner" && client ? this.kept.find((k) => k.clientId === client) : undefined;
@@ -1105,11 +1095,6 @@ export class AppStore {
       this.sharesEvents += 1;
       this.sharesChanged(sharesBefore);
     }
-    // Missed events are in: what Muxscope has not confirmed by now never reached it, as far as anyone knows.
-    if (frame.type === "snapshot" || (this.replayTo !== undefined && this.state.seq >= this.replayTo)) {
-      this.replayTo = undefined;
-      this.settleUnconfirmed();
-    }
     this.settleStarting();
     // A resumed conversation without a chat shows live only in history.
     if ([...this.resuming.values()].some((r) => !r.topic) && events.some((e) => e.type === "topic" || e.type === "snapshot")) {
@@ -1169,6 +1154,8 @@ export class AppStore {
         }
         this.setUploading(clientId, undefined);
         frame.attachments = await uploads(attachments);
+        // A drop while it uploaded failed it: Send again resumes it, so it never goes twice.
+        if (chat.findLocal(this.state, clientId)?.delivery !== "sending") return;
       }
       await this.sendOwned(frame, clientId);
     })();
@@ -1214,8 +1201,7 @@ export class AppStore {
    */
   async sendOwned(frame: Record<string, unknown>, clientId: string): Promise<SendDelivery> {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
-    if (delivery === "written") this.inFlight.add(clientId);
-    else this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
+    if (delivery !== "written") this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
     return delivery;
   }
 
@@ -1258,22 +1244,6 @@ export class AppStore {
   keepVoice(topic: string | undefined, note: VoiceNote, reason: string, replyTo?: string) {
     const clientId = this.stage("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
     this.failLocal(clientId, reason);
-  }
-
-  /** These sends wait for the next connection's missed events to say whether Muxscope has them, a while at most. */
-  private awaitConfirmation(clientIds: string[]) {
-    if (!clientIds.length) return;
-    for (const id of clientIds) this.unconfirmed.add(id);
-    clearTimeout(this.unconfirmedTimer);
-    this.unconfirmedTimer = setTimeout(() => this.settleUnconfirmed(), UNCONFIRMED_WAIT * 1000);
-  }
-
-  /** Sends still unconfirmed read as failed, kept with their attachments for the owner to send again. Never resent. */
-  private settleUnconfirmed() {
-    clearTimeout(this.unconfirmedTimer);
-    const ids = [...this.unconfirmed];
-    this.unconfirmed.clear();
-    for (const id of ids) if (chat.findLocal(this.state, id)?.delivery === "sending") this.failLocal(id, UNCONFIRMED);
   }
 
   /**

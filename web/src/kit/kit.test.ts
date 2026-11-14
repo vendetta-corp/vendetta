@@ -183,16 +183,17 @@ describe("chat state", () => {
     expect(chat.discard(next, "c3").messages.t1.find((m) => m.clientId === "c3")).toBeUndefined();
   });
 
-  it("lists sends still unconfirmed, and lets Muxscope's echo or confirmation end a failure the app assumed", () => {
+  it("fails sends still unconfirmed, and lets Muxscope's echo or confirmation end that failure", () => {
     let state = loaded();
     state = chat.addOutgoing(state, { clientId: "c4", topic: "t1", text: "", kind: "voice", blobs: [{ id: "local-c4-0", mime: "audio/wav", size: 10 }] });
     state = chat.addOutgoing(state, { clientId: "c5", topic: "t3", text: "later", kind: "text", blobs: [] });
-    expect(chat.unconfirmed(state).sort()).toEqual(["c4", "c5"]);
     expect(chat.findLocal(state, "c4")?.blobs[0].id).toBe("local-c4-0");
     // The connection dropped before Muxscope answered: both read as failed.
-    state = step(state, { type: "send_failed", client_id: "c4", message: "Not confirmed" });
-    state = step(state, { type: "send_failed", client_id: "c5", message: "Not confirmed" });
-    expect(chat.unconfirmed(state)).toEqual([]);
+    let failed: string[];
+    [state, failed] = chat.failUnconfirmed(state);
+    expect(failed.sort()).toEqual(["c4", "c5"]);
+    expect([chat.findLocal(state, "c5")?.delivery, chat.findLocal(state, "c5")?.error]).toEqual(["failed", "Not confirmed"]);
+    expect(chat.failUnconfirmed(state)[1]).toEqual([]);
     // Muxscope had the first after all: its echo replaces the failed copy.
     state = step(state, { type: "message", seq: 6, message: wire({ id: "600", topic: "t1", from: "owner", ts: 6000, kind: "voice", text: "", client_id: "c4" }) });
     const voice = state.messages.t1.filter((m) => m.clientId === "c4");
