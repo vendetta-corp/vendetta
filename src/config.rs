@@ -56,7 +56,7 @@ pub struct Instances {
     pub display_name: Option<String>,
 }
 
-pub use muxscope_ui_common::icons::Icons;
+pub use muxscope_protocol::Icons;
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]

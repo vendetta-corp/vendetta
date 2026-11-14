@@ -43,7 +43,7 @@ pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
 /// server would not start: `params: {server}`, never the cause.
 pub const MCP_START_FAILED: &str = "notifications/muxscope/start_failed";
 pub use client::{Client, Uncertain, uncertain};
-pub use config::{CONFIG_ENV, config_path};
+pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
