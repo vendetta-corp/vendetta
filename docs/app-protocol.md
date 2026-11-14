@@ -268,6 +268,7 @@ the client sends).
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox, bundle?}` | `push_registered`; `bundle` is the app's bundle identifier, the APNs topic its pushes use |
+| `live {start?, activities: [{key, token?}]}` | nothing; with `features.live_activities` (see [Live Activities](#live-activities)) |
 | `web_push_subscribe {key, subscription}` | `web_push_registered` (see [Web Push](#web-push)) |
 | `web_push_unsubscribe` | `web_push_unregistered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (while a plugin serves tasks) |
@@ -1155,6 +1156,24 @@ unread. Either way, devices not in the foreground get a time-sensitive push
 with the alert's sound when it is due. The owner cancels a running timer with
 `timer {action:"cancel", id}` and the agent with `muxscope alert --cancel ID`;
 an `edit` then sets `cancelled`, and nothing sounds.
+
+### Live Activities
+
+With APNs set up, `features.live_activities` is `true` and the server shows Live
+Activities on iPhones through it (`apns-push-type: liveactivity`, topic the app's
+bundle identifier plus `.push-type.liveactivity`). Both kinds use the attributes type
+`MuxscopeActivity` with `{kind: "status"|"agent", key}`, `key` the activity's id and
+start (`ID@MS`); `content-state` is `muxscope_kit::live::Content`
+(`crates/kit/src/live.rs`): one-word keys, times in integer milliseconds. The device
+sends `live {start?, activities: [{key, token?}]}`, tokens in hex, on connecting and
+whenever its push-to-start token or any activity or its update token changes; it
+replaces the server's list for the device, which still keeps the server's starts of
+the last two minutes the phone has yet to list. The server push-starts what should
+show and the device lacks, sends updates to each activity's token (the status one at
+most every 20 s at priority 5, at once at priority 10 when something newly needs the
+owner; an agent's at most every 5 s at priority 10) with a `stale-date` 30 minutes out
+on the status one, ends what should no longer show, and restarts one after 7 h 45 min.
+Live pushes never sound. A token APNs disowns is dropped.
 
 ## Web Push
 

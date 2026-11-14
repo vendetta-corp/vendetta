@@ -1,6 +1,6 @@
 ---
 name: muxscope-alerts
-description: Sound an alert or start a countdown timer on the owner's phone and Muxscope web app with `muxscope alert` and `muxscope timer` — gym rest and set timers ("start the next set in 90 seconds"), pomodoros, "back to work in 25 minutes", "ping me in 20 minutes", "remind me at 14:30", "tell me when the build finishes", or whenever the owner needs to hear from you while their notifications are muted.
+description: Sound an alert or start a countdown timer on the owner's phone and Muxscope web app with `muxscope alert` and `muxscope timer`, and show a Live Activity on their iPhone's lock screen with `muxscope live` — gym rest and set timers, a training's current set and progress ("start the next set in 90 seconds"), pomodoros, "back to work in 25 minutes", "ping me in 20 minutes", "remind me at 14:30", "tell me when the build finishes", or whenever the owner needs to hear from you while their notifications are muted.
 ---
 
 # Alerts and timers for Muxscope
@@ -38,10 +38,41 @@ muxscope alert --cancel 1793400457188000
 - Pending alerts live in the Muxscope worker's memory; a worker restart drops
   them.
 
+## Live Activities on the iPhone
+
+`muxscope live` shows what you are doing on the owner's lock screen and in the
+Dynamic Island while it matters: a training, a long deploy's stage, a countdown.
+One per agent; starting again replaces it; it ends when you end it or exit.
+Muxscope already shows a status activity of all agents, so use this only for
+something the owner follows minute by minute.
+
+```sh
+muxscope live start "Squats" --subtitle "Set 3 of 5 · 100 kg" --progress 3/5 \
+  --icon figure.strengthtraining.traditional --counter Reps=8 --counter "Weight=100 kg"
+muxscope live update --status Rest --status-tone accent --countdown 90s
+muxscope timer 90s "Start set 4: squats 100 kg x 8" --sound bell
+muxscope live update --subtitle "Set 4 of 5 · 100 kg" --progress 4/5 --clear status,timer
+muxscope live end --after 5m
+```
+
+- Title at most 40 characters, `--subtitle` 60, `--status` (a badge) 20; up to
+  three `--counter LABEL=VALUE` (label 12, value 8); `--progress VALUE/TOTAL`.
+- `--countdown DURATION` or `--count-up`: the phone runs the clock, so no
+  updates are needed while it ticks. The countdown does not sound: pair it with
+  `muxscope timer` when the owner needs to hear the end.
+- `--icon` is an SF Symbol name (`figure.run`, `hammer`, `timer`); `--tone` and
+  `--status-tone` are `ask`, `alarm`, `ok`, `accent`, or `muted`.
+- `update` changes only what you pass; `--clear subtitle,status,progress,timer,counters,icon,tone` removes fields.
+- `end --after 5m` keeps the final state on the lock screen that long (at most 4h).
+- Update when something changes (a set logged), not on a schedule: iOS limits
+  how often an activity updates. It lasts at most 8 hours.
+- Only the iPhone app shows it; the command still succeeds elsewhere.
+
 ## When
 
 - Gym rest: when the owner logs a set, as from a page, start a timer for the
-  rest before the next one. If they log the next set early, cancel it.
+  rest before the next one. If they log the next set early, cancel it. Keep a
+  Live Activity with the exercise, set, and rest countdown through the training.
 - Focus blocks: a pomodoro, "back to work in 25 minutes", a break's end.
 - The owner asks to be pinged, reminded, or told about something later.
 - Long work: when a build, test run, or deploy you started finishes, alert right

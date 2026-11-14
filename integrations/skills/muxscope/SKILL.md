@@ -124,6 +124,7 @@ URL. Muxscope attaches it to the chat:
 | Replies, progress, images, questions | Yes | Yes |
 | Pages (`muxscope-pages` skill) | In the chat, where sending and saving work | Only the link, which opens the web client |
 | Alerts and timers (`muxscope-alerts` skill) | Sound and countdown | Not shown |
+| Live Activities (`muxscope live`, `muxscope-alerts` skill) | iPhone lock screen and Dynamic Island | Not shown |
 
 ## Follow-ups for later
 

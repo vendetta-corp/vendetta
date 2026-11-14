@@ -4,6 +4,7 @@ The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, 
 
 ## Files
 
+- `plugins/messaging/src/live_activity.rs` (and `app/live.rs`, what the status activity shows, from the chats): Live Activities through APNs, each device's tokens, coalescing, and the 8-hour restart; `live.rs` rereads the worker's `live` for the router. `docs/dev/plans/live-activities.md` holds the design and Apple's rules it follows. `MUXSCOPE_APNS_URL`, a loopback `http://` URL, points every APNs push at a stand-in for tests.
 - `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests: its fixtures and state in `mock/world.ts`, frames and the event log in `mock/engine.ts`, and each area's requests in their own file (`agents`, `chat`, `questions`, `schedules`, `pages`, `sharing`, `providers`, `marks`).
 - `ios/`: the SwiftUI iOS app (`App/`), its share extension (`Share/`), and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
@@ -31,6 +32,9 @@ Changes to an app's `agents create` with photos or voice also run
 `python3 tests/app_create_attachments.py`, which has an owned worker and the real plugin start a
 fixture agent with a captioned photo and checks the agent gets both, and that refused
 attachments start nothing.
+Live Activity changes also run `python3 tests/app_live_activity.py`, which pairs with the real
+plugin against a stand-in worker and a stand-in APNs on loopback and checks each start, update,
+and end push.
 Web Push changes also run `python3 tests/web_push.py`, which pairs with the real plugin
 against a stand-in worker and a stand-in push service on loopback, and decrypts and checks
 each push with WebCrypto in Bun (`tests/web_push_browser.ts`).

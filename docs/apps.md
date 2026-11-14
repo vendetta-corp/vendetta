@@ -178,6 +178,19 @@ a banner tinted by its sound shows the alert for 8 seconds: tap it to open the c
 or swipe it up. Pending
 alerts live in the worker's memory; restarting it drops them.
 
+On an iPhone, Live Activities show agents on the lock screen and in the Dynamic
+Island, when `[plugins.messaging.app.apns]` is set up. The status activity starts
+when any agent starts working or needs you, with how many need you, work, and are
+ready, and the agent waiting longest with its question or approval (its text only
+with `preview` on); it ends two minutes after all are quiet and stays on the lock
+screen for 15 minutes. An agent can show its own, such as a training's set, progress,
+and rest countdown, with `muxscope live start TITLE [--subtitle …] [--status …]
+[--progress 3/5] [--countdown 90s | --count-up] [--counter LABEL=VALUE] [--icon
+SYMBOL]`, then `muxscope live update` and `muxscope live end [--after 5m]` (see the
+`muxscope-alerts` skill); it ranks above the status activity and ends with its agent.
+At most four show at once. Tap either to open its chat. iOS's own Live Activities
+switch for Muxscope turns them off.
+
 Typing `/` in a chat suggests the commands that chat can run: its agent's own,
 as the running Claude Code or OMP lists them (skills, plugins, and MCP prompts
 included), or as its provider's release defines them, and Muxscope's. Other providers
