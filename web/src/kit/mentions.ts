@@ -80,6 +80,12 @@ export function photoRefs(text: string, attachments: readonly { kind: string }[]
   return [...kit.photoReferences(text, Uint32Array.from(photos))].map((n) => ({ kind: "photo", id: String(n) }));
 }
 
+/** A message on its way as Muxscope will have it: its text, then the references lines for the photos it names, so they show as chips before the server's copy arrives. */
+export function photoOutgoing(text: string, mentions: readonly MentionRef[], attachments: number): string {
+  const named = mentions.filter((m) => m.kind === "photo").map((m) => Number(m.id)).filter((n) => Number.isInteger(n) && n > 0);
+  return named.length ? kit.photoOutgoing(text, Uint32Array.from(named), attachments) : text;
+}
+
 /** The text once the attachment at `removed` (from 1) is gone: its `@Photo` references dropped, later ones renumbered. */
 export function photoRemoved(text: string, removed: number): string {
   return kit.photoRemoved(text, removed);

@@ -16,7 +16,7 @@ import {
   launchesSeeing,
   parseHistory,
 } from "../kit/support";
-import { type MentionRef } from "../kit/mentions";
+import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
 import { type LaunchOptions } from "../kit/launch";
 import { toggleFold } from "../kit/teams";
 import { type Overview } from "../kit/overview";
@@ -1128,7 +1128,8 @@ export class AppStore {
   send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return undefined;
-    const clientId = this.stage(trimmed, topic, replyTo, attachments, page);
+    // Its photo references show as chips while it goes, as Muxscope's copy will.
+    const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page);
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
@@ -1315,11 +1316,12 @@ export class AppStore {
         this.localUploads.delete(message.clientId);
         for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
         this.release(message.clientId);
-        this.send(message.text, message.topic, message.replyTo, attachments);
+        // It names the same photos again, as it did the first time.
+        this.send(message.text, message.topic, message.replyTo, attachments, photoRefs(message.text, attachments));
       } else if (message.delivery === "rejected") {
         const attachments = await this.savedAttachments(message);
         if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
-        this.send(message.text, message.topic, message.replyTo, attachments);
+        this.send(message.text, message.topic, message.replyTo, attachments, photoRefs(message.text, attachments));
       }
     } finally {
       this.retrying.delete(retry);

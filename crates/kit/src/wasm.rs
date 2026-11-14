@@ -1227,6 +1227,12 @@ pub fn photo_references(text: &str, photos: Vec<u32>) -> Vec<u32> {
     mentions::photo_references(text, &photos)
 }
 
+/// A message on its way with the references lines for the photos it names.
+#[wasm_bindgen(js_name = photoOutgoing)]
+pub fn photo_outgoing(text: &str, named: Vec<u32>, attachments: u32) -> String {
+    mentions::with_photo_references(text, &named, attachments as usize)
+}
+
 #[wasm_bindgen(js_name = photoRemoved)]
 pub fn photo_removed(text: &str, removed: u32) -> String {
     mentions::photo_removed(text, removed)

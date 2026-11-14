@@ -463,6 +463,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "id": .string(id), "topic": topic, "from": "owner", "ts": now(), "client_id": client,
                 "text": frame["text"].isNull ? "" : frame["text"], "format": "plain", "kind": "text",
             ]
+            // As the server keeps it: the photos the text names in a references block.
+            if let text = frame["text"].string {
+                message["text"] = .string(Mention.photoOutgoing(
+                    text, mentions: frame["mentions"], attachments: frame["attachments"].array?.count ?? 0))
+            }
             if let attachments = frame["attachments"].array, !attachments.isEmpty {
                 let blobs: [JSON] = attachments.enumerated().map { index, attachment in
                     if let upload = attachment["upload"].string, let blob = Self.uploads.blob(upload, attachment) { return blob }

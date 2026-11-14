@@ -680,6 +680,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_widths(RustCallStatus *_Nonnul
 RustBuffer uniffi_muxscope_kit_fn_func_photo_name(uint32_t number, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_OUTGOING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_OUTGOING
+RustBuffer uniffi_muxscope_kit_fn_func_photo_outgoing(RustBuffer text, RustBuffer named, uint32_t attachments, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_REFERENCES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_REFERENCES
 RustBuffer uniffi_muxscope_kit_fn_func_photo_references(RustBuffer text, RustBuffer photos, RustCallStatus *_Nonnull out_status
@@ -1753,6 +1758,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_widths(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_NAME
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_NAME
 uint16_t uniffi_muxscope_kit_checksum_func_photo_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_OUTGOING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_OUTGOING
+uint16_t uniffi_muxscope_kit_checksum_func_photo_outgoing(void
     
 );
 #endif

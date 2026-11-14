@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import MuxscopeKit
 import UniformTypeIdentifiers
 import XCTest
@@ -236,6 +237,28 @@ final class UploadTests: XCTestCase {
         let accepted = await wait { self.message(model, "refused")?.delivery == .accepted }
         XCTAssertTrue(accepted)
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "refused" }.count, 1)
+    }
+
+    /// `@Photo` chips show while the message goes, and a send again names the same photos.
+    func testPhotoReferencesShowWhileSendingAndGoAgainWithSendAgain() async throws {
+        let model = await online()
+        MockSocket.uploads.refuse = "Unsupported audio codec"
+        let photo = try PhotoPreparation.jpeg(from: PhotoRender.renderer(CGSize(width: 8, height: 8)).image { _ in })
+        let text = "Circle @Photo 2"
+        let attachments = [try video(), photo]
+        model.send(text: text, topic: "t-running", attachments: attachments, mentions: AppModel.photoMentions(text, attachments))
+        let sending = try XCTUnwrap(message(model, text))
+        XCTAssertEqual(sending.mentions?.map(\.link), ["muxscope://photo/2"])
+        let failed = await wait { self.message(model, text)?.delivery == .failed }
+        XCTAssertTrue(failed)
+        let message = try XCTUnwrap(message(model, text))
+        XCTAssertEqual(message.mentions?.map(\.link), ["muxscope://photo/2"])
+        model.resend(message)
+        XCTAssertEqual(self.message(model, text)?.mentions?.map(\.link), ["muxscope://photo/2"], "again while it goes")
+        let accepted = await wait { self.message(model, text)?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        // Muxscope's copy names it too: the send again carried the mention.
+        XCTAssertEqual(self.message(model, text)?.mentions?.map(\.link), ["muxscope://photo/2"])
     }
 
     func testADroppedConnectionFailsItAndSendAgainGoesOnFromWhereItStopped() async throws {

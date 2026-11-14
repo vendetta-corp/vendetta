@@ -15,6 +15,15 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertNil(Mention.photoNumber(URL(string: "muxscope://task/3")!))
     }
 
+    func testAMessageOnItsWayShowsItsPhotoReferences() throws {
+        let text = Mention.photoOutgoing(
+            "See @Photo 2", mentions: [["kind": "agent", "id": "t1"], ["kind": "photo", "id": "2"]], attachments: 2)
+        let shown = try XCTUnwrap(MentionLink.shown(text))
+        XCTAssertEqual(shown.text, "See @Photo 2")
+        XCTAssertEqual(shown.mentions.map(\.link), ["muxscope://photo/2"])
+        XCTAssertEqual(Mention.photoOutgoing("plain", mentions: [], attachments: 0), "plain")
+    }
+
     func testSentPhotoReferencesShowAsLinks() throws {
         let text = "Circle @Photo 2\n\nMuxscope references:\n- @Photo 2: album member 2, a photo attached to this message"
         let shown = try XCTUnwrap(MentionLink.shown(text))

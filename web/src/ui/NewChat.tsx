@@ -12,6 +12,7 @@ import { type Outgoing, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
 import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, useMenu } from "./common";
 import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
+import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { ContainerDialog } from "./Sharing";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
@@ -40,6 +41,8 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
 
   const [text, setText] = useState(() => readLocal(DRAFT, ""));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
+  /** The attached photo open in the editor, by its place. */
+  const [editing, setEditing] = useState<number>();
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [ephemeral, setEphemeral] = useState(false);
   const [kind, setKind] = useState<"agent" | "manager">("agent");
@@ -214,7 +217,28 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
           </p>
         )}
         <FormatBar field={field} className="new-chat__format" />
-        {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={(i) => setAttachments((a) => a.filter((_, j) => j !== i))} />}
+        {attachments.length > 0 && (
+          <AttachmentTray
+            attachments={attachments}
+            onRemove={(i) => {
+              setAttachments((a) => a.filter((_, j) => j !== i));
+              setEditing(undefined);
+            }}
+            onEdit={setEditing}
+          />
+        )}
+        {editing !== undefined && attachments[editing]?.kind === "photo" && (
+          <PhotoEditor
+            photo={attachments[editing]}
+            onCancel={() => setEditing(undefined)}
+            onDone={(edited) => {
+              // In its place, as the chat composer does.
+              const at = editing;
+              setAttachments((a) => a.map((x, j) => (j === at ? edited : x)));
+              setEditing(undefined);
+            }}
+          />
+        )}
         <div className="new-chat__editor">
           {recording ? (
             <RecordingBar recorder={recorder} cancelling={cancelling} />
