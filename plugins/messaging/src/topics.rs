@@ -69,7 +69,11 @@ impl Router {
                             agent.conversation_key == topic.conversation_key
                                 && ((agent.question_pending && !topic.question_pending)
                                     || (agent.state != AgentState::Unknown
-                                        && topic.state != Some(agent.state)))
+                                        && topic.state != Some(agent.state))
+                                    // An approval the owner answered shows its end at once.
+                                    || (topic.state == Some(AgentState::Approval)
+                                        && agent.state != AgentState::Approval
+                                        && self.answered_approvals.contains(&agent.process_key)))
                         }))
             })
             .take(TOPICS_PER_TICK)
@@ -844,15 +848,22 @@ impl Router {
         // A starting agent has no state of its own to keep showing.
         if agent.state != AgentState::Unknown || agent.starting {
             self.unknown_since.remove(&agent.process_key);
+            if agent.state != AgentState::Approval {
+                self.answered_approvals.remove(&agent.process_key);
+            }
             return agent.state;
         }
+        // An approval the owner answered is over: never kept through the grace.
+        let answered = self.answered_approvals.contains(&agent.process_key);
         let since = *self
             .unknown_since
             .entry(agent.process_key.clone())
             .or_insert_with(Instant::now);
         match self.state.topics[index].state {
             Some(previous)
-                if previous != AgentState::Unknown && since.elapsed() < UNKNOWN_GRACE =>
+                if previous != AgentState::Unknown
+                    && !(answered && previous == AgentState::Approval)
+                    && since.elapsed() < UNKNOWN_GRACE =>
             {
                 previous
             }

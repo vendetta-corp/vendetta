@@ -2927,6 +2927,40 @@ fn a_question_shows_at_the_next_tick_however_many_chats_there_are() {
     assert_eq!(question_cards(&hub, &topic).len(), 1, "shown once");
 }
 
+/// The app's state of the chat whose id is `topic`.
+fn topic_state(hub: &crate::app::Hub, topic: &str) -> Value {
+    let snapshot = hub.lock().snapshot_json();
+    let topics = snapshot["topics"].as_array().unwrap();
+    topics.iter().find(|shown| shown["id"] == topic).unwrap()["state"].clone()
+}
+
+#[test]
+fn an_approval_answered_in_the_app_ends_at_the_next_tick_however_many_chats_there_are() {
+    for (label, after) in [("Allow once", "running"), ("Deny", "running"), ("Allow once", "unknown")] {
+        let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
+        let key = router.state.topics[far].conversation_key.clone();
+        let topic = router.state.topics[far].destination.clone().unwrap().thread.unwrap();
+        let set_state = |state: &str| {
+            let mut harness = harness.lock();
+            let agent = harness.agents.iter_mut().find(|agent| agent["conversation_key"] == key.as_str()).unwrap();
+            agent["state"] = json!(state);
+        };
+        set_state("approval");
+        harness.lock().approval = Some(json!({"id": "a".repeat(32), "tool": "Bash",
+            "input": {"command": "git push"}, "reason": null}));
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert_eq!(topic_state(&hub, &topic), "approval");
+        assert!(app_press(&hub, &topic, label));
+        router.tick().unwrap();
+        // The agent goes on with its turn; one that cannot tell yet reads unknown.
+        set_state(after);
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert_ne!(topic_state(&hub, &topic), "approval", "{label} then {after}");
+    }
+}
+
 #[test]
 fn a_photo_refused_for_a_question_shows_its_card() {
     let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
