@@ -283,7 +283,7 @@ extension MockSocket {
         messages.append(message(
             90, "t-approval", "owner", 5.5, "Push the release tag too",
             ["outcome": "rejected", "reason": "The agent is waiting on an approval. Nothing was sent; send it again once it is answered."]))
-        messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
+        messages += Self.approvals.map { Self.approvalMessage($0, base: base) }
         messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
         // Videos and photos an agent sent, an album mixing both, and the owner's marks on it.
         let refs = Self.mediaRefs

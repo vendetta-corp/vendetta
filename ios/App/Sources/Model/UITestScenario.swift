@@ -593,7 +593,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "format": .string(reply.format), "text": .string(reply.text),
             ]])
         case "press":
-            if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
+            if pressApproval(frame["data"].string ?? "") {
+            } else if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
                 press(frame["data"].string ?? "", on: frame["message"].string ?? "")
             }
         case "media":
