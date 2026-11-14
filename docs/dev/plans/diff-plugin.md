@@ -216,8 +216,7 @@ and shown in place on its own.
 
 Built (web first): the worker and kit generics, the plugin, page marks in messaging,
 the web renderer, PR links, the turn-end check, the skill and manager text, and
-`muxscope-diff cli`. Left: registering it as `muxscope diff` once plugin commands
-land; machine agents' commands over their link; iOS.
+`muxscope diff`. Left: machine agents' commands over their link; iOS.
 
 **Worker and kit generics.** `plugin_call` with the caller, on-demand pages and
 `ui_wanted`, `{url}` and `muxscope://page/` links, kit `file_tree`, `diff_file`,

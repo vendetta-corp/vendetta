@@ -30,7 +30,8 @@ revision changed shows as outdated.
 
 ## For agents
 
-Agents open and keep changes with `muxscope diff`, and send their link,
+Agents open and keep changes with `muxscope diff` (`open`, `update`, `list`, `show`,
+`addressed`, `close`; `muxscope diff --help`), and send their link,
 `muxscope://page/diff/change-ID`, instead of a forge link. The `muxscope` skill says
 how. An agent ending its turn with commits on its branch in no change is told once
 per tip (`nudge = false` turns it off), and its Changes page notes them.

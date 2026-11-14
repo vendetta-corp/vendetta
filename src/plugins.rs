@@ -85,7 +85,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 16] = [
+const SHIPPED: [(&str, Manifest); 17] = [
     (
         MESSAGING,
         Manifest {
@@ -121,7 +121,17 @@ const SHIPPED: [(&str, Manifest); 16] = [
     ),
     ("github", NONE),
     ("dashboard", NONE),
-    ("diff", NONE),
+    (
+        "diff",
+        Manifest {
+            commands: &[(
+                "diff",
+                "Changes: open and keep your committed work on a branch for the owner to review",
+                &["cli"],
+            )],
+            ..NONE
+        },
+    ),
     (
         "ntfy",
         Manifest {
