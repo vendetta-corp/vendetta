@@ -258,7 +258,7 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
     let paused = snapshot
         .records
         .iter()
-        .filter(|record| !record.schedule.enabled && !crate::scheduling_ui::finished(record, now))
+        .filter(|record| !record.schedule.enabled && !crate::scheduling::finished(record, now))
         .count();
     json!({
         "available": true,

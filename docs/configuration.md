@@ -2,7 +2,7 @@
 
 ## Configuration
 
-`~/.config/muxscope/config.toml` is read each time the chooser opens. Missing fields use defaults. [config.example.toml](../config.example.toml)
+`~/.config/muxscope/config.toml` holds every setting; the chooser, `muxscope-tui`, reads its `[tui]` table each time it opens and says there what is wrong with it. Missing fields use defaults. [config.example.toml](../config.example.toml)
 lists the settings. Use `--config PATH`, before any subcommand, for another file.
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state directories.
 
@@ -19,35 +19,37 @@ muxscope config reload   # apply it now and print what changed
 ```
 
 ```toml
+icons = "auto"         # auto, nerd, text; shared with the HUD
+
+[tui]
 view = "agents"        # all, agents, codex, omp, claude, opencode, gemini, aider
 focus = "tree"         # tree (the projects, in the projects view) or history (--focus overrides)
 expand = "tabs"        # sessions, tabs, panes
 sort = "activity"      # activity, name, status
 confirm_jumps = true   # hints select; Enter opens
 relative_jumps = true  # hints count from the selection
-icons = "auto"         # auto, nerd, text
 large_openai_icon = true  # two-column badges via Kitty graphics
 large_pi_icon = true
 refresh_ms = 1000
 
-[compact]
+[tui.compact]
 mode = "auto"          # auto, always, never
 width_threshold = 100
 height_threshold = 24
 
-[preview]
+[tui.preview]
 enabled = true         # v shows or hides it
 fps = 30               # 1–60
 min_width = 120        # hidden on narrower terminals
 
-[layout]
+[tui.layout]
 columns = [
   { width = 45, panels = ["projects 40%", "agents"] },
   { panels = ["history 40%", "preview"] },
 ]
 ```
 
-`[layout]` places and sizes the chooser's panels; see [Layout](chooser.md#layout).
+`[tui.layout]` places and sizes the chooser's panels; see [Layout](chooser.md#layout).
 `[auto_delete]` deletes stopped conversations after a while, except those you keep;
 see [Auto-delete](chooser.md#auto-delete).
 `[teams] remind_after` (default `"15m"`) reminds a manager, once, of a member's
@@ -65,7 +67,7 @@ things in your [terminals](terminals.md). `[plugins.<name>]` tables turn on [plu
 
 ### Custom shortcuts
 
-Every action can be rebound under `[keys]`. A binding replaces that action's whole
+Every action can be rebound under `[tui.keys]`. A binding replaces that action's whole
 list, and `[]` unbinds it, except that `preview_exit` must keep a key. A key already
 bound to another tree action is refused. Help and the footer show your bindings. The
 overview board's own keys may reuse a key only the tree takes, never one the overview
@@ -79,7 +81,7 @@ Key names:
 - any of these with `Ctrl+`, `Alt+`, or `Shift+`.
 
 ```toml
-[keys]
+[tui.keys]
 jump_digits = "0123456789"
 jump_alphabet = "abcdefghijklmnopqrstuvwxyz"
 down = ["Down", "j"]

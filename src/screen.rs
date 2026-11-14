@@ -1,7 +1,7 @@
 //! A pane's visible screen as styled runs of text, for clients that draw it
 //! themselves: the canvas windows of the web client. Untrusted terminal
 //! output, never kept.
-use crate::preview::Preview;
+use muxscope_ui_common::preview::Preview;
 use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
 use tui_term::vt100;

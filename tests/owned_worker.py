@@ -38,7 +38,7 @@ def host_socket(env, kind='tmux'):
 
 # The chooser's tree layout, for tests of the tree: every project's agents in one
 # list, history beneath it, and the preview on the right.
-TREE_LAYOUT = '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
+TREE_LAYOUT = '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
 
 
 # Muxscope's keys in tmux; a host binds only the keys its table names.

@@ -59,7 +59,7 @@ fn render_teams(
     shots: &HashMap<String, Result<Preview, String>>,
     teams: &muxscope_ui_common::team::Roster,
 ) -> (Buffer, Drawn) {
-    let icons = IconSet::detect(crate::config::Icons::Text);
+    let icons = IconSet::detect(crate::chooser_config::Icons::Text);
     let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
     let ctx = Ctx {
         icons: &icons,
@@ -116,7 +116,7 @@ fn a_muted_agents_window_is_marked_beside_its_state() {
     canvas.update(Board::parse(&fixture).unwrap());
     assert!(canvas.windows[0].muted && !canvas.windows[1].muted);
     let (buffer, _) = render(&canvas, 220, 60, &HashMap::new());
-    let muted = IconSet::detect(crate::config::Icons::Text).get(Icon::Muted);
+    let muted = IconSet::detect(crate::chooser_config::Icons::Text).get(Icon::Muted);
     let text = lines(&buffer);
     let line = text
         .iter()
@@ -705,7 +705,7 @@ fn hints_go_on_the_windows_in_view_in_reading_order() {
     board.windows.push(low);
     let mut canvas = Canvas::new();
     canvas.update(board);
-    let icons = IconSet::detect(crate::config::Icons::Text);
+    let icons = IconSet::detect(crate::chooser_config::Icons::Text);
     let mut buffer = Buffer::empty(Rect::new(0, 0, 300, 80));
     let area = buffer.area;
     canvas.settle(area);

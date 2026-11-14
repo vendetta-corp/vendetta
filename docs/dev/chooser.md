@@ -5,7 +5,8 @@ Rules for the chooser: `src/ui.rs`, the `*_ui.rs` screens, `src/chooser_layout.r
 ## Files
 
 - `src/ui.rs` and `src/ui/`: the chooser's state and tree; `event_loop.rs` (background reads, polling, capture, drawing, events), `keys.rs` (what keys, pastes, and clicks do), `rebuild.rs` (rows from what the worker lists), `draw.rs` (rendering), and `screen.rs`, the `Screen` trait the dialogs and the tasks and schedules screens implement.
-- `src/chooser_layout.rs`: `[layout]`, where the chooser's panels go and how big they are.
+- `src/chooser_config.rs`: `[tui]`, the chooser's settings, with the shared `icons` and `[master]`; the worker ignores `[tui]`.
+- `src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
 - `src/server.rs`: the chooser's connection to the worker's control socket.
 - `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
@@ -18,7 +19,7 @@ Rules for the chooser: `src/ui.rs`, the `*_ui.rs` screens, `src/chooser_layout.r
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
 - `src/preview.rs`: terminal emulator and viewport scrolling.
-- `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
+- `src/chooser_config.rs`, `src/keys.rs`, and `config.example.toml`: the chooser's configuration, shortcuts, and defaults.
 
 ## Behavior to preserve
 
@@ -26,7 +27,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 - The default layout is the projects view: the projects on the left with the selected
   project's agents beneath them, as the tree shows them, history top right, and the
-  preview below it. `[layout]` places and sizes every panel, and lists `tree` instead
+  preview below it. `[tui.layout]` places and sizes every panel, and lists `tree` instead
   for every project's agents in one list. A layout that makes no sense falls back to
   the default, and the chooser says why. In the projects view Enter (or a hint that
   opens at once) and Right move into a project's agents and Left from their first

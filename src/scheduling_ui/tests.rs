@@ -120,23 +120,6 @@ fn saving_an_incomplete_form_moves_to_the_field_to_fix() {
 }
 
 #[test]
-fn cron_reads_as_words_only_for_common_patterns() {
-    assert_eq!(describe_cron("0 9 * * 1-5").unwrap(), "Weekdays at 09:00");
-    assert_eq!(describe_cron("5 * * * *").unwrap(), "Every hour at :05");
-    assert_eq!(describe_cron("*/15 * * * *").unwrap(), "Every 15 minutes");
-    assert_eq!(
-        describe_cron("30 18 * * 1,3").unwrap(),
-        "Every Monday, Wednesday at 18:30"
-    );
-    assert_eq!(
-        describe_cron("0 9 1 * *").unwrap(),
-        "Monthly on day 1 at 09:00"
-    );
-    assert!(describe_cron("0 9 1 1 *").is_none());
-    assert!(describe_cron("0 9 * *").is_none());
-}
-
-#[test]
 fn actions_offer_only_what_applies_and_plugin_schedules_are_never_edited() {
     let manager = Manager::new(record("a").schedule, true, Path::new("/unused"));
     let keys = |record: &Record, running| -> String {

@@ -72,7 +72,7 @@ listen = "{relay_socket}"
 ''')
     owned_worker.container_projects(env, {name: repo})
     chooser_config = scratch / 'chooser.toml'
-    chooser_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
+    chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     cli = [str(BINARY), '--config', str(config), 'machine']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'

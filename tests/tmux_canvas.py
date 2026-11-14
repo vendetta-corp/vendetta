@@ -231,8 +231,8 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
 
         def open_chooser(width=220, height=50, compact='never'):
             global chooser
-            config.write_text(f'view = "all"\nicons = "text"\nrefresh_ms = 250\n[compact]\nmode = "{compact}"\n'
-                              '[keys]\npreview_enter = ["F4"]\n' + owned_worker.TREE_LAYOUT)
+            config.write_text(f'tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n[tui.compact]\nmode = "{compact}"\n'
+                              '[tui.keys]\npreview_enter = ["F4"]\n' + owned_worker.TREE_LAYOUT)
             command = ['env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
                        '--client', client_name, '--config', str(config)]
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser', *command)

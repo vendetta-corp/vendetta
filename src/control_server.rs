@@ -1185,7 +1185,8 @@ fn chooser_registered(pid: u32, tmux_socket: &Path) -> bool {
     if start.is_empty() {
         return false;
     }
-    let Ok(directory) = crate::visibility::runtime_file(tmux_socket, "display.choosers") else {
+    let Ok(directory) = muxscope_ui_common::runtime::runtime_file(tmux_socket, "display.choosers")
+    else {
         return false;
     };
     muxscope_ui_common::visibility::live_records(&directory)

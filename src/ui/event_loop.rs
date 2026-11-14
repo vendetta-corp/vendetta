@@ -34,7 +34,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     })();
     // Register before any worker call: the worker serves schedules, tasks,
     // and the overview only to choosers it knows.
-    let chooser = crate::visibility::advertise(hosts.socket(), client.as_deref()).ok();
+    let chooser =
+        muxscope_ui_common::visibility::Chooser::new(hosts.socket(), client.as_deref()).ok();
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);

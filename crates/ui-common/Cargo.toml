@@ -8,7 +8,10 @@ license = "AGPL-3.0-only"
 [dependencies]
 libc.workspace = true
 anyhow.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
 ratatui.workspace = true
+tui-term.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

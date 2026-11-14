@@ -124,7 +124,7 @@ pub(crate) fn in_words(schedule: &ScheduleStatus) -> String {
     match (&schedule.cron, &schedule.at) {
         (Some(cron), _) => {
             let words =
-                crate::scheduling_ui::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+                crate::scheduling::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
             match &schedule.timezone {
                 Some(zone) => format!("{words}, {zone} ({cron})"),
                 None => format!("{words}, UTC: the file names no timezone ({cron})"),

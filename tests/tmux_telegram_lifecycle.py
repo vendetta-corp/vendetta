@@ -1320,10 +1320,10 @@ def main():
                 subprocess.run(tmux + ['rename-window', '-t', panes[1], 'owned-survivor-window'],
                                env=env, check=True)
                 config = root / 'chooser.toml'
-                config.write_text('view = "all"\nicons = "text"\nexpand = "tabs"\n'
-                                  'focus = "tree"\nrefresh_ms = 250\n[history]\nenabled = false\n'
+                config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "tabs"\n'
+                                  'tui.focus = "tree"\ntui.refresh_ms = 250\n[tui.history]\nenabled = false\n'
                                   # The tree: every project's agents in one list.
-                                  '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
+                                  '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
                 subprocess.run(tmux + ['new-session', '-d', '-s', 'chooser-home', '/bin/sh'],
                                env=env, check=True)
                 master, slave = pty.openpty()

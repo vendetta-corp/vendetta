@@ -145,14 +145,14 @@ selects. All keys can be [remapped](configuration.md#custom-shortcuts).
 
 ### Layout
 
-`[layout]` in the [configuration](configuration.md) places the panels and sizes
+`[tui.layout]` in the [configuration](configuration.md) places the panels and sizes
 them. Columns run left to right, each stacking its panels top to bottom; rows run
 top to bottom, each placing its panels side by side. Sizes are percents: a column's
 width or a row's height of the chooser, and `"name N%"` of its column or row. Panels
 without a size share the rest.
 
 ```toml
-[layout]
+[tui.layout]
 columns = [
   { width = 45, panels = ["projects 40%", "agents"] },
   { panels = ["history 40%", "preview"] },
@@ -161,7 +161,7 @@ columns = [
 
 The panels are `projects` and `agents` together, or `tree`, every project's agents
 in one list; `history`; and `preview`. Leave one out to hide it. A hidden panel
-(`[history] enabled = false`, **v**, or a terminal too narrow for the preview) gives
+(`[tui.history] enabled = false`, **v**, or a terminal too narrow for the preview) gives
 its room to the others.
 
 ```toml
@@ -190,7 +190,7 @@ hides the preview and auxiliary chrome. It keeps titles, status icons, hints,
 history, search, and help, and Shift+Enter still types into a terminal, on the whole
 screen. It works down to 20×6. Whatever the layout, it shows one list with history
 below: the tree, or in the projects view the projects, or after **→** the selected
-project's agents. See `[compact]` in [configuration](configuration.md).
+project's agents. See `[tui.compact]` in [configuration](configuration.md).
 
 ## Without a host
 
@@ -243,7 +243,7 @@ Exited conversations also appear as gray rows in the tree, at their recorded
 project and tab.
 
 ```toml
-[history]
+[tui.history]
 enabled = true
 max_entries = 200   # 1–2000
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]

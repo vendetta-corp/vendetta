@@ -141,11 +141,11 @@ def main():
 
         def start(remapped=False):
             nonlocal chooser
-            config.write_text('view = "all"\nicons = "text"\nexpand = "sessions"\n'
-                              'sort = "name"\nrefresh_ms = 250\nconfirm_jumps = true\n'
-                              '[history]\nenabled = false\n[preview]\nenabled = false\n'
+            config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "sessions"\n'
+                              'tui.sort = "name"\ntui.refresh_ms = 250\ntui.confirm_jumps = true\n'
+                              '[tui.history]\nenabled = false\n[tui.preview]\nenabled = false\n'
                               + owned_worker.TREE_LAYOUT
-                              + ('[keys]\nnew_session = ["F6"]\nconfirm = ["F7"]\n'
+                              + ('[tui.keys]\nnew_session = ["F6"]\nconfirm = ["F7"]\n'
                                  if remapped else ''))
             args = [str(binary), '--socket', socket, '--client', origin, '--config', str(config)]
             if chooser is None:

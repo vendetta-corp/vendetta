@@ -108,7 +108,7 @@ fn window_viewports(control: &mut Control, name: &str, arguments: Value) -> Resu
     let records = if inside.is_empty() {
         Vec::new()
     } else {
-        muxscope_ui_common::visibility::live_records(&crate::visibility::runtime_file(
+        muxscope_ui_common::visibility::live_records(&muxscope_ui_common::runtime::runtime_file(
             hosts.socket(),
             "display.choosers",
         )?)

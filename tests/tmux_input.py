@@ -149,7 +149,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 
         def open_chooser(extra=''):
             global chooser
-            config.write_text('view = "all"\nfocus = "history"\nicons = "text"\nrefresh_ms = 250\n' + extra
+            config.write_text('tui.view = "all"\ntui.focus = "history"\nicons = "text"\ntui.refresh_ms = 250\n' + extra
                               + '\n' + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}', 'env', f'XDG_STATE_HOME={state}',
                            str(binary), '--socket', socket, '--client', client_name, '--config', str(config))
@@ -213,7 +213,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         entries[0]['updated_ms'] = now + 2000
         update_agent(entries[0])
         journal.write_text(json.dumps(entries))
-        open_chooser('[keys]\npreview_enter = ["F4"]\npreview_exit = ["Ctrl+x"]\n')
+        open_chooser('[tui.keys]\npreview_enter = ["F4"]\npreview_exit = ["Ctrl+x"]\n')
         tmux('send-keys', '-t', chooser, 'F4')
         wait_for(lambda: f'Terminal · {first}' in screen(), 'remapped enter did not work')
         tmux('send-keys', '-t', chooser, 'F4')

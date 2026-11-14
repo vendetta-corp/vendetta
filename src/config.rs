@@ -1,7 +1,6 @@
 //! Configuration: `config.toml`, its defaults, and validation (`config.example.toml` shows every key).
 
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Provider;
 use serde::Deserialize;
 use std::{path::PathBuf, sync::RwLock};
 
@@ -27,22 +26,9 @@ impl<T> Live<T> {
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    pub view: View,
-    pub focus: Focus,
-    pub expand: Expand,
-    pub confirm_jumps: bool,
-    pub relative_jumps: bool,
     pub icons: Icons,
-    pub large_openai_icon: bool,
-    pub large_pi_icon: bool,
-    pub refresh_ms: u64,
-    pub sort: Sort,
-    pub preview: Preview,
-    /// Where the chooser's panels go, and how big they are.
-    pub layout: crate::chooser_layout::Layout,
-    pub keys: crate::keys::Keys,
-    pub history: History,
-    pub compact: Compact,
+    /// The TUI's settings, which `muxscope-tui` reads.
+    pub tui: toml::Table,
     pub notifications: crate::notifications::Settings,
     pub master: muxscope_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
@@ -70,115 +56,7 @@ pub struct Instances {
     pub display_name: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum Focus {
-    Tree,
-    History,
-}
-
-impl Focus {
-    pub fn argument(self) -> &'static str {
-        match self {
-            Self::Tree => "tree",
-            Self::History => "history",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Sort {
-    Name,
-    Activity,
-    Status,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum View {
-    All,
-    Agents,
-    Codex,
-    Omp,
-    Claude,
-    OpenCode,
-    Gemini,
-    Aider,
-}
-
-impl View {
-    pub fn next(self) -> Self {
-        match self {
-            Self::All => Self::Agents,
-            Self::Agents => Self::Codex,
-            Self::Codex => Self::Omp,
-            Self::Omp => Self::Claude,
-            Self::Claude => Self::OpenCode,
-            Self::OpenCode => Self::Gemini,
-            Self::Gemini => Self::Aider,
-            Self::Aider => Self::All,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => "ALL",
-            Self::Agents => "AGENTS",
-            Self::Codex => "CODEX",
-            Self::Omp => "OMP",
-            Self::Claude => "CLAUDE",
-            Self::OpenCode => "OPENCODE",
-            Self::Gemini => "GEMINI",
-            Self::Aider => "AIDER",
-        }
-    }
-
-    pub fn provider(self) -> Option<Provider> {
-        match self {
-            Self::All | Self::Agents => None,
-            Self::Codex => Some(Provider::Codex),
-            Self::Omp => Some(Provider::Omp),
-            Self::Claude => Some(Provider::Claude),
-            Self::OpenCode => Some(Provider::OpenCode),
-            Self::Gemini => Some(Provider::Gemini),
-            Self::Aider => Some(Provider::Aider),
-        }
-    }
-
-    pub fn matches_provider(self, provider: impl Into<Option<Provider>>) -> bool {
-        let provider = provider.into();
-        self.provider()
-            .is_none_or(|selected| Some(selected) == provider)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Expand {
-    Sessions,
-    Tabs,
-    Panes,
-}
-
 pub use muxscope_ui_common::icons::Icons;
-
-#[derive(Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Preview {
-    pub enabled: bool,
-    pub min_width: u16,
-    pub fps: u16,
-}
-
-impl Default for Preview {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            min_width: 120,
-            fps: 30,
-        }
-    }
-}
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -193,89 +71,11 @@ impl Default for Schedules {
     }
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct History {
-    pub enabled: bool,
-    pub max_entries: usize,
-    pub events: Vec<crate::history::Activity>,
-}
-
-impl Default for History {
-    fn default() -> Self {
-        use crate::history::Activity::*;
-        Self {
-            enabled: true,
-            max_entries: 200,
-            events: vec![
-                Started,
-                Working,
-                Input,
-                Approval,
-                Completed,
-                Interrupted,
-                Stopped,
-                Error,
-                Detected,
-            ],
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum CompactMode {
-    Auto,
-    Always,
-    Never,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Compact {
-    pub mode: CompactMode,
-    pub width_threshold: u16,
-    pub height_threshold: u16,
-}
-
-impl Default for Compact {
-    fn default() -> Self {
-        Self {
-            mode: CompactMode::Auto,
-            width_threshold: 100,
-            height_threshold: 24,
-        }
-    }
-}
-
-impl Compact {
-    pub fn active(&self, width: u16, height: u16) -> bool {
-        match self.mode {
-            CompactMode::Auto => width < self.width_threshold || height < self.height_threshold,
-            CompactMode::Always => true,
-            CompactMode::Never => false,
-        }
-    }
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
-            view: View::Agents,
-            focus: Focus::Tree,
-            expand: Expand::Tabs,
-            confirm_jumps: true,
-            relative_jumps: true,
             icons: Icons::Auto,
-            large_openai_icon: true,
-            large_pi_icon: true,
-            refresh_ms: 1000,
-            sort: Sort::Activity,
-            preview: Preview::default(),
-            layout: crate::chooser_layout::Layout::default(),
-            keys: crate::keys::Keys::default(),
-            history: History::default(),
-            compact: Compact::default(),
+            tui: toml::Table::new(),
             notifications: crate::notifications::Settings::default(),
             master: muxscope_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
@@ -340,32 +140,8 @@ impl Config {
         let config: Self =
             toml::from_str(raw).with_context(|| format!("Parse {}", path.display()))?;
         ensure!(
-            (250..=60_000).contains(&config.refresh_ms),
-            "refresh_ms must be 250..60000"
-        );
-        ensure!(
-            config.preview.min_width >= 60,
-            "preview.min_width must be at least 60"
-        );
-        ensure!(
-            (1..=60).contains(&config.preview.fps),
-            "preview.fps must be 1..60"
-        );
-        ensure!(
-            (1..=2000).contains(&config.history.max_entries),
-            "history.max_entries must be 1..2000"
-        );
-        ensure!(
             config.schedules.keep_finished <= 1000,
             "schedules.keep_finished must be 0..1000"
-        );
-        ensure!(
-            config.compact.width_threshold >= 35,
-            "compact.width_threshold must be at least 35"
-        );
-        ensure!(
-            config.compact.height_threshold >= 8,
-            "compact.height_threshold must be at least 8"
         );
         crate::notifications::validate(&config.notifications)?;
         config.master.validate()?;
@@ -390,6 +166,7 @@ pub(crate) fn load_current() -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muxscope_protocol::Provider;
 
     #[test]
     fn harness_defaults_and_independent_overrides() {
@@ -546,77 +323,18 @@ mod tests {
     }
 
     #[test]
-    fn compact_defaults_thresholds_and_overrides() {
-        let config: Config = toml::from_str("").unwrap();
-        assert!(config.compact.active(40, 60));
-        assert!(config.compact.active(160, 20));
-        assert!(!config.compact.active(100, 24));
-        let config: Config =
-            toml::from_str("[compact]\nwidth_threshold = 60\nheight_threshold = 12").unwrap();
-        assert!(!config.compact.active(60, 12));
-        assert!(config.compact.active(59, 40));
-        assert!(config.compact.active(160, 11));
-        for (mode, expected) in [("always", true), ("never", false)] {
-            let config: Config = toml::from_str(&format!("[compact]\nmode = '{mode}'")).unwrap();
-            assert_eq!(config.compact.active(40, 12), expected);
-            assert_eq!(config.compact.active(160, 44), expected);
-        }
-        let file = tempfile::NamedTempFile::new().unwrap();
-        for invalid in [
-            "mode = 'maybe'",
-            "width_threshold = 20",
-            "height_threshold = 0",
-        ] {
-            std::fs::write(file.path(), format!("[compact]\n{invalid}")).unwrap();
-            assert!(Config::load(Some(file.path().into())).is_err());
-        }
-    }
-
-    #[test]
-    fn example_config_and_history_options_are_validated() {
+    fn example_config_is_valid_and_tui_settings_live_under_tui() {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), include_str!("../config.example.toml")).unwrap();
         let config = Config::load(Some(file.path().into())).unwrap();
-        assert!(config.history.enabled);
-        assert_eq!(config.layout, crate::chooser_layout::Layout::default());
-        assert_eq!(config.keys.label(crate::keys::Action::FocusHistory), "g");
-        assert_eq!(config.preview.fps, 30);
+        assert!(config.tui.contains_key("layout"));
         for invalid in [
-            "[history]\nheight_percent = 50",
-            "[preview]\nwidth_percent = 40",
-            "[history]\nmax_entries = 0",
-            "[history]\nevents = ['typo']",
-            "[preview]\nfps = 0",
-            "[preview]\nfps = 61",
+            "[preview]\nfps = 30",
+            "refresh_ms = 1000",
+            "[keys]\nup = ['k']",
         ] {
             std::fs::write(file.path(), invalid).unwrap();
             assert!(Config::load(Some(file.path().into())).is_err());
         }
-    }
-
-    #[test]
-    fn relative_jumps_default_on_and_can_be_disabled() {
-        assert!(Config::default().relative_jumps);
-        assert!(toml::from_str::<Config>("").unwrap().relative_jumps);
-        assert!(
-            !toml::from_str::<Config>("relative_jumps = false")
-                .unwrap()
-                .relative_jumps
-        );
-    }
-
-    #[test]
-    fn jump_confirmation_defaults_on_and_can_be_disabled() {
-        assert!(Config::default().confirm_jumps);
-        assert!(
-            toml::from_str::<Config>("view = 'all'")
-                .unwrap()
-                .confirm_jumps
-        );
-        assert!(
-            !toml::from_str::<Config>("confirm_jumps = false")
-                .unwrap()
-                .confirm_jumps
-        );
     }
 }

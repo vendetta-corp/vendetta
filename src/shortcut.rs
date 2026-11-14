@@ -107,7 +107,7 @@ pub(crate) fn command(
         None => focused_window()?,
     };
     let program = program(path)?;
-    let focus = (action == Action::History).then_some(crate::config::Focus::History);
+    let focus = (action == Action::History).then_some("history");
     let overview = action == Action::Overview;
     let chooser = || navigation::chooser_command(hosts, None, path, focus, overview);
     // Where the key acts: in the focused window's own host, else in the

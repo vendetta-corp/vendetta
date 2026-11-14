@@ -73,9 +73,9 @@ def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, ke
           origin_client=True, inherited_pane=None, origin_pane=None, layout=owned_worker.TREE_LAYOUT,
           history=False, compact="never"):
     global chooser
-    confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
-    relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
-    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + f"\n[history]\nenabled = {str(history).lower()}\n[compact]\nmode = '{compact}'\n" + ("\n[keys]\n" + keys if keys else "") + "\n" + layout)
+    confirmation = "" if confirm_jumps is None else f"tui.confirm_jumps = {str(confirm_jumps).lower()}\n"
+    relative = "" if relative_jumps is None else f"tui.relative_jumps = {str(relative_jumps).lower()}\n"
+    config.write_text(f'tui.view = "all"\nicons = "text"\ntui.expand = "{"panes" if expanded else "sessions"}"\ntui.sort = "name"\ntui.refresh_ms = 250\n' + confirmation + relative + f"\n[tui.history]\nenabled = {str(history).lower()}\n[tui.compact]\nmode = '{compact}'\n" + ("\n[tui.keys]\n" + keys if keys else "") + "\n" + layout)
     tmux("switch-client", "-c", client_name, "-t", "chooser-home")
     arguments = [str(BINARY), "--socket", socket, "--config", str(config)]
     if origin_client:

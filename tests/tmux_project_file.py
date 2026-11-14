@@ -161,7 +161,7 @@ def main():
                      'the worker did not find the project file', timeout=90)
 
             config = temp / 'chooser.toml'
-            config.write_text('icons = "text"\nrefresh_ms = 250\n')
+            config.write_text('icons = "text"\ntui.refresh_ms = 250\n')
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
                            'env', f'XDG_STATE_HOME={state}', f'XDG_CONFIG_HOME={config_home}',
                            str(BINARY), '--socket', socket, '--client', client_name,

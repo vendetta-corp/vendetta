@@ -85,7 +85,7 @@ def main():
         config = temp / 'config.toml'
         # Claude's workspace trust stays in the test's own config.
         env['CLAUDE_CONFIG_DIR'] = str(temp / 'claude-config')
-        config.write_text('icons = "text"\nfocus = "tree"\n[harnesses]\ndefault = "codex"\n[launch]\n'
+        config.write_text('icons = "text"\ntui.focus = "tree"\n[harnesses]\ndefault = "codex"\n[launch]\n'
                           f'terminal = [{json.dumps(str(fake_terminal))}, "--directory", "{{cwd}}", "--"]\n'
                           + owned_worker.TREE_LAYOUT)
         socket = str(temp / 'tmux.sock')

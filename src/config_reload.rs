@@ -290,18 +290,18 @@ mod tests {
 
     #[test]
     fn a_plan_names_what_changed_and_what_needs_a_restart() {
-        let old = loaded("view = 'all'\n[notifications]\ndesktop = true\n[plugins.hud]\n");
+        let old = loaded("tui.view = 'all'\n[notifications]\ndesktop = true\n[plugins.hud]\n");
         let same = Plan::new(&old, &old);
         assert_eq!(same, Plan::default());
 
         let new = loaded(
-            "view = 'agents'\n[notifications]\ndesktop = false\n\
+            "tui.view = 'agents'\n[notifications]\ndesktop = false\n\
              [plugins.hud]\nenabled = false\n[harnesses]\ndefault = 'codex'\n",
         );
         let plan = Plan::new(&old, &new);
         assert_eq!(
             plan.sections,
-            BTreeSet::from(["harnesses", "notifications", "plugins", "view"].map(str::to_owned))
+            BTreeSet::from(["harnesses", "notifications", "plugins", "tui"].map(str::to_owned))
         );
         assert!(plan.notifications && plan.harnesses);
         assert!(!plan.master && !plan.launch && !plan.shared);
@@ -310,7 +310,7 @@ mod tests {
         let plan = Plan::new(
             &old,
             &loaded(
-                "view = 'all'\n[master]\nproject = 'm'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
+                "tui.view = 'all'\n[master]\nproject = 'm'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
             ),
         );
         assert!(plan.master && plan.shared);
@@ -365,7 +365,7 @@ mod tests {
     fn a_burst_of_writes_is_one_change_and_an_untouched_file_none() {
         let directory = crate::test_support::tempdir().unwrap();
         let path = directory.path().join("config.toml");
-        std::fs::write(&path, "view = 'all'\n").unwrap();
+        std::fs::write(&path, "tui.view = 'all'\n").unwrap();
         let (sender, receiver) = mpsc::channel();
         let watched = path.clone();
         thread::spawn(move || watch(&watched, &sender));
@@ -373,7 +373,7 @@ mod tests {
         for index in 0..5 {
             // An editor's atomic save: a temporary file renamed over it.
             let temporary = directory.path().join(".config.toml.tmp");
-            std::fs::write(&temporary, format!("view = 'all'\n# {index}\n")).unwrap();
+            std::fs::write(&temporary, format!("tui.view = 'all'\n# {index}\n")).unwrap();
             std::fs::rename(&temporary, &path).unwrap();
             thread::sleep(Duration::from_millis(100));
         }
@@ -383,7 +383,7 @@ mod tests {
         ));
         assert!(receiver.recv_timeout(Duration::from_millis(1500)).is_err());
         // Touching it alone is no change.
-        std::fs::write(&path, "view = 'all'\n# 4\n").unwrap();
+        std::fs::write(&path, "tui.view = 'all'\n# 4\n").unwrap();
         assert!(receiver.recv_timeout(Duration::from_millis(2500)).is_err());
     }
 }

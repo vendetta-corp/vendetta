@@ -219,7 +219,7 @@ def main():
             assert listing[pids['remote']]['managers'] == [key_of['lead']], listing[pids['remote']]
 
             config = temp / 'chooser.toml'
-            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n[history]\nenabled = false\n'
+            config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n[tui.history]\nenabled = false\n'
                               + harness + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
                            'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
@@ -249,7 +249,7 @@ def main():
             # Another chooser, with the history panel: there every agent is on its own, so
             # each member names its manager; the tree beside it still nests them untagged.
             history_config = temp / 'history.toml'
-            history_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n'
+            history_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n'
                                       + harness + owned_worker.TREE_LAYOUT)
             tree_chooser = chooser
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'tags',
