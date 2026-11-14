@@ -16,12 +16,16 @@ let package = Package(
         .library(name: "MuxscopeKit", targets: ["MuxscopeKit"]),
         // The share extension's handoff to the app, without the Rust kit.
         .library(name: "ShareQueue", targets: ["ShareQueue"]),
+        // Live Activities' content and views, for the widget extension and the app.
+        .library(name: "LiveActivity", targets: ["LiveActivity"]),
     ],
     targets: [
         ffi,
         .target(name: "MuxscopeKit", dependencies: ["MuxscopeKitFFI"]),
         .target(name: "ShareQueue"),
+        .target(name: "LiveActivity"),
         .testTarget(name: "MuxscopeKitTests", dependencies: ["MuxscopeKit"]),
         .testTarget(name: "ShareQueueTests", dependencies: ["ShareQueue"]),
+        .testTarget(name: "LiveActivityTests", dependencies: ["LiveActivity"]),
     ]
 )
