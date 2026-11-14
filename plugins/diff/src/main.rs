@@ -1,0 +1,1145 @@
+//! Agents' committed work as changes the owner reads and marks in the apps
+//! (docs/dev/plans/diff-plugin.md): `muxscope diff` opens and keeps them,
+//! the plugin follows each branch through its own mirror of the repo, and
+//! publishes the Changes page, each agent's and team's, and each change at
+//! each revision, built when a device opens it.
+use anyhow::{Context, Result, bail, ensure};
+use clap::Parser;
+use muxscope_protocol::{Client, Event, Heartbeat, Topic};
+use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+mod comments;
+mod diff;
+mod git;
+mod pages;
+mod store;
+
+use pages::{Context as PageContext, Rendered, Who};
+use store::{Change, CommentState, State, Store};
+
+const CALL_TIME: Duration = Duration::from_secs(30);
+/// How often repos with open changes are checked for moved refs.
+const POLL: Duration = Duration::from_secs(2);
+/// How often every open change is read again, for its base.
+const RECHECK: Duration = Duration::from_secs(60);
+/// The shortest time between two reads of agents and teams.
+const SETTLE: Duration = Duration::from_millis(500);
+/// Pages built on request the plugin keeps: the worker's most.
+const HELD: usize = 32;
+/// Revisions whose files stay read.
+const RENDERED: usize = 24;
+const HISTORY: usize = 60;
+const PLUGIN: &str = "diff";
+
+#[derive(Parser)]
+#[command(
+    name = "muxscope-diff",
+    version,
+    about = "Agents' committed changes in the Muxscope apps; started by the notification worker"
+)]
+struct Cli {
+    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    #[arg(long)]
+    config: Option<PathBuf>,
+}
+
+/// `[plugins.diff]`.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "enabled", default)]
+    _enabled: Option<bool>,
+    #[serde(rename = "command", default)]
+    _command: Option<Vec<String>>,
+    /// Prompt an agent ending its turn with commits on its branch in no change.
+    #[serde(default = "yes")]
+    nudge: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Config {
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    diff: Option<Settings>,
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("muxscope-diff: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// A live agent as the listing showed it.
+#[derive(Clone, Debug)]
+struct Live {
+    id: String,
+    pid: u32,
+    state: String,
+    process_key: String,
+}
+
+/// Who asks a command, as the worker found them.
+#[derive(Debug, Default, Deserialize)]
+struct Caller {
+    #[serde(default)]
+    conversation_key: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    owner: bool,
+}
+
+struct Plugin {
+    client: Client,
+    nudge: bool,
+    root: PathBuf,
+    store: Store,
+    mirrors: HashMap<PathBuf, git::Mirror>,
+    stamps: HashMap<PathBuf, u64>,
+    rendered: HashMap<(String, u32), Rc<Rendered>>,
+    rendered_order: VecDeque<(String, u32)>,
+    /// Pages built on request, the least recently wanted first.
+    held: VecDeque<String>,
+    context: PageContext,
+    live: HashMap<String, Live>,
+    /// Ids of ended conversations, for their transcripts.
+    archived: HashMap<String, String>,
+    texts: comments::Texts,
+    badge: Option<usize>,
+}
+
+impl Plugin {
+    fn store_path(&self) -> PathBuf {
+        self.root.join("changes.json")
+    }
+
+    fn save(&self) -> Result<()> {
+        self.store.save(&self.store_path())
+    }
+
+    fn mirror(&mut self, common: &Path) -> Result<&mut git::Mirror> {
+        if !self.mirrors.contains_key(common) {
+            let mirror = git::Mirror::open(&self.root.join("mirrors"), common)?;
+            self.mirrors.insert(common.to_path_buf(), mirror);
+        }
+        Ok(self.mirrors.get_mut(common).expect("just added"))
+    }
+
+    /// The branch an unnamed base means in a repo: `origin/HEAD`'s, else
+    /// `main`, else `master`.
+    fn default_base(&mut self, common: &Path) -> Result<String> {
+        let head = git::origin_head(common);
+        let mirror = self.mirror(common)?;
+        for candidate in head.into_iter().chain(["main".into(), "master".into()]) {
+            if mirror.has_branch(&candidate)
+                || mirror
+                    .resolve(&format!("refs/remotes/origin/{candidate}"))
+                    .is_some()
+            {
+                return Ok(candidate);
+            }
+        }
+        bail!("No base branch found: name one with --base")
+    }
+
+    /// Fetches a repo into its mirror and reads its open changes again.
+    /// Whether any changed.
+    fn refresh_repo(&mut self, common: &Path) -> Result<bool> {
+        self.mirror(common)?.fetch(common)?;
+        let now = now_ms();
+        let ids: Vec<String> = self
+            .store
+            .changes
+            .values()
+            .filter(|c| c.repo.common == common && c.state != State::Closed)
+            .map(|c| c.id.clone())
+            .collect();
+        let mut changed = false;
+        for id in &ids {
+            // What is on a remote moves with a fetch.
+            self.forget_rendered(id);
+        }
+        for id in ids {
+            let mirror = self.mirrors.get_mut(common).expect("opened above");
+            let change = self.store.changes.get_mut(&id).expect("listed above");
+            match change.refresh(mirror, now) {
+                Ok(moved) => changed |= moved,
+                Err(error) => eprintln!("muxscope-diff: change {id}: {error:#}"),
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(changed)
+    }
+
+    /// The repos with changes still open, which are watched.
+    fn watched(&self) -> Vec<PathBuf> {
+        let mut repos: Vec<PathBuf> = self
+            .store
+            .changes
+            .values()
+            .filter(|c| c.state == State::Open)
+            .map(|c| c.repo.common.clone())
+            .collect();
+        repos.sort();
+        repos.dedup();
+        repos
+    }
+
+    /// Repos whose refs moved since last looked; fetched and read again.
+    fn poll(&mut self) -> bool {
+        let mut changed = false;
+        for common in self.watched() {
+            let stamp = git::refs_stamp(&common);
+            if self.stamps.get(&common) == Some(&stamp) {
+                continue;
+            }
+            self.stamps.insert(common.clone(), stamp);
+            match self.refresh_repo(&common) {
+                Ok(moved) => changed |= moved,
+                Err(error) => eprintln!("muxscope-diff: {}: {error:#}", common.display()),
+            }
+        }
+        changed
+    }
+
+    fn recheck(&mut self) -> bool {
+        let mut changed = false;
+        for common in self.watched() {
+            match self.refresh_repo(&common) {
+                Ok(moved) => changed |= moved,
+                Err(error) => eprintln!("muxscope-diff: {}: {error:#}", common.display()),
+            }
+        }
+        changed
+    }
+
+    /// The files of one revision, read once.
+    fn rendered(&mut self, id: &str, n: u32) -> Result<Rc<Rendered>> {
+        let key = (id.to_owned(), n);
+        if let Some(rendered) = self.rendered.get(&key) {
+            return Ok(rendered.clone());
+        }
+        let change = self
+            .store
+            .changes
+            .get(id)
+            .context("No such change")?
+            .clone();
+        let revision = change.revision(n).context("No such revision")?.clone();
+        let mirror = self.mirror(&change.repo.common)?;
+        let files = diff::parse(&mirror.diff(&revision.merge_base, &revision.tip, None)?);
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        let generated = mirror.generated(&revision.tip, &paths);
+        let generated = files
+            .iter()
+            .map(|f| generated.iter().any(|g| *g == f.path))
+            .collect();
+        let linked = if change.repo.remote.is_some() {
+            revision
+                .commits
+                .iter()
+                .map(|c| mirror.on_remote(&c.sha))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rendered = Rc::new(Rendered {
+            files,
+            generated,
+            linked,
+        });
+        self.rendered.insert(key.clone(), rendered.clone());
+        self.rendered_order.push_back(key);
+        while self.rendered_order.len() > RENDERED {
+            if let Some(old) = self.rendered_order.pop_front() {
+                self.rendered.remove(&old);
+            }
+        }
+        Ok(rendered)
+    }
+
+    /// Forgets what was read of a change's revisions: links and remotes move.
+    fn forget_rendered(&mut self, id: &str) {
+        self.rendered.retain(|(change, _), _| change != id);
+        self.rendered_order.retain(|(change, _)| change != id);
+    }
+
+    /// Reads agents, ended conversations, and teams.
+    fn read_context(&mut self) -> Result<()> {
+        let agents = self
+            .client
+            .call_timeout("list_agents", json!({}), CALL_TIME)?;
+        let history = self
+            .client
+            .call_timeout("list_history", json!({}), CALL_TIME)?;
+        let teams = self.client.call_timeout("teams", json!({}), CALL_TIME)?;
+        let mut people = BTreeMap::new();
+        let mut archived = HashMap::new();
+        for entry in history["entries"].as_array().into_iter().flatten() {
+            let key = entry["conversation_key"].as_str().unwrap_or_default();
+            if key.is_empty() {
+                continue;
+            }
+            people.insert(
+                key.to_owned(),
+                Who {
+                    title: entry["title"].as_str().unwrap_or_default().to_owned(),
+                    project: entry["project"].as_str().unwrap_or_default().to_owned(),
+                },
+            );
+            if let Some(id) = entry["id"].as_str() {
+                archived.insert(key.to_owned(), id.to_owned());
+            }
+        }
+        let mut live = HashMap::new();
+        for agent in agents["agents"].as_array().into_iter().flatten() {
+            let key = agent["conversation_key"].as_str().unwrap_or_default();
+            if key.is_empty() {
+                continue;
+            }
+            people.insert(
+                key.to_owned(),
+                Who {
+                    title: agent["title"].as_str().unwrap_or_default().to_owned(),
+                    project: agent["project"].as_str().unwrap_or_default().to_owned(),
+                },
+            );
+            live.insert(
+                key.to_owned(),
+                Live {
+                    id: agent["id"].as_str().unwrap_or_default().to_owned(),
+                    pid: agent["pid"].as_u64().unwrap_or(0) as u32,
+                    state: agent["state"].as_str().unwrap_or_default().to_owned(),
+                    process_key: agent["process_key"].as_str().unwrap_or_default().to_owned(),
+                },
+            );
+        }
+        let managers: BTreeMap<String, Vec<String>> =
+            serde_json::from_value(teams["managers"].clone()).unwrap_or_default();
+        let ended: Vec<String> = self
+            .live
+            .iter()
+            .filter(|(key, before)| {
+                matches!(before.state.as_str(), "running" | "starting")
+                    && live.get(*key).is_some_and(|now| now.state == "idle")
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.live = live;
+        self.archived = archived;
+        self.context.people = people;
+        self.context.managers = managers;
+        for key in ended {
+            if let Err(error) = self.turn_ended(&key) {
+                eprintln!("muxscope-diff: checking {key}'s branch: {error:#}");
+            }
+        }
+        Ok(())
+    }
+
+    /// An agent ended its turn: commits on its branch in none of its open
+    /// changes are noted on its pages, and it is told once per tip.
+    fn turn_ended(&mut self, key: &str) -> Result<()> {
+        let Some(live) = self.live.get(key).cloned() else {
+            return Ok(());
+        };
+        let Ok(cwd) = std::fs::read_link(format!("/proc/{}/cwd", live.pid)) else {
+            return Ok(());
+        };
+        let Ok(place) = git::place(&cwd) else {
+            self.context.uncovered.remove(key);
+            return Ok(());
+        };
+        let Some(branch) = place.branch.clone() else {
+            return Ok(());
+        };
+        let stamp = git::refs_stamp(&place.common);
+        if self.stamps.get(&place.common) != Some(&stamp) {
+            self.mirror(&place.common)?.fetch(&place.common)?;
+            self.stamps.insert(place.common.clone(), stamp);
+        }
+        let base = self.default_base(&place.common)?;
+        if branch == base {
+            self.context.uncovered.remove(key);
+            return Ok(());
+        }
+        let mirror = self.mirror(&place.common)?;
+        let Some(tip) = mirror.resolve(&format!("refs/heads/{branch}")) else {
+            return Ok(());
+        };
+        let base_ref = [
+            format!("refs/heads/{base}"),
+            format!("refs/remotes/origin/{base}"),
+        ]
+        .into_iter()
+        .find(|r| mirror.resolve(r).is_some())
+        .context("No base")?;
+        let fork = mirror.merge_base(&base_ref, &tip)?;
+        let commits = mirror.commits(&fork, &tip)?;
+        let covered: HashSet<&str> = self
+            .store
+            .changes
+            .values()
+            .filter(|c| c.repo.common == place.common && c.owner == key && c.state != State::Closed)
+            .flat_map(|c| c.revisions.iter().flat_map(|r| r.commits.iter()))
+            .map(|commit| commit.sha.as_str())
+            .collect();
+        let uncovered = commits
+            .iter()
+            .filter(|c| !covered.contains(c.sha.as_str()))
+            .count();
+        if uncovered == 0 {
+            self.context.uncovered.remove(key);
+            return Ok(());
+        }
+        self.context
+            .uncovered
+            .insert(key.to_owned(), (branch.clone(), uncovered));
+        let nudged = format!("{key}\n{branch}");
+        if !self.nudge || self.store.nudged.get(&nudged) == Some(&tip) {
+            return Ok(());
+        }
+        let text = format!(
+            "Muxscope: {} on branch {branch} {} in no change the owner can review. \
+             Open one with `muxscope diff open \"TITLE\"`, or `muxscope diff update` if they \
+             belong to your open change.",
+            if uncovered == 1 {
+                "1 commit".to_owned()
+            } else {
+                format!("{uncovered} commits")
+            },
+            if uncovered == 1 { "is" } else { "are" }
+        );
+        self.client.call_timeout(
+            "send_message",
+            json!({"id": live.id, "text": text, "require_idle": true,
+                "origin": {"kind": "schedule", "name": "Changes check"}}),
+            CALL_TIME,
+        )?;
+        self.store.nudged.insert(nudged, tip);
+        self.save()
+    }
+
+    /// Reads a conversation's recent transcript for the owner's marks on
+    /// its changes. Whether any were new.
+    fn read_comments(&mut self, key: &str) -> Result<bool> {
+        if !self.store.changes.values().any(|c| c.owner == key) {
+            return Ok(false);
+        }
+        let id = match self.live.get(key) {
+            Some(live) => live.id.clone(),
+            None => match self.archived.get(key) {
+                Some(id) => id.clone(),
+                None => return Ok(false),
+            },
+        };
+        let history = self.client.call_timeout(
+            "read_agent_history",
+            json!({"id": id, "limit": HISTORY}),
+            CALL_TIME,
+        )?;
+        let entries = history["messages"].as_array().cloned().unwrap_or_default();
+        let mut added = false;
+        for (i, entry) in entries.iter().enumerate() {
+            if entry["owner"] != true {
+                continue;
+            }
+            let text = entry["text"].as_str().unwrap_or_default();
+            let sent = comments::parse(text);
+            if sent.is_empty() {
+                continue;
+            }
+            let message = entry["key"].as_str().unwrap_or_default().to_owned();
+            let sent_ms = entry["ts_ms"].as_i64().unwrap_or(0);
+            if let Some(reply) = entries[i + 1..]
+                .iter()
+                .find(|e| e["owner"] != true && e["response"] != true)
+            {
+                self.texts.replies.insert(
+                    message.clone(),
+                    (
+                        reply["text"].as_str().unwrap_or_default().to_owned(),
+                        reply["ts_ms"].as_i64().unwrap_or(0),
+                    ),
+                );
+            }
+            for mark in sent {
+                self.texts
+                    .notes
+                    .insert((message.clone(), mark.mark), mark.note.clone());
+                let Some(change_id) = comments::page_change(&mark.page).map(str::to_owned) else {
+                    continue;
+                };
+                let Some((n, index)) = comments::node_place(&mark.node) else {
+                    continue;
+                };
+                let known = self.store.changes.get(&change_id).is_some_and(|c| {
+                    c.owner == key
+                        && !c
+                            .comments
+                            .iter()
+                            .any(|old| old.message == message && old.mark == mark.mark)
+                });
+                if !known {
+                    continue;
+                }
+                let rendered = self.rendered(&change_id, n)?;
+                if let Some(comment) =
+                    comments::comment(&mark, &message, sent_ms, &rendered, n, index)
+                {
+                    let change = self.store.changes.get_mut(&change_id).expect("found");
+                    change.comments.push(comment);
+                    change.active_ms = now_ms();
+                    added = true;
+                }
+            }
+        }
+        if added {
+            self.save()?;
+        }
+        Ok(added)
+    }
+
+    /// The threads of a change on revision `n`.
+    fn threads(&mut self, change: &Change, n: u32, rendered: &Rendered) -> pages::Threads {
+        let tip = change.revision(n).map(|r| r.tip.clone());
+        let mut threads = Vec::new();
+        for (index, comment) in change.comments.iter().enumerate() {
+            let earlier = change.revision(comment.rev).map(|r| r.tip.clone());
+            let mirror = self.mirrors.get(&change.repo.common);
+            let later = |path: &str| -> Option<Vec<diff::Hunk>> {
+                let (from, to) = (earlier.as_ref()?, tip.as_ref()?);
+                let text = mirror?.diff(from, to, Some(path)).ok()?;
+                Some(
+                    diff::parse(&text)
+                        .into_iter()
+                        .next()
+                        .map(|f| f.hunks)
+                        .unwrap_or_default(),
+                )
+            };
+            if let Some(thread) =
+                comments::thread(change, index, comment, n, rendered, later, &self.texts)
+            {
+                threads.push(thread);
+            }
+        }
+        threads
+    }
+
+    /// Builds one page.
+    fn build(&mut self, page: &str) -> Result<Value> {
+        let wanted = pages::wanted(page).context("No such page")?;
+        self.context.now_ms = now_ms();
+        Ok(match wanted {
+            pages::Wanted::Changes => pages::changes(&self.store.changes, &self.context),
+            pages::Wanted::Agent(hash) => {
+                let key = self.key_of(&hash).context("No such agent")?;
+                pages::agent(page, &key, &self.store.changes, &self.context)
+            }
+            pages::Wanted::Team(hash) => {
+                let key = self.key_of(&hash).context("No such team")?;
+                pages::team(page, &key, &self.store.changes, &self.context)
+            }
+            pages::Wanted::Change(id, n) => {
+                let change = self
+                    .store
+                    .changes
+                    .get(&id)
+                    .context("No such change")?
+                    .clone();
+                let n = match n {
+                    Some(n) => n,
+                    None => change.latest().context("It has no commits yet")?.n,
+                };
+                ensure!(change.revision(n).is_some(), "No such revision");
+                let rendered = self.rendered(&id, n)?;
+                let threads = self.threads(&change, n, &rendered);
+                let forge = change.repo.remote.as_deref().and_then(git::web_base);
+                pages::change(
+                    page,
+                    &change,
+                    n,
+                    &rendered,
+                    &threads,
+                    forge.as_deref(),
+                    &self.context,
+                )
+            }
+            pages::Wanted::File(id, n, index) => {
+                let change = self
+                    .store
+                    .changes
+                    .get(&id)
+                    .context("No such change")?
+                    .clone();
+                let rendered = self.rendered(&id, n)?;
+                let file = rendered.files.get(index).context("No such file")?.clone();
+                let threads = self.threads(&change, n, &rendered);
+                pages::file(page, &change, n, index, &file, &threads)
+            }
+        })
+    }
+
+    fn key_of(&self, hash: &str) -> Option<String> {
+        self.context
+            .people
+            .keys()
+            .chain(self.store.changes.values().map(|c| &c.owner))
+            .find(|key| pages::short(key) == hash)
+            .cloned()
+    }
+
+    /// A page built on request: published, the least recently wanted
+    /// dropped when over the worker's bound.
+    fn publish_wanted(&mut self, page: &str) -> Result<()> {
+        let built = self.build(page)?;
+        self.held.retain(|held| held != page);
+        while self.held.len() >= HELD {
+            if let Some(old) = self.held.pop_front() {
+                let _ = self
+                    .client
+                    .call_timeout("ui_remove_page", json!({"page": old}), CALL_TIME);
+            }
+        }
+        self.client.call_timeout("ui_set_page", built, CALL_TIME)?;
+        self.held.push_back(page.to_owned());
+        Ok(())
+    }
+
+    /// Everything published again: the Changes page, each page held, and
+    /// the nav's badge.
+    fn publish(&mut self) -> Result<()> {
+        let changes = self.build(pages::CHANGES)?;
+        self.client
+            .call_timeout("ui_set_page", changes, CALL_TIME)?;
+        for page in self.held.clone() {
+            match self.build(&page) {
+                Ok(built) => {
+                    self.client.call_timeout("ui_set_page", built, CALL_TIME)?;
+                }
+                Err(_) => {
+                    let _ = self.client.call_timeout(
+                        "ui_remove_page",
+                        json!({"page": page}),
+                        CALL_TIME,
+                    );
+                    self.held.retain(|held| *held != page);
+                }
+            }
+        }
+        let badge = self
+            .store
+            .changes
+            .values()
+            .filter(|c| pages::counts(c))
+            .count();
+        if self.badge != Some(badge) {
+            self.client.call_timeout(
+                "ui_set_contributions",
+                json!({"contributions": pages::contributions(badge),
+                    "on_demand": ["change-", "file-", "agent-", "team-"]}),
+                CALL_TIME,
+            )?;
+            self.badge = Some(badge);
+        }
+        Ok(())
+    }
+
+    /// A call waiting for this plugin: a page's action or a command.
+    fn answer(&mut self, call: u64) -> Result<bool> {
+        let taken = self
+            .client
+            .call_timeout("ui_take", json!({"call": call}), CALL_TIME)?;
+        let action = taken["action"].as_str().unwrap_or_default().to_owned();
+        let outcome = if taken["node"].is_null() && taken.get("caller").is_some() {
+            let caller: Caller =
+                serde_json::from_value(taken["caller"].clone()).unwrap_or_default();
+            self.command(&action, &taken["args"], &caller)
+        } else {
+            self.action(&action, &taken)
+        };
+        let changed = outcome.is_ok();
+        let reply = match outcome {
+            Ok(result) => json!({"call": call, "result": result}),
+            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+        };
+        self.client.call_timeout("ui_reply", reply, CALL_TIME)?;
+        Ok(changed)
+    }
+
+    /// A click on a node or contribution of this plugin's.
+    fn action(&mut self, action: &str, taken: &Value) -> Result<Value> {
+        match action {
+            "chat_changes" => {
+                let key = taken["context"]["conversation_key"]
+                    .as_str()
+                    .context("Open it from a chat")?;
+                Ok(json!({"on": {"page": format!("agent-{}", pages::short(key))}}))
+            }
+            other => bail!("Unknown action {other}"),
+        }
+    }
+
+    /// Whether `caller` may change `change`: the owner, its agent, or one of
+    /// its managers.
+    fn may_change(&self, caller: &Caller, change: &Change) -> bool {
+        caller.owner
+            || caller.conversation_key.as_deref() == Some(change.owner.as_str())
+            || caller.conversation_key.as_ref().is_some_and(|key| {
+                self.context
+                    .managers
+                    .get(&change.owner)
+                    .is_some_and(|managers| managers.contains(key))
+            })
+    }
+
+    /// The change a command names, or the caller's only open one on its
+    /// current branch.
+    fn named(&self, args: &Value, caller: &Caller) -> Result<String> {
+        if let Some(id) = args["id"].as_str() {
+            ensure!(self.store.changes.contains_key(id), "No change {id}");
+            return Ok(id.to_owned());
+        }
+        let key = caller
+            .conversation_key
+            .as_deref()
+            .context("Name the change")?;
+        let place = caller
+            .cwd
+            .as_deref()
+            .and_then(|cwd| git::place(Path::new(cwd)).ok());
+        let mine: Vec<&Change> = self
+            .store
+            .changes
+            .values()
+            .filter(|c| c.owner == key && c.state == State::Open)
+            .collect();
+        let on_branch: Vec<&&Change> = mine
+            .iter()
+            .filter(|c| {
+                place.as_ref().is_some_and(|p| {
+                    p.common == c.repo.common && p.branch.as_deref() == c.branch.as_deref()
+                })
+            })
+            .collect();
+        match (on_branch.as_slice(), mine.as_slice()) {
+            ([one], _) => Ok(one.id.clone()),
+            ([], [one]) => Ok(one.id.clone()),
+            ([], []) => bail!("You have no open change: open one with `muxscope diff open TITLE`"),
+            _ => bail!("You have several open changes: name one"),
+        }
+    }
+
+    fn summary(&self, change: &Change) -> Value {
+        let latest = change.latest();
+        json!({
+            "id": change.id, "title": change.title, "branch": change.branch, "base": change.base,
+            "state": change.state.word(), "merged": change.merged.as_ref().map(|m| m.how.clone()),
+            "branch_gone": change.branch_gone,
+            "revision": latest.map(|r| r.n), "commits": latest.map_or(0, |r| r.commits.len()),
+            "add": latest.map_or(0, |r| r.add), "del": latest.map_or(0, |r| r.del),
+            "open_comments": change.open_comments(), "owner": change.owner,
+            "link": format!("muxscope://page/{PLUGIN}/{}", pages::change_page(&change.id, None)),
+        })
+    }
+
+    /// `muxscope diff …`.
+    fn command(&mut self, action: &str, args: &Value, caller: &Caller) -> Result<Value> {
+        match action {
+            "open" => self.open(args, caller),
+            "update" => {
+                let id = self.named(args, caller)?;
+                let common = self.store.changes[&id].repo.common.clone();
+                self.refresh_repo(&common)?;
+                if let Some(title) = args["title"].as_str().filter(|t| !t.trim().is_empty()) {
+                    ensure!(
+                        self.may_change_id(caller, &id),
+                        "Only its agent, a manager of it, or the owner changes it"
+                    );
+                    let change = self.store.changes.get_mut(&id).expect("named");
+                    change.title = title.trim().to_owned();
+                    self.save()?;
+                }
+                Ok(self.summary(&self.store.changes[&id]))
+            }
+            "list" => {
+                let key = caller.conversation_key.clone();
+                let team = args["team"] == true;
+                let all = args["all"] == true || (caller.owner && key.is_none());
+                let list: Vec<Value> = self
+                    .store
+                    .changes
+                    .values()
+                    .filter(|c| {
+                        all || key.as_deref() == Some(c.owner.as_str())
+                            || (team
+                                && key.as_ref().is_some_and(|key| {
+                                    self.context
+                                        .managers
+                                        .get(&c.owner)
+                                        .is_some_and(|m| m.contains(key))
+                                }))
+                    })
+                    .map(|c| self.summary(c))
+                    .collect();
+                Ok(json!({"changes": list}))
+            }
+            "show" => {
+                let id = self.named(args, caller)?;
+                let key = self.store.changes[&id].owner.clone();
+                let _ = self.read_comments(&key);
+                let change = &self.store.changes[&id];
+                let mut summary = self.summary(change);
+                summary["revisions"] = json!(change.revisions.iter().map(|r| json!({
+                    "n": r.n, "tip": r.tip, "commits": r.commits.iter().map(|c| json!({"sha": c.sha, "subject": c.subject})).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>());
+                summary["comments"] = json!(change.comments.iter().enumerate().map(|(i, c)| json!({
+                    "number": i + 1, "mark": c.mark, "revision": c.rev, "path": c.path, "side": c.side,
+                    "line": c.line, "state": match c.state { CommentState::Open => "open", CommentState::Addressed => "addressed" },
+                    "note": self.texts.notes.get(&(c.message.clone(), c.mark)),
+                })).collect::<Vec<_>>());
+                Ok(summary)
+            }
+            "addressed" => {
+                let id = self.named(args, caller)?;
+                ensure!(
+                    self.may_change_id(caller, &id),
+                    "Only its agent, a manager of it, or the owner changes it"
+                );
+                let all = args["all"] == true;
+                let numbers: Vec<u64> = args["comments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_u64)
+                    .collect();
+                ensure!(all || !numbers.is_empty(), "Name the comments, or all");
+                let change = self.store.changes.get_mut(&id).expect("named");
+                for number in &numbers {
+                    ensure!(
+                        (1..=change.comments.len() as u64).contains(number),
+                        "No comment {number}"
+                    );
+                }
+                let mut marked = 0;
+                for (i, comment) in change.comments.iter_mut().enumerate() {
+                    if all || numbers.contains(&(i as u64 + 1)) {
+                        comment.state = CommentState::Addressed;
+                        marked += 1;
+                    }
+                }
+                change.active_ms = now_ms();
+                self.save()?;
+                Ok(json!({"id": id, "addressed": marked}))
+            }
+            "close" => {
+                let id = self.named(args, caller)?;
+                ensure!(
+                    self.may_change_id(caller, &id),
+                    "Only its agent, a manager of it, or the owner closes it"
+                );
+                let change = self.store.changes.get_mut(&id).expect("named");
+                ensure!(
+                    change.state != State::Merged || args["force"] == true,
+                    "It is merged already"
+                );
+                change.state = State::Closed;
+                change.closed_ms = Some(now_ms());
+                change.active_ms = now_ms();
+                self.save()?;
+                Ok(self.summary(&self.store.changes[&id]))
+            }
+            "forget" => {
+                ensure!(
+                    caller.owner,
+                    "Only the owner forgets a change, from their own shell"
+                );
+                let id = args["id"].as_str().context("Name the change")?.to_owned();
+                let change = self
+                    .store
+                    .changes
+                    .remove(&id)
+                    .with_context(|| format!("No change {id}"))?;
+                if let Ok(mirror) = self.mirror(&change.repo.common) {
+                    let _ = mirror.unpin(&format!("{id}/"));
+                }
+                self.forget_rendered(&id);
+                self.save()?;
+                Ok(json!({"id": id, "forgotten": true}))
+            }
+            other => bail!("Unknown command {other}"),
+        }
+    }
+
+    fn may_change_id(&self, caller: &Caller, id: &str) -> bool {
+        self.store
+            .changes
+            .get(id)
+            .is_some_and(|change| self.may_change(caller, change))
+    }
+
+    fn open(&mut self, args: &Value, caller: &Caller) -> Result<Value> {
+        let title = args["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|title| !title.is_empty() && title.chars().count() <= 200)
+            .context("Give the change a title of at most 200 characters")?
+            .to_owned();
+        let owner = match (caller.conversation_key.clone(), args["agent"].as_str()) {
+            (_, Some(agent)) if caller.owner => agent.to_owned(),
+            (Some(key), None) => key,
+            (_, Some(_)) => bail!("An agent opens changes for itself"),
+            (None, None) => bail!("Run it from the agent's own shell, or name --agent"),
+        };
+        let cwd = args["cwd"]
+            .as_str()
+            .filter(|_| caller.owner)
+            .or(caller.cwd.as_deref())
+            .context("No working directory")?;
+        let place = git::place(Path::new(cwd))?;
+        self.mirror(&place.common)?.fetch(&place.common)?;
+        self.stamps
+            .insert(place.common.clone(), git::refs_stamp(&place.common));
+        let base = match args["base"].as_str() {
+            Some(base) => base.to_owned(),
+            None => self.default_base(&place.common)?,
+        };
+        let range = match args["range"].as_str() {
+            Some(range) => {
+                let (from, to) = range.split_once("..").context("A range is FROM..TO")?;
+                let mirror = self.mirror(&place.common)?;
+                let from = mirror
+                    .resolve(from)
+                    .with_context(|| format!("No commit {from}"))?;
+                let to = mirror
+                    .resolve(to)
+                    .with_context(|| format!("No commit {to}"))?;
+                Some((from, to))
+            }
+            None => None,
+        };
+        let branch = args["branch"]
+            .as_str()
+            .map(str::to_owned)
+            .or(place.branch.clone());
+        if range.is_none() {
+            let branch = branch
+                .as_deref()
+                .context("Detached HEAD: name --branch, or a --range")?;
+            ensure!(
+                branch != base,
+                "You are on {base}, the base: commit on a branch of your own, or open a --range"
+            );
+            ensure!(
+                self.mirror(&place.common)?.has_branch(branch),
+                "No branch {branch}"
+            );
+            if let Some(open) = self.store.changes.values().find(|c| {
+                c.owner == owner
+                    && c.state == State::Open
+                    && c.repo.common == place.common
+                    && c.branch.as_deref() == Some(branch)
+                    && c.range.is_none()
+            }) {
+                bail!(
+                    "{branch} already has your open change {} ({}): run `muxscope diff update`",
+                    open.id,
+                    open.title
+                );
+            }
+        }
+        let who = self.context.people.get(&owner).cloned().unwrap_or_default();
+        let now = now_ms();
+        let id = self.store.new_id(&format!(
+            "{owner}\n{}\n{title}\n{now}",
+            place.common.display()
+        ));
+        let mut change = Change {
+            id: id.clone(),
+            title,
+            repo: store::Repo {
+                common: place.common.clone(),
+                top: place.top.clone(),
+                remote: git::origin_url(&place.common),
+            },
+            branch,
+            base,
+            range,
+            owner,
+            owner_title: who.title,
+            project: if who.project.is_empty() {
+                place
+                    .top
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            } else {
+                who.project
+            },
+            created_ms: now,
+            closed_ms: None,
+            state: State::Open,
+            revisions: Vec::new(),
+            merged: None,
+            branch_gone: false,
+            pr: None,
+            comments: Vec::new(),
+            active_ms: now,
+        };
+        change.refresh(self.mirror(&place.common)?, now)?;
+        ensure!(
+            !change.revisions.is_empty(),
+            "Nothing to show: {} has no commits",
+            change.branch.as_deref().unwrap_or("the range")
+        );
+        self.store.changes.insert(id.clone(), change);
+        self.context
+            .uncovered
+            .remove(&self.store.changes[&id].owner);
+        self.save()?;
+        Ok(self.summary(&self.store.changes[&id]))
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    muxscope_protocol::exit_on_panic();
+    watch_termination()?;
+    let config: Config = load_config(cli.config.as_deref())?;
+    let settings = config.plugins.diff.context("Configure [plugins.diff]")?;
+    let client = Client::from_env(PLUGIN)?;
+    client.subscribe(&[
+        Topic::Agents,
+        Topic::History,
+        Topic::Transcripts,
+        Topic::Teams,
+        Topic::UiCalls,
+        Topic::Resync,
+    ])?;
+    let root = muxscope_protocol::state_directory().join("diff");
+    let store = Store::load(&root.join("changes.json"))?;
+    let mut plugin = Plugin {
+        client,
+        nudge: settings.nudge,
+        root,
+        store,
+        mirrors: HashMap::new(),
+        stamps: HashMap::new(),
+        rendered: HashMap::new(),
+        rendered_order: VecDeque::new(),
+        held: VecDeque::new(),
+        context: PageContext::default(),
+        live: HashMap::new(),
+        archived: HashMap::new(),
+        texts: comments::Texts::default(),
+        badge: None,
+    };
+    plugin.read_context()?;
+    let owners: Vec<String> = plugin
+        .store
+        .changes
+        .values()
+        .map(|c| c.owner.clone())
+        .collect();
+    for key in owners.iter().collect::<HashSet<_>>() {
+        let _ = plugin.read_comments(key);
+    }
+    plugin.recheck();
+    plugin.publish()?;
+    plugin
+        .client
+        .call("report_health", json!({"state": "running"}))?;
+    let heartbeat = Heartbeat::new(PLUGIN, Duration::from_secs(120));
+    let mut polled = Instant::now();
+    let mut checked = Instant::now();
+    let mut read = Instant::now();
+    let mut context_dirty = false;
+    let mut dirty = false;
+    while !terminating() {
+        heartbeat.beat();
+        ensure!(!plugin.client.closed(), "Control connection closed");
+        let mut events = Vec::new();
+        if let Some(event) = plugin.client.next_event(Duration::from_millis(250))? {
+            events.push(event);
+            events.extend(plugin.client.drain_events()?);
+        }
+        let mut transcripts = HashSet::new();
+        for event in events {
+            match event {
+                Event::UiWanted { plugin: name, page } if name == PLUGIN => {
+                    if let Err(error) = plugin.publish_wanted(&page) {
+                        eprintln!("muxscope-diff: page {page}: {error:#}");
+                    }
+                }
+                Event::UiCall { call, plugin: name } if name == PLUGIN => {
+                    dirty |= plugin.answer(call)?;
+                }
+                Event::Transcript { process_key } => {
+                    transcripts.insert(process_key);
+                }
+                Event::Agents | Event::History | Event::Teams | Event::Resync => {
+                    context_dirty = true;
+                }
+                _ => {}
+            }
+        }
+        if context_dirty && read.elapsed() >= SETTLE {
+            read = Instant::now();
+            context_dirty = false;
+            plugin.read_context()?;
+            dirty = true;
+        }
+        let keys: Vec<String> = plugin
+            .live
+            .iter()
+            .filter(|(_, live)| transcripts.contains(&live.process_key))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            match plugin.read_comments(&key) {
+                Ok(added) => dirty |= added,
+                Err(error) => eprintln!("muxscope-diff: comments of {key}: {error:#}"),
+            }
+        }
+        if polled.elapsed() >= POLL {
+            polled = Instant::now();
+            dirty |= plugin.poll();
+        }
+        if checked.elapsed() >= RECHECK {
+            checked = Instant::now();
+            dirty |= plugin.recheck();
+        }
+        if dirty {
+            dirty = false;
+            plugin.publish()?;
+        }
+    }
+    Ok(())
+}

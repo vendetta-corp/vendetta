@@ -1,0 +1,523 @@
+//! Git, read only: where an agent's repo is, and everything else in the
+//! plugin's own bare mirror of it, fetched as `muxscope machine fetch` reads a
+//! clone (`file://`, upload-pack only), so nothing of the repo's config or
+//! hooks runs. Each revision a change saw stays pinned in the mirror.
+
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// No git call runs longer: below the main loop's heartbeat limit.
+const LIMIT: Duration = Duration::from_secs(60);
+/// The most any one git call's output is read.
+const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+
+/// What the plugin's own git calls never do, whatever a config says.
+const SAFE: [&str; 6] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.pager=cat",
+];
+
+/// Runs git with `args`, feeding `input`; its stdout, or why it failed.
+/// `status` lets a caller read a plain yes/no exit.
+fn run(dir: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>)> {
+    let mut command = Command::new("git");
+    if let Some(dir) = dir {
+        command.arg("-C").arg(dir);
+    }
+    command
+        .args(SAFE)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_ALL", "C")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().context("Running git")?;
+    let writer = input.map(|input| {
+        let mut stdin = child.stdin.take().expect("piped");
+        let input = input.to_vec();
+        thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        })
+    });
+    let mut stdout = child.stdout.take().expect("piped");
+    let reader = thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = (&mut stdout).take(MAX_OUTPUT as u64).read_to_end(&mut out);
+        out
+    });
+    let mut stderr = child.stderr.take().expect("piped");
+    let errors = thread::spawn(move || {
+        let mut out = String::new();
+        let _ = (&mut stderr).take(16 * 1024).read_to_string(&mut out);
+        out
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("git {} took too long", args.first().unwrap_or(&""));
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    let out = reader.join().unwrap_or_default();
+    let errors = errors.join().unwrap_or_default();
+    if !status.success() && status.code() != Some(1) {
+        bail!(
+            "git {}: {}",
+            args.first().unwrap_or(&""),
+            errors.lines().next().unwrap_or("failed")
+        );
+    }
+    Ok((status.success(), out))
+}
+
+fn text(out: Vec<u8>) -> String {
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A work tree as an agent sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The repo's common directory: the same for all its worktrees.
+    pub common: PathBuf,
+    pub top: PathBuf,
+    /// The checked-out branch; `None` when detached.
+    pub branch: Option<String>,
+}
+
+/// Where `dir` is in git, read with `rev-parse`, which runs nothing.
+pub fn place(dir: &Path) -> Result<Place> {
+    let (ok, out) = run(
+        Some(dir),
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--abbrev-ref",
+            "HEAD",
+        ],
+        None,
+    )?;
+    ensure!(ok, "{} is not in a git work tree", dir.display());
+    let out = text(out);
+    let mut lines = out.lines();
+    let common = PathBuf::from(lines.next().context("No git directory")?);
+    let top = PathBuf::from(lines.next().context("No work tree")?);
+    let branch = lines
+        .next()
+        .filter(|branch| *branch != "HEAD")
+        .map(str::to_owned);
+    Ok(Place {
+        common,
+        top,
+        branch,
+    })
+}
+
+/// The repo's `origin` remote's URL, from its config file alone.
+pub fn origin_url(common: &Path) -> Option<String> {
+    let (ok, out) = run(
+        None,
+        &[
+            "config",
+            "--file",
+            &common.join("config").to_string_lossy(),
+            "--get",
+            "remote.origin.url",
+        ],
+        None,
+    )
+    .ok()?;
+    ok.then(|| text(out).trim().to_owned())
+        .filter(|url| !url.is_empty())
+}
+
+/// The branch `origin/HEAD` names in the repo, read from the ref's file.
+pub fn origin_head(common: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(common.join("refs/remotes/origin/HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/remotes/origin/")
+        .map(str::to_owned)
+}
+
+/// A signature of the repo's refs: changes whenever a branch moves.
+pub fn refs_stamp(common: &Path) -> u64 {
+    let mut hasher = Sha256::new();
+    let mut walk = vec![common.join("refs/heads"), common.join("refs/remotes")];
+    for file in [common.join("packed-refs"), common.join("HEAD")] {
+        stamp(&mut hasher, &file);
+    }
+    while let Some(dir) = walk.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk.push(path);
+            } else {
+                stamp(&mut hasher, &path);
+            }
+        }
+    }
+    let digest = hasher.finalize();
+    u64::from_le_bytes(digest[..8].try_into().expect("8 bytes"))
+}
+
+fn stamp(hasher: &mut Sha256, path: &Path) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update(meta.len().to_le_bytes());
+        if let Ok(modified) = meta.modified()
+            && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            hasher.update(since.as_nanos().to_le_bytes());
+        }
+    }
+}
+
+/// A commit as a change lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub sha: String,
+    pub time_ms: i64,
+    pub subject: String,
+}
+
+/// The plugin's bare mirror of one repo.
+pub struct Mirror {
+    pub dir: PathBuf,
+    /// Patch ids by commit, which never change.
+    patch_ids: HashMap<String, String>,
+}
+
+impl Mirror {
+    /// The mirror of the repo at `common`, under `root`, made when missing.
+    pub fn open(root: &Path, common: &Path) -> Result<Self> {
+        let digest = Sha256::digest(common.to_string_lossy().as_bytes());
+        let name: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let dir = root.join(format!("{name}.git"));
+        if !dir.join("HEAD").exists() {
+            std::fs::create_dir_all(root)?;
+            run(
+                None,
+                &["init", "--quiet", "--bare", &dir.to_string_lossy()],
+                None,
+            )?;
+            // Pinned revisions are reachable; nothing else needs keeping.
+            run(Some(&dir), &["config", "gc.auto", "0"], None)?;
+        }
+        Ok(Self {
+            dir,
+            patch_ids: HashMap::new(),
+        })
+    }
+
+    fn git(&self, args: &[&str]) -> Result<String> {
+        let (ok, out) = run(Some(&self.dir), args, None)?;
+        ensure!(ok, "git {} found nothing", args.first().unwrap_or(&""));
+        Ok(text(out))
+    }
+
+    /// Copies the repo's branches and `origin`'s into the mirror; branches gone
+    /// there go here too, but never a pinned revision.
+    pub fn fetch(&self, common: &Path) -> Result<()> {
+        let url = format!("file://{}", common.display());
+        let (ok, _) = run(
+            Some(&self.dir),
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--prune",
+                "--force",
+                &url,
+                "+refs/heads/*:refs/heads/*",
+                "+refs/remotes/origin/*:refs/remotes/origin/*",
+            ],
+            None,
+        )?;
+        ensure!(ok, "Fetching {} failed", common.display());
+        Ok(())
+    }
+
+    /// The commit `reference` names, if it exists.
+    pub fn resolve(&self, reference: &str) -> Option<String> {
+        let (ok, out) = run(
+            Some(&self.dir),
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{reference}^{{commit}}"),
+            ],
+            None,
+        )
+        .ok()?;
+        ok.then(|| text(out).trim().to_owned())
+            .filter(|sha| !sha.is_empty())
+    }
+
+    /// Whether the mirror has the branch.
+    pub fn has_branch(&self, branch: &str) -> bool {
+        self.resolve(&format!("refs/heads/{branch}")).is_some()
+    }
+
+    pub fn merge_base(&self, a: &str, b: &str) -> Result<String> {
+        Ok(self.git(&["merge-base", a, b])?.trim().to_owned())
+    }
+
+    /// `from..to`, oldest first.
+    pub fn commits(&self, from: &str, to: &str) -> Result<Vec<Commit>> {
+        let out = self.git(&[
+            "log",
+            "--reverse",
+            "--format=%H%x00%ct%x00%s",
+            "--no-show-signature",
+            &format!("{from}..{to}"),
+        ])?;
+        Ok(out
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.splitn(3, '\0');
+                Some(Commit {
+                    sha: parts.next()?.to_owned(),
+                    time_ms: parts.next()?.parse::<i64>().ok()? * 1000,
+                    subject: parts.next().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    /// Each commit's stable patch id: what a rebase or cherry-pick keeps.
+    pub fn patch_ids(&mut self, commits: &[String]) -> Result<HashMap<String, String>> {
+        let missing: Vec<&String> = commits
+            .iter()
+            .filter(|sha| !self.patch_ids.contains_key(*sha))
+            .collect();
+        if !missing.is_empty() {
+            let mut input = String::new();
+            for sha in &missing {
+                input.push_str(sha);
+                input.push('\n');
+            }
+            let (_, patches) = run(
+                Some(&self.dir),
+                &["diff-tree", "--stdin", "-p", "--no-color", "-r", "--root"],
+                Some(input.as_bytes()),
+            )?;
+            let (_, ids) = run(Some(&self.dir), &["patch-id", "--stable"], Some(&patches))?;
+            for line in text(ids).lines() {
+                if let Some((id, sha)) = line.split_once(' ') {
+                    self.patch_ids.insert(sha.to_owned(), id.to_owned());
+                }
+            }
+            // Empty commits have none; remember that too.
+            for sha in missing {
+                self.patch_ids.entry(sha.clone()).or_default();
+            }
+        }
+        Ok(commits
+            .iter()
+            .filter_map(|sha| {
+                self.patch_ids
+                    .get(sha)
+                    .filter(|id| !id.is_empty())
+                    .map(|id| (sha.clone(), id.clone()))
+            })
+            .collect())
+    }
+
+    pub fn is_ancestor(&self, commit: &str, of: &str) -> Result<bool> {
+        let (ok, _) = run(
+            Some(&self.dir),
+            &["merge-base", "--is-ancestor", commit, of],
+            None,
+        )?;
+        Ok(ok)
+    }
+
+    /// Whether merging `tip` into `base` would change nothing: its content
+    /// is in `base` already, however it got there.
+    pub fn content_in(&self, tip: &str, base: &str) -> Result<bool> {
+        let (ok, out) = run(
+            Some(&self.dir),
+            &["merge-tree", "--write-tree", "--no-messages", base, tip],
+            None,
+        )?;
+        if !ok {
+            return Ok(false);
+        }
+        let merged = text(out);
+        let merged = merged.lines().next().unwrap_or_default();
+        Ok(self.resolve_tree(base).as_deref() == Some(merged))
+    }
+
+    fn resolve_tree(&self, commit: &str) -> Option<String> {
+        self.git(&["rev-parse", &format!("{commit}^{{tree}}")])
+            .ok()
+            .map(|tree| tree.trim().to_owned())
+    }
+
+    /// Keeps `sha` reachable as `name` (under `refs/changes/`).
+    pub fn pin(&self, name: &str, sha: &str) -> Result<()> {
+        self.git(&["update-ref", &format!("refs/changes/{name}"), sha])?;
+        Ok(())
+    }
+
+    /// Drops every pin under `refs/changes/{prefix}`.
+    pub fn unpin(&self, prefix: &str) -> Result<()> {
+        let refs = self.git(&[
+            "for-each-ref",
+            "--format=%(refname)",
+            &format!("refs/changes/{prefix}"),
+        ])?;
+        for name in refs.lines().filter(|name| !name.is_empty()) {
+            self.git(&["update-ref", "-d", name])?;
+        }
+        Ok(())
+    }
+
+    /// Whether any of `origin`'s branches holds `sha`: it can be linked.
+    pub fn on_remote(&self, sha: &str) -> bool {
+        self.git(&[
+            "for-each-ref",
+            "--count=1",
+            "--format=x",
+            "--contains",
+            sha,
+            "refs/remotes/origin/",
+        ])
+        .is_ok_and(|out| !out.trim().is_empty())
+    }
+
+    /// The unified diff from `from` to `to`, renames found.
+    pub fn diff(&self, from: &str, to: &str, path: Option<&str>) -> Result<String> {
+        let mut args = vec![
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            "-U3",
+            from,
+            to,
+        ];
+        if let Some(path) = path {
+            args.extend(["--", path]);
+        }
+        self.git(&args)
+    }
+
+    /// The paths `linguist-generated` marks at `commit`.
+    pub fn generated(&self, commit: &str, paths: &[&str]) -> Vec<String> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let mut input = String::new();
+        for path in paths {
+            input.push_str(path);
+            input.push('\0');
+        }
+        let source = format!("--source={commit}");
+        let Ok((_, out)) = run(
+            Some(&self.dir),
+            &["check-attr", &source, "-z", "--stdin", "linguist-generated"],
+            Some(input.as_bytes()),
+        ) else {
+            return Vec::new();
+        };
+        let out = text(out);
+        let fields: Vec<&str> = out.split('\0').collect();
+        fields
+            .chunks(3)
+            .filter(|chunk| chunk.len() == 3 && matches!(chunk[2], "set" | "true"))
+            .map(|chunk| chunk[0].to_owned())
+            .collect()
+    }
+}
+
+/// A web page for the repo whose remote is `url`, when it is a forge's.
+pub fn web_base(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let (host, path) = if let Some(rest) = url.strip_prefix("https://") {
+        rest.split_once('/')?
+    } else if let Some(rest) = url.strip_prefix("ssh://") {
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
+        let (host, path) = rest.split_once('/')?;
+        (host.split(':').next()?, path)
+    } else if let Some((user_host, path)) = url.split_once(':') {
+        (user_host.rsplit_once('@')?.1, path)
+    } else {
+        return None;
+    };
+    // Credentials never go into a link.
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let ok = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._~/".contains(c))
+    };
+    (ok(host) && ok(path) && !path.contains("..")).then(|| format!("https://{host}/{path}"))
+}
+
+/// Whether `url` names github.com.
+pub fn is_github(base: &str) -> bool {
+    base.starts_with("https://github.com/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remotes_become_web_links_without_credentials() {
+        assert_eq!(
+            web_base("https://user:tok@git.example.dev/me/app.git").as_deref(),
+            Some("https://git.example.dev/me/app")
+        );
+        assert_eq!(
+            web_base("git@github.com:me/app.git").as_deref(),
+            Some("https://github.com/me/app")
+        );
+        assert_eq!(
+            web_base("ssh://git@git.example.dev:2222/me/app").as_deref(),
+            Some("https://git.example.dev/me/app")
+        );
+        assert_eq!(web_base("/srv/repos/app"), None);
+        assert_eq!(web_base("https://h/../x"), None);
+        assert!(is_github("https://github.com/me/app"));
+    }
+}

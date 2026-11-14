@@ -121,6 +121,7 @@ const SHIPPED: [(&str, Manifest); 16] = [
     ),
     ("github", NONE),
     ("dashboard", NONE),
+    ("diff", NONE),
     (
         "ntfy",
         Manifest {

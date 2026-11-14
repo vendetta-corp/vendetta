@@ -633,3 +633,8 @@ before = ["release"]
 [[test]]
 run = "python3 tests/install_binary.py"
 paths = ["install.sh"]
+
+[[test]]
+run = "python3 tests/diff.py"
+paths = ["plugins/diff/**", "src/plugin_ui.rs", "src/plugin_calls.rs", "plugins/messaging/src/page_marks.rs", "plugins/messaging/src/app_server/ui.rs", "tests/diff.py"]
+before = ["release"]

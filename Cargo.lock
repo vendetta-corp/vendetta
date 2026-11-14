@@ -2144,6 +2144,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-diff"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "muxscope-git-proxy"
 version = "0.1.0"
 dependencies = [
