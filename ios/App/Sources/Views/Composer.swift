@@ -29,6 +29,8 @@ struct Composer: View {
     var running = false
     /// The modes row shows above the field unless the working line carries it.
     var showsModes = true
+    /// A rule above it, unless the working line sits on it as part of it.
+    var ruled = true
 
     private var canSend: Bool {
         // A video still preparing goes with the message, so it waits for it.
@@ -37,7 +39,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Hairline()
+            if ruled { Hairline() }
             if let replyTo {
                 HStack {
                     ReplyQuote(message: replyTo)
@@ -1082,14 +1084,11 @@ struct ComposerModes: View {
     @ViewBuilder
     private func mode(_ text: String, symbol: String, active: Bool) -> some View {
         if compact {
-            let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+            // A bare icon, the working line's height: 44 points around it take the tap.
             Image(systemName: symbol)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(active ? Quiet.ink : Quiet.ink2)
-                .frame(width: 34, height: 28)
-                .background(active ? Quiet.paper3 : Color.clear, in: shape)
-                .overlay(shape.strokeBorder(active ? Color.clear : Quiet.rule2, lineWidth: 1))
-                .frame(minHeight: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         } else {
             Chip(text, symbol: symbol, active: active)

@@ -449,7 +449,7 @@ struct ChatView: View {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
                     } else {
-                        Composer(topic: topic, replyTo: $replyTo, running: running, showsModes: !running)
+                        Composer(topic: topic, replyTo: $replyTo, running: running, showsModes: !running, ruled: !(running || resuming))
                     }
                 }
                 .animation(.quietMotion, value: running || resuming)
@@ -1369,7 +1369,7 @@ struct WorkingBar<Accessory: View>: View {
         let footer = status?.footer
         let plan = summary != nil || footer != nil ? status : nil
         let tool = tool()
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 let (counts, shortQueue, argument) = fit(tool, summary)
                 line(tool, summary, plan: plan, counts: counts, shortQueue: shortQueue, argument: argument)
@@ -1396,13 +1396,13 @@ struct WorkingBar<Accessory: View>: View {
                 }
                 .frame(maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 8)
                 .transition(.opacity)
             }
         }
+        // One quiet line on the message box, part of it: no rules around it.
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
         .background(Quiet.paper)
-        .overlay(alignment: .top) { Hairline() }
         .sheet(isPresented: $queueOpen) {
             if let queued { QueueSheet(topic: queued) }
         }
@@ -1492,8 +1492,9 @@ struct WorkingBar<Accessory: View>: View {
                         Text(current.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
                     }
                 }
-                // No spacer to compete with the argument for room.
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                // No spacer to compete with the argument for room. Its words and a little room
+                // above and below: the 44 points a tap needs, the line's whole height.
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
