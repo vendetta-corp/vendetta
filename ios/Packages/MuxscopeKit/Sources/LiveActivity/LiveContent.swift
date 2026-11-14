@@ -1,0 +1,127 @@
+import Foundation
+
+/// What a Live Activity shows: the server's `content-state`, as the kit's
+/// `live::Content` writes it (`crates/kit/src/live.rs`). ActivityKit decodes it
+/// with plain `Codable`, so every key is the property's own one-word name and
+/// every time is integer milliseconds, never a `Date`. Tones and the kind stay
+/// strings, so a value this build doesn't know never fails the whole update.
+public struct LiveContent: Codable, Hashable, Sendable {
+    public var title: String
+    public var subtitle: String?
+    public var status: Status?
+    public var progress: Progress?
+    public var timer: Timer?
+    public var counters: [Counter]?
+    /// An SF Symbol name.
+    public var icon: String?
+    /// `ask`, `alarm`, `ok`, `accent`, or `muted`.
+    public var tone: String?
+    /// The status activity's counts.
+    public var summary: Summary?
+    /// The chat a tap opens.
+    public var topic: String?
+
+    public init(
+        title: String, subtitle: String? = nil, status: Status? = nil, progress: Progress? = nil,
+        timer: Timer? = nil, counters: [Counter]? = nil, icon: String? = nil, tone: String? = nil,
+        summary: Summary? = nil, topic: String? = nil
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.status = status
+        self.progress = progress
+        self.timer = timer
+        self.counters = counters
+        self.icon = icon
+        self.tone = tone
+        self.summary = summary
+        self.topic = topic
+    }
+
+    public struct Status: Codable, Hashable, Sendable {
+        public var text: String
+        public var tone: String?
+        public init(text: String, tone: String? = nil) {
+            self.text = text
+            self.tone = tone
+        }
+    }
+
+    public struct Progress: Codable, Hashable, Sendable {
+        public var value: Int
+        public var total: Int
+        public init(value: Int, total: Int) {
+            self.value = value
+            self.total = total
+        }
+        /// 0 to 1, whatever the server sent.
+        public var fraction: Double { total > 0 ? min(max(Double(value) / Double(total), 0), 1) : 0 }
+    }
+
+    /// `ends` counts down to that instant; `starts` counts up from it.
+    public struct Timer: Codable, Hashable, Sendable {
+        public var ends: Int64?
+        public var starts: Int64?
+        public init(ends: Int64? = nil, starts: Int64? = nil) {
+            self.ends = ends
+            self.starts = starts
+        }
+    }
+
+    public struct Counter: Codable, Hashable, Sendable {
+        public var label: String
+        public var value: String
+        public init(label: String, value: String) {
+            self.label = label
+            self.value = value
+        }
+    }
+
+    public struct Summary: Codable, Hashable, Sendable {
+        public var needs: Int
+        public var working: Int
+        public var ready: Int
+        public init(needs: Int, working: Int, ready: Int) {
+            self.needs = needs
+            self.working = working
+            self.ready = ready
+        }
+    }
+
+    /// The link a tap follows: the chat, or nothing (the app opens as it was).
+    public var link: URL? {
+        guard let topic, !topic.isEmpty,
+            let escaped = topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        else { return nil }
+        return URL(string: "muxscope://topic/\(escaped)")
+    }
+
+    /// The status activity's counts in words, the nonzero ones: "1 needs you · 2 working".
+    public var summaryLine: String? {
+        guard let summary else { return nil }
+        let parts = [
+            summary.needs > 0 ? "\(summary.needs) need\(summary.needs == 1 ? "s" : "") you" : nil,
+            summary.working > 0 ? "\(summary.working) working" : nil,
+            summary.ready > 0 ? "\(summary.ready) ready" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
+    }
+}
+
+/// Which activity: messaging's status, or an agent's own.
+public enum LiveKind: String, Codable, Hashable, Sendable {
+    case status
+    case agent
+}
+
+/// The activity's fixed attributes as the server's start push sets them
+/// (`attributes-type` `MuxscopeActivity`): `key` names this one activity, so its
+/// update token goes back to the server under it.
+public struct LiveAttributes: Codable, Hashable, Sendable {
+    public var kind: LiveKind
+    public var key: String
+    public init(kind: LiveKind, key: String) {
+        self.kind = kind
+        self.key = key
+    }
+}
