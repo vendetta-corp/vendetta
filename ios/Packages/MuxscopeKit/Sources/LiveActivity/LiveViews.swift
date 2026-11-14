@@ -118,8 +118,8 @@ struct LiveSummaryRow: View {
     private func item(_ count: Int, _ label: String, _ tone: String) -> some View {
         HStack(spacing: 4) {
             Circle().fill(island ? LiveTone.island(tone) : LiveTone.color(tone)).frame(width: 6, height: 6)
-            Text("\(count)").fontWeight(.semibold).monospacedDigit()
-            Text(label).foregroundStyle(.secondary)
+            Text("\(count)").fontWeight(.semibold).monospacedDigit().foregroundStyle(island ? Color.white : Color.primary)
+            Text(label).foregroundStyle(island ? Color.white.opacity(0.6) : Color.secondary)
         }
         .opacity(count > 0 ? 1 : 0.5)
     }
@@ -128,12 +128,14 @@ struct LiveSummaryRow: View {
 /// The counters as label over value.
 struct LiveCounters: View {
     let counters: [LiveContent.Counter]
+    var island = false
     var body: some View {
         HStack(spacing: 16) {
             ForEach(Array(counters.enumerated()), id: \.offset) { _, counter in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(counter.label).font(.caption2).foregroundStyle(.secondary)
+                    Text(counter.label).font(.caption2).foregroundStyle(island ? Color.white.opacity(0.6) : Color.secondary)
                     Text(counter.value).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(island ? Color.white : Color.primary)
                 }
             }
         }
@@ -247,10 +249,11 @@ public struct LiveExpandedBottom: View {
     }
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // The island is always black: its text is white whatever the phone's appearance.
             VStack(alignment: .leading, spacing: 2) {
-                Text(content.title).font(.headline).lineLimit(1)
+                Text(content.title).font(.headline).lineLimit(1).foregroundStyle(.white)
                 if let subtitle = content.subtitle {
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
                 }
             }
             if kind == .status, let summary = content.summary {
@@ -258,11 +261,11 @@ public struct LiveExpandedBottom: View {
             }
             if content.progress != nil || !(content.counters ?? []).isEmpty {
                 HStack(alignment: .bottom, spacing: 16) {
-                    if let counters = content.counters, !counters.isEmpty { LiveCounters(counters: counters) }
+                    if let counters = content.counters, !counters.isEmpty { LiveCounters(counters: counters, island: true) }
                     if let progress = content.progress {
                         VStack(alignment: .trailing, spacing: 4) {
                             Text("\(progress.value) of \(progress.total)")
-                                .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.white.opacity(0.6))
                             ProgressView(value: progress.fraction).tint(LiveTone.island(content.accent(kind)))
                         }
                     }
