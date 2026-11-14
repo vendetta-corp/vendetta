@@ -432,7 +432,7 @@ export function find(state: ChatState, topic: string | undefined, messageId: str
 /** A local placeholder for a message being sent. */
 export function addOutgoing(
   state: ChatState,
-  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken">,
+  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken" | "pageMarks">,
 ): ChatState {
   const wire = {
     topic: outgoing.topic,
@@ -455,6 +455,7 @@ export function addOutgoing(
     page: outgoing.page || undefined,
     ...(outgoing.marks?.length ? { marks: outgoing.marks, marked: outgoing.marked ?? [] } : {}),
     ...(outgoing.spoken?.length ? { spoken: outgoing.spoken } : {}),
+    ...(outgoing.pageMarks?.length ? { page_marks: outgoing.pageMarks } : {}),
   };
   return call(state, (e) => e.addOutgoing(outgoing.clientId, JSON.stringify(wire)))[0];
 }

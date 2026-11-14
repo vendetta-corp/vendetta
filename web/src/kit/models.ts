@@ -470,6 +470,8 @@ export interface Message {
   marked?: Wire.BlobRef[];
   /** A marked send's spoken notes and message, transcribed once heard. */
   spoken?: Wire.Spoken[];
+  /** The owner's marks on lines of a plugin page. */
+  pageMarks?: Wire.PageMarkShown[];
   /** The agents and tasks an owner message names, as links: the kit takes the server's references block off its text. */
   mentions?: MentionLink[];
 }
@@ -539,6 +541,7 @@ export function fromWire(message: Wire.Message): Message {
     ...(own && message.outcome === "rejected" && message.reason ? { reason: message.reason } : {}),
     ...(message.marks?.length ? { marks: message.marks, marked: message.marked ?? [] } : {}),
     ...(message.spoken?.length ? { spoken: message.spoken } : {}),
+    ...(message.page_marks?.length ? { pageMarks: message.page_marks } : {}),
     history: history || undefined,
     transcript: message.transcript,
     ...(message.interrupted ? { interrupted: true } : {}),
@@ -900,6 +903,7 @@ export function isBlank(message: Message): boolean {
   return (
     message.kind === "text" &&
     !message.marks?.length &&
+    !message.pageMarks?.length &&
     !message.spoken?.length &&
     !message.text.trim() &&
     !message.responses?.length &&
