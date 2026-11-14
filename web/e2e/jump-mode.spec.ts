@@ -2,7 +2,7 @@
 // chooses one. Calendar keeps C; a chat's letter opens it; Escape and a stray key leave; the
 // leader rebinds in Settings. JUMP_SHOTS names a folder for pictures, light and dark.
 import { type Page, expect, test } from "@playwright/test";
-import { open, row } from "./helpers";
+import { MOCK, open, row } from "./helpers";
 
 const SHOTS = process.env.JUMP_SHOTS;
 const chips = (page: Page) => page.locator(".jump-hint:not(.is-out)");
@@ -164,5 +164,94 @@ test.describe("on a computer", () => {
     await expect(sheet).toContainText("Press Alt K, then the letter shown beside what you want");
     await expect(sheet.locator(".jump-legend")).toContainText("Calendar");
     await page.keyboard.press("Escape");
+  });
+});
+
+// Escape with the message box focused, as hands and browsers really press it: each leaves
+// jump mode only, and the box keeps the caret.
+test.describe("Escape from the message box, with real timing", () => {
+  const field = (page: Page) => page.locator(".chat .composer__field");
+
+  async function leftWithCaret(page: Page, topic = "t4") {
+    await expect(chips(page)).toHaveCount(0);
+    await expect(page.locator("html.is-jumping")).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await expect(page).toHaveURL(new RegExp(`#/topic/${topic}$`));
+  }
+
+  async function enter(page: Page, topic = "t4") {
+    await open(page, `#/topic/${topic}`);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Alt+g");
+    await expect(chips(page).first()).toBeVisible();
+  }
+
+  test("Alt still held from the leader when Escape goes down, and let go after it", async ({ page }) => {
+    await open(page, "#/topic/t4");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.down("Alt");
+    await page.keyboard.press("g");
+    await expect(chips(page).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.up("Alt");
+    await leftWithCaret(page);
+    // Alt let go only after Escape went down, Escape let go last.
+    await page.keyboard.down("Alt");
+    await page.keyboard.down("g");
+    await page.keyboard.up("g");
+    await expect(chips(page).first()).toBeVisible();
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Alt");
+    await page.keyboard.up("Escape");
+    await leftWithCaret(page);
+  });
+
+  for (const wait of [1200, 3200]) {
+    test(`a ${wait / 1000} s wait in jump mode before Escape`, async ({ page }) => {
+      await enter(page);
+      await page.waitForTimeout(wait);
+      await page.keyboard.press("Escape");
+      await leftWithCaret(page);
+    });
+  }
+
+  test("a reply arriving, and a running chat's working line ticking, while in jump mode", async ({ page }) => {
+    await enter(page, "t1");
+    await expect(page.locator(".chat")).toContainText(/Working|Running|·/);
+    await page.waitForTimeout(1500);
+    const response = await fetch(`${MOCK}/say?topic=t1&text=${encodeURIComponent("Pushed the fix.")}`);
+    expect(response.ok).toBe(true);
+    await expect(page.locator(".chat")).toContainText("Pushed the fix.");
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Escape");
+    await leftWithCaret(page, "t1");
+  });
+
+  test("a message box drawn anew while in jump mode gets the caret back", async ({ page }) => {
+    await enter(page);
+    // The node the caret was in goes; a new one stands in its place.
+    await field(page).evaluate((el) => el.replaceWith(el.cloneNode(true)));
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Escape");
+    await leftWithCaret(page);
+  });
+
+  test("a browser extension that takes Escape first and blurs the box", async ({ page }) => {
+    // Keyboard extensions listen before the page does: on Escape in a field they blur it and
+    // keep the key, its release too, from everything after them.
+    await page.addInitScript(() => {
+      const keep = (e: KeyboardEvent) => {
+        if (e.key !== "Escape") return;
+        const active = document.activeElement as HTMLElement | null;
+        if (e.type === "keydown" && active && active !== document.body) active.blur();
+        e.stopImmediatePropagation();
+      };
+      window.addEventListener("keydown", keep, true);
+      window.addEventListener("keyup", keep, true);
+    });
+    await enter(page);
+    await page.waitForTimeout(500);
+    await page.keyboard.press("Escape");
+    await leftWithCaret(page);
   });
 });
