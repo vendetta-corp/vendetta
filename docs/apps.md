@@ -80,6 +80,11 @@ composer with the files, message, and project filled in. If Muxscope can't be op
 sends the next time you open it. The chats listed are those Muxscope had when you last
 left it.
 
+A chat's draft keeps its text and attachments on the device until you send it, also
+across a relaunch. Tap an attached photo to draw on it (pen, rectangle, ellipse, arrow,
+text), crop it, or turn it before it goes. Typing `@` lists the message's attached photos
+first: `@Photo 2` names the second attachment, as the agent receives it (album member 2).
+
 **New Agent** opens a full-screen composer. What you write is the new agent's first
 message, with photos, files, or a voice note. Videos from the photo library, a paste, or
 another app (on iPhone, share one from Files or **Open in** Muxscope) go as videos, which
