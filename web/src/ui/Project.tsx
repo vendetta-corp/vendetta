@@ -145,21 +145,21 @@ export function Project({ project }: { project: string }) {
           </span>
           <nav className="shortcuts-row" aria-label="Project shortcuts">
             {state.personalHub && !simple && (
-              <a className="shortcut" href={`#/tasks/${encodeURIComponent(project)}`}>
+              <a className="project-shortcut" href={`#/tasks/${encodeURIComponent(project)}`}>
                 <ListChecks size={18} aria-hidden />
                 <span>Tasks</span>
-                {tasks > 0 && <> <span className="shortcut__count">{tasks}</span></>}
+                {tasks > 0 && <> <span className="project-shortcut__count">{tasks}</span></>}
               </a>
             )}
             {!sharedBy && !simple && (
-              <a className="shortcut" href={`#/schedules/${encodeURIComponent(project)}`}>
+              <a className="project-shortcut" href={`#/schedules/${encodeURIComponent(project)}`}>
                 <CalendarClock size={18} aria-hidden />
                 <span>Schedules</span>
-                {schedules > 0 && <> <span className="shortcut__count">{schedules}</span></>}
+                {schedules > 0 && <> <span className="project-shortcut__count">{schedules}</span></>}
               </a>
             )}
             {newHere && (
-              <button type="button" className="shortcut shortcut--new" onClick={newHere}>
+              <button type="button" className="project-shortcut project-shortcut--new" onClick={newHere}>
                 <Plus size={18} aria-hidden />
                 <span>New agent</span>
               </button>
