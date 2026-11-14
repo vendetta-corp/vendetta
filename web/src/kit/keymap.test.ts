@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, JUMP_FIXED, type KeyPress, conflicts, jumpLabels, jumpLetter, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
+import { ACTIONS, JUMP_FIXED, JUMP_LETTERS, type KeyPress, conflicts, jumpLabels, jumpLetter, navLetters, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -196,10 +196,10 @@ describe("jump mode", () => {
 
   test("chats take the letters left, home row first, never a fixed screen's", () => {
     const labels = jumpLabels([{ fixed: "master" }, ...chats(5)]);
-    expect(labels).toEqual(["m", "a", "d", "f", "g", "j"]);
-    const all = jumpLabels(chats(18)) as string[];
+    expect(labels).toEqual(["m", "d", "f", "g", "j", "k"]);
+    const all = jumpLabels(chats(12)) as string[];
     for (const letter of Object.values(JUMP_FIXED)) expect(all).not.toContain(letter);
-    expect(new Set(all).size).toBe(18);
+    expect(new Set(all).size).toBe(12);
   });
 
   test("past the letters, two-letter labels that no single letter starts", () => {
@@ -210,11 +210,11 @@ describe("jump mode", () => {
     expect(new Set(rest).size).toBe(60);
     expect(prefixFree(labels as string[])).toBe(true);
     // The first chats keep single letters; the least handy free letters lead the pairs.
-    expect(rest[0]).toBe("a");
-    expect(rest.filter((l) => l.length === 1).length).toBeGreaterThan(10);
+    expect(rest[0]).toBe("d");
+    expect(rest.filter((l) => l.length === 1).length).toBeGreaterThan(5);
     expect(rest.at(-1)!.length).toBe(2);
     // More than 26 targets of any kind still clash nowhere.
-    for (const n of [19, 26, 27, 43, 44, 200, 450]) {
+    for (const n of [11, 12, 13, 26, 27, 200, 300]) {
       const many = jumpLabels([{ fixed: "settings" }, ...chats(n)]) as string[];
       expect(many.every((l) => !!l)).toBe(true);
       expect(new Set(many).size).toBe(n + 1);
@@ -237,7 +237,8 @@ describe("jump mode", () => {
 
   test("a fixed screen twice keeps its letter once; targets past every pair get none", () => {
     expect(jumpLabels([{ fixed: "tasks" }, { fixed: "tasks" }])).toEqual(["t", undefined]);
-    const huge = jumpLabels(chats(18 * 26 + 5));
+    const free = 26 - new Set(Object.values(JUMP_FIXED)).size;
+    const huge = jumpLabels(chats(free * 26 + 5));
     expect(huge.filter((l) => l === undefined).length).toBe(5);
   });
 
@@ -248,5 +249,72 @@ describe("jump mode", () => {
     expect(jumpLetter(press("1", "Digit1"))).toBe("1");
     expect(jumpLetter(press("!", "Digit1", { altKey: true }))).toBeUndefined();
     expect(jumpLetter(press("/", "Slash"))).toBeUndefined();
+  });
+});
+
+describe("stable jump letters", () => {
+  const rows = (n: number) => Array.from({ length: n }, () => ({}));
+  // The header, the tabs, the layouts, and the screens, as the sidebar lists them, and a plugin's nav entry.
+  const header = [
+    { fixed: "markAllRead" },
+    { fixed: "talkToMaster" },
+    { fixed: "newAgent" },
+    { fixed: "selectAgents" },
+    { fixed: "settings" },
+    { fixed: "overview" },
+    { letter: "g" },
+    { fixed: "tasks" },
+    { fixed: "calendar" },
+    { fixed: "schedules" },
+    { fixed: "chats" },
+    { fixed: "history" },
+    { fixed: "tree" },
+    { fixed: "projects" },
+  ];
+
+  test("whatever is not a list's item keeps one letter, whatever the list holds", () => {
+    const lists: [string, { fixed?: string; letter?: string }[]][] = [
+      ["the Chats list", [...header.slice(0, 10), { fixed: "master" }, ...rows(14), ...header.slice(10)]],
+      ["the History list", [...header.slice(0, 12), ...rows(37), ...header.slice(12)]],
+      ["an empty list", header],
+      ["200 rows", [...header.slice(0, 10), ...rows(200), ...header.slice(10)]],
+    ];
+    const seen = new Map<string, string>();
+    for (const [name, targets] of lists) {
+      const labels = jumpLabels(targets);
+      const mine = new Set<string>();
+      targets.forEach((t, i) => {
+        if (!t.fixed && !t.letter) return;
+        const key = t.fixed ?? `letter:${t.letter}`;
+        const label = labels[i]!;
+        expect(label, `${key} in ${name}`).toHaveLength(1);
+        mine.add(label);
+        if (seen.has(key)) expect(label, `${key} in ${name}`).toBe(seen.get(key));
+        else seen.set(key, label);
+      });
+      // The list's labels never start with one of theirs.
+      const list = labels.filter((_, i) => !targets[i].fixed && !targets[i].letter) as string[];
+      for (const l of list) expect(mine.has(l[0]), `${l} in ${name}`).toBe(false);
+      for (const l of list) expect(Object.values(JUMP_FIXED) as string[]).not.toContain(l[0]);
+    }
+    expect(seen.get("markAllRead")).toBe("a");
+    expect(seen.get("talkToMaster")).toBe("v");
+    expect(seen.get("letter:g")).toBe("g");
+  });
+
+  test("a plugin's nav entry takes the first free letter of its title, and keeps it as more arrive", () => {
+    const first = navLetters([{ id: "nav:diff/changes", title: "Changes" }]);
+    // C, H, and A are kept by Calendar, History, and Mark all as read.
+    expect(first).toEqual({ "nav:diff/changes": "g" });
+    // A new plugin whose id sorts first, with the same first free letter, does not take it.
+    const more = navLetters([{ id: "nav:aaa/graphs", title: "Graphs" }, { id: "nav:diff/changes", title: "Changes" }], first);
+    expect(more["nav:diff/changes"]).toBe("g");
+    expect(more["nav:aaa/graphs"]).not.toBe("g");
+    // Two new at once: the id first in order wins, wherever they are listed.
+    const both = navLetters([{ id: "nav:z/b", title: "Gb" }, { id: "nav:a/a", title: "Ga" }]);
+    expect(both).toEqual({ "nav:a/a": "g", "nav:z/b": "b" });
+    expect(navLetters([{ id: "nav:a/a", title: "Ga" }, { id: "nav:z/b", title: "Gb" }])).toEqual(both);
+    // A title with no free letter takes the first free one on the home row.
+    expect(navLetters([{ id: "nav:x/y", title: "Ochstr" }])["nav:x/y"]).toBe([...JUMP_LETTERS].find((l) => !(Object.values(JUMP_FIXED) as string[]).includes(l)));
   });
 });

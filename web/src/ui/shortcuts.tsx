@@ -2,11 +2,12 @@
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
-import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, jumpLabels, jumpLetter, label, match, refusal, resolve, warning } from "../kit/keymap";
+import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, jumpLabels, jumpLetter, label, match, navLetters, refusal, resolve, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
 import { above, foldTeams } from "../kit/teams";
+import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
 import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, Switch, cx } from "./common";
@@ -225,6 +226,8 @@ export function focusComposerSoon(opened = false) {
 interface JumpTarget {
   el: HTMLElement;
   fixed?: JumpFixed;
+  /** A plugin nav entry's own letter, kept across lists, tabs, and screens. */
+  letter?: string;
   /** One of the open screen's own controls, not the sidebar's. */
   screen?: boolean;
   run?: () => void;
@@ -294,6 +297,21 @@ function inView(el: HTMLElement): boolean {
   return !!hit && (el === hit || el.contains(hit));
 }
 
+/** The sidebar's controls that keep a letter, by the name they are read by. */
+const BY_NAME: Record<string, JumpFixed> = { Chats: "chats", History: "history", Tree: "tree", Projects: "projects", "Select agents": "selectAgents", "Stop selecting": "selectAgents" };
+
+function accessibleName(el: HTMLElement): string {
+  return (el.getAttribute("aria-label") ?? (el.textContent?.trim() || el.querySelector("[aria-label]")?.getAttribute("aria-label")) ?? "").trim();
+}
+
+/** Plugin nav entries' letters, decided once on this device and kept as more arrive. */
+function keptNavLetters(navs: { id: string; title: string }[]): Record<string, string> {
+  const kept = readLocal<Record<string, string>>("jumpNavLetters", {});
+  const letters = navLetters(navs, kept);
+  if (Object.entries(letters).some(([id, l]) => kept[id] !== l)) writeLocal("jumpNavLetters", { ...kept, ...letters });
+  return letters;
+}
+
 /**
  * What jump mode labels, in the order labels go: the fixed screens, then the sidebar's list
  * (projects and chats, those scrolled away too), the rest of the sidebar, and the open screen's
@@ -320,6 +338,14 @@ function jumpTargets(withScreen = true): JumpTarget[] {
   const more = one('.sidebar__actions button[aria-label="More"]');
   if (more) add({ el: more, fixed: "settings", run: () => store.show({ kind: "settings" }) });
   const sidebar = one(".sidebar");
+  // The header's buttons, the tabs, and the layouts keep their letters, whatever the list holds.
+  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__actions button, .sidebar__views [role='radio']") ?? []) {
+    const named = BY_NAME[accessibleName(el)] ?? (el.closest<HTMLElement>(".hinted[data-jump-key]")?.dataset.jumpKey as JumpFixed | undefined);
+    if (named && named in JUMP_FIXED) add({ el, fixed: named });
+  }
+  const navs = [...(sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item[data-jump-key]:not([data-jump])") ?? [])];
+  const letters = keptNavLetters(navs.map((el) => ({ id: el.dataset.jumpKey!, title: el.getAttribute("aria-label") ?? el.textContent ?? "" })));
+  for (const el of navs) add({ el, letter: letters[el.dataset.jumpKey!] });
   for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__list :is(a.row__link, button.row__link, .project__toggle, .see-all)") ?? []) add({ el });
   for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item, .dock__item, .sidebar__views [role='radio'], .sidebar__actions button") ?? []) add({ el });
   if (!withScreen) return out;

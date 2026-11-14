@@ -376,7 +376,11 @@ export function fuzzy(query: string, name: string): number | undefined {
 /** The letters jump mode labels with, the home row first. */
 export const JUMP_LETTERS = "asdfghjklqwertyuiopzxcvbnm";
 
-/** The screens that keep their letter, so the same keys always reach them. */
+/**
+ * Everything that is not a list's item keeps its letter, so the same keys always reach it,
+ * whatever the list, the tab, or the screen: the screens, the header's buttons, the tabs, and the
+ * layouts. Their letters are kept out of the list's, present or not.
+ */
 export const JUMP_FIXED = {
   overview: "o",
   calendar: "c",
@@ -386,6 +390,12 @@ export const JUMP_FIXED = {
   settings: "s",
   master: "m",
   newAgent: "n",
+  markAllRead: "a",
+  talkToMaster: "v",
+  selectAgents: "x",
+  chats: "l",
+  tree: "u",
+  projects: "p",
 } as const;
 
 export type JumpFixed = keyof typeof JUMP_FIXED;
@@ -400,7 +410,42 @@ export const JUMP_FIXED_NAMES: readonly [JumpFixed, string][] = [
   ["settings", "Settings"],
   ["master", "Master"],
   ["newAgent", "New agent"],
+  ["markAllRead", "Mark all as read"],
+  ["talkToMaster", "Talk to Master"],
+  ["selectAgents", "Select agents"],
+  ["chats", "Chats"],
+  ["tree", "Tree"],
+  ["projects", "Projects"],
 ];
+
+/**
+ * Plugin nav entries' letters, by id: the first free letter of the title, decided once and kept,
+ * as `kept` says, when more arrive. New ones go in id order, so which wins a letter never depends
+ * on where an entry is listed. None once every letter is taken.
+ */
+export function navLetters(navs: readonly { id: string; title: string }[], kept: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const fixed = new Set<string>(Object.values(JUMP_FIXED));
+  const out: Record<string, string> = {};
+  const taken = new Set(fixed);
+  const sorted = [...navs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const n of sorted) {
+    const k = kept[n.id];
+    if (k && JUMP_LETTERS.includes(k) && !taken.has(k)) {
+      out[n.id] = k;
+      taken.add(k);
+    }
+  }
+  // Letters kept for entries not here now stay theirs, should they come back.
+  for (const [id, k] of Object.entries(kept)) if (!navs.some((n) => n.id === id)) taken.add(k);
+  for (const n of sorted) {
+    if (out[n.id]) continue;
+    const letter = [...n.title.toLowerCase()].find((l) => JUMP_LETTERS.includes(l) && !taken.has(l)) ?? [...JUMP_LETTERS].find((l) => !taken.has(l));
+    if (!letter) continue;
+    out[n.id] = letter;
+    taken.add(letter);
+  }
+  return out;
+}
 
 /** The keys the open screen's own buttons take, so they never move a chat's letter. */
 export const JUMP_DIGITS = "1234567890";
@@ -413,21 +458,21 @@ function prefixFree(alphabet: readonly string[], seconds: string, count: number)
 }
 
 /**
- * Each target's label in jump mode, in the order given: a fixed screen its own letter, the rest of
- * the sidebar the letters no fixed screen keeps, home row first, and the open screen's buttons
- * digits. When either runs out, its last keys become the first of two, so no label starts
- * another; none for targets past even those.
+ * Each target's label in jump mode, in the order given: whatever is not a list's item its own
+ * single letter (a fixed one, or `letter`, a plugin nav entry's), the list the letters none of
+ * them keeps, home row first, and the open screen's buttons digits. When either runs out, its last
+ * keys become the first of two, so no label starts another; none for targets past even those.
  */
-export function jumpLabels(targets: readonly { fixed?: string; screen?: boolean }[]): (string | undefined)[] {
+export function jumpLabels(targets: readonly { fixed?: string; letter?: string; screen?: boolean }[]): (string | undefined)[] {
   const fixed: Record<string, string> = JUMP_FIXED;
-  const reserved = new Set(Object.values(fixed));
+  const reserved = new Set([...Object.values(fixed), ...targets.flatMap((t) => (t.letter ? [t.letter] : []))]);
   const free = [...JUMP_LETTERS].filter((l) => !reserved.has(l));
   const used = new Set<string>();
   const out: (string | undefined)[] = targets.map(() => undefined);
   const rest: number[] = [];
   const screen: number[] = [];
   targets.forEach((t, i) => {
-    const letter = t.fixed !== undefined && Object.hasOwn(fixed, t.fixed) ? fixed[t.fixed] : undefined;
+    const letter = t.fixed !== undefined && Object.hasOwn(fixed, t.fixed) ? fixed[t.fixed] : t.screen ? undefined : t.letter;
     if (t.screen) screen.push(i);
     else if (letter === undefined) rest.push(i);
     else if (!used.has(letter)) {

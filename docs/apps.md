@@ -246,9 +246,12 @@ are typing somewhere else; Escape leaves the box. Screens, chats, and buttons ha
 of their own: Alt+G starts jump mode, from a text box too, and a letter shows beside every
 screen, project, and chat in the sidebar, and a digit beside the open screen's buttons;
 press it to go there. Escape, or any key without a label, cancels and leaves the caret
-where it was. Overview (O), Calendar (C), Tasks (T), Schedules (R), History (H), Settings
-(S), Master (M), and New agent (N) always keep their letters; the list takes the rest in
-order, home row first, with two keys each once the letters run out. With shortcut hints
+where it was. Everything that is not a list's item keeps one letter, whatever the list or
+tab: Overview (O), Calendar (C), Tasks (T), Schedules (R), Chats (L), History (H), Settings
+(S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Select agents (X),
+and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first free letter of
+its name and keeps it as more plugins arrive. The list takes the letters left, in order,
+home row first, with two keys each once they run out. With shortcut hints
 on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
 chat by a few letters of its name or project, Alt+Up and Alt+Down step through the list,
 Alt+I goes to the message box, Alt+R marks the chat read, and `?` outside a text box shows
