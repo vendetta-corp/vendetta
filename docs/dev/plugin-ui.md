@@ -162,28 +162,15 @@ detail when nothing is open; `chat_menu` in a chat's row and header menus. iOS d
 `usage` yet.
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
-itself (`ui_page`, its patches applied with the kit's `ui::apply`, on each `ui` event) and
-calls actions with `ui_call`; its `agent` element is the overview's entry as the plugin
-read it, matched to the chooser's own handles by process. It draws `lanes` as columns
-from 100 columns, else one lane under tabs with counts; tones as colours; `nav` entries
-of Advanced mode as tabs along the top, the `home` page first; buttons, rows, and
-notices as lines that take the focus; and skips `usage`, `chat_menu`, animation, and the
-routes it has no page for (`chat`, `terminal`, `settings`).
+(`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the
+overview's entry, matched to the chooser's handles by process. It draws `lanes` as
+columns from 100 columns, else one under tabs; Advanced mode's `nav` entries as tabs;
+and skips `usage`, `chat_menu`, animation, and the `chat`, `terminal`, and `settings`
+routes.
 
 ## Providers
 
-One model, the next step:
-
-A `set_providers` provider becomes a `connections` contribution with a `provider`
-element (its `name`, `description`, `icon`, `origin`, `state`, `flow`, `actions`, `items`,
-`confirm_off`, drawn as today); `offers.project_source` a `new_project` contribution
-calling `list`; `items` with share switches a `people` slot with `toggle_row`;
-`provider_call`/`take`/`reply` become `ui_call`/`take`/`reply`; the 2 s `providers`
-reread becomes the `ui` event. `offers.git_host` stays a worker declaration.
-
-This step shares the call registry; the next moves GitHub, the worker's admin-given
-providers, and the Claude proxy's share items onto these slots and drops
-`set_providers`' UI fields.
+The next step moves the providers' UI onto these slots: [plans/plugin-providers.md](plans/plugin-providers.md).
 
 ## Validation
 
