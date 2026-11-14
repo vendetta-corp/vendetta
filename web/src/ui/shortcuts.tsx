@@ -1,10 +1,9 @@
 // Keyboard shortcuts: the keys every screen listens for, the chat switcher, the cheat sheet, and their Settings panel.
-import { homeOf } from "../kit/ui";
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, jumpLabels, jumpLetter, label, match, refusal, resolve, warning } from "../kit/keymap";
-import { needsAttention, stateLabel, type Topic } from "../kit/models";
+import { stateLabel, type Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
 import { above, foldTeams } from "../kit/teams";
@@ -111,53 +110,20 @@ export function HintChip({ keys, short, className }: { keys: string; short?: str
   );
 }
 
-/** A header control with its keys as a small caption beneath it, which takes no room from the counts. */
-export function Hinted({ action, children, className }: { action: ActionId; children: React.ReactNode; className?: string }) {
+/** A header control with its jump letter as a small caption beneath it, which takes no room from the counts. */
+export function Hinted({ jump, children, className }: { jump: string; children: React.ReactNode; className?: string }) {
   return (
-    <span className={cx("hinted", className)}>
+    <span className={cx("hinted", className)} data-jump-key={jump}>
       {children}
-      <KeyHint action={action} className="key-hint--caption" />
+      <JumpHint jump={jump} className="key-hint--caption" />
     </span>
   );
 }
 
-/** The keys Chat 1 to 9 share, with "#" for the digit, when they keep their pattern: the legend for the rows' short hints. */
-export function useRowLegend(): string | undefined {
-  const shown = useHintsShown();
-  const prefix = useApp((s) => {
-    void s.shortcuts;
-    const keys = currentKeys();
-    const first = keys.get("chat1")?.[0];
-    if (!first?.endsWith("+1")) return undefined;
-    for (let n = 2; n <= 9; n++) if (keys.get(`chat${n}` as ActionId)?.[0] !== `${first.slice(0, -1)}${n}`) return undefined;
-    return first.slice(0, -1);
-  });
-  return shown && prefix ? hint(`${prefix}1`, MAC).slice(0, -1) + "#" : undefined;
-}
-
-let order: { version: number; list: string[] } | undefined;
-
-/**
- * The hint on a chat row: the Master's own keys on the Master, else Chat 1 to 9 on the first nine,
- * as their keys count them; and its short form, the key alone, where its modifiers are the legend's.
- */
-export function useRowHint(topic: string): { keys: string; short: string } | undefined {
-  const shown = useHintsShown();
-  const keys = useApp((s) => {
-    if (!shown) return undefined;
-    void s.shortcuts;
-    const bound = currentKeys();
-    if (s.view.topics[topic]?.master && bound.get("master")?.[0]) return bound.get("master")![0];
-    if (!order || order.version !== s.version) order = { version: s.version, list: orderedTopics() };
-    const at = order.list.indexOf(topic);
-    return at >= 0 && at < 9 ? bound.get(`chat${at + 1}` as ActionId)?.[0] : undefined;
-  });
-  const legend = useRowLegend();
-  if (!keys) return undefined;
-  const full = hint(keys, MAC);
-  const key = keys.split("+").at(-1) ?? keys;
-  const sameMods = legend !== undefined && full === legend.slice(0, -1) + hint(key, MAC);
-  return { keys: full, short: sameMods ? hint(key, MAC) : full };
+/** The letter jump mode gives what `jump` names, as a hint chip, where hints show. */
+export function JumpHint({ jump, className }: { jump: string | undefined; className?: string }) {
+  const letter = useJumpHint(jump);
+  return letter ? <HintChip keys={letter} className={cx("key-hint--jump", className)} /> : null;
 }
 
 /** A button's tooltip with its keys after it. */
@@ -192,62 +158,16 @@ function step(by: 1 | -1) {
   if (next) store.show({ kind: "topic", topic: next });
 }
 
-/** The next chat after the open one waiting on the owner: a question or approval, else one with unread messages. */
-function nextNeedingYou() {
-  const tree = chat.tree(store.view, "", store.showExited);
-  const all = [...new Set([...(tree.master ? [tree.master] : []), ...tree.sections.flatMap((s) => s.rows.map((r) => r.topic))].map((t) => t.id))];
-  const open = openTopic();
-  const after = (ids: string[]) => {
-    const from = open ? all.indexOf(open) : -1;
-    return [...all.slice(from + 1), ...all.slice(0, from + 1)].find((id) => ids.includes(id) && id !== open);
-  };
-  const asking = all.filter((id) => needsAttention(store.view.topics[id]?.state));
-  const unread = all.filter((id) => chat.unread(store.state, id) > 0);
-  const next = after(asking) ?? after(unread);
-  if (next) store.show({ kind: "topic", topic: next });
-  else store.showToast("Nothing needs you");
-}
-
-/** The actions of the whole app; screens take the rest (search, the message box, a new agent). */
+/** The actions of the whole app; screens take the rest (search, the message box). */
 function useAppShortcuts() {
   useShortcut("switcher", () => store.openKeyboard("switcher"));
   useShortcut("cheatSheet", () => store.openKeyboard("cheatSheet"));
-  // The home page a plugin gives (the dashboard's Overview), else home.
-  useShortcut("overview", () => {
-    const home = homeOf(store.uiContributions(), store.simple);
-    store.show(home ? { kind: "plugin", plugin: home.plugin, page: home.on.page } : { kind: "home" });
-  });
-  useShortcut("master", () => {
-    const master = store.masterTopic;
-    if (!master) return store.showToast("No Master is running");
-    store.show({ kind: "topic", topic: master });
-  });
-  useShortcut("talkToMaster", () => {
-    if (store.voiceMode) store.endVoiceMode();
-    else store.startVoiceMode(store.masterTopic);
-  });
-  useShortcut("settings", () => store.show({ kind: "settings" }));
-  useShortcut("tasks", () => store.show({ kind: "tasks" }));
-  useShortcut("schedules", () => store.show({ kind: "schedules" }));
   useShortcut("nextChat", () => step(1));
   useShortcut("previousChat", () => step(-1));
-  useShortcut("nextNeedsYou", nextNeedingYou);
-  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const) {
-    // A fixed list of nine: the hooks keep their order.
-    useShortcut(`chat${n}`, () => {
-      const id = orderedTopics()[n - 1];
-      if (!id) return false;
-      store.show({ kind: "topic", topic: id });
-    });
-  }
   useShortcut("markRead", () => {
     const topic = openTopic();
     if (store.route.kind !== "topic") return false;
     store.markReadAll({ chats: [topic ?? store.masterTopic ?? ""] });
-  });
-  useShortcut("toggleInspector", () => {
-    if (store.route.kind !== "topic") return false;
-    store.toggleInspector();
   });
   useShortcut("leader", () => {
     if (jumping) return leaveJump();
@@ -337,7 +257,32 @@ interface JumpTarget {
   position?: string;
 }
 
-let jumping: { targets: JumpTarget[]; typed: string; off: () => void } | undefined;
+let jumping: { targets: JumpTarget[]; typed: string; onKey: (event: KeyboardEvent) => void; focus: Element | null; off: () => void } | undefined;
+
+/** Keys jump mode took, whose release it takes too. */
+const takenKeys = new Set<string>();
+
+// Jump mode reads its keys first, before the message box, a menu, or the app's own keys see
+// them: installed as this module loads, ahead of every listener a screen adds.
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!jumping) return;
+      jumping.onKey(event);
+    },
+    true,
+  );
+  window.addEventListener(
+    "keyup",
+    (event) => {
+      if (!takenKeys.delete(event.code)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true,
+  );
+}
 
 const CLICKABLE = 'a[href], button, [role="button"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"], [role="menuitem"], summary, select';
 
@@ -362,7 +307,7 @@ function inView(el: HTMLElement): boolean {
  * (projects and chats, those scrolled away too), the rest of the sidebar, and the open screen's
  * controls in view.
  */
-function jumpTargets(): JumpTarget[] {
+function jumpTargets(withScreen = true): JumpTarget[] {
   const out: JumpTarget[] = [];
   const taken = new Set<Element>();
   const add = (t: JumpTarget) => {
@@ -384,7 +329,8 @@ function jumpTargets(): JumpTarget[] {
   if (more) add({ el: more, fixed: "settings", run: () => store.show({ kind: "settings" }) });
   const sidebar = one(".sidebar");
   for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__list :is(a.row__link, button.row__link, .project__toggle, .see-all)") ?? []) add({ el });
-  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item, .dock__item, .sidebar__views [role='radio']") ?? []) add({ el });
+  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item, .dock__item, .sidebar__views [role='radio'], .sidebar__actions button") ?? []) add({ el });
+  if (!withScreen) return out;
   for (const main of document.querySelectorAll<HTMLElement>("main")) for (const el of main.querySelectorAll<HTMLElement>(CLICKABLE)) if (!isTextField(el) && inView(el)) add({ el, screen: true });
   return out;
 }
@@ -457,7 +403,8 @@ export function enterJump() {
     // Modifiers alone wait for their key.
     if (!pressed) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
+    takenKeys.add(event.code);
     if (currentKeys().get("leader")?.includes(pressed)) return leaveJump();
     const letter = jumpLetter(event);
     if (!letter || !jumping) return leaveJump();
@@ -474,7 +421,8 @@ export function enterJump() {
       t.chip.classList.toggle("is-typed", on);
     }
   };
-  const onPointer = () => leaveJump();
+  // A click goes where it was meant to, focus and all.
+  const onPointer = () => leaveJump(true);
   // What is shown changed under the labels, a row redrawn or a reply come in: label it afresh,
   // to the same letters, unless a first letter of two is already typed.
   let frame = 0;
@@ -495,7 +443,6 @@ export function enterJump() {
   const onScroll = () => jumping && placeChips(jumping.targets);
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("resize", onScroll);
-  window.addEventListener("keydown", onKey, true);
   window.addEventListener("pointerdown", onPointer, true);
   window.addEventListener("blur", onPointer);
   window.addEventListener("hashchange", onPointer);
@@ -503,12 +450,14 @@ export function enterJump() {
   jumping = {
     targets,
     typed: "",
+    onKey,
+    // Where the caret was: leaving without choosing puts it back, so the message box keeps it.
+    focus: document.activeElement,
     off: () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onScroll);
-      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("blur", onPointer);
       window.removeEventListener("hashchange", onPointer);
@@ -516,25 +465,94 @@ export function enterJump() {
   };
 }
 
-/** Takes every label down. */
-export function leaveJump() {
+/** Takes every label down; unless something was chosen, the focus stays where it was. */
+export function leaveJump(chosen = false) {
   if (!jumping) return;
   const was = jumping;
   jumping = undefined;
   was.off();
   document.documentElement.classList.remove("is-jumping");
   unlabel(was.targets);
+  const focus = was.focus;
+  if (!chosen && focus instanceof HTMLElement && focus !== document.body && focus.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
 }
 
 /** Does what clicking the target does, once it is scrolled into view. */
 function choose(target: JumpTarget) {
-  leaveJump();
+  leaveJump(true);
   target.el.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (target.run) target.run();
   else {
     target.el.click();
     if (target.el.closest(".sidebar__list")) focusComposerSoon();
   }
+}
+
+// MARK: Jump letters as hints
+
+/** What a sidebar target's hint is looked up by: its `data-jump-key` (a chat's id, the Master's too), else its fixed screen. */
+function jumpKey(t: JumpTarget): string | undefined {
+  return t.el.dataset.jumpKey ?? t.el.closest<HTMLElement>(".hinted[data-jump-key]")?.dataset.jumpKey ?? t.fixed;
+}
+
+/** The letters jump mode would give the sidebar now, by key: the same it puts on them when the leader is pressed. */
+function sidebarLetters(): Map<string, string> {
+  const targets = jumpTargets(false);
+  const labels = jumpLabels(targets);
+  const out = new Map<string, string>();
+  targets.forEach((t, i) => {
+    const key = jumpKey(t);
+    if (key && labels[i] && !out.has(key)) out.set(key, labels[i]!);
+  });
+  return out;
+}
+
+let letters = new Map<string, string>();
+const letterListeners = new Set<() => void>();
+let letterObserver: MutationObserver | undefined;
+let letterFrame = 0;
+
+function refreshLetters() {
+  letterFrame = 0;
+  const next = sidebarLetters();
+  if (next.size === letters.size && [...next].every(([k, v]) => letters.get(k) === v)) return;
+  letters = next;
+  for (const changed of letterListeners) changed();
+}
+
+function soon() {
+  if (!letterFrame) letterFrame = requestAnimationFrame(refreshLetters);
+}
+
+/** Watches the sidebar while a hint shows a letter: a row added, moved, or folded away relabels it. */
+function subscribeLetters(changed: () => void) {
+  letterListeners.add(changed);
+  if (!letterObserver) {
+    letterObserver = new MutationObserver((records) => {
+      if (records.some((r) => r.target instanceof Element && !!r.target.closest(".sidebar, .dock") && !(r.target instanceof HTMLElement && r.target.classList.contains("key-hint")))) soon();
+    });
+    letterObserver.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("resize", soon);
+    soon();
+  }
+  return () => {
+    letterListeners.delete(changed);
+    if (letterListeners.size || !letterObserver) return;
+    letterObserver.disconnect();
+    letterObserver = undefined;
+    window.removeEventListener("resize", soon);
+    cancelAnimationFrame(letterFrame);
+    letterFrame = 0;
+  };
+}
+
+const noSubscribe = () => () => {};
+
+/** The letter jump mode gives what `key` names, in capitals, while hints show; none while they are off. */
+export function useJumpHint(key: string | undefined): string | undefined {
+  const shown = useHintsShown();
+  const letter = useSyncExternalStore(shown && key ? subscribeLetters : noSubscribe, () => (shown && key ? letters.get(key) : undefined), () => undefined);
+  return letter?.toUpperCase();
 }
 
 // MARK: Switcher
@@ -690,18 +708,6 @@ function Binding({ keys }: { keys: string[] }) {
   );
 }
 
-/** Chat 1 to 9 read as one row when they keep their pattern. */
-function nthRow(keys: Map<ActionId, string[]>): string | undefined {
-  const first = keys.get("chat1")?.[0];
-  if (!first?.endsWith("+1") || keys.get("chat1")!.length !== 1) return undefined;
-  const prefix = first.slice(0, -1);
-  for (let n = 2; n <= 9; n++) {
-    const bound = keys.get(`chat${n}` as ActionId) ?? [];
-    if (bound.length !== 1 || bound[0] !== `${prefix}${n}`) return undefined;
-  }
-  return prefix;
-}
-
 /** What jump mode is, its leader as bound, and the letters that never move. */
 function JumpHelp({ keys }: { keys: Map<ActionId, string[]> }) {
   const leader = keys.get("leader")?.[0];
@@ -710,12 +716,12 @@ function JumpHelp({ keys }: { keys: Map<ActionId, string[]> }) {
       <p className="small muted">
         {leader ? (
           <>
-            Press <kbd className="kbd">{label(leader, MAC)}</kbd>, then the letter shown beside what you want: a screen, a project, a chat, or a button.
+            Screens, chats, and buttons have no keys of their own. Press <kbd className="kbd">{label(leader, MAC)}</kbd>, then the letter shown beside what you want; with hints on, the sidebar shows those letters all the time.
           </>
         ) : (
-          "Give Jump mode a key to put a letter beside every screen, project, chat, and button."
+          "Screens, chats, and buttons have no keys of their own: give Jump mode a key to put a letter beside each."
         )}{" "}
-        These letters stay the same; projects and chats take the rest, in list order, and the open screen's buttons take digits. Esc cancels.
+        These letters never change; projects and chats take the rest, in list order, and the open screen's buttons take digits. Esc cancels and leaves the caret where it was.
       </p>
       <p className="jump-legend small">
         {JUMP_FIXED_NAMES.map(([id, name]) => (
@@ -732,7 +738,6 @@ function JumpHelp({ keys }: { keys: Map<ActionId, string[]> }) {
 function CheatSheet({ onClose }: { onClose: () => void }) {
   const overrides = useApp((s) => s.shortcuts);
   const keys = useMemo(() => resolve(overrides, MAC), [overrides]);
-  const nth = nthRow(keys);
   return (
     <Dialog
       title="Keyboard shortcuts"
@@ -759,16 +764,6 @@ function CheatSheet({ onClose }: { onClose: () => void }) {
             <h3>{group}</h3>
             <dl>
               {ACTIONS.filter((a) => a.group === group).map((a) => {
-                if (nth !== undefined && /^chat[2-9]$/.test(a.id)) return null;
-                if (nth !== undefined && a.id === "chat1")
-                  return (
-                    <div key={a.id} className="cheat-sheet__row">
-                      <dt>Chat 1 to 9 in the list</dt>
-                      <dd>
-                        <kbd className="kbd">{label(`${nth}1`, MAC).slice(0, -1)}1…9</kbd>
-                      </dd>
-                    </div>
-                  );
                 return (
                   <div key={a.id} className="cheat-sheet__row">
                     <dt>{a.label}</dt>
@@ -842,7 +837,7 @@ export function ShortcutsPanel() {
         <Keyboard size={18} aria-hidden />
         <div className="setting__text">
           <strong>Show shortcut hints</strong>
-          <span className="small muted">Each control with keys shows them beside it, on a computer with a keyboard.</span>
+          <span className="small muted">Each screen and chat in the sidebar shows its jump letter, and each control with keys shows them, on a computer with a keyboard.</span>
         </div>
         <Switch checked={hintsOn} label="Show shortcut hints" onChange={(on) => store.setShortcutHints(on)} />
       </div>

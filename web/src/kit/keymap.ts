@@ -6,28 +6,7 @@
 // so Shift, Alt, and the layout never change them; other keys from what they type, so "?" is "?"
 // however a layout reaches it.
 
-export type ActionId =
-  | "switcher"
-  | "searchChats"
-  | "findInChat"
-  | "overview"
-  | "newAgent"
-  | "master"
-  | "talkToMaster"
-  | "settings"
-  | "tasks"
-  | "schedules"
-  | "nextChat"
-  | "previousChat"
-  | "nextNeedsYou"
-  | "focusComposer"
-  | "markRead"
-  | "markAllRead"
-  | "toggleInspector"
-  | "closeChat"
-  | "cheatSheet"
-  | "leader"
-  | `chat${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
+export type ActionId = "leader" | "switcher" | "searchChats" | "nextChat" | "previousChat" | "focusComposer" | "markRead" | "closeChat" | "cheatSheet";
 
 export interface Action {
   id: ActionId;
@@ -36,29 +15,18 @@ export interface Action {
   keys: string[];
 }
 
-const NTH: Action[] = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => ({ id: `chat${n}` as const, label: `Chat ${n} in the list`, group: "Chats", keys: [`Alt+Shift+${n}`] }));
-
-/** Every action, in the order Settings and the cheat sheet list them. */
+/**
+ * Every action, in the order Settings and the cheat sheet list them. Screens, chats, and
+ * buttons have no keys of their own: jump mode reaches them, with the letter their hint shows.
+ */
 export const ACTIONS: readonly Action[] = [
   { id: "leader", label: "Jump mode: a key on everything", group: "Go to", keys: ["Alt+G"] },
   { id: "switcher", label: "Jump to a chat", group: "Go to", keys: ["Mod+K"] },
-  { id: "overview", label: "Overview", group: "Go to", keys: ["Alt+O"] },
-  { id: "master", label: "Master", group: "Go to", keys: ["Alt+Shift+M"] },
-  { id: "newAgent", label: "New agent", group: "Go to", keys: ["Alt+N"] },
-  { id: "settings", label: "Settings", group: "Go to", keys: ["Alt+,"] },
-  { id: "tasks", label: "Tasks", group: "Go to", keys: [] },
-  { id: "schedules", label: "Schedules", group: "Go to", keys: [] },
   { id: "searchChats", label: "Search chats", group: "Chats", keys: ["Mod+Shift+K"] },
   { id: "nextChat", label: "Next chat", group: "Chats", keys: ["Alt+ArrowDown"] },
   { id: "previousChat", label: "Previous chat", group: "Chats", keys: ["Alt+ArrowUp"] },
-  { id: "nextNeedsYou", label: "Next chat that needs you", group: "Chats", keys: ["Alt+J"] },
-  { id: "markAllRead", label: "Mark all as read", group: "Chats", keys: [] },
-  ...NTH,
   { id: "focusComposer", label: "Message box", group: "This chat", keys: ["Alt+I"] },
-  { id: "findInChat", label: "Search in chat", group: "This chat", keys: ["/", "Mod+Shift+F"] },
   { id: "markRead", label: "Mark as read", group: "This chat", keys: ["Alt+R"] },
-  { id: "toggleInspector", label: "Show or hide the inspector", group: "This chat", keys: ["Alt+\\"] },
-  { id: "talkToMaster", label: "Talk to Master", group: "This chat", keys: ["Alt+M"] },
   { id: "closeChat", label: "Close the chat", group: "This chat", keys: ["Escape"] },
   { id: "cheatSheet", label: "Keyboard shortcuts", group: "Help", keys: ["?"] },
 ];

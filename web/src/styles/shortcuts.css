@@ -177,3 +177,7 @@
   align-items: center;
   gap: 6px;
 }
+/* While jump mode is on, its own labels say the letters: the quiet hints step aside. */
+.is-jumping .key-hint--jump:not(.jump-hint) {
+  visibility: hidden;
+}

@@ -32,6 +32,7 @@ test.describe("on a computer", () => {
     await expect(chips(page)).toHaveCount(0);
     await expect(page.locator(".find")).toHaveCount(0);
     await expect(page).toHaveURL(/#\/topic\/t4$/);
+    await expect(page.locator(".chat .composer__field")).toBeFocused();
 
     await page.keyboard.press("Alt+g");
     await page.keyboard.press("c");
@@ -45,6 +46,53 @@ test.describe("on a computer", () => {
     await row(page, "Product photos").click();
     await expect(chips(page)).toHaveCount(0);
     await expect(page).toHaveURL(/#\/topic\/t5$/);
+  });
+
+  test("Escape with the message box focused cancels jump mode only, wherever the caret is", async ({ page }) => {
+    await open(page, "#/topic/t4");
+    const field = page.locator(".chat .composer__field");
+    await expect(field).toBeFocused();
+    for (const typed of ["", "a draft", "@", "/"]) {
+      await field.focus();
+      await page.keyboard.press("Control+a");
+      await page.keyboard.press("Backspace");
+      if (typed) await page.keyboard.type(typed);
+      const before = (await field.textContent()) ?? "";
+      const listOpen = await page.locator("#mention-list, #command-list, [role='listbox']").count();
+      await page.keyboard.press("Alt+g");
+      await expect(chips(page).first()).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(chips(page)).toHaveCount(0);
+      // The box keeps the caret and its text; a list it had open stays open; the chat stays.
+      await expect(field).toBeFocused();
+      await expect(field).toHaveText(before);
+      await expect(page.locator("#mention-list, #command-list, [role='listbox']")).toHaveCount(listOpen);
+      await expect(page).toHaveURL(/#\/topic\/t4$/);
+    }
+    // A reply being written stays too: Escape there would drop it.
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Backspace");
+    const bubble = page.locator(".chat .bubble").last();
+    await bubble.hover();
+    await page.getByRole("main").getByRole("button", { name: "Reply" }).last().click();
+    await expect(page.locator(".composer__reply")).toHaveCount(1);
+    await field.focus();
+    await page.keyboard.press("Alt+g");
+    await expect(chips(page).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".composer__reply")).toHaveCount(1);
+    await expect(field).toBeFocused();
+    // Half of a two-key label typed, Escape still leaves only jump mode.
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await page.keyboard.press("Alt+g");
+    const pair = await page.locator(".jump-hint").evaluateAll((els) => els.map((e) => e.textContent!.toLowerCase()).find((t) => t.length === 2));
+    if (pair) {
+      await page.keyboard.press(pair[0]);
+      await expect(chips(page).first()).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(chips(page)).toHaveCount(0);
+      await expect(field).toBeFocused();
+    } else await page.keyboard.press("Escape");
   });
 
   test("the leader, then a chat's letter, opens that chat, scrolled into view", async ({ page }) => {

@@ -77,23 +77,23 @@ describe("the keymap", () => {
       for (const bound of keys.values()) for (const k of bound) expect(reserved(k, mac)?.kind).not.toBe("taken");
     }
     expect(resolve({}, false).get("switcher")).toEqual(["Mod+K"]);
-    expect(resolve({}, false).get("chat3")).toEqual(["Alt+Shift+3"]);
+    expect(resolve({}, false).get("leader")).toEqual(["Alt+G"]);
   });
 
   test("matches a press to its action", () => {
     const keys = resolve({}, false);
     expect(match(keys, "Mod+K")).toBe("switcher");
     expect(match(keys, "?")).toBe("cheatSheet");
-    expect(match(keys, "Mod+Shift+F")).toBe("findInChat");
+    expect(match(keys, "Alt+R")).toBe("markRead");
     expect(match(keys, "Mod+Y")).toBeUndefined();
   });
 
   test("finds actions that share a binding", () => {
-    const overrides = rebind({}, "overview", ["Alt+N"], false);
+    const overrides = rebind({}, "leader", ["Alt+R"], false);
     const found = conflicts(resolve(overrides, false));
-    expect([...found.entries()]).toEqual([["Alt+N", ["overview", "newAgent"]]]);
+    expect([...found.entries()]).toEqual([["Alt+R", ["leader", "markRead"]]]);
     // The first listed takes the key while they share it.
-    expect(match(resolve(overrides, false), "Alt+N")).toBe("overview");
+    expect(match(resolve(overrides, false), "Alt+R")).toBe("leader");
   });
 
   test("keeps only what differs from the defaults", () => {
@@ -161,9 +161,13 @@ describe("a key hint", () => {
     expect(hint("Escape", false)).toBe("Esc");
   });
 
-  test("Mark all as read has none until it is bound", () => {
-    expect(resolve({}, false).get("markAllRead")).toEqual([]);
-    expect(resolve(rebind({}, "markAllRead", ["Alt+Shift+R"], false), false).get("markAllRead")).toEqual(["Alt+Shift+R"]);
+  test("screens, chats, and buttons have no keys of their own: jump mode reaches them", () => {
+    const ids = ACTIONS.map((a) => a.id);
+    expect(ids).toEqual(["leader", "switcher", "searchChats", "nextChat", "previousChat", "focusComposer", "markRead", "closeChat", "cheatSheet"]);
+    const bound = [...resolve({}, false).values()].flat();
+    for (const gone of ["Alt+O", "Alt+J", "Alt+M", "Alt+N", "Alt+Shift+M", "Alt+,", "Alt+\\", "/", "Mod+Shift+F", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Alt+Shift+${n}`)]) expect(bound).not.toContain(gone);
+    // Keys kept from before for a removed action read back as nothing.
+    expect(readOverrides({ overview: ["Alt+P"], chat1: ["Alt+1"], switcher: ["Alt+P"] }, false)).toEqual({ switcher: ["Alt+P"] });
   });
 });
 
