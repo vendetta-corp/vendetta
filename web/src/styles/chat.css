@@ -104,6 +104,10 @@
   border-top: var(--rule-hair) solid var(--q-rule);
   background: var(--q-paper);
 }
+/* The working line sits on the message box as part of it: no rule above either. */
+.chat__bottom:has(> .working) {
+  border-top-color: transparent;
+}
 /* Pull up to refresh sits just above the composer, under the last message. */
 .chat__bottom > .pull-up {
   width: auto;

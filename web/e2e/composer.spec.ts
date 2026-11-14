@@ -124,3 +124,30 @@ test("a mouse's attach menu has no camera entry", async ({ page }) => {
   await page.getByRole("button", { name: "Attach" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Photos", "File"]);
 });
+
+// The working line sits on the message box as part of it: one short line, no rule above it or
+// the box, Voice a bare icon; on a touch screen both are the 44 pixels a finger needs, no more.
+for (const touch of [false, true]) {
+  test.describe(touch ? "the working line on a touch screen" : "the working line with a mouse", () => {
+    if (touch) test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test("is one line on the message box, with no rules around it", async ({ page }) => {
+      await open(page, "#/");
+      await page.evaluate(() => (location.hash = "#/topic/t1"));
+      const line = page.locator(".chat .working");
+      await expect(line).toBeVisible();
+      const bottom = page.locator(".chat__bottom");
+      expect(await bottom.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe("rgba(0, 0, 0, 0)");
+      expect(await line.evaluate((el) => getComputedStyle(el).borderTopStyle + getComputedStyle(el).borderBottomStyle)).toBe("nonenone");
+      const height = (await line.boundingBox())!.height;
+      expect(height).toBeLessThanOrEqual(touch ? 44 : 32);
+      const voice = (await line.getByRole("button", { name: "Voice mode" }).boundingBox())!;
+      if (touch) expect([voice.width, voice.height]).toEqual([44, 44]);
+      expect(await line.getByRole("button", { name: "Voice mode" }).evaluate((el) => getComputedStyle(el).borderTopStyle === "none" || getComputedStyle(el).borderTopColor === "rgba(0, 0, 0, 0)")).toBe(true);
+      // Without the line the box keeps its rule.
+      await page.evaluate(() => (location.hash = "#/topic/t4"));
+      await expect(page.locator(".chat .working")).toHaveCount(0);
+      expect(await page.locator(".chat__bottom").evaluate((el) => getComputedStyle(el).borderTopColor)).not.toBe("rgba(0, 0, 0, 0)");
+    });
+  });
+}
