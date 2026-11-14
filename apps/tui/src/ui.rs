@@ -2809,13 +2809,14 @@ fn planned(
     }
     let worker = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "chooser")
         .context("Deleting needs the worker; start it with `muxscope notify start`")?;
-    Ok(worker
-        .request(&muxscope_protocol::rpc::deletions::PlanSelection {
-            targets,
-            entries,
-            scopes,
-        })?
-        .plan)
+    let planned = worker.request(&muxscope_protocol::rpc::deletions::PlanSelection {
+        targets,
+        entries,
+        scopes,
+    })?;
+    let mut plan = planned.plan;
+    plan.places = planned.places;
+    Ok(plan)
 }
 
 /// A project header's session, from the worker: the existing one, or a new

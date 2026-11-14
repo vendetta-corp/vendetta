@@ -119,7 +119,8 @@ fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result
     )?;
     plan.scoped_members = crate::deletion::Deletion::scope_members(&args.scopes, &panes);
     plan.scopes = args.scopes;
-    Ok(serde_json::to_value(PlannedSelection { plan })?)
+    let places = plan.places.clone();
+    Ok(serde_json::to_value(PlannedSelection { plan, places })?)
 }
 
 /// A confirmed history deletion: carried out only while the entry is
