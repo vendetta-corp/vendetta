@@ -1288,7 +1288,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         object["seq"] = .number(Double(seq))
         push(.object(object))
         // The dashboard plugin rereads as the worker's events reach it.
-        refreshUi()
+        refreshUiSoon()
     }
 
     func push(_ frame: JSON) {
