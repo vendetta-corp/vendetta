@@ -27,7 +27,8 @@ processes must not create orphan topics or duplicates during identity loss.
 Preserve existing bindings and process-only provider promotion. Never merge
 distinct conversations by project/title.
 Telegram topic status symbols lead the name and use observed agent state, not
-terminal title markers. Completion updates readiness without another owner
+terminal title markers. A brief unknown state keeps the last one shown, but never
+an approval the owner answered from the app: its chat shows the end at the next tick. Completion updates readiness without another owner
 message or a redundant idle/input notice; archived Telegram titles must lose
 their running marker. Discord channel names stay stable after creation.
 Discord status lives in pinned native cards and a project-grouped control
