@@ -295,6 +295,12 @@ test("the new chat's attached photo opens in the editor, and Done puts the edite
   await screen.getByRole("button", { name: "Edit a.png" }).click();
   const editor = page.getByRole("dialog", { name: "Edit photo" });
   await expect(editor).toBeVisible();
+  // Escape closes the editor alone; the new chat stays.
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await expect(screen).toBeVisible();
+  await screen.getByRole("button", { name: "Edit a.png" }).click();
+  await expect(editor).toBeVisible();
   await editor.getByRole("button", { name: "Turn" }).click();
   await editor.getByRole("button", { name: "Done" }).click();
   await expect(editor).toHaveCount(0);
