@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
-import { fromWireTopic, originLabel, parseRefusal } from "./models";
+import { originLabel, parseRefusal } from "./models";
 import { parseOverview } from "./overview";
 import {
   allows,
@@ -38,6 +38,7 @@ import {
   plainJobFailure,
 } from "./sharing";
 import type * as Wire from "./wire";
+import { engineTopic } from "../test/topic";
 
 const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "shopper", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
@@ -47,12 +48,12 @@ const wireShared = (fields: object = {}) => ({ ...shared, ...fields }) as unknow
 
 describe("shared chats", () => {
   test("a received chat carries its sharer and link; a given one, who has its project", () => {
-    const received = fromWireTopic(topic({ shared: wireShared({ role: "collaborator", kind: "project" }), machine: { name: "groceries", state: "running" } }));
+    const received = engineTopic(topic({ shared: wireShared({ role: "collaborator", kind: "project" }), machine: { name: "groceries", state: "running" } }));
     expect(received.shared).toEqual(shared);
     expect("shares" in received).toBe(false);
-    const given = fromWireTopic(topic({ shares: [{ id: "s1", name: "Ana" }] as unknown as Wire.ShareTo[] }));
+    const given = engineTopic(topic({ shares: [{ id: "s1", name: "Ana" }] as unknown as Wire.ShareTo[] }));
     expect(given.shares).toEqual([{ id: "s1", name: "Ana" }]);
-    expect("shared" in fromWireTopic(topic())).toBe(false);
+    expect("shared" in engineTopic(topic())).toBe(false);
   });
 
   test("a share without its sharer is none; an unknown link state reads unreachable", () => {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ALERT_SOUNDS, ALERT_WINDOW, alertLength, alertNotes, soundFor } from "./alerts";
 import * as chat from "./chatState";
-import { type Message, fromWire, fromWireTopic } from "./models";
+import { type Message, fromWire } from "./models";
 import { PAGE_STATE_LIMIT, exchange, linkedPageName, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
 import type * as Wire from "./wire";
+import { engineTopic } from "../test/topic";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
   return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
@@ -12,19 +13,14 @@ function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">)
 const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
 describe("pinned pages", () => {
-  it("reads a chat's pins in the order they were pinned, leaving out broken ones", () => {
+  it("reads a chat's pins in the order they were pinned", () => {
     const pins = [
       { page: "2026-10-30-plan", title: "Weekly plan", blob: "b1" },
-      { page: "2026-10-31-log", title: "", blob: "b2" },
-      { page: "no-blob", title: "Broken" },
-      "nonsense",
-    ] as unknown as Wire.Pin[];
-    expect(fromWireTopic(topic({ pins })).pins).toEqual([
-      { page: "2026-10-30-plan", title: "Weekly plan", blob: "b1" },
-      { page: "2026-10-31-log", title: "2026-10-31-log", blob: "b2" },
-    ]);
-    expect(fromWireTopic(topic()).pins).toBeUndefined();
-    expect(fromWireTopic(topic({ pins: [] })).pins).toBeUndefined();
+      { page: "2026-10-31-log", title: "Training log", blob: "b2" },
+    ] as Wire.Pin[];
+    expect(engineTopic(topic({ pins })).pins).toEqual(pins);
+    expect(engineTopic(topic()).pins).toBeUndefined();
+    expect(engineTopic(topic({ pins: [] })).pins).toBeUndefined();
   });
 
   it("follows a chat's pins as its topic events change them", () => {
