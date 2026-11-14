@@ -4,13 +4,20 @@
 
 use super::*;
 use crate::host::{Hosts, Viewport};
-use muxscope_protocol::rpc::desktop::{FocusAgent, FocusWindow, ShownViewport, WindowViewports};
+use muxscope_protocol::rpc::desktop::{
+    AgentLocation, FocusAgent, FocusWindow, Location, OpenProject, PreviousAgent, ShownViewport,
+    WindowViewports,
+};
 use muxscope_ui_common::{desktop::descendant, visibility::Record};
 
 pub(super) const METHODS: &[Method] = &[
     ("focus_agent", focus_agent),
     ("focus_window", focus_window),
     ("window_viewports", window_viewports),
+    ("master_location", master_location),
+    ("agent_location", agent_location),
+    ("previous_agent", previous_agent),
+    ("open_project", open_project),
 ];
 
 /// The owner moves desktop focus; an agent never does.
@@ -20,6 +27,67 @@ fn owner_only(control: &mut Control, name: &str) -> Result<()> {
         "{name} is for the owner, not an agent"
     );
     Ok(())
+}
+
+/// Where the Master agent's pane is; see [`muxscope_protocol::rpc::desktop::MasterLocation`].
+fn master_location(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: muxscope_protocol::rpc::desktop::MasterLocation = serde_json::from_value(arguments)?;
+    let project = match args.project {
+        Some(project) => project,
+        None => control
+            .master_project()
+            .context("No Master is configured on this tmux server")?
+            .to_owned(),
+    };
+    let (_, panes) = control.snapshot()?;
+    let location = crate::navigation::master_target(&panes, &project)?;
+    Ok(serde_json::to_value(Location {
+        location: Some(location),
+    })?)
+}
+
+/// Where the live agent in a pane is; see [`AgentLocation`].
+fn agent_location(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: AgentLocation = serde_json::from_value(arguments)?;
+    let (_, panes) = control.snapshot()?;
+    let location = crate::navigation::agent_target(&panes, &args.pane)?;
+    Ok(serde_json::to_value(Location {
+        location: Some(location),
+    })?)
+}
+
+/// The previously focused other live agent; see [`PreviousAgent`].
+fn previous_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: PreviousAgent = serde_json::from_value(arguments)?;
+    let hosts = control.hosts().clone();
+    let shown = args
+        .viewport
+        .as_deref()
+        .and_then(|viewport| hosts.innermost(viewport));
+    let current = shown
+        .as_ref()
+        .map(|viewport| viewport.pane.clone())
+        .unwrap_or_default();
+    // The history of the host the owner looks through comes first; hosts keep
+    // their own, and only each one's order is known.
+    let kind = shown
+        .as_ref()
+        .and_then(|viewport| muxscope_host::server_kind(&viewport.id));
+    let recent = hosts.recent_panes(kind).join(" ");
+    let (_, panes) = control.snapshot()?;
+    let location = crate::navigation::previous_agent(&panes, &recent, &current);
+    Ok(serde_json::to_value(Location { location })?)
+}
+
+/// A project header's session; see [`OpenProject`]. The owner's alone, since
+/// it may start a shell.
+fn open_project(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: OpenProject = serde_json::from_value(arguments)?;
+    let location = crate::navigation::open_project(control.hosts(), &args.entry)?;
+    Ok(serde_json::to_value(Location {
+        location: Some(location),
+    })?)
 }
 
 /// Opens a live agent where the owner is; see [`FocusAgent`].

@@ -120,6 +120,10 @@ refused.
 | `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a host's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every host by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `muxscope open` use it. |
 | `focus_window {pid}` | Brings forward the desktop window holding process `pid`: its own, or an ancestor's, the one focused most recently. `{}`. |
 | `window_viewports {pid}` | For the owner's chooser and supervised plugins: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
+| `master_location {project?}` | Where the Master agent's own pane is, in `project` (the caller's `[master] project`, else the worker's): `{location: {server, target}}`, never merely its project's selected terminal; refused while it is not running or runs in more than one pane. `muxscope master-focus` shows it. |
+| `agent_location {pane}` | Where the live agent in exactly `pane` (`%12`) is: `{location}`; a pane with no live agent is refused. `muxscope agent-focus` shows it. |
+| `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `muxscope last-agent` shows it. |
+| `open_project {entry}` | The owner's: a project header's session for a `list_history` entry: `{location}`, the existing session named for its project, else a new shell session in the directory it recorded. It never resumes a conversation. |
 
 `list_history {limit?, conversation_key?}` lists the newest conversations; with
 `conversation_key`, only that conversation, found in every record of the history's

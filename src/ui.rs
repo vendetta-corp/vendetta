@@ -1473,7 +1473,7 @@ impl App {
                         tab: String::new(),
                     })
                 })?;
-            crate::navigation::open_project(hosts, &entry)
+            open_project(hosts.socket(), entry)
         } else {
             return self.selected_target();
         };
@@ -2806,6 +2806,18 @@ fn planned(
         panes,
         entries.into_iter().zip(topics).collect(),
     ))
+}
+
+/// A project header's session, from the worker: the existing one, or a new
+/// shell in the directory it recorded.
+fn open_project(
+    socket: &std::path::Path,
+    entry: muxscope_protocol::history::Entry,
+) -> Result<TerminalRef> {
+    crate::server::shared(socket)?
+        .request(&muxscope_protocol::rpc::desktop::OpenProject { entry })?
+        .location
+        .context("The worker opened no session for this project")
 }
 
 /// Restores an exited conversation through the worker's `resume_agent`, which
