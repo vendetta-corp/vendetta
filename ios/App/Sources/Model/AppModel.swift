@@ -465,6 +465,10 @@ final class AppModel {
     /// voice note does not cut its upload short.
     @ObservationIgnored private var sendsOut: [String: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
+    /// The Live Activities this phone shows, reported to the server.
+    @ObservationIgnored private let liveActivities = LiveActivities()
+    /// `features.live_activities`, from this connection's snapshot.
+    @ObservationIgnored private var liveSupported = false
     @ObservationIgnored private(set) var foreground = true
     /// When the app last left the foreground.
     @ObservationIgnored private var backgrounded: Date?
@@ -604,6 +608,7 @@ final class AppModel {
         paths?.start { [weak self] path in self?.pathChanged(path) }
         // Sends the agent accepted while the app was away settle from the saved state.
         if !markSends.isEmpty { settleAcceptedMarks() }
+        if !MuxscopeApp.testing { liveActivities.begin { [weak self] in self?.sendLiveActivities() } }
         guard session == nil, let credentials = keychain.load() else { return }
         connect(url: credentials.server, credentials: .token(credentials.token))
     }
@@ -749,6 +754,7 @@ final class AppModel {
             sendPresence()
             takeShares()
             if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
+            sendLiveActivities()
         case .refused(let code, let message):
             if code == "pairing" || !hasCredentials {
                 pairingError = message
@@ -784,6 +790,11 @@ final class AppModel {
         // A restarted Muxscope forgot every media URL it granted.
         if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
+        // Each connection's snapshot says whether the server takes the `live` frame.
+        if let snapshot = events.last(where: { $0["type"] == "snapshot" }) {
+            liveSupported = snapshot["features"]["live_activities"].bool == true
+            sendLiveActivities()
+        }
         if !launches.isEmpty && (!changes.topics.isEmpty || changes.groups) { arriveLaunches() }
         if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
         if !uploadSends.isEmpty, !changes.isEmpty { settleAcceptedUploads() }
@@ -1755,6 +1766,11 @@ final class AppModel {
         let hex = token.map { String(format: "%02x", $0) }.joined()
         pushToken = (hex, sandbox)
         if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
+    }
+
+    /// The `live` frame, once the server says it takes it (`features.live_activities`).
+    private func sendLiveActivities() {
+        if isOnline, liveSupported, !MuxscopeApp.testing { send(liveActivities.frame) }
     }
 
     func open(topic: String?) {
