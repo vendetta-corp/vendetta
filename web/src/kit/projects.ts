@@ -2,6 +2,7 @@
 // terminal chooser's projects view counts them.
 import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, unread } from "./chatState";
 import type { AgentState } from "./models";
+import * as kit from "./rust";
 import type { ProjectFile } from "./projectFiles";
 import type { HistoryEntry } from "./support";
 
@@ -94,8 +95,7 @@ export function matchingProjects(projects: readonly ProjectSummary[], query: str
 
 /** Whether a name holds the query, any case; an empty query holds every name. */
 export function nameMatches(title: string, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  return !q || title.toLowerCase().includes(q);
+  return kit.treeTitleMatches(title, query);
 }
 
 /**
