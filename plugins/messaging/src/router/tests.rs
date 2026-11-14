@@ -4056,6 +4056,7 @@ fn open_with(
             "confirm_master_start" => Ok(json!({"confirmed":true})),
             "report_shown" => Ok(json!({})),
             "alerts" => Ok(json!({"alerts":harness.alerts})),
+            "live" => Ok(json!({"activities": []})),
             "agent_notes" => Ok(json!({"notes":harness.notes})),
             "prompts" => Ok(json!({"prompts":harness.prompts})),
             "deletions_list" => Ok(json!({"requests":harness.deletions})),
