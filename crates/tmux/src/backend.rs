@@ -1,9 +1,9 @@
 //! tmux as a Muxscope host.
-use crate::{Tmux, exact_id, input};
-use anyhow::{Context, Result, ensure};
+use crate::{Tmux, input};
+use anyhow::{Context, Result};
 use muxscope_host::{
-    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
-    Screen, Session, TMUX, TerminalRef, Viewport,
+    Backend, Input, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope, Screen,
+    Session, TMUX, TerminalRef, Viewport,
 };
 
 /// Pane IDs, newest first, recorded by the focus hooks `muxscope-host-tmux` sets.
@@ -205,15 +205,6 @@ impl Backend for Tmux {
             .split_whitespace()
             .map(str::to_owned)
             .collect())
-    }
-
-    fn press(&self, pane: &str, key: &KeyPress) -> Result<()> {
-        ensure!(exact_id(pane, '%'), "Invalid pane");
-        let keys = input::encode(key).context("Unknown key")?;
-        let mut args = vec!["send-keys", "-t", pane];
-        args.extend(keys.split_whitespace());
-        self.call(&args)?;
-        Ok(())
     }
 
     fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {

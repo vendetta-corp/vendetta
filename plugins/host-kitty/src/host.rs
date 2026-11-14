@@ -876,20 +876,6 @@ impl Backend for Kitty {
         Ok(recent.into_iter().map(|(_, pane)| pane).collect())
     }
 
-    fn press(&self, pane: &str, key: &KeyPress) -> Result<()> {
-        for instance in self.instances() {
-            if let Ok(window) = tree::kitty_id(pane, instance.pid) {
-                rc::call(
-                    &instance.socket,
-                    "send-key",
-                    json!({"keys": [key_name(key)], "match": format!("id:{window}")}),
-                )?;
-                return Ok(());
-            }
-        }
-        bail!("That Kitty has closed")
-    }
-
     fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {
         for instance in self.instances() {
             let server = instance.server();

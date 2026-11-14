@@ -101,7 +101,6 @@ you can, so an error means nothing happened.
 | `popup {viewport, title, command}` | Run the argv `command` floating over the viewport; answer when it exits. |
 | `native_chooser {viewport}` | Show the host's own chooser. |
 | `recent_panes` | Pane ids the owner focused, newest first. |
-| `press {pane, key}` | Press a KeyPress in a pane without pinning it, for a chooser found there. |
 | `attach_command {location}` | An argv showing the location from inside another terminal, or `null` when panes cannot be shown elsewhere. |
 | `placement {pid, start}` | Where that exact process is shown, as a Placement, or `null`. |
 | `shortcut {window, key, action, program}` | A desktop-wide key for `action` (`chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout`) pressed while the desktop window of process `window` has focus: handle it there as the host's own key, running the argv `program`, and answer `true`; `false` when that window is not the host's. |

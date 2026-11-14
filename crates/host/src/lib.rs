@@ -263,9 +263,6 @@ pub trait Backend: Send + Sync {
     /// Pane IDs the owner focused, newest first.
     fn recent_panes(&self) -> Result<Vec<String>>;
 
-    /// Press a key in a pane without pinning it, for a chooser found there.
-    fn press(&self, pane: &str, key: &KeyPress) -> Result<()>;
-
     /// A command showing `location` from inside another terminal; `None` when
     /// this host's panes cannot be shown elsewhere.
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>>;
