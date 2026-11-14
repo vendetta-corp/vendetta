@@ -16,7 +16,6 @@ import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
 import { parseVtt, roleWords, trackTitle } from "./vtt";
 import { arrange } from "./support";
-import { NO_FILTER, cardAgent, dashboardLanes } from "./dashboard";
 import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
@@ -246,22 +245,6 @@ describe("the shared kit's cases", () => {
           expect(hidden.length).toBe(result.simple[i].hidden);
         });
       }
-    }
-  });
-});
-
-describe("the dashboard", () => {
-  it("lays out lanes and filters as iOS does, each card pointing at its agent", () => {
-    const { overview, cases } = fixture("dashboard");
-    const json = JSON.stringify(overview);
-    for (const c of cases) {
-      const { teams, ...filter } = c.filter;
-      const got = dashboardLanes(json, { ...NO_FILTER, ...filter }, teams);
-      expect(Object.fromEntries(got.lanes.map((l) => [l.id, l.cards.map((card) => card.key)])), c.name).toEqual(c.lanes);
-      expect(got.projects, c.name).toEqual(c.projects);
-      expect(got.providers, c.name).toEqual(c.providers);
-      if (c.managers) expect(got.managers, c.name).toEqual(c.managers);
-      for (const lane of got.lanes) for (const card of lane.cards) expect(cardAgent(overview, card), c.name).toBeDefined();
     }
   });
 });

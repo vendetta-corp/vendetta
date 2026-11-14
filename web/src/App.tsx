@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { store, useApp } from "./model/store";
 import { AlertBanner } from "./ui/AlertBanner";
-import { Home } from "./ui/Dashboard";
+import { PluginScreen } from "./ui/plugin/PluginPage";
+import { useHome } from "./ui/plugin/slots";
 import { Chat } from "./ui/Chat";
 import { Button, Empty, cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
@@ -53,9 +54,17 @@ function useTopDialog(): HTMLDialogElement | null {
 }
 
 /** Screens only Advanced mode leads to. */
-const ADVANCED_ONLY: ReadonlySet<string> = new Set(["overview", "tasks", "schedules", "schedule", "history"]);
+const ADVANCED_ONLY: ReadonlySet<string> = new Set(["tasks", "schedules", "schedule", "history"]);
 
-/** Simple mode's main area on a desktop, before a chat is picked. */
+/** Whether a plugin page is reached only from Advanced mode: every `nav` contribution opening it is Advanced's. */
+function useAdvancedPage(plugin: string, page: string): boolean {
+  return useApp((s) => {
+    const opening = s.uiContributions().filter((c) => c.slot === "nav" && c.plugin === plugin && "page" in c.on && c.on.page === page);
+    return opening.length > 0 && opening.every((c) => c.modes && !c.modes.includes("simple"));
+  });
+}
+
+/** The desktop's main area before a chat is picked, without a plugin's home page. */
 function PickAChat() {
   return (
     <main className="screen screen--empty" aria-label="Chats">
@@ -108,6 +117,9 @@ export function App() {
   const inspectorRoom = !simple && width >= INSPECTOR_FROM && route.kind === "topic";
   const inspector = inspectorRoom && inspectorOpen;
   const narrow = width < 900;
+  const home = useHome();
+  const advancedPage = useAdvancedPage(route.kind === "plugin" ? route.plugin : "", route.kind === "plugin" ? route.page : "");
+  const pageLabel = useApp((s) => (route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && c.on.page === route.page)?.label : undefined));
 
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
@@ -141,12 +153,15 @@ export function App() {
     case "items":
       screen = <ProviderItems key={`${route.provider}/${route.owner}`} provider={route.provider} owner={route.owner} />;
       break;
+    case "plugin":
+      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} />;
+      break;
     default:
-      // Simple mode has no overview: the desktop's main area waits for a chat.
-      screen = simple && route.kind === "home" && !narrow ? <PickAChat /> : <Home narrow={narrow} />;
+      // A phone's home is the chat list; a desktop's, a plugin's home page, else it waits for a chat.
+      screen = narrow ? null : home ? <PluginScreen key={`${home.plugin}/${home.on.page}`} plugin={home.plugin} page={home.on.page} narrow={narrow} label={home.label} /> : <PickAChat />;
   }
   // A screen of Advanced mode, reached by a link in Simple: shown, with a way to switch.
-  if (simple && ADVANCED_ONLY.has(route.kind)) screen = <AdvancedOnly>{screen}</AdvancedOnly>;
+  if (simple && (ADVANCED_ONLY.has(route.kind) || (route.kind === "plugin" && advancedPage))) screen = <AdvancedOnly>{screen}</AdvancedOnly>;
   const showingVoiceChat = voiceTopic !== null && route.kind === "topic";
   const inspectionHere = inspector && inspection?.topic === (route.kind === "topic" ? route.topic : undefined);
   return (

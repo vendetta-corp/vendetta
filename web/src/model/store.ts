@@ -47,6 +47,8 @@ import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
+import { type UiHeld, UiSlice } from "./slices/ui";
+import { type UiContribution } from "../kit/ui";
 
 const FETCH_PREFIX = "fetch:";
 
@@ -57,7 +59,7 @@ export type Route =
   | { kind: "tasks"; project?: string; task?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
-  | { kind: "overview" }
+  | { kind: "plugin"; plugin: string; page: string }
   | { kind: "history" }
   | { kind: "settings"; section?: "connections" | "claude-login" | "shortcuts" }
   | { kind: "people" }
@@ -92,6 +94,8 @@ export function routePath(route: Route): string {
       return route.section ?? "settings";
     case "items":
       return `items/${encodeURIComponent(route.provider)}${route.owner ? `/${encodeURIComponent(route.owner)}` : ""}`;
+    case "plugin":
+      return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     default:
       return route.kind;
   }
@@ -128,7 +132,9 @@ export function parseRoute(hash: string): Route {
     case "task":
       // One task's editor over the whole list, as the overview opens it.
       return tail ? { kind: "tasks", task: tail } : { kind: "tasks" };
-    case "overview":
+    case "p":
+      // A plugin's page: `p/<plugin>/<page>`.
+      return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
     case "history":
     case "people":
     case "sharing":
@@ -299,8 +305,6 @@ export class AppStore {
   projectFiles?: ProjectFile[];
   /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */
   fileBusy: ReadonlySet<string> = new Set();
-  /** The overview exactly as the server sent it, which the kit reads the dashboard's lanes from. */
-  overviewJson?: string;
   overviewRead?: Promise<void>;
   overviewStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
@@ -438,6 +442,15 @@ export class AppStore {
   providersAsked = false;
   /** Why the providers could not be read, while none are known. */
   providersError: string | undefined;
+
+  /** The plugin UI's contributions, as the newest `ui` frame listed them; `uiContributions()` gives them while the layer is offered. */
+  uiSlots: UiContribution[] = [];
+  /** Plugin pages shown or shown before, by `plugin/page`. */
+  uiPages: ReadonlyMap<string, UiHeld> = new Map();
+  /** How many screens show each plugin page, by `plugin/page`: patches come while any does. */
+  uiOpen = new Map<string, number>();
+  /** The newest `ui_open` asked for each page, whose reply alone is taken. */
+  uiAsked = new Map<string, string>();
 
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
@@ -812,7 +825,8 @@ export class AppStore {
     this.schedules = undefined;
     this.history = undefined;
     this.overview = undefined;
-    this.overviewJson = undefined;
+    this.uiSlots = [];
+    this.uiPages = new Map();
     this.projectFiles = undefined;
     this.projects = undefined;
     this.launchOptions = undefined;
@@ -879,6 +893,7 @@ export class AppStore {
       if (this.state.admin && this.instances) void this.refreshInstances();
       this.overviewAt = 0;
       this.readColors();
+      this.reopenUiPages();
     }
     if (state.kind === "refused") {
       if (state.code === "pairing" || !this.hasCredentials) {
@@ -941,6 +956,11 @@ export class AppStore {
     // Each connection names this browser's subscription again, as the iPhone app sends its token.
     if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();
     for (const event of events) {
+      if (this.takeUi(event)) continue;
+      if (event.type === "ui_action_result" && typeof event.request === "string") {
+        this.settle(event.request, event.ok === true ? { kind: "done", value: event } : { kind: "failed", message: typeof event.message === "string" ? event.message : "The plugin refused" });
+        continue;
+      }
       // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
       if (event.type === "sent" || event.type === "send_failed") this.inFlight.delete(String(event.client_id));
@@ -2076,8 +2096,8 @@ export class AppStore {
 }
 
 // Each domain's actions live in a slice file; the store is one object with all of them.
-export interface AppStore extends AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice {}
-for (const slice of [AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice]) {
+export interface AppStore extends AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, UiSlice {}
+for (const slice of [AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, UiSlice]) {
   for (const name of Object.getOwnPropertyNames(slice.prototype)) {
     if (name !== "constructor") Object.defineProperty(AppStore.prototype, name, Object.getOwnPropertyDescriptor(slice.prototype, name)!);
   }

@@ -1,6 +1,7 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
-import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin/slots";
+import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
@@ -713,12 +714,13 @@ function NavItem({ label, icon, count, current, onClick, keys, action }: { label
 
 /** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */
 function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boolean; openTasks: number; onNewAgent: () => void; simple: boolean }) {
+  const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, onClick: () => store.show({ kind: "settings" }) };
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void }[] = simple ? [chats, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void }[] = simple ? [chats, ...nav, settings] : [
     chats,
-    { label: "Overview", icon: <LayoutGrid size={20} />, onClick: () => store.show({ kind: "overview" }) },
+    ...nav,
     ...(personalHub
       ? [
           {
@@ -833,6 +835,8 @@ export function Sidebar() {
   const newAgentKeys = useKeys("newAgent");
   const talkKeys = useKeys("talkToMaster");
   const overviewKeys = useKeys("overview");
+  const nav = useSlot("nav");
+  const home = useHome();
   const settingsHint = useHint("settings");
   const searchHint = useHint("searchChats");
   const tasksKeys = useKeys("tasks");
@@ -920,10 +924,12 @@ export function Sidebar() {
           />
         )}
       </header>
-      {!simple && (
+      {(!simple || nav.length > 0) && (
       <div className="sidebar__nav">
-        <NavItem label="Overview" keys={overviewKeys} action="overview" icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
-        {personalHub && (
+        {nav.map((c) => (
+          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} keys={c === home ? overviewKeys : undefined} action={c === home ? "overview" : undefined} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
+        ))}
+        {!simple && personalHub && (
           <NavItem
             label="Tasks"
             keys={tasksKeys}
@@ -937,7 +943,7 @@ export function Sidebar() {
             }}
           />
         )}
-        {personalHub && (
+        {!simple && personalHub && (
           <NavItem
             label="Calendar"
             icon={<CalendarDays size={15} />}
@@ -947,7 +953,7 @@ export function Sidebar() {
             }}
           />
         )}
-        <NavItem label="Schedules" keys={schedulesKeys} action="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />
+        {!simple && <NavItem label="Schedules" keys={schedulesKeys} action="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />}
       </div>
       )}
       <div className="sidebar__search">

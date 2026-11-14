@@ -25,6 +25,7 @@ import { VoicePanel, VoicePill } from "./Voice";
 import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
 import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, leaveConfirmation, useLeave, useReceived } from "./Sharing";
 import { usePullUpToRefresh } from "./touch";
+import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 
 const PAGE = 60;
 
@@ -396,6 +397,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const findKeys = useKeys("findInChat");
   const inspectorKeys = useKeys("toggleInspector");
   const findHint = useHint("findInChat");
+  const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const allMenuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
     ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
@@ -476,7 +478,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
       : [{ label: "Agents", icon: <Users size={15} />, onSelect: () => store.send("/agents") }]),
   ];
   // Simple mode keeps searching, photos, sharing, muting, renaming, stopping, deleting, and leaving.
-  const menuItems = simple ? tidyMenu(allMenuItems.filter((item) => !SIMPLE_HIDDEN.has(item.label))) : allMenuItems;
+  const menuItems = withPluginItems(simple ? tidyMenu(allMenuItems.filter((item) => !SIMPLE_HIDDEN.has(item.label))) : allMenuItems, pluginItems);
 
   useShortcut("findInChat", () => setFinding((f) => f ?? ""));
 
