@@ -159,36 +159,6 @@
   font-family: var(--font-mono);
   font-size: var(--q-meta);
 }
-.q-limit {
-  display: grid;
-  justify-items: end;
-  gap: 4px;
-  min-width: 120px;
-}
-.q-limit__bar {
-  width: 100%;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--q-rule);
-  overflow: hidden;
-}
-.q-limit__bar > span {
-  display: block;
-  height: 100%;
-  background: var(--q-ink);
-}
-.q-limit__bar.is-mid > span {
-  background: var(--tone-ask);
-}
-.q-limit__bar.is-high > span {
-  background: var(--tone-alarm);
-}
-.q-limit__resets {
-  font-size: var(--q-meta);
-  line-height: 1.3;
-  font-variant-numeric: tabular-nums;
-  color: var(--q-muted);
-}
 
 /* MARK: Status, unread, inset, numerals */
 
@@ -319,72 +289,8 @@
   color: var(--q-muted);
 }
 
-/* MARK: Rows, on Linear's inbox pattern: bright when unread, dim when read */
+/* MARK: Row marks */
 
-.q-row {
-  display: grid;
-  grid-template-columns: var(--q-mark) 1fr;
-  gap: var(--q-mark-gap);
-  align-items: start;
-  min-height: var(--q-row-2);
-  padding: var(--q-row-pad) 0;
-  color: var(--q-muted);
-}
-.q-row__body {
-  display: grid;
-  gap: var(--q-line-gap);
-  min-width: 0;
-}
-.q-row__top,
-.q-row__second {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.q-row__second {
-  align-items: baseline;
-  gap: var(--space-xs);
-}
-.q-row__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--q-row-title);
-  font-weight: 500;
-}
-.q-row__top .q-unread-count {
-  margin-left: auto;
-}
-.q-row__text {
-  min-width: 0;
-  flex: 1;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  font-size: var(--q-row-secondary);
-  color: var(--q-faint);
-}
-.q-row__second .q-status {
-  flex: 1;
-}
-.q-row__time {
-  flex: none;
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: var(--q-meta);
-  font-variant-numeric: tabular-nums;
-  color: var(--q-faint);
-}
-.q-row.is-unread .q-row__title {
-  color: var(--q-ink);
-  font-weight: 600;
-}
-.q-row.is-unread .q-row__text {
-  color: var(--q-ink-2);
-}
 .q-mark {
   position: relative;
   display: grid;
@@ -468,11 +374,6 @@
 :is(.row, .chat__head, .inspector) .team-tag--manager.has-pc,
 .team-tag--manager.has-pc {
   color: var(--pc);
-}
-.team-tag__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* A provider, as its mark in the brand's own colours: its dark variant on a dark page. */
 .provider-icon {

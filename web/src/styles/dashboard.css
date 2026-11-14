@@ -72,11 +72,6 @@
   width: 20px;
   height: 20px;
 }
-.dash-stale {
-  margin: 0 var(--q-gutter) var(--space-xs);
-  color: var(--tone-ask);
-  font-size: var(--text-xs);
-}
 
 /* Filters: project chips and the provider menu, in one scrolling row. */
 .dash-filters {

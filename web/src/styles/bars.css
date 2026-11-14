@@ -288,10 +288,6 @@
   gap: var(--space-3xs);
   flex: none;
 }
-.mode-queue.is-on {
-  background: var(--color-selected);
-  color: var(--color-ink);
-}
 .queue-bar {
   display: flex;
   align-items: center;

@@ -627,8 +627,7 @@ a.team-tag--member:hover {
 .hit__chat,
 .preview__title,
 .team-list__who,
-.pins__who,
-.project-option__who {
+.pins__who {
   display: flex;
   align-items: center;
   gap: 6px;
