@@ -1,0 +1,52 @@
+//! Replays `fixtures/kit/live.json`: which live activity contents pass, and
+//! how updates merge.
+use muxscope_kit::live::{self, Content, Update};
+use serde_json::Value;
+use std::path::Path;
+
+fn fixture() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/live.json");
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+}
+
+#[test]
+fn contents_pass_or_fail_as_listed() {
+    let fixture = fixture();
+    let now = fixture["now_ms"].as_i64().unwrap();
+    for case in fixture["valid"].as_array().unwrap() {
+        let content: Content = serde_json::from_value(case["content"].clone()).unwrap();
+        live::validate(&content, now).unwrap_or_else(|error| panic!("{}: {error}", case["name"]));
+        assert_eq!(serde_json::to_value(&content).unwrap(), case["content"], "{}", case["name"]);
+    }
+    for case in fixture["invalid"].as_array().unwrap() {
+        let refused = serde_json::from_value::<Content>(case["content"].clone())
+            .map_err(|error| error.to_string())
+            .and_then(|content| live::validate(&content, now));
+        assert!(refused.is_err(), "{} passed", case["name"]);
+    }
+}
+
+#[test]
+fn updates_merge_as_listed() {
+    for case in fixture()["merges"].as_array().unwrap() {
+        let base: Content = serde_json::from_value(case["base"].clone()).unwrap();
+        let update: Update = serde_json::from_value(case["update"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(live::merge(&base, &update)).unwrap(), case["result"]);
+    }
+}
+
+#[test]
+fn content_keys_are_single_words() {
+    // The widget decodes with plain Codable: no key strategy, no CodingKeys.
+    fn walk(value: &Value) {
+        match value {
+            Value::Object(map) => map.iter().for_each(|(key, value)| {
+                assert!(key.bytes().all(|b| b.is_ascii_lowercase()), "{key}");
+                walk(value);
+            }),
+            Value::Array(list) => list.iter().for_each(walk),
+            _ => {}
+        }
+    }
+    fixture()["valid"].as_array().unwrap().iter().for_each(|case| walk(&case["content"]));
+}

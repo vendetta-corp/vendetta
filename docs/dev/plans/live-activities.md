@@ -21,29 +21,40 @@ starts either.
 
 ## Content schema
 
-Typed, small, no free-form SwiftUI, no markup. Lives in `crates/kit` (`live.rs`:
-types, bounds, validation) with its wire shape in `crates/app-wire`, so Swift and TS get
-generated types and the worker, messaging, and plugins validate with one function.
+Typed, small, no free-form SwiftUI, no markup: `crates/kit/src/live.rs` (types, bounds,
+`validate`, `merge`), cases in `fixtures/kit/live.json`. The worker, messaging, and the
+widget's tests share it. It is the activity's `content-state` as is: every key one
+lowercase word and every time integer milliseconds, so the widget's hand-written
+`Codable` struct decodes it with no key or date strategy.
 
 ```
-LiveContent {
-  title: String            // ≤ 40 chars, required
-  subtitle?: String        // ≤ 60
-  status?: {text ≤ 20, tone: ask|alarm|ok|accent|muted}   // the badge
-  progress?: {value, total}                                  // 0 ≤ value ≤ total ≤ 10_000
-  timer?: {ends_ms} | {starts_ms}                            // countdown / count-up, run on the phone
-  counters?: [{label ≤ 12, value ≤ 8}]                       // at most 3
-  icon?: {symbol}           // the plugin UI symbol list; unknown → box
-  tone?: tone               // accent of the island
+Content {
+  title                       // ≤ 40 chars
+  subtitle?                   // ≤ 60
+  status?   {text ≤ 20, tone?}                 // the badge
+  progress? {value, total}                     // 0 ≤ value ≤ total, 1 ≤ total ≤ 10 000
+  timer?    {ends} | {starts}                  // ms; count down / up on the phone, within 8 h
+  counters? [{label ≤ 12, value ≤ 8}]          // at most 3
+  icon?                       // an SF Symbol name; unknown draws a square
+  tone?                       // ask | alarm | ok | accent | muted
+  summary?  {needs, working, ready}            // the status activity only
+  topic?                      // the chat a tap opens; messaging sets it
 }
+Attributes {kind: status | agent, key}         // attributes-type "MuxscopeActivity"
 ```
 
-- Tones and symbols are plugin UI's (`docs/dev/plugin-ui.md`); the widget maps them to
-  Quiet's colours and SF Symbols, as the app does.
-- No images this round: a widget cannot fetch, and sharing files means an App Group on
-  the widget's App ID (an owner portal step). Symbols cover the coach. (**Decide** D6.)
+- Encoded content is at most 2 KB, so a push stays well under APNs's 4 KB.
+- No images: symbols only (D6).
 - Timers run locally (`Text(timerInterval:)`), so a countdown costs no pushes.
-- Encoded size is checked against APNs's 4 KB live-activity payload with room for `aps`.
+
+### App frames
+
+- App → server `live {start?, activities: [{key, token?}]}`: the device's push-to-start
+  token and every activity iOS still shows with its update token, hex. Sent on connect
+  and whenever any of them changes; it replaces what the server held for the device.
+  An activity the server started that the list lacks has ended on the phone (swiped
+  away or by iOS).
+- `features.live_activities: true` says the server takes it.
 
 ## Agents publishing: `muxscope live`
 
@@ -92,11 +103,9 @@ Muted agents count only while they need the owner.
 
 New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type.
 
-- Tokens on the device record (`app_devices`): `live_start_token` (push-to-start, one
-  per device and attributes type) and `live_tokens {activity_id → update token}`. New
-  app frames: `live_token {kind:"start"|"update", token, activity?}` and `live_ended
-  {activity}` (the owner swiped it away). `docs/app-protocol.md` documents them; old
-  app builds just never send them.
+- Tokens on the device record (`app_devices`), from the `live` frame: the push-to-start
+  token and each activity's key, kind, id, start, and update token, so a restart
+  still updates and ends what the phone shows.
 - The status content comes from what messaging already keeps for the app: chat states,
   open questions and approvals with their text, topics. The ordering matches the
   dashboard's Needs you lane (oldest question first). Agent content comes from the
@@ -110,7 +119,7 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
   input-push-token}`, times in seconds since 1970. Start needs `event`, `alert`,
   `attributes-type`, and `attributes`; `input-push-token: 1` makes iOS 18+ hand the
   new activity's update token to the app (before 18 it always does). `sound` sits
-  inside `alert`, given only when something needs the owner. `content-state` must
+  inside `alert`; live pushes never sound, since the question's own notice does. `content-state` must
   decode with plain `Codable`, so the widget's `ContentState` is a hand-written
   Foundation struct with integer millisecond times (never `Date`), checked against the
   kit's fixtures. Payloads stay under APNs's 4 KB. `410`/`BadDeviceToken` drops that token, as now.
@@ -148,9 +157,8 @@ the app next connects (stale-date and the 8 h limit bound the damage).
 - App: `NSSupportsLiveActivities` and `NSSupportsLiveActivitiesFrequentUpdates` in
   Info.plist; `Model/LiveActivities.swift` watches `pushToStartTokenUpdates`,
   `activityUpdates`, and each activity's `pushTokenUpdates` and state, sends
-  `live_token`/`live_ended`, and resends tokens on every connect. A Settings row: Live
-  Activities on/off (and D1's choice if the owner wants it there). iOS's own per-app
-  switch in Settings also turns them off.
+  the `live` frame on every connect and change. iOS's own per-app Live Activities
+  switch turns them off; the app adds none.
 - Tap: `widgetURL` to `muxscope://topic/ID`, handled as today.
 
 ### Signing and CI: what's needed
