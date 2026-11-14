@@ -1,262 +1,215 @@
-# Plugin UI (design draft)
+# Plugin UI
 
 Plugins put buttons and pages into the apps as data. The apps draw them with their
 own native pieces; no plugin code, HTML, or script ever reaches a device. The first
-user is the dashboard, which leaves the core and becomes `plugins/dashboard`.
+user is the dashboard: `plugins/dashboard` builds the Overview page from the worker's
+`overview`, and the core keeps only the generic slot, page, and element machinery.
+
+The model assumes no browser: every kind is drawable by the web, iOS, and a terminal
+client (the TUI, once it is its own app): layouts are rows, columns, and pages; colours
+are tones; motion is optional; text is plain.
 
 ## Slots
 
-A slot is a place in the apps that takes contributions. Each app knows its slots;
-a contribution for a slot an app doesn't know is skipped.
+A slot is a place in the apps that takes contributions. A contribution for a slot an
+app doesn't know is skipped.
 
-| Slot | Where | Context passed with a click |
+| Slot | Where | Context sent with a click |
 |---|---|---|
-| `nav` | Sidebar beside Chats (web), tab bar / sidebar (iOS); where Overview sits now | none |
-| `chat_menu` | A chat's actions menu: chat row, chat header, a card's menu | `{topic, conversation_key}` |
+| `nav` | Sidebar (web), tab bar or sidebar (iOS), where Overview sat | none |
+| `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
 | later: `project_page`, `chat_header`, `settings`, `connections`, `new_project`, `people` | as named | the project, the chat, or nothing |
 
-A contribution:
+A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
 
-```json
-{"id": "overview", "slot": "nav", "label": "Overview", "icon": {"symbol": "grid"},
- "badge": 3, "home": true, "modes": ["advanced"], "order": 10,
- "on": {"page": "overview"}}
-```
-
-- `icon` is the providers' icon (`symbol` from one shared list, or a small PNG/SVG
-  data URL drawn as an image). `badge` a number the plugin keeps current.
-- `home: true` (nav only): the desktop's main area shows this page when no chat is
-  open. The first such wins; with none, home is the chat list as in Simple mode.
-- `modes`: `simple`, `advanced`; default both. `when` (chat_menu only):
-  `{live?, providers?}` narrows which chats show it.
-- `on` is what a click does, one of:
+- `icon` `{symbol}` from the providers' list plus `grid`, `plus`, `team`, `list`, `bell`;
+  draw any other as `box`. `badge` a count the plugin keeps current.
+- `home: true` (`nav`): the desktop's main area shows this page when no chat is open.
+  The first such wins; without one (the dashboard plugin off), home is the chat list.
+- `modes`: `simple`, `advanced`; default both. `order` sorts within a slot (then id).
+- `when` (`chat_menu`): `{live?: bool}` narrows which chats show it.
+- `on`, what a click does, one of:
   - `{page: ID}` opens one of the plugin's pages.
-  - `{navigate: ROUTE}` opens an app page: `chat {topic}`, `terminal {topic}`,
-    `new_agent {project?}`, `schedules`, `schedule {id}`, `tasks`, `task {id}`,
-    `project {name, person?}`, `settings {section?}`, `home`. Unknown route: skipped.
-  - `{action: NAME, args?}` calls the plugin (below); its reply may carry a
-    `notice` text and an `on` to follow (navigate or page).
-  - `{filter: {FACET: [VALUES]}}` (pages only) sets the page's client filter.
-  - `{open_url: URL}` (`https:` only) opens the browser after showing its host.
+  - `{navigate: ROUTE}` opens an app page, ROUTE one of `{chat: {topic}}`,
+    `{terminal: {topic}}`, `{new_agent: {project?}}`, `{schedules: {}}`, `{schedule: {id}}`,
+    `{tasks: {}}`, `{task: {id}}`, `{project: {name, person?}}`, `{settings: {}}`,
+    `{home: {}}`. An unknown route skips the node.
+  - `{action: NAME}` calls the plugin with the arguments it published (below). The
+    reply may carry a `notice` text to show and an `on` (navigate or page) to follow.
+  - `{filter: {FACET: [VALUES]}}` (pages only) sets those facets of the page's filter.
 
 ## Pages
 
-A page is a flat map of keyed nodes and a root:
+A page is `{version: 1, title, root, nodes: {KEY: node}}`: a flat map of keyed nodes.
+Every node has `kind`; a layout has `children` (keys). Any node may set
+`show: "wide"|"narrow"`, `facets {ID: [values]}` and `search [texts]` (for filtering),
+and `required: true`.
 
-```json
-{"version": 1, "title": "Overview", "root": "top",
- "nodes": {
-  "top":   {"kind": "stack", "children": ["head", "filters", "lanes", "strip"]},
-  "head":  {"kind": "header", "title": "Overview", "subtitle": "2 need you",
-            "search": "q", "trailing": ["new"]},
-  "new":   {"kind": "button", "label": "New agent", "icon": {"symbol": "plus"},
-            "style": "primary", "show": "wide", "on": {"navigate": {"new_agent": {}}}},
-  "filters": {"kind": "filter_bar", "facets": [
-     {"id": "project", "style": "chips", "options": [{"value": "muxscope", "label": "muxscope", "project": {"name": "muxscope"}}]},
-     {"id": "provider", "style": "menu", "label": "Provider", "options": [...]},
-     {"id": "team", "style": "menu", "label": "Team", "options": [...]}]},
-  "lanes": {"kind": "lanes", "children": ["needs", "working", "ready", "ended"],
-            "open": "working", "animate": "move"},
-  "needs": {"kind": "lane", "title": "Needs you", "count": "visible", "tone": "ask",
-            "empty": "Nothing waiting", "children": ["c:conv-1"]},
-  "c:conv-1": {"kind": "agent", "style": "card", "agent": {...},
-            "facets": {"project": ["muxscope"], "provider": ["claude"], "team": ["t9", "t2"]},
-            "search": ["Fix login", "muxscope", "claude", "Which branch?"]}
- }}
-```
+### Layouts
 
-### Layouts (have `children`)
-
-| Kind | Draws | Narrow screens |
+| Kind | Fields | Draws |
 |---|---|---|
-| `stack` | children in a column (`axis: "row"` for a row) | same |
-| `lanes` | `lane` children as columns side by side | swipeable pages under tabs with counts, opening on `open` |
-| `lane` | a titled column with `count`, `tone`, `empty` | a page |
-| `list` | rows, with `empty` | same |
-| `grid` | cards in columns of `min_width` | fewer columns |
-| `sections` | titled groups (`section` children) | same |
-| `tabs` | `tab` children, one shown | same |
+| `stack` | `axis` (`column`, `row`), `style` (`strip` for a footer bar) | children in order |
+| `lanes` | `open` (a lane key), `animate: "move"` | `lane` children side by side; narrow: pages to swipe under tabs with counts, opening on `open`; arrows move between cards, Enter opens, `t` the terminal, 1–3/`a`/`d` answer, `/` searches, Escape clears it |
+| `lane` | `id`, `title`, `tab_title?`, `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
+| `list` | `title?`, `empty?` | rows; nothing when empty and no `empty` |
+| `grid` | `min_width` (in characters) | cells; fewer columns when narrow |
+| `sections` / `section` | `title` | titled groups |
+| `tabs` / `tab` | `title` | one shown |
 
 ### Elements
 
 | Kind | Fields |
 |---|---|
-| `header` | `title`, `subtitle`, `search` (a search field bound to the page's query), `trailing` (child keys) |
+| `header` | `title`, `subtitle` (wide only), `search: true` (the page's query field), `trailing` (keys). Narrow, with a `filter_bar` on the page, it adds a Filter button opening the bar in a sheet. |
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
-| `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm` (a sentence asked first) |
-| `row` | `title`, `subtitle`, `trailing`, `leading` (icon or `project`), `tone`, `on` |
-| `notice` | `kicker`, `text`, `tone`, `project`, `on` |
-| `filter_bar` | `facets`: `{id, label, style: chips\|menu, options: [{value, label, project?, provider?, chat?}]}` |
-| `empty` | `title`, `text`, `on`/`label` |
-| `agent` | `style` (`card`, `row`), `agent`: the overview's agent fields (`id`, `conversation_key`, `topic`, `title`, `provider`, `project`, `state`, `detail`, `updated_ms`, `peek`, `todo`, `schedule`, `kept`, `ephemeral`, `deletes_ms`) |
-| `usage` | none: the app's own usage summary |
+| `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first) |
+| `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?` |
+| `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
+| `filter_bar` | `facets: [{id, label, style: chips\|menu, options: [{value, label, project?, provider?}]}]` |
+| `empty` | `title`, `text?` |
+| `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on}]` |
+| `usage` | none: the app's usage summary |
 
-Any node may set `show: "wide"|"narrow"`, `facets` and `search` (for filtering), and
-`required: true`.
-
-**The `agent` element is the app's own agent card.** The plugin says which agent and
-what it knows; the app adds what it already holds from its chat state: the provider
-mark, the state glyph, the open question's or approval's answer buttons (the owner's
-press, through the app's existing question path), the running tool line, the team
-badge, and the Open chat / Terminal / Show team / Stop / Resume actions with their
-confirmations. The plugin cannot answer, stop, or resume anything through it.
-
-**Tones and colours are references**, never colour values: `tone` is `ask`, `alarm`,
-`ok`, `accent`, `muted`; `project {name, person?}` takes the project's colour the
-app already keeps. Theme and accent are the app's.
+- `spans`: inline parts, each `{text, tone?, mono?, faint?}` or `{time: MS, style: run|due|age,
+  all_day?, zone?}`, a time the app words and keeps current (a run's "14:30", a task's
+  due, an age).
+- `project {name, person?}` draws the project's colour mark and takes its colour from
+  the app's own colours. `tone`: `ask`, `alarm`, `ok`, `accent`, `muted`. Theme and accent
+  are the app's.
+- **The `agent` element is the app's own agent card.** `agent` is the overview's entry
+  as the plugin read it; messaging turns it into the app's `OverviewAgent` (clean
+  title, app state, `topic` from its chats, `todo` from the chat's plan) on the way to
+  each device. The app adds what it holds from the chat: the state glyph, provider
+  mark, running tool, team badge, the open question's or approval's answers (with
+  `answers`; the owner's press, through the app's question path), and Open chat,
+  Terminal, Stop, and Resume with their confirmations. `actions` are the plugin's
+  extra buttons, such as Show team. The plugin cannot answer, stop, or resume.
 
 ### Versions and unknown kinds
 
-`features.plugin_ui` is the layer's version (1); without it apps show no slots. A
-page's `version` names the schema it was written for. An app skips a node of an
-unknown kind, field value, or route, with its subtree; a skipped node marked
-`required` makes the app show "Update the app to see this page" instead of the
-page. New kinds and fields are additions within a version; a breaking change is a
-new version, which the worker serves only to apps that report it.
+`features.plugin_ui` is the layer's version (1); without it apps show no slots. An app
+skips a node of an unknown kind or route, with its subtree; a skipped node marked
+`required` shows "Update the app to see this page" in place of the page. New kinds and
+fields are additions within a version.
 
 ## Client state
 
-What a viewer narrows or scrolls stays on their device and never reaches the plugin:
+Filters, focus, scroll, the open lane, and cards answered here stay on the device and
+never reach the plugin. A filter is `{facets: {ID: [values]}, query}`, kept per device
+per page. A node with `facets` passes when, for each facet with picks, its values meet
+them; a node with `search` passes when the query is empty or found in one of its texts
+(the kit's folding search). Nodes without them always pass. Layouts hide nodes that
+fail; `count: "visible"` counts what passes; `empty` shows when nothing does. The kit
+holds this (`ui::visible`) and the patch (`ui::apply`), for every app.
 
-- **Filters**: each facet's picked values and the search query, kept per device per
-  page (as the dashboard keeps its filter today). A node passes when, for each facet
-  with picks, its `facets[id]` has one of them, and the query is found in its `search`
-  texts (the kit's folding search). Layouts hide nodes that don't pass; `count:
-  "visible"` counts what passes; `empty` shows when nothing does. The team filter at
-  any depth works because the plugin lists every manager above a chat in its `team`
-  facet.
-- **Focus, scroll, the open tab or lane**, and cards answered and collapsed here.
-
-Plugin-side state that differs per person comes free: each person's worker runs its
-own plugins. A page that needs state per device asks for it with an `action`.
+Per-person state needs nothing: each person's worker runs its own plugins.
 
 ## Data flow
 
 ```
-plugin --ui_set--> worker --ui event--> messaging --ui_page/ui_patch--> app
+plugin --ui_set_page--> worker --ui event--> messaging --ui_page/ui_patch--> app
 app --ui_action--> messaging --ui_call--> worker --ui_call event--> plugin
 ```
 
-**Plugin → worker** (supervised plugins, like `set_providers`):
+### Plugin and worker (`docs/protocol.md`, "Plugin UI")
 
-| Method | Does |
+| Method | Caller | Does |
+|---|---|---|
+| `ui_set_contributions {contributions}` | supervised plugins | Replaces this plugin's (at most 16). |
+| `ui_set_page {page, title, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin). |
+| `ui_remove_page {page}` | supervised plugins | Removes it. |
+| `ui_contributions {}` | any | `{version, contributions}`, each with its `plugin`. |
+| `ui_page {plugin, page, since?}` | any | `{rev, patches}` since `since`, or `{rev, title, root, nodes}`. |
+| `ui_call {plugin, page?, node, context?}` | any | The plugin's reply; 10 s, never resent. |
+| `ui_take {call}` / `ui_reply {call, result?, error?}` | the owning plugin | `{call, page?, node, action, args, context}`, once; then its answer. |
+
+The plugin always sends the whole page. The worker checks it (ids a lowercase word,
+4,000 nodes, 16 KiB a node, 2 MiB a page, keys at most 200 bytes, children naming
+nodes that exist), compares it node by node by key, and when anything changed raises
+`rev` and keeps the patch `{rev, set: {KEY: node|null}, root?, title?}`, the last 64 per
+page. Everything a plugin published ends with its connection. Events: `ui {plugin}`
+(topic `ui`) and `ui_call {call, plugin}` (topic `ui_calls`).
+
+`ui_call` looks the node up in what the plugin published (a contribution by id, or a
+page node) and passes its `on.action` and `args` as published, so a caller names a node
+and can't forge an action or its arguments. One call per node at a time (`ui_busy`);
+past 10 s `ui_timeout`; its plugin gone, `ui_gone`. The call registry is the provider
+calls' (`src/plugin_calls.rs`).
+
+### Messaging and the app (`docs/app-protocol.md`, "Plugin UI")
+
+- `ui {version, contributions}`: right after `snapshot` or `welcome`, and on change.
+- `ui_open {request, plugin, page}` → `ui_page {request, plugin, page, rev, title,
+  root, nodes}` (or `{request, plugin, page, gone: true}`), then `ui_patch {plugin, page,
+  rev, set, root?, title?}` while it stays open. A patch whose `rev` isn't one past the
+  client's means a gap: open again. `ui_close {plugin, page}` stops them; so does the
+  connection ending. A page that goes sends `ui_page {plugin, page, gone: true}`.
+- Messaging keeps one copy of each page with its `agent` nodes made the app's, its own
+  `rev` and patch log, and diffs again when chats change (a todo, a chat linked), so
+  devices get patches that way too. Patches go to connections with the page open,
+  outside the replayed event log.
+- A key is a node's identity: the same key elsewhere is the same node moved, which
+  `animate: "move"` layouts animate (FLIP on the web, matched geometry on iOS, nothing in
+  a terminal).
+- `ui_action {request, plugin, page?, node, context?}` → `ui_action_result {request, ok,
+  notice?, on?, message?}`. Messaging checks `context.topic` is a chat of this person's
+  and adds its `conversation_key`.
+
+## The dashboard page
+
+`plugins/dashboard` subscribes to `agents`, `project_files`, and `tasks`, reads
+`overview` and `teams` (at most every 300 ms, and each minute), and publishes page
+`overview` and the `nav` contribution `overview` (`label: "Overview"`, `icon: grid`,
+`home`, `modes: [advanced]`, `badge`: agents needing you). Nodes:
+
+| Key | Node |
 |---|---|
-| `ui_set_contributions {contributions}` | Replaces this plugin's contributions (at most 16). |
-| `ui_set_page {page, title, root, nodes}` | Replaces one page (at most 8 per plugin). |
-| `ui_remove_page {page}` | Removes it. |
-| `ui_take {call}` / `ui_reply {call, result?, error?}` | An action, as `provider_take`/`provider_reply`. |
-
-The plugin always sends the whole page; it never diffs. The worker validates it
-(kinds are open, but sizes are not: 4,000 nodes, 16 KiB a node, 2 MiB a page,
-unknown fields dropped), compares it node by node with the last one by key, and
-when anything changed raises `rev` and keeps the patch: `{rev, set: {KEY: node|null},
-root?, title?}`. It keeps the last 64 patches per page. Contributions and pages end
-with the plugin's connection, as providers do.
-
-**Worker → messaging.** Event `ui {plugin, page?, rev?}` (topic `ui`). Messaging
-reads `ui_contributions {}` or `ui_page {plugin, page, since?}`, which answers the
-patches since `since` or, when they're gone, the whole page.
-
-**Messaging → app**, on the app connection, outside the replayed event log:
-
-- `ui {version, contributions}` in each snapshot and `welcome`, and as an event on
-  change, each contribution tagged with its `plugin`.
-- `ui_open {request, plugin, page}` → `ui_page {plugin, page, rev, title, root,
-  nodes}`; then `ui_patch {plugin, page, rev, set, root?, title?}` frames while it
-  stays open. `ui_close {plugin, page}` stops them; so does the connection ending.
-  A patch whose `rev` isn't one past the client's means a gap: the client opens
-  again. A page that goes sends `ui_page {plugin, page, gone: true}`.
-- A key is the node's identity: the same key in another parent, or another place,
-  is the same node moved. The renderer animates moves of `animate: "move"` layouts
-  (FLIP on the web, matched geometry on iOS), and fades nodes in and out.
-
-**Actions back.** `ui_action {request, plugin, page?, node, context?}`. Messaging
-checks the device's person, and that `context.topic` is a chat this person sees,
-then calls the worker's `ui_call {plugin, page, node, context, caller}`. The worker
-looks the node up in what it holds (a contribution or a page node) and sends the
-plugin the action name and `args` **as the plugin published them**, so a device
-names a node and can't forge an action or its arguments; only `context` comes from
-the app, checked by messaging. The plugin replies within 10 s (`ui_timeout`
-otherwise, never resent); one call per node at a time (`ui_busy`). Replies:
-`{notice?, on?}`.
+| `top` | `stack`: `head`, `notices`, `filters`, `lanes`, `strip` |
+| `head` | `header` "Overview", subtitle the verdict ("2 agents need you · 3 working", "all quiet"), search, trailing `new` |
+| `new` | `button` "New agent", `plus`, primary, wide, `{navigate: {new_agent: {}}}` |
+| `notices` | `list` of `notice:schedule:ID` (failed, uncertain, or recovery run → the schedule) and `notice:file:FOLDER` (a project file waiting → the project) |
+| `filters` | `filter_bar`: `project` (chips, needing you first, then by name), `provider` (menu), `team` (menu: managers with a card, by title; values conversation keys) |
+| `lanes` | `lanes` of `lane:needs` (Needs you, `ask`, footer `coming`), `lane:working`, `lane:ready`, `lane:ended` (Ended today, tab Ended, `count: none`); `open` needs when it has a card, else working |
+| `agent:KEY` | `agent` per conversation (its key, else its id), once, in its live lane; facets `project`, `provider`, `team` (every manager above it, any depth); search: title, detail, project, provider; `answers` in Needs you; a manager's `actions` Show team `{filter: {team: [KEY]}}` |
+| `coming` | `list` "Coming up", narrow: `run:ID` and `task:ID` rows with `run`/`due` times |
+| `strip` | `stack` row, `strip`, wide: `strip:next` (Next: three runs), `strip:today` (Today: count, overdue, two tasks), `usage` |
 
 ## Security
 
-- No plugin code runs in any app: pages are data drawn by the app's own pieces.
-  Text is plain text, never Markdown or markup; images are icons or small data
-  URLs drawn as images; links are app routes or `https:` after showing the host.
-- Only supervised plugins publish; the worker bounds and validates everything,
-  dropping fields it doesn't know.
-- Actions are authorised as provider calls are: the person's own devices, the
-  owning plugin alone answers, arguments fixed by the plugin, context checked by
-  messaging. A shared chat's context reaches only plugins of the chat's viewer.
-- Owner decisions stay the owner's: no element approves, answers, stops, or
-  deletes for the plugin; the agent element's buttons are the app's own.
-- Agent text in pages (titles, peeks, questions) is untrusted and shown as text.
+- No plugin code runs in any app: pages are data drawn by the app's own pieces. Text is
+  plain text, never Markdown or markup; icons are symbols.
+- Only supervised plugins publish; the worker bounds and checks every page.
+- Actions are authorised as provider calls are: this person's callers, the owning plugin
+  alone answers, arguments fixed by the plugin, context checked by messaging.
+- Owner decisions stay the owner's: the agent element's answers, Stop, and Resume are
+  the app's own requests, never a plugin action.
+- Agent text in pages is untrusted and shown as text.
 
-## iOS
+## iOS and terminals
 
-Same data, native views: a SwiftUI renderer maps `lanes` to a paged `TabView` on
-iPhone and side-by-side columns on iPad, `list`/`sections` to `List`, `agent` to
-the existing `AgentCard`, `filter_bar` to the existing chips and menus, tones to
-Quiet's. The kit gets a generic `ui` module (in Rust, used by both apps): page
-store, patch apply, facet filter and search, visible counts. Each app keeps only
-its renderer. Moves animate by node key (`.id(key)` with `matchedGeometryEffect`).
-Until then iOS keeps its native dashboard (decision below).
+iOS renders the same nodes natively: `lanes` as a paged `TabView` on iPhone and columns
+on iPad, `list`/`sections` as `List`, `agent` as the existing `AgentCard`, `filter_bar`
+as the existing chips and menus, tones as Quiet's, through the kit's `ui` module. Until
+that renderer lands, iOS keeps its native dashboard on the kit's `dashboard_lanes`
+(`crates/kit/src/dashboard.rs`, its FFI export): **the one dashboard piece left in core,
+deleted with the iOS renderer.** A terminal client draws lanes as columns or a lane
+switcher, tones as colours, and skips `usage` and animation.
 
 ## Providers
 
-One model: a provider is a contribution with an app element. Mapping:
+One model: a provider becomes a contribution with an app element. Next step:
 
 | Today | In plugin UI |
 |---|---|
-| `set_providers` provider | contribution in slot `connections` with element `provider` (`name`, `description`, `icon`, `origin`, `state`, `flow`, `actions`, `items`, `confirm_off`), drawn exactly as today |
-| `offers.project_source {label}` | contribution in slot `new_project`, `on: {action: "list"}` with the search box |
-| `offers.git_host` | stays a worker-only declaration (not UI) |
-| `items` rows with share switches (People) | slot `people`, element `toggle_row` |
-| `provider_call` / `provider_take` / `provider_reply` | `ui_call` / `ui_take` / `ui_reply`; the same busy, timeout, never-resent rules |
-| `providers` event every few seconds | the `ui` event, event-driven |
+| `set_providers` provider | slot `connections`, element `provider` (`name`, `description`, `icon`, `origin`, `state`, `flow`, `actions`, `items`, `confirm_off`), drawn as today |
+| `offers.project_source {label}` | slot `new_project`, `{action: "list"}` with its search |
+| `offers.git_host` | stays a worker declaration (not UI) |
+| `items` with share switches (People) | slot `people`, element `toggle_row` |
+| `provider_call` / `provider_take` / `provider_reply` | `ui_call` / `ui_take` / `ui_reply` |
+| `providers` reread every 2 s | the `ui` event |
 
-**This spike doesn't migrate providers**; it builds `ui_call` from the provider call
-code so they share one path, and the next step moves GitHub, the worker's admin-given
-providers, and claude-proxy's share items onto these slots and removes
-`set_providers`' UI fields (no compatibility layer).
-
-## Plan (after approval)
-
-1. **Wire and worker**: `crates/protocol` `ui` types; `src/plugin_ui.rs` (contributions,
-   pages, validation, node diff, patch log, `ui_call` sharing the provider call path);
-   control-server methods and the `ui` topic; `docs/protocol.md`.
-2. **Messaging**: `ui` in snapshot/welcome, `ui_open`/`ui_close`/`ui_action`, patch
-   forwarding per connection, `features.plugin_ui`; `app-wire` types; `docs/app-protocol.md`.
-3. **`plugins/dashboard`**: subscribes to agent changes, reads `overview` (debounced,
-   plus every minute), builds the page above (the lanes and facets logic from
-   `crates/kit/src/dashboard.rs`, the verdict, notices, next runs and today's tasks),
-   publishes it and the `nav` contribution (`home`, `badge` = needing you). Shipped in
-   `SHIPPED`, on by default in the example config.
-4. **Kit**: generic `ui.rs` (store, patch, filter, counts) with wasm bindings.
-5. **Web**: a renderer for every kind above, the `nav` and `chat_menu` slots, the
-   lanes keyboard (arrows, Enter, `t`, `/`, 1–3, a, d), FLIP moves; remove
-   `Dashboard.tsx`'s dashboard specifics and `kit/dashboard.ts`; the overview read
-   stays only for project colours.
-6. **Remove core dashboard code**: `crates/kit/src/dashboard.rs` and its wasm export.
-7. **Tests**: worker unit tests (validation, diff, patch log, action lookup), kit
-   tests (filter, team depth, counts), web unit tests per renderer kind; web e2e for
-   dashboard parity on the mock (lanes, moves, filters, search, counts, open chat and
-   terminal, New agent, answers, phone pager); `tests/plugin_ui.py`: an owned worker
-   running the real `muxscope-dashboard` and messaging, a paired client opens the page,
-   a fixture agent changes state and its card moves by patch, a chat_menu action of a
-   scripted plugin round-trips; entries in `tests/map.toml`.
-8. **Docs**: `docs/plugins.md` (writing a page, the dashboard plugin), `docs/dev/apps.md`.
-
-## Decisions for the owner
-
-- **iOS meanwhile**: iOS's dashboard calls the kit's `dashboard_lanes` today. Either
-  keep that one function in the kit for iOS only until its renderer lands (recommended:
-  no iOS change in this spike), or point iOS's native dashboard at the plugin's page
-  through the new kit `ui` module now.
-- **Home**: the plugin's `home: true` page becomes the desktop home; without the
-  dashboard plugin, desktop home is the chat list.
-- **Action arguments**: fixed by the plugin per node (recommended), or allow declared
-  inputs (a text field's value) from the device in a later version.
+This step shares the call registry; the next moves GitHub, the worker's admin-given
+providers, and the Claude proxy's share items onto these slots and drops
+`set_providers`' UI fields.
