@@ -56,12 +56,9 @@ describe("a chat's draft attachments", () => {
     expect(await draftAttachments.load("t2")).toEqual([]);
   });
 
-  it("are named in the chat list by what they are", () => {
-    expect(draftAttachmentsLabel([])).toBeUndefined();
-    expect(draftAttachmentsLabel(["photo"])).toBe("Photo");
-    expect(draftAttachmentsLabel(["photo", "photo", "photo"])).toBe("3 photos");
-    expect(draftAttachmentsLabel(["video"])).toBe("Video");
-    expect(draftAttachmentsLabel(["document", "document"])).toBe("2 files");
-    expect(draftAttachmentsLabel(["photo", "document"])).toBe("2 attachments");
+  it("are counted in the chat list, as iOS words it", () => {
+    expect(draftAttachmentsLabel(0)).toBeUndefined();
+    expect(draftAttachmentsLabel(1)).toBe("1 attachment");
+    expect(draftAttachmentsLabel(3)).toBe("3 attachments");
   });
 });

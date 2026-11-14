@@ -105,12 +105,10 @@ const isDraftAttachment = (a: unknown): a is DraftAttachment => {
   return !!d && typeof d.kind === "string" && typeof d.mime === "string" && d.data instanceof Blob;
 };
 
-/** What a draft's attachments are, for the chat list: "Photo", "3 photos", "Video", "2 files". */
-export function draftAttachmentsLabel(kinds: DraftAttachment["kind"][]): string | undefined {
-  if (!kinds.length) return undefined;
-  const one = kinds.every((k) => k === kinds[0]) ? kinds[0] : undefined;
-  const [single, plural] = one === "photo" ? ["Photo", "photos"] : one === "video" ? ["Video", "videos"] : one === "voice" ? ["Voice note", "voice notes"] : one === "document" ? ["File", "files"] : ["Attachment", "attachments"];
-  return kinds.length === 1 ? single : `${kinds.length} ${plural}`;
+/** What a draft's attachments are, for the chat list, as iOS words it: "1 attachment", "3 attachments". */
+export function draftAttachmentsLabel(count: number): string | undefined {
+  if (!count) return undefined;
+  return count === 1 ? "1 attachment" : `${count} attachments`;
 }
 
 /** Each chat's draft attachments, never sent anywhere until the message is. */
