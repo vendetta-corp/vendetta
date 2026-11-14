@@ -786,6 +786,29 @@ Over a link, the admin asks a person's worker `provider_summaries {}`: their own
 providers' `id`, `name`, `icon`, and `state` (`status`, `account`), never a flow, an offer,
 or a credential. `providers` events on the link make the admin read them again.
 
+## Plugin UI
+
+What supervised plugins put into the apps as data: contributions to slots (the
+sidebar, a chat's menu) and pages of keyed nodes the apps draw with their own pieces.
+The node kinds, slots, and the dashboard's page are in [Plugin UI](dev/plugin-ui.md);
+the worker checks only bounds and structure, so new kinds need no core change.
+
+| Method | Caller | Result |
+|---|---|---|
+| `ui_set_contributions {contributions}` | supervised plugins | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`, known fields only, ids unique. |
+| `ui_set_page {page, title, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin): at most 4,000 nodes of 16 KiB, 2 MiB in all, keys of 1 to 200 bytes, each node with a `kind`, every `children`, `footer`, and `trailing` key a node, every `on` well formed. When it changed, its `rev` rises and the patch is kept. |
+| `ui_remove_page {page}` | supervised plugins | Removes it. |
+| `ui_contributions {}` | any | `{version: 1, contributions}`, each with its `plugin`, by slot, order, plugin, and id. |
+| `ui_page {plugin, page, since?}` | any | `{rev, patches: [{rev, set: {KEY: node\|null}, root?, title?}]}` since `since` while the last 64 reach it, else `{rev, title, root, nodes}`. `ui_page_unknown` once it is gone. |
+| `ui_call {plugin, page?, node, item?, context?}` | any of this user's callers | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB). 10 s (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
+| `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context}`, once. |
+| `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
+
+Everything a plugin published ends with its connection. Events: `ui {plugin}` (topic
+`ui`) when its contributions or a page changed, and `ui_call {call, plugin}` (topic
+`ui_calls`), which its plugin reads with `ui_take`. Provider calls and actions share one
+call registry.
+
 ## Services
 
 Methods a supervised plugin serves for the rest of Muxscope: the worker itself, other

@@ -23,6 +23,7 @@ plugin can ask but never decide.
 | `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `muxscope providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
+| `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`muxscope.TAILNET`, `muxscope-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
@@ -235,6 +236,30 @@ schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
 
 Serving the [`tasks` service](protocol.md#tasks) (`projection`, `task_mutate`, and the
 `tasks` event) makes a plugin the task source every client shows.
+
+### Pages in the apps
+
+A plugin can add buttons and pages to the web and iPhone apps, as data the apps draw
+with their own pieces: no HTML or script of the plugin's reaches them. It **contributes**
+to a slot, `nav` (beside Chats) or `chat_menu` (a chat's actions menu), with
+`ui_set_contributions`, and publishes **pages** of keyed nodes with `ui_set_page`, the
+whole page each time: the worker sends the apps only what changed, and a node that keeps
+its key moves rather than reappearing. A click opens a page, goes to an app page, sets
+the page's filter, or calls the plugin, which reads the call with `ui_take` and answers
+with `ui_reply`; the call carries the arguments the plugin published, never the
+device's.
+
+```python
+call("ui_set_contributions", {"contributions": [
+    {"id": "note", "slot": "chat_menu", "label": "Add note", "on": {"action": "note"}}]})
+call("ui_set_page", {"page": "notes", "title": "Notes", "root": "top", "nodes": {
+    "top": {"kind": "list", "empty": "No notes yet", "children": ["n1"]},
+    "n1": {"kind": "row", "title": "Ship it", "on": {"navigate": {"tasks": {}}}}}})
+```
+
+[Plugin UI](dev/plugin-ui.md) lists the slots, layouts, and elements; [the
+protocol](protocol.md#plugin-ui) the methods; `tests/plugin_ui.py` runs a scripted one, and
+[plugins/dashboard](../plugins/dashboard/src/page.rs) is the Overview.
 
 ## Turning one on
 

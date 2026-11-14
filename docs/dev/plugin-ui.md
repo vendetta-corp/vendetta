@@ -122,7 +122,7 @@ app --ui_action--> messaging --ui_call--> worker --ui_call event--> plugin
 | `ui_remove_page {page}` | supervised plugins | Removes it. |
 | `ui_contributions {}` | any | `{version, contributions}`, each with its `plugin`. |
 | `ui_page {plugin, page, since?}` | any | `{rev, patches}` since `since`, or `{rev, title, root, nodes}`. |
-| `ui_call {plugin, page?, node, context?}` | any | The plugin's reply; 10 s, never resent. |
+| `ui_call {plugin, page?, node, item?, context?}` | any | The plugin's reply; 10 s, never resent. |
 | `ui_take {call}` / `ui_reply {call, result?, error?}` | the owning plugin | `{call, page?, node, action, args, context}`, once; then its answer. |
 
 The plugin always sends the whole page. The worker checks it (ids a lowercase word,
@@ -153,7 +153,7 @@ calls' (`src/plugin_calls.rs`).
 - A key is a node's identity: the same key elsewhere is the same node moved, which
   `animate: "move"` layouts animate (FLIP on the web, matched geometry on iOS, nothing in
   a terminal).
-- `ui_action {request, plugin, page?, node, context?}` → `ui_action_result {request, ok,
+- `ui_action {request, plugin, page?, node, item?, context?}` (`item`: one of a node's `actions`) → `ui_action_result {request, ok,
   notice?, on?, message?}`. Messaging checks `context.topic` is a chat of this person's
   and adds its `conversation_key`.
 
@@ -213,3 +213,10 @@ One model: a provider becomes a contribution with an app element. Next step:
 This step shares the call registry; the next moves GitHub, the worker's admin-given
 providers, and the Claude proxy's share items onto these slots and drops
 `set_providers`' UI fields.
+
+## Validation
+
+Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui` and
+`plugin_calls` tests, `cargo test -p muxscope-dashboard`, `python3 tests/plugin_ui.py`
+(owned worker, real messaging and dashboard plugins, a paired device), and, for the web
+renderer, `bun run test` and `bun run e2e` in `web/`.
