@@ -6,6 +6,7 @@ import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, 
 import { pressQuestion, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
+import { takePageMarks } from "./diff";
 
 /** Each chat's latest turn; an interrupted turn says nothing more. */
 export const turns: Record<string, number> = {};
@@ -133,6 +134,7 @@ export function handleSend(ws: any, frame: J) {
   const refused = sharing.refusal(topic, "shared") ?? (resumesMachine ? undefined : machineRefusal(topic ?? undefined));
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
   if (marks.send(ws, frame)) return;
+  if (takePageMarks(ws, frame)) return;
   const atts = frame.attachments ?? [];
   // An attachment naming an upload goes only once that upload is complete, of its kind.
   for (const a of atts) {
