@@ -180,8 +180,10 @@ alerts live in the worker's memory; restarting it drops them.
 
 On an iPhone, Live Activities show agents on the lock screen and in the Dynamic
 Island, when `[plugins.messaging.app.apns]` is set up. The status activity is always
-there: how many agents need you, work, and are ready, and the agent waiting longest
-with its question or approval (its text only with `preview` on), or "All quiet". It
+there: how many agents need you, work, and are ready, counted as the Overview counts
+them (muted agents too), and the agent waiting longest
+with its question or approval (its text only with `preview` on), else the agent that
+worked most recently, else "All quiet". It
 starts again by itself before iOS's 8-hour limit, and when you open the app and find
 none. Settings → Notifications → Live Activities turns it off on that iPhone, shows
 whether iOS allows them, and says whether the iPhone has registered. An agent can show its own, such as a training's set, progress,

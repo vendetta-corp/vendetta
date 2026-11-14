@@ -59,12 +59,7 @@ fn list<'a>(overview: &'a Value, name: &str) -> &'a [Value] {
 /// A card's key: its conversation, live or ended, so it keeps its place as
 /// it changes lanes.
 fn key(agent: &Value) -> String {
-    let conversation = text(&agent["conversation_key"]);
-    if conversation.is_empty() {
-        text(&agent["id"]).to_owned()
-    } else {
-        conversation.to_owned()
-    }
+    muxscope_protocol::overview::lane_key(agent).to_owned()
 }
 
 /// The title the apps show: clean, else the provider's name.
@@ -174,8 +169,9 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     }
     let leading: HashSet<&String> = managers.values().flatten().collect();
 
-    // The lanes: each conversation once, in its first (live) lane.
-    let mut seen = HashSet::new();
+    // The lanes: each conversation once, in its first (live) lane, as the
+    // status Live Activity counts them.
+    let shown = muxscope_protocol::overview::lanes(overview);
     let mut lanes = Vec::new();
     let mut counts = HashMap::new();
     let mut projects: Vec<(bool, String)> = Vec::new();
@@ -183,7 +179,13 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     let mut leaders: Vec<(String, String)> = Vec::new();
     for (id, name, lane_title, tab_title, state, empty) in LANES {
         let mut cards = Vec::new();
-        for agent in list(overview, name) {
+        let lane = match name {
+            "attention" => &shown.needs,
+            "running" => &shown.working,
+            "ready" => &shown.ready,
+            _ => &shown.ended,
+        };
+        for agent in lane.iter().copied() {
             let card = key(agent);
             let needs = id == "needs";
             let agent_project = text(&agent["project"]).to_owned();
@@ -194,9 +196,6 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
             }
             if !provider.is_empty() {
                 providers.insert(provider.clone());
-            }
-            if card.is_empty() || !seen.insert(card.clone()) {
-                continue;
             }
             let name = title(agent);
             if leading.contains(&card) && !leaders.iter().any(|(k, _)| *k == card) {
@@ -283,7 +282,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     nodes.insert(
         "head".into(),
         json!({"kind": "header", "title": "Overview",
-            "subtitle": verdict(list(overview, "attention").len(), list(overview, "running").len()),
+            "subtitle": verdict(shown.needs.len(), shown.working.len()),
             "search": true, "search_label": "Search agents", "trailing": ["new"]}),
     );
     nodes.insert(
@@ -445,7 +444,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     );
     Built {
         page: json!({"page": PAGE, "title": "Overview", "root": "top", "nodes": nodes}),
-        needs: list(overview, "attention").len(),
+        needs: counts["needs"],
     }
 }
 

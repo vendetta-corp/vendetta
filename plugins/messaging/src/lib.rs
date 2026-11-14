@@ -1025,6 +1025,8 @@ pub(crate) trait Transport: Send {
     /// Every Live Activity the worker lists, each with its chat. Only the app
     /// shows them.
     fn live_activities(&mut self, _activities: &[(router::LiveListed, Option<Destination>)]) {}
+    /// The Overview's live lanes, for the status Live Activity.
+    fn live_status(&mut self, _source: &router::StatusSource) {}
 }
 
 use backend::Backend;

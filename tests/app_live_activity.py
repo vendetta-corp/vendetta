@@ -38,23 +38,61 @@ COACH_TOKEN = '12' * 32
 NEW_TOKEN = '34' * 32
 
 
+def member(name, state, updated_ms, muted=True):
+    """A team member as `overview` lists it: muted, as managers' members are."""
+    return {'id': f'live-{name}', 'title': name, 'provider': 'claude', 'project': 'team', 'state': state,
+            'detail': '', 'updated_ms': updated_ms, 'conversation_key': f'conversation-{name}', 'muted': muted}
+
+
+def lanes(overview):
+    """The Overview's lane counts: each conversation once, in its first lane (muxscope_protocol::overview)."""
+    seen, counts = set(), {}
+    for lane, name in (('needs', 'attention'), ('working', 'running'), ('ready', 'ready')):
+        counts[lane] = 0
+        for agent in overview[name]:
+            key = agent.get('conversation_key') or agent.get('id')
+            if key and key not in seen:
+                seen.add(key)
+                counts[lane] += 1
+    return counts
+
+
 class Worker(StandIn):
-    """The machine stand-in, whose agent works or idles, and its Live Activities."""
+    """The machine stand-in, whose agent works or idles, its Live Activities,
+    and the overview: its agent and a team of muted members, as the worker
+    lists them."""
 
     def __init__(self, path):
         super().__init__(path)
         self.working = False
         self.live = []
+        # The team, beside the machine agent: {name: (state, updated_ms, muted)}.
+        self.team = {}
 
     def agent(self):
         agent = super().agent()
         agent['state'] = 'running' if self.working else 'idle'
         return agent
 
+    def overview(self):
+        with self.lock:
+            team = dict(self.team)
+        own = dict(self.agent(), muted=False)
+        agents = [own] + [member(name, state, at, muted) for name, (state, at, muted) in team.items()]
+        lists = {'attention': ('question', 'approval'), 'running': ('running', 'starting'), 'ready': ('idle', 'unknown')}
+        out = {name: [a for a in agents if a['state'] in states] for name, states in lists.items()}
+        out['attention'].sort(key=lambda a: a['updated_ms'])
+        for name in ('running', 'ready'):
+            out[name].sort(key=lambda a: -a['updated_ms'])
+        out['ended'] = []
+        return out
+
     def answer(self, method, params, connection, counter):
         if method == 'live':
             with self.lock:
                 return {'activities': list(self.live)}
+        if method == 'overview':
+            return self.overview()
         return super().answer(method, params, connection, counter)
 
 
@@ -207,16 +245,50 @@ def main():
             assert body['aps']['dismissal-date'] == (ended_ms + 300_000) // 1000, body
             print('PASS an ended activity ends with its dismissal')
 
-            # The agent starts work: the status says so, at low priority, once the gap has passed.
+            # The agent and a muted team start work, beside 30 ready (21 of them muted): the
+            # status counts what the Overview's lanes count, within the 20 s window.
+            base = int(time.time() * 1000)
+            team = {f'member {n}': ('idle', base - 100_000 - n, n <= 21) for n in range(1, 30)}
+            team.update({'member a': ('running', base - 3_000, True), 'member b': ('running', base - 2_000, True),
+                         'member c': ('running', base - 1_000, True)})
             seen = len(apns.live())
+            with worker.lock:
+                worker.team = team
             worker.working = True
+            changed = time.monotonic()
             worker.emit('agents')
             path, headers, body = apns.next(seen, 'the working status', timeout=40)
+            assert time.monotonic() - changed <= 25, 'the change took longer than the 20 s window'
             assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
+            state = body['aps']['content-state']
             assert body['aps']['event'] == 'update', body
-            assert body['aps']['content-state']['summary'] == {'needs': 0, 'working': 1, 'ready': 0}, body
-            assert body['aps']['content-state']['topic'] == chat['id'], body
-            print('PASS work updates the status activity at priority 5')
+            assert state['summary'] == {'needs': 0, 'working': 4, 'ready': 29}, state
+            assert state['summary'] == lanes(worker.overview()), (state, lanes(worker.overview()))
+            # The most recently active working agent, muted or not; the machine agent
+            # started first in the overview's order only if it is the newest.
+            assert state['title'] == worker.overview()['running'][0]['title'], state
+            assert state['subtitle'] == '4 agents working', state
+            print('PASS work, muted members included, updates the status with the Overview\'s counts at priority 5')
+
+            # A muted member asks: at once, at priority 10, counted as needing the owner.
+            seen = len(apns.live())
+            with worker.lock:
+                worker.team['member b'] = ('question', base, True)
+            changed = time.monotonic()
+            worker.emit('agents')
+            path, headers, body = apns.next(seen, 'the asking status', timeout=20)
+            assert time.monotonic() - changed <= 8, 'a new question waited for the gap'
+            state = body['aps']['content-state']
+            assert headers['apns-priority'] == '10', headers
+            assert state['summary'] == {'needs': 1, 'working': 3, 'ready': 29}, state
+            assert state['summary'] == lanes(worker.overview()), state
+            assert state['title'] == 'member b' and state['status']['text'] == 'Question', state
+            print('PASS a muted member\'s question reaches the status at once, at priority 10')
+
+            # Back to the machine agent alone, idle: the counts follow.
+            with worker.lock:
+                worker.team = {}
+            worker.emit('agents')
 
             # APNs disowns the status token: the server forgets that activity, and starts another.
             apns.statuses[STATUS_TOKEN] = 410

@@ -81,8 +81,8 @@ muxscope live end [--after 5m]
 ## Status activity: when it runs
 
 Always on (owner, 2026-11-14: "I want them to just appear always"): "All quiet" when
-nothing happens, never ended on quiet. Muted agents count only while they need the
-owner. Settings → Notifications → Live Activities turns it off per device (`status` in
+nothing happens, never ended on quiet. It counts what the Overview's lanes count
+(owner, 2026-11-15: muted only means no sound), muted agents included. Settings → Notifications → Live Activities turns it off per device (`status` in
 the `live` frame).
 
 - Starts with **push-to-start** (iOS 17.2+), so it works with the app closed; in the
@@ -107,9 +107,12 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
 - Tokens on the device record (`app_devices`), from the `live` frame: the push-to-start
   token and each activity's key, kind, id, start, and update token, so a restart
   still updates and ends what the phone shows.
-- The status content comes from what messaging already keeps for the app: chat states,
-  open questions and approvals with their text, topics. The ordering matches the
-  dashboard's Needs you lane (oldest question first). Agent content comes from the
+- The status counts the Overview's lanes: the router rereads the worker's `overview`
+  after agents change (at most every 2 s, at least each minute) and splits it with
+  `muxscope_protocol::overview::lanes`, the rule the dashboard plugin draws its lanes
+  with (each conversation once, in its first lane). The title is the agent waiting
+  longest, with its question or approval text from the chat, else the most recently
+  active working agent, else "All quiet". Agent content comes from the
   worker's `live` event; messaging maps the conversation to the chat's topic for the tap.
 - One coalescer per device and activity: last content, last sent, next allowed send,
   priority wanted, a 1 s tick. It owns the 8 h rotation and the end delay.

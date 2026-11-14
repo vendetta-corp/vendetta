@@ -58,7 +58,7 @@ mod alerts;
 mod chats;
 #[path = "live.rs"]
 mod live;
-pub(crate) use live::Listed as LiveListed;
+pub(crate) use live::{Listed as LiveListed, StatusAgent, StatusSource};
 #[path = "commands.rs"]
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
@@ -1899,6 +1899,7 @@ impl Router {
         self.apply_events();
         self.deliver_alerts();
         self.deliver_live();
+        self.deliver_overview();
         self.deliver_notes();
         self.deliver_receipts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;

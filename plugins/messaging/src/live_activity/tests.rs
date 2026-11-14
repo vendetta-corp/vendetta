@@ -164,7 +164,6 @@ fn activities_end_with_their_dismissal_and_restart_before_8_hours() {
 fn the_status_activity_is_always_on_and_restarts_when_gone() {
     let quiet = crate::app::live::StatusLive {
         content: status(0, 0, "t1"),
-        active: false,
     };
     let want = status_wanted(quiet);
     assert!(want.active);
@@ -317,7 +316,6 @@ fn a_device_with_the_status_switch_off_gets_its_status_activity_ended() {
     let wanted = [
         status_wanted(crate::app::live::StatusLive {
             content: status(1, 0, "t1"),
-            active: true,
         }),
         wanted(
             "agent:coach",

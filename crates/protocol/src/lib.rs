@@ -10,6 +10,7 @@ mod host_tmux;
 mod keys;
 mod master;
 mod messages;
+pub mod overview;
 mod pages;
 pub mod pane;
 mod photo;
