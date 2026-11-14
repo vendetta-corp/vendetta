@@ -4,8 +4,8 @@ pub(crate) use muxscope_ui_common::preview::*;
 
 /// A pane's screen, captured for the preview.
 pub(crate) fn capture(
-    hosts: &crate::host::Hosts,
-    location: &crate::host::TerminalRef,
+    hosts: &crate::tui_host::Hosts,
+    location: &crate::tui_host::TerminalRef,
 ) -> anyhow::Result<Preview> {
     let screen = hosts.screen_at(location)?;
     Ok(Preview::new(

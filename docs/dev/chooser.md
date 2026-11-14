@@ -9,6 +9,7 @@ Rules for the chooser: `src/ui.rs`, the `*_ui.rs` screens, `src/chooser_layout.r
 - `src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
 - `src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`muxscope-protocol`, `muxscope-schedule`, `muxscope-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
 - `src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
+- `src/tui_host.rs`: the chooser's `muxscope_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
 - `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
 - `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.

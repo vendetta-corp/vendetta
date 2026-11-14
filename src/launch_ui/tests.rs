@@ -57,7 +57,7 @@ fn terminal_launches_take_their_project_from_cwd() {
 #[test]
 fn invalid_input_cannot_reach_launch_confirmation() {
     let keys = Keys::default();
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     let mut dialog = Dialog::new("project".into(), "relative".into(), vec![]);
     dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
@@ -158,7 +158,7 @@ fn press(dialog: &mut Dialog, code: KeyCode) -> bool {
     dialog.key(
         KeyEvent::new(code, KeyModifiers::empty()),
         &Keys::default(),
-        &Hosts::new("/unused".into()),
+        &crate::tui_host::tests::hosts("/unused".into()),
     )
 }
 
@@ -328,7 +328,7 @@ fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {
     dialog.key(
         KeyEvent::new(code, KeyModifiers::empty()),
         &Keys::default(),
-        &Hosts::new("/unused".into()),
+        &crate::tui_host::tests::hosts("/unused".into()),
     )
 }
 
@@ -495,7 +495,7 @@ fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     let mut asked = None;
     let opened = launched(&receipt, |key| {
         asked = Some(key.to_owned());
-        Ok(crate::host::TerminalRef::new(
+        Ok(crate::tui_host::TerminalRef::new(
             "host,1".into(),
             "$1:@2.%3".into(),
         ))
@@ -557,7 +557,7 @@ fn a_manager_without_its_brief_says_so_and_never_launches_again() {
 #[test]
 fn cancelled_review_and_uncertain_result_do_not_dispatch() {
     let keys = Keys::default();
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     assert!(!dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),

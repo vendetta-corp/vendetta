@@ -1006,7 +1006,7 @@ fn deletion_scope_enumerates_all_descendants_without_prefix_matches() {
         vec!["%1", "%2"]
     );
 }
-use crate::host::tests::panes;
+use crate::tui_host::tests::panes;
 
 #[test]
 fn master_first_in_every_sort_preserves_navigation() {
@@ -1188,7 +1188,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
 
 #[test]
 fn focus_master_preserves_pending_mutations_and_their_receipts() {
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     for kind in 0..3 {
         let mut app = App::new(Config {
             view: View::All,
@@ -1492,7 +1492,7 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     let screen = rendered(&mut app, 200, 50);
     assert!(screen.contains("▸ ≡ muxscope.toml  Trusted"), "{screen}");
     // Enter shows what it declares, its schedule in words, and the action.
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     assert_eq!(app.open_selected(hosts), None);
     assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
     let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
@@ -1606,7 +1606,7 @@ fn the_projects_view_lists_projects_and_the_selected_ones_agents() {
 
 #[test]
 fn enter_on_a_project_goes_into_its_agents_and_one_with_none_opens() {
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     let mut app = projects_fixture();
     app.selected = 0;
     assert!(app.opens_agents());
@@ -2517,7 +2517,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
     assert_eq!(archives(&app), 0);
     // Opened from the overview by name, it shows again for this chooser.
     let entry = app.history[0].clone();
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     let opened = app.open_overview(
         crate::overview_ui::Entry::Agent {
             pid: entry.pid,
@@ -2553,7 +2553,7 @@ fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
         &entry.process_start,
         &entry.session_id,
     );
-    let hosts = &Hosts::new("/unused".into());
+    let hosts = &crate::tui_host::tests::hosts("/unused".into());
     // Enter selects its history row, where Enter restores it.
     let opened = app.open_overview(crate::overview_ui::Entry::Ended(key.clone()), hosts);
     assert!(opened.is_none() && !app.hide_exited && app.focus == Focus::History);

@@ -3,7 +3,7 @@
 //! beside it, or alone on a compact terminal. Both are reread when agents,
 //! history, tasks, or the canvas change; the app and web client render the
 //! same snapshots.
-use crate::host::TerminalRef;
+use crate::tui_host::TerminalRef;
 use crate::{
     canvas_ui::{self, Board, Canvas, Gesture, Move, Spot},
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
@@ -318,11 +318,11 @@ impl Drop for Screen {
 
 impl Screen {
     pub(crate) fn new(
-        hosts: crate::host::Hosts,
+        hosts: crate::tui_host::Hosts,
         standalone: bool,
         wake: Option<mpsc::SyncSender<()>>,
     ) -> Self {
-        let socket = crate::host::Host::socket(&hosts).to_path_buf();
+        let socket = hosts.socket().to_path_buf();
         let socket = socket.as_path();
         let (sender, results) = mpsc::sync_channel(1);
         let (refresh, requests) = mpsc::sync_channel(1);
@@ -2047,7 +2047,7 @@ fn roster(call: &dyn Fn(&str, Value) -> Result<Value, String>) -> Option<team::R
 /// Captures the wanted panes' screens, all of them each round, a round per
 /// interval.
 fn capture(
-    hosts: &crate::host::Hosts,
+    hosts: &crate::tui_host::Hosts,
     wanted: &Mutex<Wanted>,
     shots: &Mutex<HashMap<String, Result<Preview, String>>>,
     stop: &AtomicBool,

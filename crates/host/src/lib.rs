@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub mod client;
 pub mod key;
 pub mod keys;
 pub mod rpc;
