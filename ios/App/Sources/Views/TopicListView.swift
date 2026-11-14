@@ -689,7 +689,7 @@ struct TopicListChrome: ViewModifier {
     /// right, and the padding of the glass behind each side on iOS 26.
     private var titleRoom: CGFloat {
         var buttons: CGFloat = selecting ? button * 1.8 : model.simple ? button : model.listing.transcription ? button * 2 : button
-        if !selecting && model.unreadChats > 0 { buttons += markAllConfirming ? 190 : button }
+        if !selecting && model.unreadChats > 0 { buttons += button }
         return width - 32 - buttons - 56
     }
 
@@ -725,9 +725,13 @@ struct TopicListChrome: ViewModifier {
                     .accessibilityLabel("Muxscope")
                     .accessibilityAddTraits(.isHeader)
             }
-            // The counts at the leading edge, level with the buttons; nothing when there are none.
-            if HomeStatus.shows(model) {
-                ToolbarItem(placement: .topBarLeading) { HomeStatus(room: titleRoom) }
+            // The counts at the leading edge, level with the buttons, as plain
+            // words with no glass behind; nothing when there are none. Mark all
+            // as read asks there, where there is room for its question.
+            if markAllConfirming && !selecting {
+                leading { MarkAllReadConfirm(confirming: $markAllConfirming) }
+            } else if HomeStatus.shows(model) {
+                leading { HomeStatus(room: titleRoom) }
             }
             if selecting {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -747,9 +751,29 @@ struct TopicListChrome: ViewModifier {
         }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .refreshable { model.reconnectNow() }
+        // The question goes after a while, or once nothing is unread.
+        .task(id: markAllConfirming) {
+            guard markAllConfirming else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.quietMotion) { markAllConfirming = false }
+        }
+        .onChange(of: model.unreadChats == 0 || selecting) { _, gone in
+            if gone { markAllConfirming = false }
+        }
         // Agents moving animate; typing filters at once.
         .animation(.quietMotion, value: listing.tree())
         .animation(.quietMotion, value: model.pins)
+    }
+
+    /// A bar item at the leading edge with no glass behind it, where iOS 26 has one.
+    @ToolbarContentBuilder
+    private func leading<V: View>(@ViewBuilder _ content: () -> V) -> some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading, content: content).sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading, content: content)
+        }
     }
 
     /// Voice and the rest of the home screen's actions, at the top right;
@@ -821,47 +845,46 @@ struct TopicListChrome: ViewModifier {
 
 /// The end of a conversation, shown when a row is held.
 /// Mark all as read, at the home screen's top right while anything is
-/// unread. The first tap asks in place, "Mark N chats as read", so a stray
-/// tap clears nothing; a second does it, and the question goes after a while.
+/// unread. A tap asks first, at the bar's leading edge, so a stray tap clears
+/// nothing; asking, it cancels.
 struct MarkAllReadButton: View {
+    @Binding var confirming: Bool
+
+    var body: some View {
+        Button {
+            Haptics.select()
+            withAnimation(.quietMotion) { confirming.toggle() }
+        } label: {
+            Image(systemName: confirming ? "xmark" : "checkmark.message")
+        }
+        .accessibilityLabel(confirming ? "Cancel" : "Mark all as read")
+        .accessibilityHint(confirming ? "" : "Asks before marking every unread chat read")
+        .accessibilityIdentifier(confirming ? "mark-all-read-cancel" : "mark-all-read")
+    }
+}
+
+/// The question Mark all as read asks, in the counts' place: one more tap
+/// marks every unread chat.
+struct MarkAllReadConfirm: View {
     @Environment(AppModel.self) private var model
     @Binding var confirming: Bool
-    @State private var expiry: Task<Void, Never>?
 
     var body: some View {
         let count = model.unreadChats
         Button {
-            if confirming {
-                expiry?.cancel()
-                withAnimation(.quietMotion) { confirming = false }
-                model.markAllRead()
-            } else {
-                Haptics.select()
-                withAnimation(.quietMotion) { confirming = true }
-                expiry?.cancel()
-                expiry = Task {
-                    try? await Task.sleep(for: .seconds(4))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.quietMotion) { confirming = false }
-                }
-            }
+            withAnimation(.quietMotion) { confirming = false }
+            model.markAllRead()
         } label: {
-            if confirming {
-                Text(count == 1 ? "Mark 1 chat as read" : "Mark \(count) chats as read")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-            } else {
-                Image(systemName: "checkmark.message")
-            }
+            Label(count == 1 ? "Mark 1 chat as read" : "Mark \(count) chats as read", systemImage: "checkmark")
+                .labelStyle(.titleAndIcon)
+                .font(Quiet.Fonts.rowSecondary.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .lineLimit(1)
+                .fixedSize()
         }
-        .accessibilityLabel(confirming ? (count == 1 ? "Mark 1 chat as read" : "Mark \(count) chats as read") : "Mark all as read")
-        .accessibilityHint(confirming ? "" : "Asks before marking every unread chat read")
-        .accessibilityIdentifier(confirming ? "mark-all-read-confirm" : "mark-all-read")
-        .onDisappear {
-            expiry?.cancel()
-            confirming = false
-        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityIdentifier("mark-all-read-confirm")
     }
 }
 
