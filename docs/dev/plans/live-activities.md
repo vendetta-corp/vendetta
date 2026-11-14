@@ -3,7 +3,7 @@
 Agent status, and agents' own content, on the iPhone's lock screen and in the Dynamic
 Island. Web and Telegram get nothing this round.
 
-Status: decided (owner, 2026-11-14): D1–D6 all (a). Apple's facts below checked against its
+Status: decided (owner, 2026-11-14): D1–D6 all (a); D1 changed the same day to always on (below). Apple's facts below checked against its
 ActivityKit and APNs documentation.
 
 ## Two kinds of activity
@@ -80,13 +80,14 @@ muxscope live end [--after 5m]
 
 ## Status activity: when it runs
 
-**Decide** D1. Recommended: it starts when any agent starts working or needs the owner,
-and ends 2 minutes after everything is ready or idle (so a quick next turn does not
-flicker it), with a dismissal of 15 minutes so the final "all ready" stays readable.
-Muted agents count only while they need the owner.
+Always on (owner, 2026-11-14: "I want them to just appear always"): "All quiet" when
+nothing happens, never ended on quiet. Muted agents count only while they need the
+owner. Settings → Notifications → Live Activities turns it off per device (`status` in
+the `live` frame).
 
-- Starts with **push-to-start** (iOS 17.2+), so it works with the app closed; while the
-  app is in the foreground it starts locally instead and sends its token.
+- Starts with **push-to-start** (iOS 17.2+), so it works with the app closed; in the
+  foreground the app starts it itself with `Activity.request` whenever none runs, which
+  needs no push and hands back an update token at once, and ends duplicates.
 - **8 hours**: at 7h45m of a running activity, messaging ends it and push-starts a new
   one with the same content.
 - **Budget**: content is coalesced: at most one push per 20 s, priority 5, which Apple
