@@ -28,6 +28,8 @@ export interface CardAction {
   on: UiOn;
   /** Its place among the node's `actions`, which a plugin call names. */
   item: number;
+  /** Its accessible name, `{title}` standing for the agent's. */
+  aria?: string;
 }
 
 // MARK: What a card reads from its chat
@@ -279,7 +281,7 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
               </button>
             )}
             {actions.map((a) => (
-              <button key={a.label} type="button" className="icon-button" onClick={() => onAction(a)} aria-label={`${a.label}: ${agent.title}`} title={a.label}>
+              <button key={a.label} type="button" className="icon-button" onClick={() => onAction(a)} aria-label={a.aria ? a.aria.replaceAll("{title}", agent.title) : `${a.label}: ${agent.title}`} title={a.label}>
                 <UiIcon icon={a.icon} size={14} />
               </button>
             ))}

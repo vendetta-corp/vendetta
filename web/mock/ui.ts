@@ -89,7 +89,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
         facets: { project: [a.project], provider: [a.provider], team },
         search: [a.title, a.detail, a.project, a.provider],
         ...(lane.id === "needs" ? { answers: true } : {}),
-        ...(manages ? { actions: [{ label: "Show team", icon: { symbol: "team" }, on: { filter: { team: [key] } } }] } : {}),
+        ...(manages ? { actions: [{ label: "Show team", aria: "Show the team of {title}", icon: { symbol: "team" }, on: { filter: { team: [key] } } }] } : {}),
       };
       lanes[lane.key].push(node);
     }
@@ -110,7 +110,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
   managers.sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
 
   nodes.top = { kind: "stack", children: ["head", "filters", "notices", "lanes", "strip"] };
-  nodes.head = { kind: "header", title: "Overview", subtitle: verdict(o), search: true, trailing: ["new"] };
+  nodes.head = { kind: "header", title: "Overview", subtitle: verdict(o), search: true, search_label: "Search agents", trailing: ["new"] };
   nodes.new = { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", show: "wide", on: { navigate: { new_agent: {} } } };
   const notices: string[] = [];
   for (const s of o.schedules.problems) {
@@ -129,7 +129,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
     facets: [
       { id: "project", label: "Project", style: "chips", options: projects.filter((p) => p.name).map((p) => ({ value: p.name, label: p.name, project: { name: p.name } })) },
       { id: "provider", label: "Provider", style: "menu", options: providers.map((p) => ({ value: p, label: p, provider: p })) },
-      { id: "team", label: "Team", style: "menu", options: managers.map((m) => ({ value: m.key, label: m.title })) },
+      { id: "team", label: "Team", style: "menu", icon: { symbol: "team" }, options: managers.map((m) => ({ value: m.key, label: m.title })) },
     ],
   };
   nodes.lanes = { kind: "lanes", open: lanes["lane:needs"].length ? "lane:needs" : "lane:working", animate: "move", children: LANES.map((l) => l.key) };
@@ -153,10 +153,11 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
     coming.push(key);
   }
   nodes.coming = { kind: "list", title: "Coming up", show: "narrow", children: coming };
-  nodes.strip = { kind: "stack", axis: "row", style: "strip", show: "wide", children: ["strip:next", "strip:today", "usage"] };
+  nodes.strip = { kind: "stack", axis: "row", style: "strip", show: "wide", title: "Coming up", children: ["strip:next", "strip:today", "usage"] };
   nodes["strip:next"] = {
     kind: "row",
     kicker: "Next",
+    label: "Next runs",
     spans: next.length ? next.flatMap((s: J) => [...(s.next_ms !== undefined ? [{ time: s.next_ms, style: "run", zone }] : []), { text: s.id }, ...(s.project ? [{ text: ` · ${s.project}`, faint: true }] : [])]) : [{ text: "Nothing scheduled", faint: true }],
     on: { navigate: { schedules: {} } },
   };
@@ -164,6 +165,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
   nodes["strip:today"] = {
     kind: "row",
     kicker: "Today",
+    label: "Today's tasks",
     spans: tasks.length
       ? [{ text: String(tasks.length), mono: true }, ...(overdue ? [{ text: `${overdue} overdue`, tone: "alarm" }] : []), ...tasks.slice(0, 2).map((t: J) => ({ text: t.title, ...(t.overdue ? { tone: "alarm" } : {}) }))]
       : [{ text: o.tasks.available ? "Nothing due" : "Tasks are off", faint: true }],

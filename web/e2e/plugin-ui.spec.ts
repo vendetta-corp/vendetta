@@ -65,7 +65,7 @@ test("the page's filter and search narrow every lane and its count, and the nav 
   await expect(card(page, "Web client parity")).toBeVisible();
   const working = await lane(page, "Working").getByRole("group").count();
   await expect(count(page, "Working")).toHaveText(String(working));
-  await dash(page).getByRole("searchbox", { name: "Search" }).fill("parity");
+  await dash(page).getByRole("searchbox", { name: "Search agents" }).fill("parity");
   await expect(lane(page, "Working").getByRole("group")).toHaveCount(1);
   await expect(count(page, "Working")).toHaveText("1");
   await expect(count(page, "Needs you")).toHaveText("0");

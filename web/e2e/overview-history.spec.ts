@@ -13,7 +13,7 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   // A ready agent shows its last reply.
   await expect(overview.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Checkout copy" }).locator(".dash-card__line")).toHaveText(/^Copy audit/);
   await expect(overview.getByRole("list", { name: "Notices" }).getByText("Needs recovery")).toBeVisible();
-  const today = overview.locator(".dash-strip").getByRole("button", { name: /^Today/ });
+  const today = overview.getByRole("region", { name: "Coming up" }).getByRole("button", { name: "Today's tasks" });
   await expect(today).toContainText("Renew the domain");
   await expect(today).toContainText("overdue");
   await expect(today).not.toContainText("Call the accountant");
@@ -105,9 +105,9 @@ test("shows loaders, never empty states, until history, the overview, schedules,
   // The chat list reads history at once for its exited counts: it is still loading when the tab opens.
   await open(page, "#/", {}, { "ui_open": 1500, "agents.history": 4000 });
   const overview = page.getByRole("main", { name: "Overview" });
-  await expect(overview.getByRole("status", { name: "Reading Overview" })).toBeVisible();
+  await expect(overview.getByRole("status", { name: "Reading the overview" })).toBeVisible();
   await expect(overview.locator(".dash-verdict")).toHaveText(/^2 agents need you/);
-  await expect(overview.getByRole("status", { name: "Reading Overview" })).toHaveCount(0);
+  await expect(overview.getByRole("status", { name: "Reading the overview" })).toHaveCount(0);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.getByRole("status", { name: "Loading history" })).toBeVisible();
   await expect(page.getByText("No history yet")).toHaveCount(0);
