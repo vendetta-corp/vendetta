@@ -1073,12 +1073,19 @@ impl Chat {
     /// Sends still waiting to hear whether Muxscope took them become failed.
     /// Returns their client IDs.
     pub fn fail_unconfirmed(&mut self) -> Vec<String> {
+        self.fail_unconfirmed_except(&[])
+    }
+
+    /// As `fail_unconfirmed`, but for the sends `keep` names: the web's
+    /// uploads go on across a new connection and send once they end.
+    pub fn fail_unconfirmed_except(&mut self, keep: &[String]) -> Vec<String> {
         let mut failed = Vec::new();
         for (k, list) in self.state.messages.iter_mut() {
-            for m in list
-                .iter_mut()
-                .filter(|m| m.from == Sender::Owner && m.delivery == Some(Delivery::Sending))
-            {
+            for m in list.iter_mut().filter(|m| {
+                m.from == Sender::Owner
+                    && m.delivery == Some(Delivery::Sending)
+                    && !m.client_id.as_ref().is_some_and(|id| keep.contains(id))
+            }) {
                 m.delivery = Some(Delivery::Failed);
                 m.error = Some(UNCONFIRMED.to_owned());
                 failed.extend(m.client_id.clone());

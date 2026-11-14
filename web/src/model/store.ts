@@ -855,7 +855,8 @@ export class AppStore {
     if (state.kind !== "online") {
       // Sends the old connection carried will hear nothing more: each waits as
       // failed for the owner, cleared if Muxscope had it after all.
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state);
+      // An upload under way resumes from what Muxscope holds once a connection is back.
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys()]);
       if (unconfirmed.length) {
         this.state = failed;
         this.updateBadge();
@@ -1154,8 +1155,6 @@ export class AppStore {
         }
         this.setUploading(clientId, undefined);
         frame.attachments = await uploads(attachments);
-        // A drop while it uploaded failed it: Send again resumes it, so it never goes twice.
-        if (chat.findLocal(this.state, clientId)?.delivery !== "sending") return;
       }
       await this.sendOwned(frame, clientId);
     })();
