@@ -43,11 +43,87 @@ pub fn references(text: &str, mentions: &[(&str, &str, &str)]) -> Vec<usize> {
         let seen = named
             .iter()
             .any(|&other| (mentions[other].0, mentions[other].1) == (*kind, *id));
-        if !seen && text.contains(&format!("@{name}")) {
+        if !seen && names(text, name) {
             named.push(index);
         }
     }
     named
+}
+
+/// Whether the text has `@name` as a whole name: `@Photo 1` is not in `@Photo 10`.
+fn names(text: &str, name: &str) -> bool {
+    let word = format!("@{name}");
+    text.match_indices(&word)
+        .any(|(at, _)| whole(text, &word, at + word.len()))
+}
+
+/// A name ending in a digit ends where the text's digits do.
+fn whole(text: &str, word: &str, end: usize) -> bool {
+    !(word.ends_with(|c: char| c.is_ascii_digit())
+        && text[end..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// What an attached photo is named: `Photo N`, N its place among the
+/// message's attachments from 1, as the agent is told it (album member N).
+const PHOTO: &str = "Photo ";
+/// How the server's references block line for a photo ends.
+const PHOTO_REFERENCE: &str = "photo attached to this message";
+
+/// The name of the message's Nth attachment, a photo.
+pub fn photo_name(number: u32) -> String {
+    format!("{PHOTO}{number}")
+}
+
+/// The photo number a name like `Photo 2` gives.
+pub fn photo_number(name: &str) -> Option<u32> {
+    name.strip_prefix(PHOTO)?
+        .parse()
+        .ok()
+        .filter(|&number| number > 0)
+}
+
+/// The photos a message about to go names with `@Photo N`, once each in
+/// order, of `photos`, the numbers of its attachments that are photos.
+pub fn photo_references(text: &str, photos: &[u32]) -> Vec<u32> {
+    let mut named: Vec<u32> = photos
+        .iter()
+        .copied()
+        .filter(|&number| names(text, &photo_name(number)))
+        .collect();
+    named.sort_unstable();
+    named.dedup();
+    named
+}
+
+/// The text after attachment `removed` (from 1) left the message: each
+/// `@Photo` naming it goes, with the space after it, and those after it
+/// count one lower, as the agent will number them.
+pub fn photo_removed(text: &str, removed: u32) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let marker = format!("@{PHOTO}");
+    while let Some(at) = rest.find(&marker) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + marker.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        match after[..digits].parse::<u32>() {
+            Ok(number) if number == removed => {
+                let tail = &after[digits..];
+                rest = tail.strip_prefix(' ').unwrap_or(tail);
+            }
+            Ok(number) if number > removed => {
+                out.push_str(&marker);
+                out.push_str(&(number - 1).to_string());
+                rest = &after[digits..];
+            }
+            _ => {
+                out.push_str(&marker);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// How the server's references block starts, after the owner's text.
@@ -61,6 +137,8 @@ pub enum LinkKind {
     Agent,
     /// A personal hub task, by its ID.
     Task,
+    /// A photo attached to the same message, by its place among the attachments.
+    Photo,
 }
 
 /// One `@Name` an owner message's references block names, drawn as a link.
@@ -68,10 +146,11 @@ pub enum LinkKind {
 pub struct Link {
     pub name: String,
     pub kind: LinkKind,
-    /// The agent's conversation key, or the task's ID.
+    /// The agent's conversation key, the task's ID, or the photo's number.
     pub id: String,
     /// What it opens: `muxscope://conversation/HASH`, the reference link to
-    /// the agent's chat, or `muxscope://task/ID`.
+    /// the agent's chat, `muxscope://task/ID`, or `muxscope://photo/N`, the
+    /// message's own Nth attachment.
     pub link: String,
     /// Where the shown text has `@Name`, as UTF-16 start and end offsets.
     pub at: Vec<[u32; 2]>,
@@ -117,7 +196,11 @@ fn block(text: &str) -> Option<(&str, Vec<(&str, Link)>)> {
     let mut links: Vec<(&str, Link)> = Vec::new();
     for whole in text[start + REFERENCES.len()..].lines() {
         let line = whole.strip_prefix("- @")?;
-        let link = if let Some((name, reference)) = line.split_once(": Muxscope agent") {
+        let link = if let Some((name, reference)) = line.split_once(": ")
+            && reference.ends_with(PHOTO_REFERENCE)
+        {
+            photo_number(name).map(|_| (name, LinkKind::Photo, &name[PHOTO.len()..]))
+        } else if let Some((name, reference)) = line.split_once(": Muxscope agent") {
             reference
                 .rsplit_once(", conversation_key ")
                 .map(|(_, key)| (name, LinkKind::Agent, key.trim()))
@@ -156,7 +239,7 @@ fn place(text: &str, links: &mut [Link]) {
         let word = format!("@{}", links[index].name);
         for (at, _) in text.match_indices(&word) {
             let end = at + word.len();
-            if taken.iter().any(|&(s, e)| at < e && s < end) {
+            if !whole(text, &word, end) || taken.iter().any(|&(s, e)| at < e && s < end) {
                 continue;
             }
             taken.push((at, end));
@@ -177,6 +260,7 @@ fn link_to(kind: LinkKind, id: &str) -> String {
             let hash: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
             format!("muxscope://conversation/{hash}")
         }
+        LinkKind::Photo => format!("muxscope://photo/{id}"),
         LinkKind::Task => {
             let mut path = String::new();
             for byte in id.bytes() {
@@ -188,5 +272,63 @@ fn link_to(kind: LinkKind, id: &str) -> String {
             }
             format!("muxscope://task/{path}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BLOCK: &str = "\n\nMuxscope references:\n";
+
+    #[test]
+    fn photo_references_name_whole_numbers_of_photos_only() {
+        let text = "Compare @Photo 3 with @Photo 1 and @Photo 10, not @Photo 23 @Photo 1";
+        assert_eq!(photo_references(text, &[1, 2, 3]), vec![1, 3]);
+        assert_eq!(photo_references(text, &[1, 3, 10]), vec![1, 3, 10]);
+        assert_eq!(photo_references("@Photo 10", &[1]), Vec::<u32>::new());
+        assert_eq!(photo_references("no refs", &[1, 2]), Vec::<u32>::new());
+        assert_eq!(photo_number("Photo 4"), Some(4));
+        assert_eq!(photo_number("Photo 0"), None);
+        assert_eq!(photo_number("Photos 4"), None);
+        assert_eq!(photo_name(2), "Photo 2");
+    }
+
+    #[test]
+    fn a_removed_photo_leaves_its_references_and_renumbers_the_rest() {
+        assert_eq!(
+            photo_removed("@Photo 1 vs @Photo 2 and @Photo 3, @Photo 12 @Photo", 2),
+            "@Photo 1 vs and @Photo 2, @Photo 11 @Photo"
+        );
+        assert_eq!(photo_removed("see @Photo 1", 1), "see ");
+        assert_eq!(photo_removed("@Photo 2", 3), "@Photo 2");
+    }
+
+    #[test]
+    fn photo_lines_show_as_links_to_the_message_photos() {
+        let text = format!(
+            "Circle on @Photo 2, like @Photo 1 and @Agent{BLOCK}- @Photo 1: album member 1, a photo attached to this message\n- @Photo 2: album member 2, a photo attached to this message\n- @Agent: Muxscope agent, conversation_key k"
+        );
+        let (visible, links) = shown(&text).unwrap();
+        assert_eq!(visible, "Circle on @Photo 2, like @Photo 1 and @Agent");
+        let photos: Vec<(&str, &str, &str, Vec<[u32; 2]>)> = links
+            .iter()
+            .filter(|link| link.kind == LinkKind::Photo)
+            .map(|link| (link.name.as_str(), link.id.as_str(), link.link.as_str(), link.at.clone()))
+            .collect();
+        assert_eq!(
+            photos,
+            vec![
+                ("Photo 1", "1", "muxscope://photo/1", vec![[25, 33]]),
+                ("Photo 2", "2", "muxscope://photo/2", vec![[10, 18]]),
+            ]
+        );
+        assert!(links.iter().any(|link| link.kind == LinkKind::Agent));
+        // One photo alone is named as the photo attached.
+        let one = format!("Look @Photo 1{BLOCK}- @Photo 1: the photo attached to this message");
+        assert_eq!(shown(&one).unwrap().1[0].at, vec![[5, 13]]);
+        // `@Photo 1` inside `@Photo 10` is not it.
+        let ten = format!("@Photo 10{BLOCK}- @Photo 1: album member 1, a photo attached to this message");
+        assert!(shown(&ten).unwrap().1.is_empty());
     }
 }

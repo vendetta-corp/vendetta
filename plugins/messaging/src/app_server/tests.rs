@@ -1897,6 +1897,53 @@ fn mentions_add_a_references_block_for_names_still_in_the_text() {
 }
 
 #[test]
+fn photo_mentions_name_the_album_member_the_agent_gets() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let destination = app.create("✓ muxscope / tests", None).unwrap();
+    let topic = destination.thread.clone().unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let photo = json!({"kind":"photo","mime":"image/png","data":png});
+    let file = json!({"kind":"document","mime":"text/plain","data":STANDARD.encode(b"notes"),"file_name":"a.txt"});
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"a","topic":topic,"text":"Circle @Photo 3 like @Photo 1",
+               "attachments":[photo, file, photo],
+               "mentions":[{"kind":"photo","id":"1"},{"kind":"photo","id":"3"}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(
+        message["text"],
+        "Circle @Photo 3 like @Photo 1\n\nMuxscope references:\n- @Photo 1: album member 1, a photo attached to this message\n- @Photo 3: album member 3, a photo attached to this message"
+    );
+    // The kit shows each as the message's own photo.
+    let (_, links) = muxscope_kit::mentions::shown(message["text"].as_str().unwrap()).unwrap();
+    assert_eq!(links.iter().map(|link| link.link.as_str()).collect::<Vec<_>>(), ["muxscope://photo/1", "muxscope://photo/3"]);
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"b","topic":topic,"text":"Look at @Photo 1",
+               "attachments":[photo], "mentions":[{"kind":"photo","id":"1"}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(
+        message["text"],
+        "Look at @Photo 1\n\nMuxscope references:\n- @Photo 1: the photo attached to this message"
+    );
+    // A number that is a file, or past the attachments, is refused.
+    for (client, number) in [("c", "2"), ("d", "4")] {
+        write(
+            &mut socket,
+            json!({"type":"send","client_id":client,"topic":topic,"text":"@Photo 2 @Photo 4",
+                   "attachments":[photo, file, photo], "mentions":[{"kind":"photo","id":number}]}),
+        );
+        assert_eq!(next_of(&mut socket, "send_failed")["client_id"], client);
+    }
+}
+
+#[test]
 fn overview_agents_carry_their_peek() {
     let shown = overview(&json!({
         "attention": [],

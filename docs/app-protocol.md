@@ -284,10 +284,14 @@ the client sends).
 `mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
 (`{kind:"task", id}`) the text names as `@Name`. The server appends a
 "Muxscope references:" block telling the agent how to find each one the text
-still names; a queued message takes `mentions` the same way. The message keeps
+still names; a queued message takes `mentions` the same way. A send also
+names its own photos: `{kind:"photo", id:"N"}` is `@Photo N`, its Nth
+attachment from 1, which must be a photo; the block calls it album member N
+when there are several attachments, as the agent receives them. The message keeps
 the block; clients show its text without it, each `@Name` it lists a link: an
 agent's to its chat as the [reference](#references) to its
-`conversation_key`, a task's to that task.
+`conversation_key`, a task's to that task, a photo's (`muxscope://photo/N`) to
+the message's own Nth attachment.
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
 notes are AAC `.m4a`, WAV, MP3, Ogg Opus, or WebM Opus up to 32 MiB and must be
