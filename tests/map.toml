@@ -260,6 +260,11 @@ paths = ["plugins/messaging/src/app*.rs", "plugins/messaging/src/app/**", "plugi
 before = ["release"]
 
 [[test]]
+run = "python3 tests/app_live_activity.py"
+paths = ["plugins/messaging/src/live_activity.rs", "plugins/messaging/src/live_activity/**", "plugins/messaging/src/app/live.rs", "plugins/messaging/src/live.rs", "plugins/messaging/src/apns.rs", "crates/kit/src/live.rs", "tests/app_live_activity.py"]
+before = ["release"]
+
+[[test]]
 run = "python3 tests/web_push.py"
 paths = ["plugins/messaging/src/web_push.rs", "web/public/sw.js"]
 before = ["release"]
