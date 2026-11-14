@@ -125,6 +125,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # url = "https://ntfy.example.com/my-protected-topic"
 # token = { env = "MUXSCOPE_NTFY_TOKEN" } # Or { command = [...] }; omit for an open topic.
 # app_links = false # Tapping opens the chat in the Muxscope app; sends only a hash.
+[plugins.dashboard]
+# The apps' Overview page (lanes of agents, filters, what comes up) and its place in
+# the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
 
 # Optional agent messaging: the muxscope-messaging plugin, supervised by the existing
 # `muxscope notify start` worker. The core owns [master]; the plugin owns

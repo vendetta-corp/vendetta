@@ -63,7 +63,7 @@ const HOST_ONLY: Manifest = Manifest {
     ..NONE
 };
 
-const SHIPPED: [(&str, Manifest); 14] = [
+const SHIPPED: [(&str, Manifest); 15] = [
     (MESSAGING, NONE),
     ("hud-kitty", HOST_ONLY),
     ("dictation", HOST_ONLY),
@@ -87,6 +87,7 @@ const SHIPPED: [(&str, Manifest); 14] = [
         },
     ),
     ("github", NONE),
+    ("dashboard", NONE),
     (
         "ntfy",
         Manifest {
