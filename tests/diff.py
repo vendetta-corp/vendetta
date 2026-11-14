@@ -106,9 +106,8 @@ def main():
             key = agent['conversation_key']
 
             def as_agent(*args):
-                # `muxscope diff ARGS` runs `muxscope-diff cli ARGS`, as the agent's tool would.
-                (root / 'agent-command.json').write_text(json.dumps(
-                    [str(BINARY.parent / 'muxscope-diff'), 'cli', '--json', *args]))
+                # `muxscope diff ARGS`, as the agent's tool would run it.
+                (root / 'agent-command.json').write_text(json.dumps([str(BINARY), 'diff', '--json', *args]))
                 result = root / 'agent-result.json'
                 wait_for(result.exists, f'the agent running {args[0]}')
                 ran = json.loads(result.read_text())

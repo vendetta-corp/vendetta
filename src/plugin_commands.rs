@@ -192,6 +192,10 @@ mod tests {
         let both = resolve(&config("[plugins.messaging]\n"), &builtins()).unwrap();
         assert_eq!(names(&both), ["messaging", "tui"]);
         assert!(both.find("messaging").unwrap().argv[0].ends_with("/muxscope-messaging"));
+        let diff = resolve(&config("[plugins.diff]\n"), &builtins()).unwrap();
+        let command = diff.find("diff").unwrap();
+        assert!(command.argv[0].ends_with("/muxscope-diff"), "{:?}", command.argv);
+        assert_eq!(command.argv[1..], ["cli"]);
         let off = resolve(
             &config("[plugins.tui]\nenabled = false\n[plugins.messaging]\nenabled = false\n"),
             &builtins(),

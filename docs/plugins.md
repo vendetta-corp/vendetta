@@ -320,8 +320,9 @@ lists them under their own heading. A name `muxscope` has built in, or one two p
 claim, registers nothing; `muxscope config check` and the worker's log say so.
 
 Muxscope's own: `muxscope tui`, the chooser, on unless `[plugins.tui] enabled = false`,
-and `muxscope messaging` (`app pair`, `app devices`, `app revoke`, `recovery`) while
-`[plugins.messaging]` is on.
+`muxscope messaging` (`app pair`, `app devices`, `app revoke`, `recovery`) while
+`[plugins.messaging]` is on, and `muxscope diff` ([changes](changes.md)) while
+`[plugins.diff]` is on.
 
 ### Roles
 
