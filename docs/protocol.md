@@ -812,6 +812,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `ui_call {plugin, page?, node, item?, context?}` | any of this user's callers | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB). 10 s (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
 | `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context}`, once. |
 | `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
+| `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
 | `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `muxscope diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and callers no agent runs. 30 s; `args` at most 64 KiB. |
 
 Everything a plugin published ends with its connection. Events: `ui {plugin}` (topic

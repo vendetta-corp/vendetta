@@ -16,6 +16,12 @@ use std::{
 
 const MAX_CONTRIBUTIONS: usize = 16;
 const MAX_PAGES: usize = 8;
+/// Pages a plugin builds on request, besides its others.
+const MAX_ON_DEMAND: usize = 32;
+const MAX_PREFIXES: usize = 8;
+const MAX_URL: usize = 2000;
+/// The most a plugin command's arguments carry.
+const MAX_COMMAND_ARGS: usize = 64 * 1024;
 const MAX_NODES: usize = 4000;
 const MAX_NODE: usize = 16 * 1024;
 const MAX_PAGE: usize = 2 * 1024 * 1024;
@@ -26,6 +32,10 @@ const MAX_LOG: usize = 64;
 pub type Answer = Receiver<Result<Value, String>>;
 /// How long an action waits for its plugin.
 pub const CALL_TIME: Duration = Duration::from_secs(10);
+/// How long a plugin command waits for its plugin.
+pub const COMMAND_TIME: Duration = Duration::from_secs(30);
+/// How long opening a page built on request waits for it.
+pub const WANTED_TIME: Duration = Duration::from_secs(8);
 const MODES: [&str; 2] = ["simple", "advanced"];
 
 /// A page as published, with the patches that led to it.
@@ -40,7 +50,15 @@ struct Held {
 struct Published {
     connection: u64,
     contributions: Vec<Value>,
+    /// Page id prefixes it builds on request.
+    on_demand: Vec<String>,
     pages: BTreeMap<String, Held>,
+}
+
+impl Published {
+    fn builds(&self, page: &str) -> bool {
+        self.on_demand.iter().any(|prefix| page.starts_with(prefix))
+    }
 }
 
 struct Registry {
@@ -49,6 +67,7 @@ struct Registry {
     /// repeats one.
     rev: u64,
     calls: Calls,
+    commands: u64,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -58,6 +77,7 @@ fn registry() -> &'static Mutex<Registry> {
             plugins: BTreeMap::new(),
             rev: 0,
             calls: Calls::new("ui"),
+            commands: 0,
         })
     })
 }
@@ -86,13 +106,13 @@ fn text(value: &Value, field: &str, max: usize) -> Result<Option<String>> {
 }
 
 /// What a click does: one of `page`, `navigate`, `action` (with `args`),
-/// or `filter`, kept as given once checked.
+/// `filter`, or `url`, kept as given once checked.
 fn check_on(on: &Value) -> Result<()> {
     let on = on.as_object().context("on is an object")?;
     let kinds: Vec<&String> = on.keys().filter(|key| *key != "args").collect();
     ensure!(
         kinds.len() == 1,
-        "on names one of page, navigate, action, filter"
+        "on names one of page, navigate, action, filter, url"
     );
     match kinds[0].as_str() {
         "page" | "action" => ensure!(
@@ -124,6 +144,16 @@ fn check_on(on: &Value) -> Result<()> {
                     "on.filter's values are lists of text"
                 );
             }
+        }
+        "url" => {
+            let url = on["url"].as_str().context("on.url is text")?;
+            ensure!(
+                url.len() <= MAX_URL
+                    && url.starts_with("https://")
+                    && url.len() > "https://".len()
+                    && !url.chars().any(|c| c.is_control() || c.is_whitespace()),
+                "on.url is an https link of at most {MAX_URL} characters"
+            );
         }
         other => bail!("on: unknown kind {other}"),
     }
@@ -263,19 +293,49 @@ fn published<'a>(registry: &'a mut Registry, connection: u64, plugin: &str) -> &
         .or_insert_with(|| Published {
             connection,
             contributions: Vec::new(),
+            on_demand: Vec::new(),
             pages: BTreeMap::new(),
         });
     // A restarted plugin's new connection takes over what the old one left.
     if entry.connection != connection {
         entry.connection = connection;
         entry.contributions.clear();
+        entry.on_demand.clear();
         entry.pages.clear();
     }
     entry
 }
 
-/// Replaces a plugin's contributions; whether they changed.
-pub fn set_contributions(connection: u64, plugin: &str, list: &Value) -> Result<bool> {
+/// Replaces a plugin's contributions and the page prefixes it builds on
+/// request; whether they changed.
+pub fn set_contributions(
+    connection: u64,
+    plugin: &str,
+    list: &Value,
+    on_demand: &Value,
+) -> Result<bool> {
+    let prefixes: Vec<String> = match on_demand {
+        Value::Null => Vec::new(),
+        Value::Array(prefixes) => prefixes
+            .iter()
+            .map(|prefix| {
+                prefix
+                    .as_str()
+                    .filter(|prefix| {
+                        prefix.len() <= 32
+                            && word(prefix.trim_end_matches(['-', '_']))
+                            && !prefix.is_empty()
+                    })
+                    .map(str::to_owned)
+                    .context("on_demand prefixes are lowercase words")
+            })
+            .collect::<Result<_>>()?,
+        _ => bail!("on_demand is a list"),
+    };
+    ensure!(
+        prefixes.len() <= MAX_PREFIXES,
+        "A plugin builds pages of at most {MAX_PREFIXES} prefixes"
+    );
     let list = list.as_array().context("contributions is a list")?;
     ensure!(
         list.len() <= MAX_CONTRIBUTIONS,
@@ -290,6 +350,7 @@ pub fn set_contributions(connection: u64, plugin: &str, list: &Value) -> Result<
     let published = published(&mut registry, connection, plugin);
     let changed = published.contributions != checked;
     published.contributions = checked;
+    published.on_demand = prefixes;
     Ok(changed)
 }
 
@@ -303,10 +364,22 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
     let mut registry = registry().lock().unwrap();
     let next = registry.rev + 1;
     let published = published(&mut registry, connection, plugin);
-    ensure!(
-        published.pages.contains_key(id) || published.pages.len() < MAX_PAGES,
-        "A plugin has at most {MAX_PAGES} pages"
-    );
+    if !published.pages.contains_key(id) {
+        let on_demand = published.builds(id);
+        let held = published
+            .pages
+            .keys()
+            .filter(|page| published.builds(page) == on_demand)
+            .count();
+        if on_demand {
+            ensure!(
+                held < MAX_ON_DEMAND,
+                "A plugin has at most {MAX_ON_DEMAND} pages on request: remove one first"
+            );
+        } else {
+            ensure!(held < MAX_PAGES, "A plugin has at most {MAX_PAGES} pages");
+        }
+    }
     let changed = match published.pages.get_mut(id) {
         Some(held) => match diff(&held.page, &new, next) {
             Some(patch) => {
@@ -424,6 +497,53 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
     }))
 }
 
+/// Whether `plugin` builds `page` on request and has not published it.
+pub fn wanted(plugin: &str, page: &str) -> bool {
+    let registry = registry().lock().unwrap();
+    registry
+        .plugins
+        .get(plugin)
+        .is_some_and(|published| published.builds(page) && !published.pages.contains_key(page))
+}
+
+/// Starts a plugin's own command (`muxscope diff …`): `action` and `args`
+/// as its caller gave them, with who the caller is, as the worker found it.
+pub fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answer)> {
+    let plugin = params["plugin"]
+        .as_str()
+        .context("plugin_call names a plugin")?;
+    let action = params["action"]
+        .as_str()
+        .filter(|action| word(action))
+        .context("plugin_call's action is a lowercase word")?;
+    let args = match &params["args"] {
+        Value::Null => json!({}),
+        args @ Value::Object(_) => args.clone(),
+        _ => bail!("plugin_call args is an object"),
+    };
+    ensure!(
+        args.to_string().len() <= MAX_COMMAND_ARGS,
+        "plugin_call args: at most 64 KiB"
+    );
+    let mut registry = registry().lock().unwrap();
+    let owner = registry
+        .plugins
+        .get(plugin)
+        .with_context(|| format!("ui_unknown: no plugin {plugin} is running"))?
+        .connection;
+    // Commands run side by side: each is its own busy key.
+    registry.commands += 1;
+    let busy = format!("{plugin}\ncommand\n{}", registry.commands);
+    let (call, answer) = registry.calls.begin(
+        owner,
+        busy,
+        json!({"page": null, "node": null, "action": action, "args": args,
+            "context": {}, "caller": caller}),
+        &format!("doing {action}"),
+    )?;
+    Ok((call, plugin.to_owned(), answer))
+}
+
 /// Starts an action: the node's published `on.action` and `args`, sent to
 /// its plugin with the caller's `context`. `item` picks one of a node's
 /// `actions`.
@@ -499,11 +619,11 @@ pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Resul
         .reply(connection, call, result)
 }
 
-/// Waits for an action's answer; past [`CALL_TIME`] it is dropped.
-pub fn wait(call: u64, answer: &Answer) -> Result<Value> {
+/// Waits for an action's answer; past `time` it is dropped.
+pub fn wait(call: u64, answer: &Answer, time: Duration) -> Result<Value> {
     crate::plugin_calls::wait(
         answer,
-        CALL_TIME,
+        time,
         || registry().lock().unwrap().calls.abandon(call),
         "ui_timeout: the plugin did not answer in time; nothing was resent",
     )
@@ -578,18 +698,78 @@ mod tests {
     }
 
     #[test]
+    fn pages_on_request_links_and_commands() {
+        assert!(set_contributions(903, "p-three", &json!([]), &json!(["Bad prefix"])).is_err());
+        set_contributions(903, "p-three", &json!([]), &json!(["change-"])).unwrap();
+        assert!(wanted("p-three", "change-a1"));
+        assert!(!wanted("p-three", "other"));
+        assert!(!wanted("p-none", "change-a1"));
+        let small = |id: &str| json!({"page": id, "root": "r", "nodes": {"r": {"kind": "text"}}});
+        for n in 0..MAX_ON_DEMAND {
+            set_page(903, "p-three", &small(&format!("change-{n}"))).unwrap();
+        }
+        assert!(!wanted("p-three", "change-0"));
+        let error = set_page(903, "p-three", &small("change-x")).unwrap_err();
+        assert!(error.to_string().contains("on request"), "{error}");
+        for n in 0..MAX_PAGES {
+            set_page(903, "p-three", &small(&format!("fixed{n}"))).unwrap();
+        }
+        assert!(set_page(903, "p-three", &small("fixed-more")).is_err());
+        assert!(remove_page(903, "p-three", "change-0"));
+        set_page(903, "p-three", &small("change-x")).unwrap();
+
+        let link = |url: &str| {
+            set_page(
+                903,
+                "p-three",
+                &json!({"page": "fixed0", "root": "r",
+                "nodes": {"r": {"kind": "button", "on": {"url": url}}}}),
+            )
+        };
+        assert!(link("https://git.example/o/r/commit/abc").is_ok());
+        assert!(link("http://git.example").is_err());
+        assert!(link("javascript:alert(1)").is_err());
+        assert!(link("https://a b").is_err());
+
+        let caller = json!({"conversation_key": "k1", "cwd": "/w", "owner": false});
+        let (call, plugin, answer) = begin_command(
+            &json!({"plugin": "p-three", "action": "open", "args": {"title": "T"}}),
+            caller.clone(),
+        )
+        .unwrap();
+        assert_eq!(plugin, "p-three");
+        // A second command runs beside it.
+        let (second, _, _) = begin_command(
+            &json!({"plugin": "p-three", "action": "list"}),
+            caller.clone(),
+        )
+        .unwrap();
+        let taken = take(903, call).unwrap();
+        assert_eq!(taken["action"], "open");
+        assert_eq!(taken["caller"], caller);
+        assert!(taken["node"].is_null());
+        assert_eq!(take(903, second).unwrap()["args"], json!({}));
+        reply(903, call, Ok(json!({"id": "c1"}))).unwrap();
+        assert_eq!(wait(call, &answer, CALL_TIME).unwrap(), json!({"id": "c1"}));
+        assert!(begin_command(&json!({"plugin": "p-three", "action": "Open"}), json!({})).is_err());
+        assert!(begin_command(&json!({"plugin": "p-gone", "action": "open"}), json!({})).is_err());
+        forget(903);
+        assert!(!wanted("p-three", "change-a1"));
+    }
+
+    #[test]
     fn actions_carry_what_the_plugin_published_and_end_with_it() {
         set_contributions(902, "p-two", &json!([
             {"id": "note", "slot": "chat_menu", "label": "Add note", "on": {"action": "note", "args": {"kind": "menu"}}, "secret": 1},
             {"id": "home", "slot": "nav", "label": "Board", "home": true, "on": {"page": "board"}},
-        ]))
+        ]), &Value::Null)
         .unwrap();
         let listed = contributions();
         let listed = listed["contributions"].as_array().unwrap();
         let note = listed.iter().find(|c| c["id"] == "note").unwrap();
         assert!(note.get("secret").is_none());
         assert_eq!(note["plugin"], "p-two");
-        assert!(set_contributions(902, "p-two", &json!([{"id": "x", "slot": "chat_menu", "label": "X", "home": true, "on": {"page": "p"}}])).is_err());
+        assert!(set_contributions(902, "p-two", &json!([{"id": "x", "slot": "chat_menu", "label": "X", "home": true, "on": {"page": "p"}}]), &Value::Null).is_err());
 
         let (call, plugin, answer) = begin(&json!({"plugin": "p-two", "node": "note",
             "context": {"topic": "t1"}, "args": {"forged": true}}))
@@ -600,7 +780,10 @@ mod tests {
         assert_eq!(taken["args"], json!({"kind": "menu"}));
         assert_eq!(taken["context"], json!({"topic": "t1"}));
         reply(902, call, Ok(json!({"notice": "Noted"}))).unwrap();
-        assert_eq!(wait(call, &answer).unwrap(), json!({"notice": "Noted"}));
+        assert_eq!(
+            wait(call, &answer, CALL_TIME).unwrap(),
+            json!({"notice": "Noted"})
+        );
 
         set_page(902, "p-two", &lanes([&["c9"], &[]])).unwrap();
         assert!(begin(&json!({"plugin": "p-two", "page": "board", "node": "a"})).is_err());
@@ -609,7 +792,7 @@ mod tests {
         assert_eq!(take(902, call).unwrap()["args"], json!({"card": "c9"}));
         forget(902);
         assert!(
-            wait(call, &answer)
+            wait(call, &answer, CALL_TIME)
                 .unwrap_err()
                 .to_string()
                 .starts_with("ui_gone")

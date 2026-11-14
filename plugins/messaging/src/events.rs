@@ -170,6 +170,7 @@ impl Router {
                 | Event::ServiceCancelled { .. }
                 | Event::Ui { .. }
                 | Event::UiCall { .. }
+                | Event::UiWanted { .. }
                 | Event::Choosers => {}
             }
         }

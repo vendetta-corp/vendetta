@@ -701,6 +701,7 @@ fn serve(
                         connection,
                         &plugin,
                         &params["contributions"],
+                        &params["on_demand"],
                     )? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
@@ -727,17 +728,38 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_contributions" => Ok(crate::plugin_ui::contributions()),
-                "ui_page" => crate::plugin_ui::read_page(
-                    params["plugin"].as_str().unwrap_or_default(),
-                    params["page"].as_str().unwrap_or_default(),
-                    params["since"].as_u64(),
-                ),
+                "ui_page" => {
+                    let plugin = params["plugin"].as_str().unwrap_or_default();
+                    let page = params["page"].as_str().unwrap_or_default();
+                    // A page its plugin builds on request: ask, and wait for it.
+                    if crate::plugin_ui::wanted(plugin, page) {
+                        hub.lock().unwrap().publish(&Event::UiWanted {
+                            plugin: plugin.to_owned(),
+                            page: page.to_owned(),
+                        });
+                        let start = std::time::Instant::now();
+                        while crate::plugin_ui::wanted(plugin, page)
+                            && start.elapsed() < crate::plugin_ui::WANTED_TIME
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(25));
+                        }
+                    }
+                    crate::plugin_ui::read_page(plugin, page, params["since"].as_u64())
+                }
                 // Any caller of this user's, as provider calls: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
                     let (call, plugin, answer) = crate::plugin_ui::begin(&params)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
-                    crate::plugin_ui::wait(call, &answer)
+                    crate::plugin_ui::wait(call, &answer, crate::plugin_ui::CALL_TIME)
+                })(),
+                // Any caller of this user's, agents included: a plugin's own
+                // command, with who asks as the socket's peer shows it.
+                "plugin_call" => (|| -> Result<Value> {
+                    let caller = control.call("caller_identity", json!({}))?;
+                    let (call, plugin, answer) = crate::plugin_ui::begin_command(&params, caller)?;
+                    hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
+                    crate::plugin_ui::wait(call, &answer, crate::plugin_ui::COMMAND_TIME)
                 })(),
                 "ui_take" => (|| -> Result<Value> {
                     supervision

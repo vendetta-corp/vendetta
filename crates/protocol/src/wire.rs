@@ -103,6 +103,9 @@ pub enum Event {
     /// An action waits for `plugin`, which reads it with `ui_take` and
     /// answers with `ui_reply`.
     UiCall { call: u64, plugin: String },
+    /// A device opened `page`, which `plugin` builds on request and has not
+    /// published: publish it with `ui_set_page`.
+    UiWanted { plugin: String, page: String },
     /// The services plugins serve changed; reread `services`.
     Services,
     /// A call waits for the plugin that serves `service`, which reads it with
@@ -148,7 +151,7 @@ impl Event {
             Self::Providers => Topic::Providers,
             Self::ProviderCall { .. } => Topic::ProviderCalls,
             Self::Ui { .. } => Topic::Ui,
-            Self::UiCall { .. } => Topic::UiCalls,
+            Self::UiCall { .. } | Self::UiWanted { .. } => Topic::UiCalls,
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
