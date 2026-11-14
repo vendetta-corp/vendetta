@@ -79,7 +79,9 @@ test("a collapsed lockfile shows its stats until expanded, and the file tree scr
   await expect(file(page, "web/public/offline.png")).toContainText("Binary file");
 
   const docs = file(page, "docs/app-protocol.md");
-  await change(page).locator(".ui-scroll").evaluate((el) => el.scrollTo(0, 0));
+  await change(page)
+    .locator(".ui-scroll")
+    .evaluate((el) => el.scrollTo(0, 0));
   await expect(docs).not.toBeInViewport();
   const tree = change(page).getByRole("navigation", { name: "Files" });
   await expect(tree).toContainText("plugins/messaging/src");

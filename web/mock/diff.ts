@@ -559,7 +559,8 @@ function changePage(c: Change, n?: number): J | undefined {
     };
   }
   nodes.commits = { kind: "section", title: `Commits`, children: rev.commits.map((m) => `commit:${m.sha}`) };
-  for (const m of rev.commits) nodes[`commit:${m.sha}`] = { kind: "row", title: m.subject, spans: [{ text: m.sha.slice(0, 7), mono: true, faint: true }, AGE(m.time)], on: { url: `${c.remote}/commit/${m.sha}` } };
+  for (const m of rev.commits)
+    nodes[`commit:${m.sha}`] = { kind: "row", title: m.subject, spans: [{ text: m.sha.slice(0, 7), mono: true, faint: true }, AGE(m.time)], on: { url: `${c.remote}/commit/${m.sha}` } };
   const files: string[] = ["tree"];
   nodes.tree = {
     kind: "file_tree",
@@ -585,7 +586,14 @@ function changePage(c: Change, n?: number): J | undefined {
       // A thread from a later revision is not on an earlier one; one outdated on the latest shows in place on its own.
       if (t.file !== i || (frozen && rev.n !== latest(c).n && t.state !== "outdated")) return;
       const key = `t:${k}`;
-      nodes[key] = { kind: "thread", anchor: { node: t.node ?? `f:${i}`, ...(t.line !== undefined ? { line: t.line } : {}) }, ...(t.number ? { number: t.number } : {}), state: t.state, ...(t.kicker ? { kicker: t.kicker } : {}), items: t.items.map((i) => ({ ...i })) };
+      nodes[key] = {
+        kind: "thread",
+        anchor: { node: t.node ?? `f:${i}`, ...(t.line !== undefined ? { line: t.line } : {}) },
+        ...(t.number ? { number: t.number } : {}),
+        state: t.state,
+        ...(t.kicker ? { kicker: t.kicker } : {}),
+        items: t.items.map((i) => ({ ...i })),
+      };
       children.push(key);
     });
     nodes[`f:${i}`] = {
@@ -688,7 +696,13 @@ export function takePageMarks(ws: any, frame: J): boolean {
     const file = /^[fh]:(\d+)/.exec(mark.node)?.[1];
     if (!c || file === undefined) continue;
     const hunk = mark.node.startsWith("h:");
-    const thread: Thread = { file: Number(file), ...(hunk ? { node: mark.node, line: mark.end_line ?? mark.line } : {}), number: Math.max(0, ...c.threads.map((t) => t.number ?? 0)) + 1, state: "open", items: [{ who: "owner", text: mark.note, time: Date.now() }] };
+    const thread: Thread = {
+      file: Number(file),
+      ...(hunk ? { node: mark.node, line: mark.end_line ?? mark.line } : {}),
+      number: Math.max(0, ...c.threads.map((t) => t.number ?? 0)) + 1,
+      state: "open",
+      items: [{ who: "owner", text: mark.note, time: Date.now() }],
+    };
     c.threads.push(thread);
     c.updated = Date.now();
     fresh.push(thread);
@@ -707,4 +721,3 @@ export function diffRoute(url: URL): Response | undefined {
   if (url.pathname === "/page-marks") return Response.json(pageMarkSends);
   return undefined;
 }
-
