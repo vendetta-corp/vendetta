@@ -240,17 +240,29 @@ for count in range(900):
                 break
             key("c")
         assert screen().splitlines()[2].lstrip().startswith("ALL"), screen()
+        # The projects view searches the projects by name; the tree, every row.
+        projects_view = "Projects  " in screen()
         key("/")
-        tmux("send-keys", "-t", chooser, "-l", "--", f"{SESSION} {fixture}")
+        query = SESSION if projects_view else f"{SESSION} {fixture}"
+        tmux("send-keys", "-t", chooser, "-l", "--", query)
         key("Enter")
-        wait_for(lambda: any(fixture in line and any(icon in line for icon in ("└", "\uea85"))
-                             for line in screen().splitlines()), "fixture pane row missing")
+
+        def fixture_row():
+            return any(fixture in line and any(icon in line for icon in ("└", "\uea85"))
+                       for line in screen().splitlines())
+
+        if projects_view:
+            # The fixture's tab, listed beneath the only project left once a refresh saw it.
+            wait_for(lambda: re.search(r"Projects\s+1/1 ", screen())
+                     and any(": fixture" in line for line in screen().splitlines()),
+                     "the search did not leave the test's project with its fixture tab")
+        else:
+            wait_for(fixture_row, "fixture pane row missing")
         # The only project left; in the projects view, into its agents. Its last row
         # is the fixture's pane in either view.
         key("Tab")
         key("Right")
         key("End")
-        projects_view = "Projects  " in screen()
         if projects_view:
             # The projects view previews only agents, and the fixture is a plain
             # terminal: history keeps the column. The tree previews any pane.
@@ -413,14 +425,21 @@ for count in range(900):
         # typing: Escape and "/" in one read are Alt+/, and the search would
         # then arrive as commands.
         time.sleep(0.5)
-        raw(b"/" + f"{SESSION} {fixture}".encode())
+        # The projects view searches the projects by name; the tree, every row.
+        raw(b"/" + (SESSION if projects_view else f"{SESSION} {fixture}").encode())
         raw(b"\r")
-        # Tab to the only project, Right into its agents in the projects view, End
-        # to its last row: the fixture's pane, in either view. Only the tree
-        # previews it; Enter, read after End, opens it in either.
+        # Tab to the only project; in the tree, End to its last row, the fixture's
+        # pane; in the projects view, Right into its agents and search them for the
+        # fixture's pane. Only the tree previews it; Enter opens it in either.
         raw(b"\t")
         raw(b"\x1b[C")
-        raw(b"\x1b[F")
+        if projects_view:
+            # Later steps added tabs to the project: search its agents for the fixture's pane.
+            time.sleep(0.5)
+            raw(b"/" + fixture.encode())
+            raw(b"\r")
+        else:
+            raw(b"\x1b[F")
         if not projects_view:
             wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
         raw(b"\r")
@@ -445,11 +464,16 @@ for count in range(900):
         wire.clear()
         raw(b"\x1b")
         time.sleep(0.5)  # Escape alone, not Alt+/ with the search that follows.
-        raw(b"/" + f"{SESSION} {fixture}".encode())
+        raw(b"/" + (SESSION if projects_view else f"{SESSION} {fixture}").encode())
         raw(b"\r")
         raw(b"\t")
         raw(b"\x1b[C")
-        raw(b"\x1b[F")
+        if projects_view:
+            time.sleep(0.5)
+            raw(b"/" + fixture.encode())
+            raw(b"\r")
+        else:
+            raw(b"\x1b[F")
         if not projects_view:
             wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not return to the list from history focus")
         raw(b"\r")
@@ -477,10 +501,13 @@ for count in range(900):
         if owned:
             subprocess.run(["tmux", "-S", SOCKET, "kill-session", "-t", "=" + SESSION], env=ENV, capture_output=True)
         if client:
-            try:
-                client.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                client.terminate()
+            # A detached client still writes its last output: read it, or it blocks.
+            deadline = time.monotonic() + 10
+            while client.poll() is None and time.monotonic() < deadline:
+                drain()
+                time.sleep(0.05)
+            if client.poll() is None:
+                client.kill()
                 client.wait(timeout=5)
         os.close(master)
         os.close(slave)
