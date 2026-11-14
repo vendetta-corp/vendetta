@@ -438,16 +438,19 @@ export function DiffFileNode({ k, node }: { k: string; node: UiNode }) {
           <span className={cx("ui-status", status.tone)} aria-hidden>
             {status.letter}
           </span>
-          <span className="ui-file__path">
-            {text(node.old_path) && (
-              <>
-                <span className="ui-file__old">{text(node.old_path)}</span>
-                <span className="ui-file__arrow" aria-label="renamed to">
-                  {" → "}
-                </span>
-              </>
-            )}
-            {path}
+          {/* Cut from its start, so a long path keeps its file's name. */}
+          <span className="ui-file__path" title={text(node.old_path) ? `${text(node.old_path)} → ${path}` : path}>
+            <bdi className="ui-file__path-text">
+              {text(node.old_path) && (
+                <>
+                  <span className="ui-file__old">{text(node.old_path)}</span>
+                  <span className="ui-file__arrow" aria-label="renamed to">
+                    {" → "}
+                  </span>
+                </>
+              )}
+              {path}
+            </bdi>
           </span>
         </button>
         {fileDrafts.map((d) => (
@@ -634,7 +637,12 @@ export function ThreadNode({ node }: { node: UiNode }) {
   const items = (Array.isArray(node.items) ? node.items : []).filter((i): i is Record<string, unknown> => !!i && typeof i === "object" && typeof (i as Record<string, unknown>).text === "string");
   const number = typeof node.number === "number" ? node.number : undefined;
   return (
-    <div className={cx("ui-thread", `is-${state}`)} role="group" aria-label={`${number ? `Comment ${number}` : "Comment"}${STATE_WORD[state] ? `, ${STATE_WORD[state].toLowerCase()}` : ""}`} data-state={state}>
+    <div
+      className={cx("ui-thread", `is-${state}`)}
+      role="group"
+      aria-label={`${number ? `Comment ${number}` : "Comment"}${STATE_WORD[state] ? `, ${STATE_WORD[state].toLowerCase()}` : ""}`}
+      data-state={state}
+    >
       {(number || text(node.kicker) || STATE_WORD[state]) && (
         <div className="ui-thread__head">
           {number && <span className="mark-badge">{number}</span>}
@@ -654,4 +662,3 @@ export function ThreadNode({ node }: { node: UiNode }) {
     </div>
   );
 }
-

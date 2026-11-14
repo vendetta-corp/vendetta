@@ -335,7 +335,12 @@ a.btn {
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  direction: rtl;
+  text-align: left;
+}
+.ui-file__path-text {
   direction: ltr;
+  unicode-bidi: isolate;
 }
 .ui-file__old {
   color: var(--q-muted);
