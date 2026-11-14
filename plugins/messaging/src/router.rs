@@ -545,9 +545,8 @@ impl OpenApproval {
                 .or_else(|| {
                     // Another tool's one argument, unless the file says it all.
                     let shown = self.shown()?;
-                    (Some(shown) != path.as_ref()
-                        && Some(shown) != self.input.get("description"))
-                    .then(|| shown.clone())
+                    (Some(shown) != path.as_ref() && Some(shown) != self.input.get("description"))
+                        .then(|| shown.clone())
                 })
         });
         let title = self

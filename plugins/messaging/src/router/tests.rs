@@ -9485,10 +9485,7 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
         } else {
             crate::app_wire::ApprovalDecision::Denied
         };
-        assert_eq!(
-            harness.lock().settled,
-            vec![(menus[0].1.clone(), decision)]
-        );
+        assert_eq!(harness.lock().settled, vec![(menus[0].1.clone(), decision)]);
         assert!(!harness.lock().sent.iter().any(|sent| {
             sent["text"]
                 .as_str()

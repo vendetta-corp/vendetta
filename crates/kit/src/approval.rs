@@ -95,8 +95,16 @@ pub fn diff(old: Option<&str>, new: Option<&str>) -> Vec<DiffLine> {
     if head > 0 {
         out.push(line(" ", old[head - 1]));
     }
-    out.extend(old[head..old.len() - tail].iter().map(|text| line("-", text)));
-    out.extend(new[head..new.len() - tail].iter().map(|text| line("+", text)));
+    out.extend(
+        old[head..old.len() - tail]
+            .iter()
+            .map(|text| line("-", text)),
+    );
+    out.extend(
+        new[head..new.len() - tail]
+            .iter()
+            .map(|text| line("+", text)),
+    );
     if tail > 0 {
         out.push(line(" ", old[old.len() - tail]));
     }
@@ -135,7 +143,9 @@ pub fn card(approval: &Approval) -> ApprovalCard {
         diff_folded,
         reason: text(&approval.reason),
         open: approval.decision.is_none(),
-        outcome: approval.decision.map(|decision| outcome(decision).to_owned()),
+        outcome: approval
+            .decision
+            .map(|decision| outcome(decision).to_owned()),
     }
 }
 

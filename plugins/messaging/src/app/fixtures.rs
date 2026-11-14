@@ -1254,7 +1254,10 @@ fn approval() -> Value {
         event(12, json!({"type": "message", "message": first})),
         event(13, json!({"type": "edit", "message": allowed})),
         event(14, json!({"type": "message", "message": second})),
-        event(15, json!({"type": "buttons_cleared", "topic": "t1", "id": "302"})),
+        event(
+            15,
+            json!({"type": "buttons_cleared", "topic": "t1", "id": "302"}),
+        ),
         event(16, json!({"type": "message", "message": third})),
     ];
     json!({
