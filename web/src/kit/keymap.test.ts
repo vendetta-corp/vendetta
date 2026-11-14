@@ -171,12 +171,12 @@ describe("jump mode", () => {
   const chats = (n: number) => Array.from({ length: n }, () => ({}));
   const prefixFree = (labels: string[]) => labels.every((a, i) => labels.every((b, j) => i === j || !b.startsWith(a)));
 
-  test("its leader, Alt+A, is no other action's key", () => {
+  test("its leader, Alt+G, is no other action's key", () => {
     const keys = resolve({}, false);
-    expect(keys.get("leader")).toEqual(["Alt+A"]);
-    expect(conflicts(keys).has("Alt+A")).toBe(false);
-    expect(reserved("Alt+A", false)).toBeUndefined();
-    expect(reserved("Alt+A", true)).toBeUndefined();
+    expect(keys.get("leader")).toEqual(["Alt+G"]);
+    expect(conflicts(keys).has("Alt+G")).toBe(false);
+    expect(reserved("Alt+G", false)).toBeUndefined();
+    expect(reserved("Alt+G", true)).toBeUndefined();
   });
 
   test("fixed screens keep their letters, wherever they sit and whatever else shows", () => {
