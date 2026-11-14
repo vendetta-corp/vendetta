@@ -9,7 +9,7 @@ import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
-import { useKeys, useShortcut, withKeys } from "./shortcuts";
+import { KeyHint, useHint, useKeys, useShortcut, withKeys } from "./shortcuts";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
@@ -392,12 +392,13 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
 
   const findKeys = useKeys("findInChat");
   const inspectorKeys = useKeys("toggleInspector");
+  const findHint = useHint("findInChat");
   const allMenuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
     ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
     ...(topic && shareableChat(info) ? [{ label: "Share project…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
     ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
-    { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: findKeys },
+    { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: findHint },
     { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
     { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => refreshPull.trigger() },
     { label: "Show in-between responses", icon: <UnfoldVertical size={15} />, checked: !foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
@@ -582,6 +583,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
           {!simple && topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
           {!simple && voiceOn && can("send") && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           {!simple && <Button variant="ghost" label="Search in chat" title={withKeys("Search in chat", findKeys)} icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />}
+          {!simple && <KeyHint action="findInChat" className="key-hint--bar" />}
           {!simple && topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect(topic)} />}
           {topic && inspectorRoom && (
             <Button
@@ -593,6 +595,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
               onClick={() => store.toggleInspector()}
             />
           )}
+          {topic && inspectorRoom && <KeyHint action="toggleInspector" className="key-hint--bar" />}
           <Button variant="ghost" label="More" icon={<MoreHorizontal size={18} />} onClick={menu.fromButton} />
         </div>
         {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}

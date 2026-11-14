@@ -565,3 +565,16 @@ button.photo-ref:hover {
   object-fit: cover;
   background: var(--color-paper-3);
 }
+
+/* Key hints in an empty message box: how to reach it from outside, and Esc to leave it once inside. */
+.composer__hints {
+  flex: none;
+  align-self: center;
+  display: flex;
+  margin-right: 4px;
+  pointer-events: none;
+}
+.composer__row:focus-within .composer__hint--away,
+.composer__row:not(:focus-within) .composer__hint--in {
+  display: none;
+}

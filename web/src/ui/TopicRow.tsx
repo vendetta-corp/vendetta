@@ -11,6 +11,7 @@ import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, Ma
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
+import { HintChip, useRowHint } from "./shortcuts";
 
 export const PROVIDER_NAMES: Record<string, string> = { "": "Default", claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode" };
 
@@ -138,6 +139,7 @@ export const TopicRow = memo(function TopicRow({
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
+  const keys = useRowHint(topic.id);
   // A draft of only attachments says what they are.
   const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
   const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
@@ -203,6 +205,7 @@ export const TopicRow = memo(function TopicRow({
           <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
+          {keys && !selecting && <HintChip keys={keys} className="row__hint" />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
         {asking && <span className={cx("row__ask", "q-inset", topic.state === "approval" && "is-call")}>{asking}</span>}

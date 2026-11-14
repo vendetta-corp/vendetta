@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, type KeyPress, conflicts, fromEvent, fuzzy, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
+import { ACTIONS, type KeyPress, conflicts, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -137,5 +137,32 @@ describe("the switcher's match", () => {
     expect(fuzzy("wbsc", "web-shortcuts")).toBeGreaterThan(0);
     expect(fuzzy("xyz", "web-shortcuts")).toBeUndefined();
     expect(fuzzy("", "anything")).toBe(0);
+  });
+});
+
+describe("a key hint", () => {
+  test("reads in symbols on a Mac", () => {
+    expect(hint("Alt+N", true)).toBe("⌥N");
+    expect(hint("Mod+Shift+K", true)).toBe("⌘⇧K");
+    expect(hint("Alt+Shift+1", true)).toBe("⌥⇧1");
+    expect(hint("Ctrl+Alt+J", true)).toBe("⌃⌥J");
+    expect(hint("Alt+\\", true)).toBe("⌥\\");
+    expect(hint("Escape", true)).toBe("Esc");
+    expect(hint("/", true)).toBe("/");
+  });
+
+  test("reads in words joined by + elsewhere", () => {
+    expect(hint("Alt+N", false)).toBe("Alt+N");
+    expect(hint("Mod+Shift+K", false)).toBe("Ctrl+Shift+K");
+    expect(hint("Alt+Shift+1", false)).toBe("Alt+Shift+1");
+    expect(hint("Meta+J", false)).toBe("Win+J");
+    expect(hint("Alt+ArrowDown", false)).toBe("Alt+↓");
+    expect(hint("Mod++", false)).toBe("Ctrl++");
+    expect(hint("Escape", false)).toBe("Esc");
+  });
+
+  test("Mark all as read has none until it is bound", () => {
+    expect(resolve({}, false).get("markAllRead")).toEqual([]);
+    expect(resolve(rebind({}, "markAllRead", ["Alt+Shift+R"], false), false).get("markAllRead")).toEqual(["Alt+Shift+R"]);
   });
 });

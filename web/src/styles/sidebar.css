@@ -5,6 +5,7 @@
   flex-direction: column;
   min-height: 0;
   background: var(--q-paper);
+  container: sidebar / inline-size;
 }
 .sidebar__head {
   display: flex;
@@ -901,4 +902,45 @@ a.team-tag--member:hover {
 .managers-dialog__head {
   margin: var(--space-md) 0 var(--space-xs);
   font-size: var(--text-sm);
+}
+
+/* MARK: Key hints in the sidebar: beside the header's buttons, the nav, and on the first nine rows' second
+   line, which leaves the titles their room. A narrow sidebar keeps its room for the counts and the
+   subtitles: long hints (Alt+Shift+1) go there first, then the header's; the tooltips still say them. */
+.key-hint--head {
+  margin-left: -2px;
+  margin-right: 2px;
+  align-self: center;
+}
+.key-hint--needs {
+  margin-left: 0;
+}
+.nav-item__hint {
+  margin-left: auto;
+}
+.nav-item__hint + .nav-item__count {
+  margin-left: 8px;
+}
+.row__hint {
+  margin-left: auto;
+  align-self: center;
+}
+.row__hint + .row__time {
+  margin-left: 0;
+}
+@container sidebar (max-width: 379px) {
+  .key-hint--needs {
+    display: none;
+  }
+}
+@container sidebar (max-width: 339px) {
+  .key-hint--head[data-long],
+  .row__hint[data-long] {
+    display: none;
+  }
+}
+@container sidebar (max-width: 299px) {
+  .key-hint--head {
+    display: none;
+  }
 }

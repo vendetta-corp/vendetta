@@ -1643,6 +1643,15 @@ export class AppStore {
   /** The accent takes the colour of the project or team on screen; this browser's own, on until switched. */
   matchProjects: boolean = readLocal("matchProjects", true);
 
+  /** Whether controls show their keys beside them, on a device with a keyboard. */
+  shortcutHints: boolean = readLocal("shortcutHints", true);
+
+  setShortcutHints(value: boolean) {
+    this.shortcutHints = value;
+    writeLocal("shortcutHints", value);
+    this.changed();
+  }
+
   setMatchProjects(value: boolean) {
     this.matchProjects = value;
     writeLocal("matchProjects", value);

@@ -17,7 +17,7 @@ import { ReplyQuote } from "./MessageRow";
 import { press } from "./press";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
-import { focusComposerSoon, useShortcut } from "./shortcuts";
+import { HintChip, focusComposerSoon, useHint, useHintsShown, useShortcut } from "./shortcuts";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
@@ -584,6 +584,8 @@ export function Composer({
   }, []);
   // Telegram's expand shows once the text takes more than one line.
   const [multiLine, setMultiLine] = useState(false);
+  const focusHint = useHint("focusComposer");
+  const hintsOn = useHintsShown();
   const [expanded, setExpanded] = useState(false);
   useLayoutEffect(() => {
     const el = field.current?.element;
@@ -794,6 +796,13 @@ export function Composer({
                 }
               }}
             />
+            {/* While it is empty: the keys that reach the box from outside, and Esc that leaves it once inside. */}
+            {!text && !expanded && hintsOn && (
+              <span className="composer__hints">
+                {focusHint && <HintChip keys={focusHint} className="composer__hint--away" />}
+                <HintChip keys="Esc" className="composer__hint--in" />
+              </span>
+            )}
             {/* In the box's top-right corner, as Telegram's: Expand once the text is multi-line, Collapse full screen. */}
             {(multiLine || expanded) && (
               <button
