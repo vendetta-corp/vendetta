@@ -972,3 +972,8 @@ a.team-tag--member:hover {
     display: inline-block;
   }
 }
+/* History's letter sits under its own half of the tabs. */
+.hinted--views .history-hint {
+  left: 75%;
+  transform: translateX(-50%);
+}

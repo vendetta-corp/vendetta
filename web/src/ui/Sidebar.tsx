@@ -856,7 +856,9 @@ export function Sidebar() {
               }}
             />
           )}
-          <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
+          <Hinted jump="settings">
+            <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
+          </Hinted>
         </div>
         {more.at && (
           <Menu
@@ -988,6 +990,8 @@ export function Sidebar() {
               { value: "history", label: "History" },
             ]}
           />
+          {/* History's jump letter: the tab itself has no room for it. */}
+          <JumpHint jump="history" className="key-hint--caption history-hint" />
           </span>
           {tab === "chats" && (
             <Segmented
