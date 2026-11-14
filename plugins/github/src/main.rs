@@ -483,6 +483,19 @@ fn handle(shared: &Arc<Shared>, action: &str, args: &Value) -> Result<Value> {
                 .collect();
             Ok(json!({"items": items}))
         }
+        // The diff plugin's links: a branch's pull requests.
+        "pulls" => {
+            let api = shared
+                .api
+                .as_ref()
+                .context("Set [plugins.github] client_id")?;
+            let token = shared.token().context("GitHub is not connected")?;
+            let repo = args["repo"].as_str().context("Name the repo")?;
+            let branch = args["branch"].as_str().context("Name the branch")?;
+            let pulls = api.pulls(&token, repo, branch)?;
+            Ok(json!({"pulls": pulls.iter().map(|pull| json!({
+                "number": pull.number, "url": pull.url, "state": pull.state})).collect::<Vec<_>>()}))
+        }
         other => bail!("provider_unsupported: GitHub has no {other}"),
     }
 }

@@ -249,6 +249,8 @@ impl Change {
                     });
                     self.state = State::Open;
                 }
+                // A pull request the forge merged stays merged.
+                None if self.merged.as_ref().is_some_and(|m| m.how == "pr") => {}
                 None => {
                     self.merged = None;
                     self.state = State::Open;

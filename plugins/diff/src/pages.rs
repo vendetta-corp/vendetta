@@ -548,6 +548,10 @@ pub fn change(
         let text = match merged.how.as_str() {
             "ancestor" => format!("Merged into {}", change.base),
             "rebased" => format!("Merged into {}, rebased", change.base),
+            "pr" => format!(
+                "Merged through pull request #{}",
+                change.pr.as_ref().map_or(0, |pr| pr.number)
+            ),
             "squashed" => format!("Merged into {}, squashed", change.base),
             _ => format!(
                 "{} of {} commits are in {}",
