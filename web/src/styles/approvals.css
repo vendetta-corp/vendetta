@@ -1,0 +1,203 @@
+/* Approval cards: a provider's permission dialog, the call it asks about, and
+   how it ended. Approvals in a row share one panel, joined by a thin gap. */
+.approval-card {
+  --approval-radius: 12px;
+  width: 100%;
+  max-width: 600px;
+  background: var(--q-paper-2);
+  border-radius: var(--approval-radius);
+  color: var(--q-ink);
+}
+.approval-card--first {
+  border-bottom-left-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+.approval-card--middle {
+  border-radius: 3px;
+}
+.approval-card--last {
+  border-top-left-radius: 3px;
+  border-top-right-radius: 3px;
+}
+/* Rows in a panel sit 2px apart, like a grouped list. */
+.message:has(.approval-card--first, .approval-card--middle) {
+  padding-bottom: 0;
+}
+.message:has(.approval-card--middle, .approval-card--last) {
+  padding-top: 2px;
+  margin-top: 0;
+}
+.approval-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-sm) var(--space-md) 0;
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+}
+.approval-card__icon {
+  color: var(--tone-ask);
+}
+.approval-card__tool {
+  color: var(--q-ink-2);
+}
+.approval-card__dot {
+  color: var(--q-faint);
+}
+.approval-card__ask {
+  color: var(--tone-ask);
+}
+.approval-card__body {
+  display: grid;
+  gap: 10px;
+  padding: var(--space-xs) var(--space-md) var(--space-md);
+}
+.approval-card.is-settled .approval-card__body {
+  padding-top: 0;
+}
+.approval-card__title {
+  margin: 0;
+  font: 600 var(--q-heading) / 1.4 var(--font-body);
+  color: var(--q-ink);
+  overflow-wrap: anywhere;
+}
+.approval-card__path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  color: var(--q-muted);
+}
+.approval-card__path span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-card__code {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--q-paper);
+  min-width: 0;
+}
+.approval-card__code pre {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.5 var(--font-mono);
+  color: var(--q-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-card__diff {
+  padding-inline: 0;
+}
+.approval-card__diff pre {
+  display: grid;
+}
+.approval-card__diff-line {
+  display: block;
+  padding: 0 12px;
+}
+.approval-card__diff-line.is-added {
+  background: color-mix(in oklch, var(--tone-live) 12%, transparent);
+}
+.approval-card__diff-line.is-removed {
+  background: color-mix(in oklch, var(--tone-alarm) 12%, transparent);
+}
+.approval-card__diff-line.is-kept {
+  color: var(--q-muted);
+}
+.approval-card__sign {
+  display: inline-block;
+  width: 1.5ch;
+  color: var(--q-faint);
+  user-select: none;
+}
+.is-added > .approval-card__sign {
+  color: var(--tone-live);
+}
+.is-removed > .approval-card__sign {
+  color: var(--tone-alarm);
+}
+.approval-card__diff .approval-card__fold {
+  margin-inline: 12px;
+}
+.approval-card__fold {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-ink-2);
+  cursor: pointer;
+}
+.approval-card__fold:hover {
+  color: var(--q-ink);
+}
+.approval-card__reason {
+  margin: 0;
+  font-size: var(--q-meta);
+  line-height: 1.45;
+  color: var(--q-muted);
+}
+.approval-card__actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+.approval-card__actions .btn {
+  flex: 1 1 0;
+  min-height: 36px;
+}
+.approval-card__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px var(--space-md);
+  border: 0;
+  background: none;
+  border-radius: inherit;
+  color: var(--q-ink-2);
+  font: 400 var(--q-row-secondary) / 1.4 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.approval-card__line:hover {
+  background: color-mix(in oklch, var(--q-ink) 4%, transparent);
+}
+.approval-card__mark {
+  flex: none;
+  color: var(--q-muted);
+}
+.approval-card__mark.is-allowed {
+  color: var(--tone-live);
+}
+.approval-card__mark.is-denied {
+  color: var(--tone-alarm);
+}
+.approval-card__outcome {
+  flex: none;
+  font-weight: 500;
+  color: var(--q-ink-2);
+}
+.approval-card__line-icon {
+  flex: none;
+  color: var(--q-muted);
+}
+.approval-card__summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-muted);
+}
+.approval-card__chevron {
+  flex: none;
+  color: var(--q-faint);
+}

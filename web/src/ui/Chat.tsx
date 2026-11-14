@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
+import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
@@ -252,6 +253,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     [foldResponses, finding, messages],
   );
   // The running turn's run: nothing the owner or a final reply said follows it.
+  // Approvals in a row share one panel.
+  const places = useMemo(() => groupPlaces(rows.map((row) => ("message" in row ? row.message : {}))), [rows]);
   const turn = rows.findLastIndex((row) => rowMessages(row).some((m) => m.from === "owner" || isFinal(m)));
   const working = running ? rows.findLastIndex((row, index) => index > turn && "responses" in row) : -1;
   useEffect(() => setUnfolded(new Set()), [foldResponses, topic]);
@@ -617,7 +620,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
         />
       )}
       <ConnectionBanner />
-      {info?.state === "approval" && <ApprovalBanner project={project} call={(info.tools ?? []).filter((t) => !t.done).at(-1)} />}
+      {info?.state === "approval" && <ApprovalBanner project={project} call={(info.tools ?? []).filter((t) => !t.done).at(-1)} answerable={messages.some((m) => m.approval && !m.approval.decision && m.buttons.length > 0)} />}
       <div
         className="chat__scroll"
         ref={scroller}
@@ -648,6 +651,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             </Empty>
           )}
           {rows.map((row, index) => {
+            const place = places[index] ?? "none";
             const first = rowMessages(row)[0];
             const before = rows[index - 1] && rowMessages(rows[index - 1]);
             const newDay = !before || new Date(before[before.length - 1].ts).toDateString() !== new Date(first.ts).toDateString();
@@ -669,6 +673,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
                 onReply={onReply}
                 onRead={onRead}
                 onJump={jumpTo}
+                place={"message" in row && row.message === message ? place : "none"}
               />
             );
             const toggle = () =>

@@ -263,8 +263,22 @@ add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after
 add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected", reason: "Nothing was submitted. It is waiting for an approval in its terminal." });
 add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
 add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
-// The permission dialog it waits on, as the router shows a Claude Code one: Allow and Deny bound to it.
-add({ topic: "t3", from: "agent", ts: now - 24 * minute, text: "Approval needed\nBash(git push origin main)", format: "plain", buttons: [[{ text: "Allow", data: "a:t3dialog:allow" }, { text: "Deny", data: "a:t3dialog:deny" }]] });
+// Its permission dialogs as the router shows Claude Code's, as approval cards: two answered,
+// an edit denied, and the one it waits on, with Allow once and Deny bound to it.
+const surveyReason = "This command could not be checked for dangerous rm operations: the shell may read it differently than it was parsed.";
+add({
+  topic: "t3", from: "agent", ts: now - 24.6 * minute, text: "Approval needed\n\nBash: cd ~/projects/notes &&", format: "plain",
+  approval: { tool: "Bash", title: "List the release's merged changes", code: "cd ~/projects/notes &&\nF=(src/*.md docs/*.md)\nF=(${F:#*draft*})\ngit log --merges --format='%s' v2.3.0..HEAD -- \"${F[@]}\" |\n  sort |\n  uniq -c", reason: surveyReason, decision: "allowed" },
+});
+add({
+  topic: "t3", from: "agent", ts: now - 24.4 * minute, text: "Approval needed\n\nEdit: /home/me/notes/CHANGELOG.md", format: "plain",
+  approval: { tool: "Edit", path: "/home/me/notes/CHANGELOG.md", old: "## Unreleased\n\n- Retry fix", new: "## 2.4.0\n\n- Retry fix", reason: "Edits outside the project need approval.", decision: "denied" },
+});
+add({
+  topic: "t3", from: "agent", ts: now - 24 * minute, text: "Approval needed\n\nBash: git push origin main\nPush the release notes", format: "plain",
+  approval: { tool: "Bash", title: "Push the release notes", code: "git push origin main", reason: "Pushing to a remote needs approval." },
+  buttons: [[{ text: "Allow once", data: "a:t3dialog:allow" }, { text: "Deny", data: "a:t3dialog:deny", role: "cancel" }]],
+});
 add({ topic: "t8", from: "owner", ts: now - 5 * 60 * minute, text: "Check the cluster and report anything unusual.", format: "plain", history: true });
 add({ topic: "t8", from: "agent", ts: now - 4.8 * 60 * minute, text: "All nodes are healthy. The release needs notes, so I started **Release notes** to draft them.", history: true });
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
