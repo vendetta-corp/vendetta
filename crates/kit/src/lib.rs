@@ -10,7 +10,6 @@ pub mod clock;
 pub mod colors;
 pub mod commands;
 pub mod dashboard;
-pub mod ui;
 pub mod files;
 pub mod fold;
 mod fold_tables;
@@ -31,6 +30,7 @@ pub mod tasks;
 pub mod team;
 mod text;
 pub mod tree;
+pub mod ui;
 pub mod words;
 
 #[cfg(feature = "ffi")]
