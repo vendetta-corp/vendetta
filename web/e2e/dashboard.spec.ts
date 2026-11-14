@@ -173,12 +173,12 @@ test.describe("desktop", () => {
 
     // `/` searches; Esc clears it.
     await page.keyboard.press("/");
-    await expect(dash(page).getByRole("searchbox", { name: "Search" })).toBeFocused();
+    await expect(dash(page).getByRole("searchbox", { name: "Search agents" })).toBeFocused();
     await page.keyboard.type("photos");
     await expect(card(page, "Product photos")).toBeVisible();
     await expect(card(page, "Checkout copy")).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await expect(dash(page).getByRole("searchbox", { name: "Search" })).toHaveValue("");
+    await expect(dash(page).getByRole("searchbox", { name: "Search agents" })).toHaveValue("");
     await expect(card(page, "Checkout copy")).toBeVisible();
   });
 
@@ -212,13 +212,13 @@ test.describe("desktop", () => {
 
   test("the bottom strip shows the next runs and today's tasks, and opens them", async ({ page }) => {
     await open(page, "#/");
-    const strip = dash(page).locator(".dash-strip");
-    await expect(strip.getByRole("button", { name: /^Next/ })).toContainText("daily-health-check");
-    await expect(strip.getByRole("button", { name: /^Today/ })).toContainText("overdue");
-    await strip.getByRole("button", { name: /^Next/ }).click();
+    const strip = dash(page).getByRole("region", { name: "Coming up" });
+    await expect(strip.getByRole("button", { name: "Next runs" })).toContainText("daily-health-check");
+    await expect(strip.getByRole("button", { name: "Today's tasks" })).toContainText("overdue");
+    await strip.getByRole("button", { name: "Next runs" }).click();
     await expect(page).toHaveURL(/#\/schedules$/);
     await page.goBack();
-    await dash(page).locator(".dash-strip").getByRole("button", { name: /^Today/ }).click();
+    await dash(page).getByRole("region", { name: "Coming up" }).getByRole("button", { name: "Today's tasks" }).click();
     await expect(page).toHaveURL(/#\/tasks$/);
   });
 
@@ -298,14 +298,14 @@ test.describe("desktop", () => {
     await active.getByRole("button", { name: "Clear" }).click();
     await expect(active).toHaveCount(0);
     await expect(card(page, "Checkout copy")).toBeVisible();
-    await expect(dash(page).getByRole("searchbox", { name: "Search" })).toHaveValue("");
+    await expect(dash(page).getByRole("searchbox", { name: "Search agents" })).toHaveValue("");
   });
 
   test("a manager's card shows its team", async ({ page }) => {
     await open(page, "#/");
     const lead = card(page, "API reference lead");
     await lead.hover();
-    await lead.getByRole("button", { name: "Show team: API reference lead" }).click();
+    await lead.getByRole("button", { name: "Show the team of API reference lead" }).click();
     for (const title of ["API reference lead", "Endpoint examples", "Error codes table"]) await expect(card(page, title)).toBeVisible();
     await expect(card(page, "Docs lead")).toHaveCount(0);
     await expect(dash(page).getByRole("group", { name: "Active filters" }).getByText("Team: API reference lead")).toBeVisible();

@@ -244,7 +244,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
           <h1>{label}</h1>
         </header>
         <div className="dash-loading" aria-busy="true">
-          <SkeletonRows count={4} label={`Reading ${label}`} />
+          <SkeletonRows count={4} label={`Reading the ${label.toLowerCase()}`} />
         </div>
       </>
     );
@@ -410,7 +410,7 @@ function HeaderNode({ node }: { node: UiNode }) {
     <header className="dash-top">
       <h1>{text(node.title)}</h1>
       {!c.narrow && text(node.subtitle) && <p className="dash-verdict">{text(node.subtitle)}</p>}
-      {node.search === true && <SearchField query={c.filter.query} onChange={(query) => c.setFilter({ ...c.filter, query })} field={c.search} label="Search" />}
+      {node.search === true && <SearchField query={c.filter.query} onChange={(query) => c.setFilter({ ...c.filter, query })} field={c.search} label={text(node.search_label) || "Search"} />}
       <Children node={node} field="trailing" />
       {c.narrow && c.facets.length > 0 && <Button size="sm" variant="ghost" icon={<ListFilter size={16} />} label="Filter" pressed={picked} onClick={c.openFilters} />}
     </header>
@@ -469,7 +469,7 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
   const click = on ? () => c.follow(on, k) : undefined;
   if (place.rows === "strip") {
     return (
-      <button type="button" className="dash-strip__part" onClick={click} disabled={!click}>
+      <button type="button" className="dash-strip__part" onClick={click} disabled={!click} aria-label={text(node.label) || undefined}>
         {text(node.kicker) && <span className="dash-strip__label">{text(node.kicker)}</span>}
         {text(node.title) && <span className="dash-strip__item">{text(node.title)}</span>}
         {spans.map((s, i) => (
@@ -595,7 +595,7 @@ function ListNode({ node }: { node: UiNode }) {
 const actionsOf = (node: UiNode): CardAction[] =>
   (Array.isArray(node.actions) ? node.actions : []).flatMap((a, item): CardAction[] => {
     const on = a && typeof a === "object" ? knownOn((a as Record<string, unknown>).on) : undefined;
-    return on && typeof a.label === "string" ? [{ label: a.label, icon: a.icon && typeof a.icon === "object" ? a.icon : typeof a.icon === "string" ? { symbol: a.icon } : undefined, on, item }] : [];
+    return on && typeof a.label === "string" ? [{ label: a.label, icon: a.icon && typeof a.icon === "object" ? a.icon : typeof a.icon === "string" ? { symbol: a.icon } : undefined, on, item, ...(typeof a.aria === "string" ? { aria: a.aria } : {}) }] : [];
   });
 
 function AgentNode({ k, node }: { k: string; node: UiNode }) {

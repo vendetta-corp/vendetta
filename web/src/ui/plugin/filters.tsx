@@ -2,6 +2,7 @@
 // what narrows it with Clear, and the header's search field. The filter stays
 // on this device; the page's nodes say which facets and texts they pass on.
 import { ChevronDown, Search, X } from "lucide-react";
+import { UiIcon } from "./icons";
 import { useRef } from "react";
 import { type UiFilter, NO_UI_FILTER, narrows } from "../../kit/ui";
 import { Menu, type MenuItem, ProviderIcon, cx, providerName, useMenu } from "../common";
@@ -19,6 +20,8 @@ export interface Facet {
   label: string;
   style: "chips" | "menu";
   options: FacetOption[];
+  /** Drawn on a menu's button and beside options with no icon of their own. */
+  icon?: { symbol?: string };
 }
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
@@ -41,7 +44,8 @@ export function facetsOf(value: unknown): Facet[] {
             },
           ] : [],
     );
-    return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" ? "chips" : "menu", options }];
+    const icon = f.icon && typeof f.icon === "object" && text(f.icon.symbol) ? { symbol: text(f.icon.symbol) } : undefined;
+    return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" ? "chips" : "menu", options, ...(icon ? { icon } : {}) }];
   });
 }
 
@@ -101,10 +105,11 @@ function FacetMenu({ facet, chosen, onChange }: { facet: Facet; chosen: string[]
   const button = useRef<HTMLButtonElement>(null);
   const any = `Any ${facet.label.toLowerCase()}`;
   const name = (v: string) => facet.options.find((o) => o.value === v)?.label ?? v;
-  const items: MenuItem[] = [{ label: any, selected: !chosen.length, onSelect: () => onChange([]) }, ...facet.options.map((o) => ({ label: o.label, icon: optionIcon(o, 13) ?? undefined, selected: chosen.includes(o.value), onSelect: () => onChange(toggle(chosen, o.value)) }))];
+  const items: MenuItem[] = [{ label: any, selected: !chosen.length, onSelect: () => onChange([]) }, ...facet.options.map((o) => ({ label: o.label, icon: optionIcon(o, 13) ?? (facet.icon ? <UiIcon icon={facet.icon} size={13} /> : undefined), selected: chosen.includes(o.value), onSelect: () => onChange(toggle(chosen, o.value)) }))];
   return (
     <>
       <button ref={button} type="button" className={cx("dash-chip", chosen.length > 0 && "is-on")} onClick={menu.fromButton} aria-haspopup="menu" disabled={!facet.options.length && !chosen.length}>
+        {facet.icon && <UiIcon icon={facet.icon} size={13} />}
         {chosen.length ? chosen.map(name).join(", ") : any}
         <ChevronDown size={13} aria-hidden />
       </button>

@@ -42,7 +42,7 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
 
 A page is `{version: 1, title, root, nodes: {KEY: node}}`: a flat map of keyed nodes.
 Every node has `kind`; a layout has `children` (keys). Any node may set
-`show: "wide"|"narrow"`, `facets {ID: [values]}` and `search [texts]` (for filtering),
+`label` (its accessible name), `show: "wide"|"narrow"`, `facets {ID: [values]}` and `search [texts]` (for filtering),
 and `required: true`.
 
 ### Layouts
@@ -61,15 +61,15 @@ and `required: true`.
 
 | Kind | Fields |
 |---|---|
-| `header` | `title`, `subtitle` (wide only), `search: true` (the page's query field), `trailing` (keys). Narrow, with a `filter_bar` on the page, it adds a Filter button opening the bar in a sheet. |
+| `header` | `title`, `subtitle` (wide only), `search: true` (the page's query field), `search_label?`, `trailing` (keys). Narrow, with a `filter_bar` on the page, it adds a Filter button opening the bar in a sheet. |
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
 | `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first) |
 | `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?` |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
-| `filter_bar` | `facets: [{id, label, style: chips\|menu, options: [{value, label, project?, provider?}]}]` |
+| `filter_bar` | `facets: [{id, label, style: chips\|menu, icon?, options: [{value, label, project?, provider?}]}]` |
 | `empty` | `title`, `text?` |
-| `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on}]` |
+| `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on, aria?}]` (`aria`: its accessible name, `{title}` the agent's) |
 | `usage` | none: the app's usage summary |
 
 - `spans`: inline parts, each `{text, tone?, mono?, faint?}` or `{time: MS, style: run|due|age,

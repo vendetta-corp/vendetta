@@ -218,7 +218,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
                 node["answers"] = json!(true);
             }
             if agent["manager"] == true || leading.contains(&card) {
-                node["actions"] = json!([{"label": "Show team", "icon": {"symbol": "team"},
+                node["actions"] = json!([{"label": "Show team", "aria": "Show the team of {title}", "icon": {"symbol": "team"},
                     "on": {"filter": {"team": [card]}}}]);
             }
             nodes.insert(node_key.clone(), node);
@@ -275,7 +275,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         json!({"kind": "filter_bar", "facets": [
             {"id": "project", "label": "Project", "style": "chips", "options": project_options},
             {"id": "provider", "label": "Provider", "style": "menu", "options": provider_options},
-            {"id": "team", "label": "Team", "style": "menu", "options": team_options},
+            {"id": "team", "label": "Team", "style": "menu", "icon": {"symbol": "team"}, "options": team_options},
         ]}),
     );
 
@@ -284,7 +284,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         "head".into(),
         json!({"kind": "header", "title": "Overview",
             "subtitle": verdict(list(overview, "attention").len(), list(overview, "running").len()),
-            "search": true, "trailing": ["new"]}),
+            "search": true, "search_label": "Search agents", "trailing": ["new"]}),
     );
     nodes.insert(
         "new".into(),
@@ -408,7 +408,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     }
     nodes.insert(
         "strip:next".into(),
-        json!({"kind": "row", "kicker": "Next", "spans": next_spans,
+        json!({"kind": "row", "kicker": "Next", "label": "Next runs", "spans": next_spans,
             "on": {"navigate": {"schedules": {}}}}),
     );
     let mut today_spans = Vec::new();
@@ -430,13 +430,13 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     }
     nodes.insert(
         "strip:today".into(),
-        json!({"kind": "row", "kicker": "Today", "spans": today_spans,
+        json!({"kind": "row", "kicker": "Today", "label": "Today's tasks", "spans": today_spans,
             "on": {"navigate": {"tasks": {}}}}),
     );
     nodes.insert("usage".into(), json!({"kind": "usage"}));
     nodes.insert(
         "strip".into(),
-        json!({"kind": "stack", "axis": "row", "style": "strip", "show": "wide",
+        json!({"kind": "stack", "axis": "row", "style": "strip", "show": "wide", "title": "Coming up",
             "children": ["strip:next", "strip:today", "usage"]}),
     );
     nodes.insert(
