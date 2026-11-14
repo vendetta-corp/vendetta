@@ -8,6 +8,7 @@ Rules for the chooser, `muxscope-tui` (`apps/tui`), and the core pieces it relie
 - `apps/tui/src/config.rs`: `[tui]`, the chooser's settings, with the shared `icons` and `[master]`; the worker ignores `[tui]`.
 - `apps/tui/src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
 - `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`muxscope-protocol`, `muxscope-schedule`, `muxscope-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
+- The shared kit (`crates/kit`) words and orders what the apps also show: search folding, task order and labels (through `ui-common`'s task model), schedule run labels, and cron in words.
 - `apps/tui/src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
 - `apps/tui/src/host.rs`: the chooser's `muxscope_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
 - `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.

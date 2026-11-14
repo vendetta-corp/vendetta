@@ -111,7 +111,7 @@ impl App {
     }
 
     pub(super) fn rebuild_history(&mut self) {
-        let query = self.query.to_lowercase();
+        let query = self.query.folded();
         self.history_rows = self
             .history
             .iter()
@@ -138,7 +138,7 @@ impl App {
                     activity.label(),
                     entry.detail
                 )
-                .to_lowercase();
+                .folded();
                 query.split_whitespace().all(|word| text.contains(word))
             })
             .map(|(i, _)| i)
@@ -273,14 +273,14 @@ impl App {
             .drain()
             .map(|(key, value)| (migrate(key), value))
             .collect();
-        let query = self.query.to_lowercase();
+        let query = self.query.folded();
         let words: Vec<_> = query.split_whitespace().collect();
         let scope = self.search_scope.clone();
         // A row of `project` that `searchable` describes passes the search: in
         // the projects view, by its project's name, or only within one project.
         let passes = |project: &str, searchable: &str| match &scope {
             Some(SearchScope::Projects) => {
-                let name = project.to_lowercase();
+                let name = project.folded();
                 words.iter().all(|word| name.contains(word))
             }
             Some(SearchScope::Agents(only)) if project != only => true,
@@ -312,7 +312,7 @@ impl App {
                 entry.detail,
                 entry.activity().label()
             )
-            .to_lowercase();
+            .folded();
             if !passes(&entry.project, &searchable) {
                 continue;
             }
@@ -352,7 +352,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(" ")
             )
-            .to_lowercase();
+            .folded();
             if !passes(p.project(), &searchable) {
                 continue;
             }
@@ -410,7 +410,7 @@ impl App {
                 schedule.session_id.as_deref().unwrap_or("new"),
                 schedule.prompt
             )
-            .to_lowercase();
+            .folded();
             if !self
                 .agent_filter
                 .matches_provider(Provider::parse(&schedule.provider))
@@ -427,7 +427,7 @@ impl App {
         // yet, shows its project.
         let mut file_projects: HashMap<String, String> = HashMap::new();
         for file in &self.teams.files {
-            let searchable = format!("{} {}", file.project, file.folder).to_lowercase();
+            let searchable = format!("{} {}", file.project, file.folder).folded();
             if (file.icon().is_none() && self.placeholders(file).next().is_none())
                 || (self.attention_only && file.icon().is_none())
                 || !passes(&file.project, &searchable)
@@ -456,7 +456,7 @@ impl App {
                 agent.title,
                 agent.cwd
             )
-            .to_lowercase();
+            .folded();
             if !self.agent_filter.matches_provider(agent.provider)
                 || (self.attention_only && !matches!(agent.state, State::Input | State::Approval))
                 || !passes(&hostless_projects[index], &searchable)
@@ -815,7 +815,7 @@ impl App {
                     file.folder,
                     file.summary()
                 )
-                .to_lowercase();
+                .folded();
                 let listed = !(self.attention_only && file.icon().is_none())
                     && passes(&file.project, &searchable);
                 let open = listed && self.is_expanded(&file_key);
@@ -869,7 +869,7 @@ impl App {
                         agent.state,
                         agent.reason.as_deref().unwrap_or_default()
                     )
-                    .to_lowercase();
+                    .folded();
                     let provider = agent.provider_kind();
                     if !provider.map_or(self.agent_filter == View::All, |provider| {
                         self.agent_filter.matches_provider(provider)

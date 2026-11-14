@@ -38,14 +38,9 @@ impl Status {
             Self::Canceled => "canceled",
         }
     }
+    /// As the apps word it.
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => "Open",
-            Self::InProgress => "In progress",
-            Self::Blocked => "Blocked",
-            Self::Done => "Done",
-            Self::Canceled => "Canceled",
-        }
+        muxscope_kit::tasks::status_label(self.as_str())
     }
 }
 
@@ -76,13 +71,9 @@ impl Priority {
             Self::Urgent => "urgent",
         }
     }
+    /// As the apps word it.
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Low => "Low",
-            Self::Normal => "Normal",
-            Self::High => "High",
-            Self::Urgent => "Urgent",
-        }
+        muxscope_kit::tasks::priority_label(self.as_str())
     }
 }
 
@@ -428,20 +419,20 @@ impl TaskList {
 
     /// Overdue first, then by deadline or start, then priority; undated last.
     pub fn ordered(&self, now: DateTime<Utc>) -> Vec<&Task> {
-        let mut tasks: Vec<_> = self.tasks.iter().filter(|task| task.active()).collect();
-        tasks.sort_by(|a, b| {
-            b.overdue(now)
-                .cmp(&a.overdue(now))
-                .then_with(|| match (a.due(), b.due()) {
-                    (Some(x), Some(y)) => x.cmp(&y),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => std::cmp::Ordering::Equal,
-                })
-                .then_with(|| b.priority.cmp(&a.priority))
-                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-        });
-        tasks
+        let tasks: Vec<_> = self.tasks.iter().filter(|task| task.active()).collect();
+        let keys: Vec<_> = tasks
+            .iter()
+            .map(|task| muxscope_kit::tasks::TaskKey {
+                overdue: task.overdue(now),
+                due_ms: task.due().map(|due| due.timestamp_millis()),
+                priority: task.priority.as_str(),
+                title: &task.title,
+            })
+            .collect();
+        muxscope_kit::tasks::order(&keys)
+            .into_iter()
+            .map(|index| tasks[index])
+            .collect()
     }
 
     /// Personal tasks first, then each project by name.

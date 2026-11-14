@@ -109,8 +109,7 @@ impl FileShown for FileStatus {
 pub(crate) fn in_words(schedule: &ScheduleStatus) -> String {
     match (&schedule.cron, &schedule.at) {
         (Some(cron), _) => {
-            let words =
-                muxscope_schedule::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+            let words = crate::scheduling_ui::cron_words(cron);
             match &schedule.timezone {
                 Some(zone) => format!("{words}, {zone} ({cron})"),
                 None => format!("{words}, UTC: the file names no timezone ({cron})"),

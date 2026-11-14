@@ -876,7 +876,7 @@ impl App {
     /// While typing a search, the first row whose own name matches every
     /// word, so Enter opens what was searched for, not the project around it.
     pub(super) fn select_search_match(&mut self) {
-        let query = self.query.to_lowercase();
+        let query = self.query.folded();
         let words: Vec<_> = query.split_whitespace().collect();
         if words.is_empty() || self.focus != Focus::Tree {
             return;
@@ -894,7 +894,7 @@ impl App {
                             .iter()
                             .take_while(|row| row.kind != Kind::Session)
                             .position(|row| {
-                                let label = row.label.to_lowercase();
+                                let label = row.label.folded();
                                 words.iter().all(|word| label.contains(word))
                             })
                             .map(|offset| start + 1 + offset)
@@ -907,7 +907,7 @@ impl App {
             return;
         }
         if let Some(index) = self.rows.iter().position(|row| {
-            let label = row.label.to_lowercase();
+            let label = row.label.folded();
             words.iter().all(|word| label.contains(word))
         }) {
             self.selected = index;
