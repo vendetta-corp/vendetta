@@ -4,7 +4,7 @@ import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
 import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable, toolCallLine, toolKind, withoutToolCalls } from "./rust";
 import { type Ref, parseRefs } from "./references";
-import { type ShareTo, type SharedFrom, parseShareTo, parseShared } from "./sharing";
+import { type ShareTo, type SharedFrom } from "./sharing";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -144,17 +144,6 @@ export interface Topic {
 
 export type Declared = Wire.Declared;
 
-/** A topic's `declared`; one this client cannot read is none. */
-export function parseDeclared(value: unknown): Declared | undefined {
-  if (value === undefined || value === null) return undefined;
-  const fields = obj(value);
-  const folder = str(fields.folder);
-  const id = str(fields.id);
-  if (!folder || !id) return undefined;
-  const failed = str(fields.failed);
-  return { folder, id, paused: fields.paused === true, ...(failed ? { failed } : {}) };
-}
-
 /** A declared agent the owner can start: paused, or failed after a crash loop or an uncertain start. */
 export const startable = (declared?: Declared): boolean => !!declared && (declared.paused || !!declared.failed);
 
@@ -210,15 +199,6 @@ export interface Pin {
   blob: string;
 }
 
-function parsePins(value: unknown): Pin[] {
-  return arr(value).flatMap((entry): Pin[] => {
-    const fields = obj(entry);
-    const page = str(fields.page);
-    const blob = str(fields.blob);
-    return page && blob ? [{ page, blob, title: str(fields.title)?.trim() || page }] : [];
-  });
-}
-
 /** One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
 export interface ToolCall {
   name: string;
@@ -226,17 +206,6 @@ export interface ToolCall {
   detail?: string;
   /** Its result arrived: no call is open, and this was the turn's newest. */
   done?: true;
-}
-
-function parseTools(value: unknown): ToolCall[] {
-  return arr(value).flatMap((entry): ToolCall[] => {
-    const fields = obj(entry);
-    const name = str(fields.name)?.trim();
-    const detail = str(fields.detail)?.trim();
-    if (!name) return [];
-    const call: ToolCall = detail ? { name, detail } : { name };
-    return [fields.done === true ? { ...call, done: true } : call];
-  });
 }
 
 /** The tool calls a chat's agent has in flight, oldest first, or with none open its
@@ -285,49 +254,6 @@ function newestToolText(text: string): string {
 
 /** A chat's picture: an emoji, or an image blob `fetch` returns. */
 export type Avatar = { emoji: string } | { image: string };
-
-/** Exactly one of an emoji or an image; anything else is no picture. */
-export function parseAvatar(value: unknown): Avatar | undefined {
-  const fields = obj(value);
-  const emoji = str(fields.emoji);
-  const image = str(fields.image);
-  if (emoji && !image) return { emoji };
-  if (image && !emoji) return { image };
-  return undefined;
-}
-
-export function fromWireTopic(topic: Wire.Topic): Topic {
-  const avatar = parseAvatar(topic.avatar);
-  const tools = parseTools(topic.tools);
-  const pins = parsePins(topic.pins);
-  const machine = parseMachine(topic.machine);
-  const declared = parseDeclared(topic.declared);
-  const shared = parseShared(topic.shared);
-  const shares = parseShareTo(topic.shares);
-  return {
-    id: topic.id,
-    title: topic.title,
-    state: topic.state,
-    group: topic.group,
-    master: topic.master,
-    manager: topic.manager === true,
-    ...(topic.managers?.length ? { managers: [...topic.managers] } : {}),
-    read: Number(topic.read) || 0,
-    createdMs: topic.created_ms,
-    muted: topic.muted === true,
-    kept: topic.kept === true,
-    ephemeral: topic.ephemeral === true,
-    reloadPending: topic.reload_pending,
-    ...((topic.ephemeral === true || (topic.state === "exited" && !topic.kept)) && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
-    ...(machine ? { machine } : {}),
-    ...(declared ? { declared } : {}),
-    ...(shared ? { shared } : {}),
-    ...(shares.length && !shared ? { shares } : {}),
-    ...(avatar ? { avatar } : {}),
-    ...(tools.length ? { tools } : {}),
-    ...(pins.length ? { pins } : {}),
-  };
-}
 
 export type MessageKind = Wire.Kind;
 export type MessageFormat = Wire.TextFormat;

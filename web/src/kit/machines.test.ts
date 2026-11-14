@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
-import { fromWireTopic, machineDown, parseMachine } from "./models";
+import { machineDown, parseMachine } from "./models";
 import { parseOverview } from "./overview";
 import { parseHistory, shownEntry } from "./support";
 import type * as Wire from "./wire";
+import { engineTopic } from "../test/topic";
 
 const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "fixer", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
@@ -23,8 +24,8 @@ describe("project machines", () => {
   });
 
   test("chats, history, and overview agents carry the machine; local agents have none", () => {
-    expect(fromWireTopic(topic({ machine: { name: "groceries", state: "running" } })).machine).toEqual({ name: "groceries", state: "running" });
-    expect("machine" in fromWireTopic(topic())).toBe(false);
+    expect(engineTopic(topic({ machine: { name: "groceries", state: "running" } })).machine).toEqual({ name: "groceries", state: "running" });
+    expect("machine" in engineTopic(topic())).toBe(false);
 
     const [inside, local] = parseHistory({ entries: [entry({ machine: { name: "groceries", state: "stopped" }, state: "exited" }), entry({ id: "h2" })] });
     expect(inside.machine).toEqual({ name: "groceries", state: "stopped" });
@@ -47,9 +48,9 @@ describe("project machines", () => {
 
   test("history follows the chat's newer machine state", () => {
     const [stale] = parseHistory({ entries: [entry({ topic: "t1", machine: { name: "groceries", state: "running" } })] });
-    const topics = { t1: fromWireTopic(topic({ machine: { name: "groceries", state: "unreachable" } })) };
+    const topics = { t1: engineTopic(topic({ machine: { name: "groceries", state: "unreachable" } })) };
     expect(shownEntry(stale, new Map(), topics).machine).toEqual({ name: "groceries", state: "unreachable" });
-    const same = { t1: fromWireTopic(topic({ machine: { name: "groceries", state: "running" } })) };
+    const same = { t1: engineTopic(topic({ machine: { name: "groceries", state: "running" } })) };
     expect(shownEntry(stale, new Map(), same)).toBe(stale);
   });
 });

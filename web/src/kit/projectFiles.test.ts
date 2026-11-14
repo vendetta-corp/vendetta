@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDeclared, startable } from "./models";
+import { startable } from "./models";
 import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, cronInWords, declaredTree, fileFolded, placeDeclared, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen } from "./projectFiles";
 import { parseSchedule } from "./schedules";
 
@@ -81,11 +81,10 @@ describe("project files", () => {
     expect(changedRefusal("That folder is not trusted")).toBe(false);
   });
 
-  it("reads a chat's declared, startable while paused or failed", () => {
-    expect(parseDeclared({ folder: "/a", id: "lead", paused: true })).toEqual({ folder: "/a", id: "lead", paused: true });
-    expect(parseDeclared({ folder: "/a" })).toBeUndefined();
-    expect(startable(parseDeclared({ folder: "/a", id: "x", paused: false, failed: "crash_loop" }))).toBe(true);
-    expect(startable(parseDeclared({ folder: "/a", id: "x", paused: false }))).toBe(false);
+  it("starts a declared agent while it is paused or failed", () => {
+    expect(startable({ folder: "/a", id: "x", paused: false, failed: "crash_loop" })).toBe(true);
+    expect(startable({ folder: "/a", id: "x", paused: true })).toBe(true);
+    expect(startable({ folder: "/a", id: "x", paused: false })).toBe(false);
     expect(startable(undefined)).toBe(false);
   });
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { RULE, chatMenu } from "./chatMenu";
-import { fromWireTopic } from "./models";
 import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
 import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTag, memberTags, rowMemberTags, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
+import { engineTopic } from "../test/topic";
 
 const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
@@ -53,9 +53,9 @@ const sectionOf = (tree: chat.Tree, title: string) => tree.sections.find((s) => 
 
 describe("teams in the tree", () => {
   it("reads a chat's manager and team from the wire", () => {
-    expect(fromWireTopic(topic("lead", "idle", "g1", { manager: true }))).toMatchObject({ manager: true });
-    expect(fromWireTopic(topic("a", "idle", "g1", { managers: ["lead"] }))).toMatchObject({ manager: false, managers: ["lead"] });
-    expect(fromWireTopic(topic("c", "idle", "g1"))).not.toHaveProperty("managers");
+    expect(engineTopic(topic("lead", "idle", "g1", { manager: true }))).toMatchObject({ manager: true });
+    expect(engineTopic(topic("a", "idle", "g1", { managers: ["lead"] }))).toMatchObject({ manager: false, managers: ["lead"] });
+    expect(engineTopic(topic("c", "idle", "g1"))).not.toHaveProperty("managers");
   });
 
   it("lists members beneath their manager in the list's own order, even from another project, and not again at their own place", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
-import { type Message, currentTool, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
+import { type Message, currentTool, displayed, foldingResponses, fromWire, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
 import { questionCard } from "./question";
 import { type Overview, parseOverview, taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
@@ -10,6 +10,7 @@ import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLau
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
+import { engineTopic } from "../test/topic";
 
 /** A wire message with the fields every message has. */
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -734,19 +735,17 @@ describe("tools in flight", () => {
   const bash = { name: "Bash", detail: "cargo test" };
   const read = { name: "Read", detail: "src/ui.rs" };
 
-  it("reads each call's name and detail, and leaves out calls without a name", () => {
+  it("reads each call's name and detail", () => {
     const base = topic("t1", "tests", "running", "g1");
-    expect(fromWireTopic({ ...base, tools: [bash, { name: "Glob" }] }).tools).toEqual([bash, { name: "Glob" }]);
-    expect(fromWireTopic({ ...base, tools: [{ name: " " }, { name: "Grep", detail: "" }] as Wire.ToolCall[] }).tools).toEqual([{ name: "Grep" }]);
-    expect("tools" in fromWireTopic(base)).toBe(false);
-    expect("tools" in fromWireTopic({ ...base, tools: [] })).toBe(false);
+    expect(engineTopic({ ...base, tools: [bash, { name: "Glob" }] }).tools).toEqual([bash, { name: "Glob" }]);
+    expect("tools" in engineTopic(base)).toBe(false);
+    expect("tools" in engineTopic({ ...base, tools: [] })).toBe(false);
   });
 
   it("keeps a finished call's done only when the server says true", () => {
     const base = topic("t1", "tests", "running", "g1");
-    expect(fromWireTopic({ ...base, tools: [{ ...read, done: true }] }).tools).toEqual([{ ...read, done: true }]);
-    expect(fromWireTopic({ ...base, tools: [{ ...read, done: false }] }).tools).toEqual([read]);
-    expect(fromWireTopic({ ...base, tools: [{ ...read, done: "yes" }] as unknown as Wire.ToolCall[] }).tools).toEqual([read]);
+    expect(engineTopic({ ...base, tools: [{ ...read, done: true }] }).tools).toEqual([{ ...read, done: true }]);
+    expect(engineTopic({ ...base, tools: [{ ...read, done: false }] }).tools).toEqual([read]);
   });
 
   it("follows a running chat's calls through snapshots and topic events", () => {
@@ -789,13 +788,12 @@ describe("tools in flight", () => {
 });
 
 describe("chat pictures", () => {
-  it("reads exactly one of an emoji or an image, and nothing else", () => {
+  it("reads an emoji or an image", () => {
     const base = topic("t1", "tests", "idle", "g1");
-    expect(fromWireTopic({ ...base, avatar: { emoji: "🦊" } }).avatar).toEqual({ emoji: "🦊" });
-    expect(fromWireTopic({ ...base, avatar: { image: "avatar-ab12" } }).avatar).toEqual({ image: "avatar-ab12" });
-    expect(fromWireTopic({ ...base, avatar: { emoji: "🦊", image: "avatar-ab12" } }).avatar).toBeUndefined();
-    expect(fromWireTopic({ ...base, avatar: {} }).avatar).toBeUndefined();
-    expect("avatar" in fromWireTopic(base)).toBe(false);
+    expect(engineTopic({ ...base, avatar: { emoji: "🦊" } }).avatar).toEqual({ emoji: "🦊" });
+    expect(engineTopic({ ...base, avatar: { image: "avatar-ab12" } }).avatar).toEqual({ image: "avatar-ab12" });
+    expect(engineTopic({ ...base, avatar: {} }).avatar).toBeUndefined();
+    expect("avatar" in engineTopic(base)).toBe(false);
   });
 
   it("follows a chat's picture through snapshots and topic events", () => {
