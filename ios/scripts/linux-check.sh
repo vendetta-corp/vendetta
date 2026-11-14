@@ -128,7 +128,8 @@ if [ "${1:-}" = --isim ]; then
   [ -x "$HOME/.local/bin/isim" ] && [ -e "$tools/isim_shim.py" ] || missing "isim and $tools"
   kitdir=$("$tools/isim_kit.sh" "$root") || fail "isim kit"
   ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-app" || fail "isim shim"
-  (cd "$out/isim-app" && ISIM_SWIFT_TOOLCHAIN=$HOME/.local/share/swift-toolchains/swift-6.2.4 \
+  # The whole suite runs near isim's 900 s default on a busy machine.
+  (cd "$out/isim-app" && ISIM_TEST_TIMEOUT=${ISIM_TEST_TIMEOUT:-1800} ISIM_SWIFT_TOOLCHAIN=$HOME/.local/share/swift-toolchains/swift-6.2.4 \
     LD_LIBRARY_PATH=$HOME/.local/share/swift-toolchains/compat "$HOME/.local/bin/isim" test \
     -project Muxscope.xcodeproj -scheme Muxscope -only-testing:MuxscopeTests \
     $(printf -- '-skip-testing:MuxscopeTests/%s ' $isim_crashes)) \
