@@ -19,7 +19,6 @@ export function hasControl(text: string): boolean {
 }
 
 export const MAX_NOTE = 1000;
-export const MAX_LINES = 8;
 export const MAX_MARKS = 20;
 /** What Muxscope takes of the marks' typed parts. */
 export const MAX_BYTES = 48 * 1024;

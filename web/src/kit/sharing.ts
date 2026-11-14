@@ -44,24 +44,6 @@ export function parseShareTo(value: unknown): ShareTo[] {
   });
 }
 
-/** A project group: its sharer and machine when it has them. */
-export interface GroupInfo {
-  id: string;
-  name: string;
-  sharedBy?: string;
-  machine?: AgentMachine;
-}
-
-export function parseGroup(value: unknown): GroupInfo | undefined {
-  const f = obj(value);
-  const id = str(f.id);
-  const name = str(f.name);
-  if (id === undefined || name === undefined) return undefined;
-  const sharedBy = str(f.shared_by);
-  const machine = parseMachine(f.machine);
-  return { id, name, ...(sharedBy ? { sharedBy } : {}), ...(machine ? { machine } : {}) };
-}
-
 /**
  * What a project's list shows it as: a shared one is its own project, named
  * with its sharer, so it never merges with one of this person's of the same name.

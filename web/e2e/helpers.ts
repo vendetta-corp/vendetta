@@ -114,20 +114,6 @@ export function agentsSent(page: Page, action: string): Record<string, any>[] {
   return sent;
 }
 
-/** Drags with the mouse from a point of the element (fractions of its box) by an offset, in steps. */
-export async function dragBy(page: Page, target: ReturnType<Page["locator"]>, dx: number, dy: number, at = { x: 0.3, y: 0.5 }) {
-  const box = (await target.boundingBox())!;
-  const x = box.x + box.width * at.x;
-  const y = box.y + box.height * at.y;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
-  await page.mouse.move(x + dx, y + dy, { steps: 4 });
-  await page.mouse.up();
-}
-
-export const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-
 /** The chat list's selection bar. */
 export const selectionBar = (page: Page) => page.getByRole("toolbar", { name: "Selected agents" });
 

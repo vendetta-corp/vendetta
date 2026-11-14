@@ -933,21 +933,6 @@ export function SectionLabel({ title, counts, children, className, as: Tag = "h2
   );
 }
 
-/** Names about a thing in one muted line: `atlas-api · opus · main`. Empty parts drop out. */
-export function MetaLine({ parts, className }: { parts: (string | undefined | null | false)[]; className?: string }) {
-  const text = parts
-    .filter((p): p is string => typeof p === "string")
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .join(" · ");
-  if (!text) return null;
-  return (
-    <span className={cx("q-meta", className)} title={text}>
-      {text}
-    </span>
-  );
-}
-
 /** A small property chip, like Linear's: provider, model, mode. Outlined; filled only when active (muted, kept). */
 export function Chip({ children, icon, active = false, title, className }: { children: ReactNode; icon?: ReactNode; active?: boolean; title?: string; className?: string }) {
   return (
@@ -990,16 +975,6 @@ export function TintedStatus({ state, children, glyph = true, className }: { sta
 /** Unread: a small dot before the title, in ink, grey for a muted chat. */
 export function UnreadDot({ muted = false }: { muted?: boolean }) {
   return <span className={cx("q-unread-dot", muted && "is-muted")} aria-hidden />;
-}
-
-/** How many are unread, in grey mono, only when more than one. */
-export function UnreadCount({ count }: { count: number }) {
-  if (count <= 1) return null;
-  return (
-    <span className="q-unread-count" aria-label={`${count} unread`}>
-      {count > 99 ? "99+" : count}
-    </span>
-  );
 }
 
 /** A figure set large and light in tabular numerals, with a small label; muted once finished. */

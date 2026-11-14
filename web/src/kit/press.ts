@@ -28,12 +28,6 @@ export function afterTime(state: PressState, ms: number): PressState {
   return state === "down" && ms >= HOLD_MS ? "held" : state;
 }
 
-/** Whether a key opens the context menu, as the menu key and Shift+F10 do. */
-export function menuKey(event: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean {
-  if (event.ctrlKey || event.altKey || event.metaKey) return false;
-  return event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
-}
-
 /** Menus are about this wide. */
 export const MENU_WIDTH = 220;
 

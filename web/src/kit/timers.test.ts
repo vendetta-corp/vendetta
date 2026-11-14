@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { soundFor } from "./alerts";
 import * as chat from "./chatState";
 import { fromWire } from "./models";
-import { countdown, elapsed, isQuiet, parseTimer, secondsLeft } from "./timers";
+import { countdown, elapsed, parseTimer, secondsLeft } from "./timers";
 import type * as Wire from "./wire";
 
 const topic: Wire.Topic = { id: "t1", title: "coach", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false };
@@ -54,7 +54,6 @@ describe("timers", () => {
     const [state, effects] = chat.apply(loaded(), { type: "message", seq: 2, message: timer("running", ends) });
     expect(effects).toMatchObject([{ type: "incoming", message: { id: "50" } }]);
     expect(chat.unread(state, "t1")).toBe(1);
-    expect(isQuiet(state.messages.t1[0].timer)).toBe(true);
     const [, quiet] = chat.apply(state, { type: "edit", seq: 3, message: timer("cancelled", ends) });
     expect(quiet).toEqual([]);
   });

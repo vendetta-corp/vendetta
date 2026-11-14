@@ -39,8 +39,3 @@ export function elapsed(timer: Timer, startedMs: number, now: number): number {
   if (total <= 0) return 1;
   return Math.min(1, Math.max(0, (now - startedMs) / total));
 }
-
-/** A timer that has not rung: it counts neither as unread nor as news. */
-export function isQuiet(timer: Timer | undefined): boolean {
-  return !!timer && timer.state !== "done";
-}

@@ -64,14 +64,11 @@ export interface DraftMark {
 export const MAX_MARKS = 20;
 export const MAX_NOTE = 1000;
 export const MAX_POINTS = 64;
-export const MAX_STROKE_WIDTH = 0.25;
 export const MAX_PICTURES = 10;
 /** The marked pictures' long side. */
 export const PICTURE_PIXELS = 2048;
 /** Voice one send carries, all clips together, until Muxscope says its own. */
 export const MAX_VOICE_SECONDS = 15 * 60;
-export const MAX_VOICE_BYTES = 16 * 1024 * 1024;
-export const MAX_CLIPS = 21;
 /** A drawn highlight's width. */
 export const STROKE_WIDTH = 0.035;
 
@@ -140,11 +137,6 @@ export function frameMs(time: MarkTime): number {
 }
 
 // MARK: Strokes
-
-/** Ramer–Douglas–Peucker with a growing tolerance until at most `max` points remain, then even sampling. */
-export function simplify(input: [number, number][], max = MAX_POINTS, aspect = 1): [number, number][] {
-  return pointsOf(kit.markSimplify(flatPoints(input), Math.max(2, max), aspect));
-}
 
 /** As sent: points inside the picture, at most 64 of them, the width within bounds. */
 export function simplified(stroke: MarkStroke, aspect = 1): MarkStroke {
