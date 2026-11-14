@@ -1,6 +1,4 @@
 // Local views of the app protocol's generated wire types (wire.ts).
-import { cueHeading, cueWords } from "./cues";
-import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
@@ -557,25 +555,6 @@ export function fromWire(message: Wire.Message): Message {
   };
 }
 
-/** A running turn's change at its end, applied to the copy at its `base`. */
-export function applyProgress(message: Message, delta: Wire.ProgressDelta): Message {
-  const keep = <T>(list: T[] | undefined, more: T[]) => [...(list ?? []).slice(0, delta.from), ...more];
-  const responses = keep(message.responses, delta.responses);
-  return {
-    ...message,
-    responses,
-    same: keep(message.same, delta.same),
-    thinking: delta.thinking?.length ? delta.thinking : undefined,
-    links: delta.links,
-    refs: parseRefs(delta.refs),
-    ...(delta.plan_unchanged
-      ? {}
-      : { plan: delta.plan, footer: delta.footer && { text: delta.footer.text, bold: delta.footer.bold ?? [] } }),
-    rev: delta.rev,
-    edited: delta.edited,
-  };
-}
-
 /** Who sent an owner-side message in the owner's place. */
 export interface Origin {
   kind: Wire.OriginKind;
@@ -926,49 +905,6 @@ export function sameRun(a: Message, b: Message): boolean {
     a.format !== "progress" &&
     b.format !== "progress"
   );
-}
-
-/** Seconds as m:ss.s, for a mark's time. */
-function at(ms: number): string {
-  const tenths = Math.floor(ms / 100);
-  const minutes = Math.floor(tenths / 600);
-  const seconds = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
-  return `${minutes}:${seconds}`;
-}
-
-/**
- * One mark as plain text: what it marks, where, what the owner suggested, and
- * the note, typed and spoken. Drawing marks over their media is the app's. A
- * cue mark says what it does on which track, then the words, current (from
- * `cues`, the loaded tracks) → suggested.
- */
-export function markLine(mark: Wire.Mark, marked: Wire.BlobRef[], spoken?: Wire.Spoken[], cues?: Record<string, Cue[] | undefined>): string {
-  const blob = marked.find((b) => b.id === mark.blob);
-  const said = spoken?.find((s) => s.mark === mark.number)?.transcript;
-  if (mark.track !== undefined) {
-    const track = blob?.subtitles?.find((t) => t.id === mark.track);
-    const current = cues?.[mark.track]?.find((cue) => cue.number === mark.cue)?.text;
-    const parts = [`${mark.number}. ${cueHeading(mark, track)}`];
-    const words = cueWords(mark, current);
-    if (words) parts.push(words);
-    if (mark.note) parts.push(mark.note);
-    if (said) parts.push(`🎤 ${said}`);
-    return parts.join(" — ");
-  }
-  const name = blob?.file_name ?? (blob?.mime.startsWith("video/") ? "Video" : blob?.mime.startsWith("audio/") ? "Audio" : "Photo");
-  let where: string;
-  if (mark.at_ms !== undefined) {
-    where = `At ${at(mark.at_ms)}`;
-  } else if (mark.start_ms !== undefined && mark.end_ms !== undefined) {
-    where = `${at(mark.start_ms)}–${at(mark.end_ms)}`;
-  } else {
-    where = "A region";
-  }
-  const parts = [`${mark.number}. ${name} · ${where}`];
-  if (mark.suggest !== undefined) parts.push(`“${mark.suggest}”`);
-  if (mark.note) parts.push(mark.note);
-  if (said) parts.push(`🎤 ${said}`);
-  return parts.join(" — ");
 }
 
 /**

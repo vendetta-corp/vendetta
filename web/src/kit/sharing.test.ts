@@ -16,7 +16,6 @@ import {
   jobSteps,
   parseClaudeLogin,
   parseContainerProjects,
-  parseGroup,
   parseInstances,
   parseJobs,
   parsePairing,
@@ -110,11 +109,8 @@ describe("shared chats", () => {
 
 describe("groups", () => {
   test("a received project is its own group, titled with its sharer", () => {
-    const group = parseGroup({ id: "g9", name: "groceries", shared_by: "Georgi", machine: { name: "groceries", state: "stopped" } });
-    expect(group).toEqual({ id: "g9", name: "groceries", sharedBy: "Georgi", machine: { name: "groceries", state: "stopped" } });
-    expect(groupTitle(group!)).toBe("groceries · Georgi");
+    expect(groupTitle({ name: "groceries", sharedBy: "Georgi" })).toBe("groceries · Georgi");
     expect(groupTitle({ name: "groceries" })).toBe("groceries");
-    expect(parseGroup({ name: "x" })).toBeUndefined();
   });
 
   test("the chat list keeps a shared project apart from one's own of the same name", () => {

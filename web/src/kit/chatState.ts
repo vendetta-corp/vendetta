@@ -866,9 +866,6 @@ export function displayName(state: ChatState, topic?: string): string {
   return (topic && state.topics[topic]?.title) || "Muxscope";
 }
 
-/** The chats a Simple project shows before "Show N more". */
-export const SIMPLE_SHOWN = 6;
-
 /**
  * A project's chats as Simple mode lists them: no teams, every chat on its
  * own, newest activity first, whether its agent runs or not. `shown` holds

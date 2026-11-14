@@ -6,8 +6,6 @@ import type * as Wire from "./wire";
 
 export type Overview = Wire.Overview;
 export type OverviewAgent = Wire.OverviewAgent;
-export type OverviewMessage = Wire.OverviewMessage;
-export type OverviewProject = Wire.OverviewProject;
 
 export function parseOverview(value: unknown): Overview | undefined {
   const overview = obj(value);
@@ -61,9 +59,3 @@ export function taskDue(task: Wire.OverviewTask, zone?: string, now = Date.now()
   if (task.all_day || task.due_ms === undefined) return "today";
   return new Date(task.due_ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
 }
-
-export const problemLabel: Record<Wire.ScheduleProblem, string> = {
-  failed: "Last run failed",
-  uncertain: "Last run uncertain",
-  recovery: "Needs recovery",
-};
