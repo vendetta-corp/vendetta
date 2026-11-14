@@ -48,6 +48,12 @@ interface Edit {
   shapes: Shape[];
 }
 
+/** Where the editor goes: the topmost open modal dialog, whose outside is inert, or else the page. */
+function host(): HTMLElement {
+  const open = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].filter((d) => d.matches(":modal"));
+  return open[open.length - 1] ?? document.body;
+}
+
 export function PhotoEditor({ photo, onDone, onCancel }: { photo: Outgoing; onDone: (edited: Outgoing) => void; onCancel: () => void }) {
   const [edits, setEdits] = useState<History<Edit>>();
   const [failed, setFailed] = useState(false);
@@ -342,6 +348,7 @@ export function PhotoEditor({ photo, onDone, onCancel }: { photo: Outgoing; onDo
         ))}
       </div>
     </div>,
-    document.body,
+    // Inside an open modal dialog, as the new chat's, so the dialog leaves it usable.
+    host(),
   );
 }
