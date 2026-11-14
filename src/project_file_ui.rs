@@ -3,9 +3,9 @@
 //! yet, and the owner's decisions (trust, approve, stop trusting, start),
 //! each confirmed with what the listing says it runs and sent with the hash
 //! the listing named.
-use crate::icons::{Icon, IconSet};
-use crate::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
 use muxscope_protocol::Provider;
+use muxscope_protocol::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
+use muxscope_ui_common::icons::{Icon, IconSet};
 use ratatui::prelude::*;
 use serde_json::{Value, json};
 
@@ -56,28 +56,23 @@ pub(crate) fn row_key(folder: &str, id: &str) -> String {
 
 pub(crate) const ROW_PREFIX: &str = "declared:";
 
-impl AgentStatus {
-    pub(crate) fn shown_name(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.id)
-    }
-
-    pub(crate) fn provider_kind(&self) -> Option<Provider> {
-        Provider::parse(&self.provider)
-    }
+/// The key of a project's file row, by its folder.
+pub(crate) fn file_row_key(folder: &str) -> String {
+    format!("{FILE_ROW_PREFIX}{folder}")
 }
 
-impl FileStatus {
-    /// The agent's name as the file declares it, else its id.
-    pub(crate) fn name_of(&self, id: &str) -> String {
-        self.agents
-            .iter()
-            .find(|agent| agent.id == id)
-            .map(|agent| agent.shown_name().to_owned())
-            .unwrap_or_else(|| id.to_owned())
-    }
+pub(crate) const FILE_ROW_PREFIX: &str = "toml:";
 
+/// How the chooser shows a project file.
+pub(crate) trait FileShown {
+    fn icon(&self) -> Option<Icon>;
+    fn summary(&self) -> String;
+    fn opens_by_default(&self) -> bool;
+}
+
+impl FileShown for FileStatus {
     /// The file's mark beside its project, when it needs the owner.
-    pub(crate) fn icon(&self) -> Option<Icon> {
+    fn icon(&self) -> Option<Icon> {
         match self.state {
             // One that does not check needs fixing before it can be trusted.
             _ if self.error.is_some() => Some(Icon::Invalid),
@@ -88,18 +83,9 @@ impl FileStatus {
             _ => None,
         }
     }
-}
 
-/// The key of a project's file row, by its folder.
-pub(crate) fn file_row_key(folder: &str) -> String {
-    format!("{FILE_ROW_PREFIX}{folder}")
-}
-
-pub(crate) const FILE_ROW_PREFIX: &str = "toml:";
-
-impl FileStatus {
     /// The file's state in a few words, as its folded row says it.
-    pub(crate) fn summary(&self) -> String {
+    fn summary(&self) -> String {
         let state = match self.state {
             _ if self.error.is_some() => "Invalid",
             "untrusted" => "Waiting for trust",
@@ -114,7 +100,7 @@ impl FileStatus {
 
     /// Whether its row is open unless the owner folded or opened it: while
     /// the file, or a declared agent that failed, needs the owner.
-    pub(crate) fn opens_by_default(&self) -> bool {
+    fn opens_by_default(&self) -> bool {
         self.icon().is_some() || self.agents.iter().any(|agent| agent.state == "failed")
     }
 }
@@ -124,7 +110,7 @@ pub(crate) fn in_words(schedule: &ScheduleStatus) -> String {
     match (&schedule.cron, &schedule.at) {
         (Some(cron), _) => {
             let words =
-                crate::scheduling::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+                muxscope_schedule::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
             match &schedule.timezone {
                 Some(zone) => format!("{words}, {zone} ({cron})"),
                 None => format!("{words}, UTC: the file names no timezone ({cron})"),
@@ -159,7 +145,7 @@ pub(crate) fn startable(state: &str) -> bool {
 /// A `project_files` reply, read back into the core's types: anything they
 /// do not name is an error, never guessed at.
 pub(crate) fn parse(listing: Value) -> Result<Vec<File>, String> {
-    serde_json::from_value::<crate::project_file::Listing>(listing)
+    serde_json::from_value::<muxscope_protocol::project_file::Listing>(listing)
         .map(|listing| listing.files)
         .map_err(|error| format!("The worker's project_files did not read back: {error}"))
 }
@@ -641,7 +627,7 @@ pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::icons::Icons;
+    use muxscope_ui_common::icons::Icons;
 
     /// A `project_files` listing as the worker writes it: lead manages a
     /// team that backend is in; web failed uncertainly; one schedule.

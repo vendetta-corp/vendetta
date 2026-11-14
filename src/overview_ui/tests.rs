@@ -1115,7 +1115,8 @@ fn the_panel_toggles_and_takes_the_keyboard() {
 fn unavailable_tasks_say_why() {
     let (mut screen, sender, _) = screen();
     let mut overview = overview();
-    overview["tasks"] = crate::overview::no_tasks(Some("hub timed out".into()));
+    overview["tasks"] = serde_json::json!({"available": false, "timezone": "UTC", "items": [],
+        "pending": 0, "message": "hub timed out"});
     sender
         .send(Read {
             canvas: Ok(board()),

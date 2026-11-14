@@ -150,6 +150,14 @@ impl PartialEq<Provider> for String {
     }
 }
 
+/// The providers Muxscope starts agents of.
+pub const LAUNCHABLE: [Provider; 4] = [
+    Provider::Codex,
+    Provider::Omp,
+    Provider::Claude,
+    Provider::OpenCode,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

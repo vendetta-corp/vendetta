@@ -76,6 +76,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 if changed || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
                     let agents = connection.call("list_agents", serde_json::json!({}))?;
+                    // A worker that cannot say keeps the options last read.
+                    let _ = crate::launch_options::read(connection);
                     let entries = connection.call(
                         "list_history",
                         serde_json::json!({"limit": history_config.max_entries}),
@@ -101,7 +103,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     teams.files_error = files_error.clone();
                     history = machine_entries_exited(&recorded, &listed)
                         .filter_map(|(value, exited)| {
-                            let mut entry: crate::history::Entry =
+                            let mut entry: muxscope_protocol::history::Entry =
                                 serde_json::from_value(value.clone()).ok()?;
                             // Whether it exited is the worker's observation, not stored.
                             entry.exited = exited;
@@ -769,10 +771,10 @@ fn save_file_open(open: &HashMap<String, bool>) {
 }
 
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
-fn worker_schedules(socket: &std::path::Path) -> Result<crate::scheduling::Snapshot> {
+fn worker_schedules(socket: &std::path::Path) -> Result<muxscope_schedule::Snapshot> {
     let value = crate::server::shared(socket)?
         .request(&muxscope_protocol::rpc::schedules::ScheduleSnapshot {})?;
-    Ok(crate::scheduling::Snapshot {
+    Ok(muxscope_schedule::Snapshot {
         records: serde_json::from_value(value["records"].clone())?,
         running: value["running"] == true,
         runs: serde_json::from_value(value["runs"].clone())?,

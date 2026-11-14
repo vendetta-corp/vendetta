@@ -232,12 +232,12 @@ impl Default for Preview {
 pub struct History {
     pub enabled: bool,
     pub max_entries: usize,
-    pub events: Vec<crate::history::Activity>,
+    pub events: Vec<muxscope_protocol::history::Activity>,
 }
 
 impl Default for History {
     fn default() -> Self {
-        use crate::history::Activity::*;
+        use muxscope_protocol::history::Activity::*;
         Self {
             enabled: true,
             max_entries: 200,

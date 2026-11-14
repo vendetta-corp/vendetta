@@ -744,7 +744,7 @@ fn write_cache(path: &std::path::Path, value: &Value) -> Result<()> {
 }
 
 /// The marker a machine entry's `server` carries on the host.
-pub const ENTRY_SERVER: &str = "muxscope-machine:";
+pub use muxscope_protocol::history::MACHINE_SERVER as ENTRY_SERVER;
 
 fn history_entry(
     control: &mut Control,
@@ -1104,7 +1104,7 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
     wrap(&target.machine, &mut inner);
     inner["plan"] = inner_plan;
     let entry = machine_entry(&target.machine, &inner["plan"]["entries"][0][0])?;
-    let host = crate::deletion::Deletion::exited(&control.server_key()?, entry)?;
+    let host = crate::deletion::exited(&control.server_key()?, entry)?;
     let topics: Vec<Value> = host.entries[0]
         .1
         .iter()
@@ -1130,10 +1130,7 @@ fn machine_entry(name: &str, entry: &Value) -> Result<crate::history::Entry> {
 
 /// Whether a history entry is a machine's, and which.
 pub fn entry_machine(entry: &crate::history::Entry) -> Option<&str> {
-    entry
-        .server
-        .strip_prefix(ENTRY_SERVER)
-        .filter(|name| muxscope_protocol::valid_machine_name(name))
+    entry.machine()
 }
 
 fn delete_history(
@@ -1162,7 +1159,7 @@ fn delete_history(
     );
     // The host's part must still be what the owner confirmed before the
     // machine deletes anything.
-    let fresh = crate::deletion::Deletion::exited(&control.server_key()?, entry)?;
+    let fresh = crate::deletion::exited(&control.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"

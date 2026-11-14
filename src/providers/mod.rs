@@ -12,6 +12,7 @@ pub(crate) mod sessions;
 
 pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
 
+use crate::history::Recorded as _;
 use crate::mcp_messages::Message;
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::Provider;
@@ -24,12 +25,7 @@ use std::{
 };
 
 /// Providers Muxscope starts itself; Gemini and Aider are only observed.
-pub(crate) const LAUNCHABLE: [Provider; 4] = [
-    Provider::Codex,
-    Provider::Omp,
-    Provider::Claude,
-    Provider::OpenCode,
-];
+pub(crate) use muxscope_protocol::LAUNCHABLE;
 
 pub(crate) fn safe_session_id(id: &str) -> bool {
     id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)

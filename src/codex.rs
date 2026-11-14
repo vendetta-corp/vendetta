@@ -3,7 +3,7 @@
 use crate::host::Pane;
 use crate::providers::detect::{is_omp_service, is_runtime, process_provider};
 use muxscope_protocol::Provider;
-use serde::{Deserialize, Serialize};
+
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -15,19 +15,7 @@ use std::{
 pub use muxscope_protocol::State;
 pub use muxscope_ui_common::process::process_start;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Agent {
-    pub provider: Provider,
-    pub title: String,
-    pub pid: u32,
-    pub session_id: String,
-    pub state: State,
-    pub question_pending: bool,
-    pub detail: String,
-    pub updated_ms: i64,
-    pub source: String,
-    pub cwd: String,
-}
+pub use muxscope_protocol::agent::Agent;
 
 /// How long after its process started an agent whose provider has said
 /// nothing yet counts as starting rather than unknown.
@@ -268,20 +256,6 @@ pub struct Discovered {
     conversation_title: Option<String>,
 }
 
-impl Discovered {
-    /// An agent the worker listed outside every tmux pane, for display.
-    pub(crate) fn listed(agent: Agent) -> Self {
-        Self {
-            agent,
-            ancestry: Vec::new(),
-            terminal: true,
-            multiplexed: false,
-            elsewhere: false,
-            conversation_title: None,
-        }
-    }
-}
-
 #[cfg(test)]
 impl Discovered {
     /// An agent in a terminal of its own, outside every tmux server.
@@ -313,17 +287,7 @@ fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
     chain
 }
 
-/// The logical project of a directory: its git root's name, else its own.
-pub fn project(cwd: &str) -> String {
-    let path = Path::new(cwd);
-    path.ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .unwrap_or(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_owned()
-}
+pub use muxscope_protocol::agent::project;
 
 /// An agent started by another agent's tool, such as `claude -p` from a Bash
 /// call, belongs to that agent's turn: it is never an agent of its own.
@@ -359,7 +323,7 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
                 &pane.cwd,
             ),
             Provider::Omp => crate::titles::omp(terminal),
-            Provider::Claude => crate::titles::claude(terminal),
+            Provider::Claude => muxscope_protocol::claude_title(terminal),
             _ => terminal.trim().to_owned(),
         };
         pane.agents.push(found.agent);

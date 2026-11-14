@@ -1,0 +1,178 @@
+//! What new agents can run with, as the worker's `launch_options` says: the
+//! provider preselected, each provider's suggested models and efforts, what a
+//! manager's agents run with, and whether agents start in a terminal window of
+//! their own. The chooser keeps the last it read.
+use muxscope_app_wire::LaunchOptions;
+use muxscope_protocol::{Provider, rpc::launch::Choice};
+use std::sync::RwLock;
+
+#[derive(Clone)]
+struct Options {
+    default_provider: Provider,
+    providers: Vec<(Provider, Vec<String>, &'static [&'static str], Choice)>,
+    terminal: bool,
+}
+
+static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
+
+/// Reads the worker's options.
+pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
+    let value = server.call("launch_options", serde_json::json!({}))?;
+    let terminal = value["terminal"] == true;
+    let launch: LaunchOptions = serde_json::from_value(value)?;
+    set(&launch, terminal);
+    Ok(())
+}
+
+fn set(launch: &LaunchOptions, terminal: bool) {
+    let mut options = OPTIONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let known = options.take();
+    let providers = launch
+        .providers
+        .iter()
+        .filter_map(|listed| {
+            let provider = Provider::parse(&listed.provider)?;
+            // Efforts are the worker's fixed lists: keep the ones already
+            // held while they are the same, so nothing is leaked again.
+            let efforts = known
+                .as_ref()
+                .and_then(|known| {
+                    known
+                        .providers
+                        .iter()
+                        .find(|(held, ..)| *held == provider)
+                        .map(|(_, _, efforts, _)| *efforts)
+                })
+                .filter(|held| {
+                    held.iter()
+                        .copied()
+                        .eq(listed.efforts.iter().map(String::as_str))
+                })
+                .unwrap_or_else(|| {
+                    Box::leak(
+                        listed
+                            .efforts
+                            .iter()
+                            .map(|effort| &*Box::leak(effort.clone().into_boxed_str()))
+                            .collect::<Vec<&'static str>>()
+                            .into_boxed_slice(),
+                    )
+                });
+            let team = Choice {
+                model: listed.team.model.clone(),
+                effort: listed.team.effort.clone(),
+            };
+            Some((provider, listed.models.clone(), efforts, team))
+        })
+        .collect();
+    *options = Some(Options {
+        default_provider: Provider::parse(&launch.default_provider).unwrap_or(Provider::Claude),
+        providers,
+        terminal,
+    });
+}
+
+fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
+    #[cfg(test)]
+    if OPTIONS.read().is_ok_and(|options| options.is_none()) {
+        tests::defaults();
+    }
+    let options = OPTIONS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match options.as_ref() {
+        Some(options) => read(options),
+        None => read(&Options {
+            default_provider: Provider::Claude,
+            providers: Vec::new(),
+            terminal: false,
+        }),
+    }
+}
+
+/// The provider a new agent starts with: `[harnesses] default`.
+pub(crate) fn default_provider() -> Provider {
+    with(|options| options.default_provider)
+}
+
+/// The efforts a provider's launch takes, lowest first; none for OpenCode.
+pub(crate) fn efforts(provider: Provider) -> &'static [&'static str] {
+    with(|options| {
+        options
+            .providers
+            .iter()
+            .find(|(listed, ..)| *listed == provider)
+            .map_or(&[][..], |(_, _, efforts, _)| *efforts)
+    })
+}
+
+/// The models suggested for a provider's new agents.
+pub(crate) fn models(provider: Provider) -> Vec<String> {
+    with(|options| {
+        options
+            .providers
+            .iter()
+            .find(|(listed, ..)| *listed == provider)
+            .map(|(_, models, ..)| models.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// What a manager's agents of `provider` run with when its team chose nothing.
+pub(crate) fn team(provider: Provider) -> Choice {
+    with(|options| {
+        options
+            .providers
+            .iter()
+            .find(|(listed, ..)| *listed == provider)
+            .map(|(.., team)| team.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// Whether agents start in a terminal window of their own outside tmux
+/// (`[launch] terminal`).
+pub(crate) fn terminal() -> bool {
+    with(|options| options.terminal)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use muxscope_app_wire::{LaunchChoice, LaunchOptions, LaunchProvider};
+
+    /// The worker's options under its default config, for unit tests.
+    pub(crate) fn defaults() {
+        let provider = |name: &str, efforts: &[&str], models: &[&str]| LaunchProvider {
+            provider: name.into(),
+            models: models.iter().map(|model| (*model).into()).collect(),
+            efforts: efforts.iter().map(|effort| (*effort).into()).collect(),
+            team: LaunchChoice {
+                model: None,
+                effort: None,
+            },
+        };
+        super::set(
+            &LaunchOptions {
+                default_provider: "claude".into(),
+                ephemeral_after_ms: 0,
+                providers: vec![
+                    provider("codex", &["minimal", "low", "medium", "high", "xhigh"], &[]),
+                    provider(
+                        "omp",
+                        &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                        &[],
+                    ),
+                    provider(
+                        "claude",
+                        &["low", "medium", "high", "xhigh", "max"],
+                        &["opus", "sonnet", "haiku"],
+                    ),
+                    provider("opencode", &[], &[]),
+                ],
+            },
+            false,
+        );
+    }
+}

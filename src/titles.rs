@@ -73,23 +73,6 @@ pub(crate) fn host_name() -> &'static str {
     })
 }
 
-/// Claude Code's terminal title without the status glyph it leads with and
-/// cycles while working (✳ ✢ ✶ ✻ ✽ ·); the state icon already shows that.
-pub fn claude(terminal: &str) -> String {
-    let mut title = terminal.trim();
-    while let Some(rest) = title
-        .strip_prefix(|c: char| "✳✱✢✶✻✽·*".contains(c))
-        .and_then(|rest| rest.strip_prefix(' '))
-    {
-        title = rest.trim_start();
-    }
-    if title.is_empty() {
-        terminal.trim().to_owned()
-    } else {
-        title.to_owned()
-    }
-}
-
 /// Read only title/header metadata, after verifying the exact conversation on
 /// the same open file. A pane's OSC title is not conversation-owned metadata.
 pub(crate) fn conversation(
@@ -350,12 +333,24 @@ mod tests {
     }
     #[test]
     fn claude_titles_drop_the_status_glyph_it_cycles() {
-        assert_eq!(claude("✳ Fix the login form"), "Fix the login form");
-        assert_eq!(claude("✻ Fix the login form"), "Fix the login form");
-        assert_eq!(claude("· Fix the login form"), "Fix the login form");
-        assert_eq!(claude("✳"), "✳");
-        assert_eq!(claude("*nix tools"), "*nix tools");
-        assert_eq!(claude("Fix ✳ glyphs"), "Fix ✳ glyphs");
+        assert_eq!(
+            muxscope_protocol::claude_title("✳ Fix the login form"),
+            "Fix the login form"
+        );
+        assert_eq!(
+            muxscope_protocol::claude_title("✻ Fix the login form"),
+            "Fix the login form"
+        );
+        assert_eq!(
+            muxscope_protocol::claude_title("· Fix the login form"),
+            "Fix the login form"
+        );
+        assert_eq!(muxscope_protocol::claude_title("✳"), "✳");
+        assert_eq!(muxscope_protocol::claude_title("*nix tools"), "*nix tools");
+        assert_eq!(
+            muxscope_protocol::claude_title("Fix ✳ glyphs"),
+            "Fix ✳ glyphs"
+        );
     }
     #[test]
     fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {

@@ -3,12 +3,12 @@
 use crate::{
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     keys::{Action, Keys},
-    scheduling::{self, Command, Record, Run, Schedule},
 };
 use chrono::{DateTime, Local, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
 use muxscope_protocol::rpc::schedules as rpc;
+use muxscope_schedule::{self as scheduling, Record, Run, Schedule};
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph, Wrap},
@@ -39,6 +39,28 @@ const REUSE_MODE: &str = "Same agent each time";
 const RESUME_MODE: &str = "Resume one conversation";
 /// The Conversation field's choices, in the order Right cycles them.
 const MODES: [&str; 3] = ["new", "reuse", "existing"];
+
+/// What the schedules screen asks the worker.
+#[derive(Debug)]
+enum Command {
+    Add(rpc::ScheduleConfig),
+    Update(rpc::ScheduleConfig),
+    Enable {
+        id: String,
+        acknowledge_uncertain: bool,
+    },
+    Disable {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+    RunNow {
+        id: String,
+    },
+    Start,
+    Stop,
+}
 
 enum Confirmation {
     Recover(String),
@@ -112,7 +134,7 @@ impl Group {
 fn group(record: &Record, now: DateTime<Utc>) -> Group {
     if record.recovery_needed {
         Group::Attention
-    } else if crate::scheduling::finished(record, now) {
+    } else if muxscope_schedule::finished(record, now) {
         Group::Finished
     } else if record.schedule.enabled {
         Group::Active
@@ -134,62 +156,9 @@ fn ordered(records: &[Record], now: DateTime<Utc>) -> Vec<(Group, &Record)> {
 /// The worker's schedule tool for a command, with the confirmed configuration
 /// it must still match. Optional fields are omitted, never null.
 fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'static str, Value)> {
-    let update = matches!(command, Command::Update { .. });
     let (method, mut params) = match command {
-        Command::Add {
-            id,
-            cron,
-            at,
-            on_demand,
-            timezone,
-            provider,
-            session_id,
-            new,
-            reuse,
-            reuse_from,
-            session_file,
-            cwd,
-            tmux_session,
-            prompt,
-        }
-        | Command::Update {
-            id,
-            cron,
-            at,
-            on_demand,
-            timezone,
-            provider,
-            session_id,
-            new,
-            reuse,
-            reuse_from,
-            session_file,
-            cwd,
-            tmux_session,
-            prompt,
-        } => {
-            let config = rpc::ScheduleConfig {
-                id,
-                cron,
-                at,
-                on_demand,
-                timezone,
-                provider,
-                session_id,
-                new,
-                reuse,
-                reuse_from,
-                session_file,
-                cwd,
-                tmux_session,
-                prompt,
-            };
-            if update {
-                typed(rpc::UpdateSchedule(config))?
-            } else {
-                typed(rpc::CreateSchedule(config))?
-            }
-        }
+        Command::Add(config) => typed(rpc::CreateSchedule(config))?,
+        Command::Update(config) => typed(rpc::UpdateSchedule(config))?,
         Command::Enable {
             id,
             acknowledge_uncertain,
@@ -202,7 +171,6 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
         Command::RunNow { id } => typed(rpc::RunSchedule { id })?,
         Command::Start => typed(rpc::StartScheduler {})?,
         Command::Stop => typed(rpc::StopScheduler {})?,
-        _ => anyhow::bail!("The schedules screen does not send this command"),
     };
     if let Some(expected) = expected {
         params["expected"] = serde_json::to_value(expected)?;
@@ -256,7 +224,7 @@ fn timing(schedule: &Schedule) -> String {
         };
     }
     let cron = schedule.cron.as_deref().unwrap_or("invalid timing");
-    let words = crate::scheduling::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+    let words = muxscope_schedule::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
     format!(
         "{words} ({})",
         schedule.timezone.as_deref().unwrap_or("UTC")
@@ -336,7 +304,7 @@ impl Manager {
         let blank = if existing {
             let mut blank = fields.clone();
             blank[0].clear();
-            blank[1] = match seed.timezone.clone().or_else(crate::scheduling::local_zone) {
+            blank[1] = match seed.timezone.clone().or_else(muxscope_schedule::local_zone) {
                 Some(zone) => format!("0 9 * * * {zone}"),
                 None => "0 9 * * *".into(),
             };
@@ -387,7 +355,7 @@ impl Manager {
                     | Command::Remove { .. }
                     | Command::Enable { .. }
                     | Command::Disable { .. }
-                    | Command::Update { .. }
+                    | Command::Update(_)
             )
         });
         let (tx, rx) = mpsc::channel();
@@ -551,7 +519,7 @@ impl Manager {
         let tmux_session = f[7].clone();
         let prompt = f[8].clone();
         let command = if self.id.is_some() {
-            Command::Update {
+            Command::Update(rpc::ScheduleConfig {
                 id,
                 cron,
                 at,
@@ -566,9 +534,9 @@ impl Manager {
                 cwd,
                 tmux_session,
                 prompt,
-            }
+            })
         } else {
-            Command::Add {
+            Command::Add(rpc::ScheduleConfig {
                 id,
                 cron,
                 at,
@@ -583,7 +551,7 @@ impl Manager {
                 cwd,
                 tmux_session,
                 prompt,
-            }
+            })
         };
         self.saving = true;
         self.send(command);
@@ -608,12 +576,12 @@ impl Manager {
     fn cycle(&mut self, backwards: bool) {
         match self.selected {
             2 => {
-                let reusable: Vec<Provider> = crate::providers::LAUNCHABLE
+                let reusable: Vec<Provider> = muxscope_protocol::LAUNCHABLE
                     .into_iter()
                     .filter(|provider| provider.has_transcripts())
                     .collect();
                 let choices: &[Provider] = match self.fields[3].as_str() {
-                    "new" => &crate::providers::LAUNCHABLE,
+                    "new" => &muxscope_protocol::LAUNCHABLE,
                     "reuse" => &reusable,
                     _ => &Provider::ALL,
                 };
@@ -694,7 +662,7 @@ impl Manager {
                 }
                 if record.schedule.enabled {
                     items.push(Item::new('p', "Pause", Act::Pause));
-                } else if !record.recovery_needed && !crate::scheduling::completed(record) {
+                } else if !record.recovery_needed && !muxscope_schedule::completed(record) {
                     items.push(Item::new('p', "Enable", Act::Enable));
                 }
                 if !file {
@@ -1042,7 +1010,7 @@ impl Manager {
             match next {
                 Some(at) if at <= now => "at the worker's next check".into(),
                 Some(at) => when(at),
-                None if crate::scheduling::completed(record) => "already ran".into(),
+                None if muxscope_schedule::completed(record) => "already ran".into(),
                 None if schedule.cron.is_none() && schedule.at.is_none() => {
                     "when run now, or by a webhook".into()
                 }
@@ -1321,7 +1289,7 @@ impl Manager {
                     match scheduling::next_run(&draft, Utc::now()) {
                         Some(next) => Ok(format!(
                             "{} ({}) · next {}",
-                            crate::scheduling::describe_cron(&cron)
+                            muxscope_schedule::describe_cron(&cron)
                                 .unwrap_or_else(|| format!("cron {cron}")),
                             zone.as_deref().unwrap_or("UTC"),
                             when(next)
@@ -1614,7 +1582,7 @@ pub(crate) fn row_label(record: &Record) -> String {
         },
         if record.recovery_needed {
             "RECOVERY"
-        } else if crate::scheduling::completed(record) {
+        } else if muxscope_schedule::completed(record) {
             "completed"
         } else if record.schedule.enabled {
             "enabled"

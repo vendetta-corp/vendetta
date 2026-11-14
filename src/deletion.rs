@@ -1,226 +1,50 @@
-//! Closing terminals and deleting conversations with their topics and chats.
-//! The chooser shows a plan; the worker rebuilds it from its own state and
-//! carries it out only if it is unchanged, so nothing unconfirmed is touched.
+//! Closing terminals and deleting conversations with their topics and chats:
+//! building a plan ([`Deletion`]) from the worker's own state and carrying out
+//! one the owner confirmed.
 use crate::{
     codex::Monitor,
-    host::{Host, Hosts, Pane, TerminalRef},
+    history::Recorded as _,
+    host::{Host, Hosts},
 };
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+pub(crate) use muxscope_protocol::deletion::{Deletion, Kind};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Kind {
-    Session,
-    Window,
-    Pane,
-}
-
-impl From<Kind> for crate::host::Scope {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Session => Self::Session,
-            Kind::Window => Self::Window,
-            Kind::Pane => Self::Pane,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SelectionScope {
-    Project(String),
-    Window {
-        project: String,
-        server: String,
-        session: String,
-        window: String,
-    },
-    Pane {
-        server: String,
-        session: String,
-        pane: String,
-    },
-}
-
-impl SelectionScope {
-    pub(crate) fn contains(&self, pane: &Pane) -> bool {
-        match self {
-            Self::Project(project) => pane.project() == project,
-            Self::Window {
-                project,
-                server,
-                session,
-                window,
-            } => {
-                pane.server == *server
-                    && pane.project() == project
-                    && pane.session == *session
-                    && pane.window == *window
-            }
-            Self::Pane {
-                server,
-                session,
-                pane: id,
-            } => pane.server == *server && pane.session == *session && pane.id == *id,
-        }
-    }
-}
-
-/// What one confirmation closes and deletes, with the identities it must still
-/// match when carried out.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Deletion {
-    pub(crate) targets: Vec<(Kind, TerminalRef)>,
-    pub(crate) panes: Vec<(String, String, u32, String)>,
-    pub(crate) entries: Vec<(crate::history::Entry, Vec<crate::lifecycle::TopicRef>)>,
-    pub(crate) server: String,
-    pub(crate) scopes: Vec<SelectionScope>,
-    pub(crate) scoped_members: Vec<(String, String, String, String, u32, String)>,
-    /// Where each topic lives and its name, for showing the plan; never
-    /// compared or sent.
-    #[serde(skip)]
-    pub(crate) places: Vec<(crate::lifecycle::TopicRef, crate::lifecycle::Place)>,
-}
-
-impl Deletion {
-    pub(crate) fn scope_members(
-        scopes: &[SelectionScope],
-        panes: &[Pane],
-    ) -> Vec<(String, String, String, String, u32, String)> {
-        let mut members: Vec<_> = panes
-            .iter()
-            .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
-            .map(|pane| {
-                (
-                    pane.server.clone(),
-                    pane.session.clone(),
-                    pane.id.clone(),
-                    pane.project().to_owned(),
-                    pane.pid,
-                    crate::codex::process_start(pane.pid),
-                )
-            })
-            .collect();
-        members.sort();
-        members.dedup();
-        members
-    }
-
-    pub(crate) fn validate_members(&self, panes: &[Pane]) -> Result<()> {
-        anyhow::ensure!(
-            self.scopes.is_empty()
-                || Self::scope_members(&self.scopes, panes) == self.scoped_members,
-            "Selected panes changed; review a fresh confirmation"
-        );
-        // A pane in a linked window is one process across all memberships.
-        // Killing it is allowed only if every membership is explicitly selected.
-        for pane in panes
-            .iter()
-            .filter(|pane| Self::contains(&self.targets, pane))
-        {
-            anyhow::ensure!(
-                panes
-                    .iter()
-                    .filter(|other| other.server == pane.server && other.id == pane.id)
-                    .all(|other| Self::contains(&self.targets, other)),
-                "Selected pane belongs to an unselected linked project; select every linked membership"
-            );
-        }
-        Ok(())
-    }
-    pub(crate) fn contains(targets: &[(Kind, TerminalRef)], pane: &Pane) -> bool {
-        targets.iter().any(|(kind, location)| {
-            location.server == pane.server
-                && match kind {
-                    Kind::Session => location.target == pane.session,
-                    Kind::Window => location.target == format!("{}:{}", pane.session, pane.window),
-                    Kind::Pane => {
-                        location.target == format!("{}:{}.{}", pane.session, pane.window, pane.id)
-                    }
-                }
+/// A plan for `targets` and `entries`, with the topics and chats bound to each.
+pub(crate) fn planned(
+    server: &str,
+    targets: Vec<(Kind, muxscope_protocol::pane::TerminalRef)>,
+    panes: &[crate::host::Pane],
+    entries: Vec<crate::history::Entry>,
+) -> Result<Deletion> {
+    let entries = entries
+        .into_iter()
+        .map(|entry| {
+            let bound = crate::lifecycle::bound(&entry)?;
+            Ok((entry, bound))
         })
-    }
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Deletion::new(server, targets, panes, entries))
+}
 
-    pub(crate) fn pane_keys(
-        targets: &[(Kind, TerminalRef)],
-        panes: &[Pane],
-    ) -> Vec<(String, String, u32, String)> {
-        let mut keys: Vec<_> = panes
-            .iter()
-            .filter(|pane| Self::contains(targets, pane))
-            .map(|pane| {
-                (
-                    pane.server.clone(),
-                    pane.id.clone(),
-                    pane.pid,
-                    crate::codex::process_start(pane.pid),
-                )
-            })
-            .collect();
-        keys.sort();
-        keys.dedup();
-        keys
-    }
+/// Deleting one exited conversation from the history, with its topics
+/// and chats; it closes no terminal.
+pub(crate) fn exited(server: &str, entry: crate::history::Entry) -> Result<Deletion> {
+    anyhow::ensure!(entry.exited, "Only an exited conversation can be deleted");
+    planned(server, Vec::new(), &[], vec![entry])
+}
 
-    pub(crate) fn new(
-        server: &str,
-        targets: Vec<(Kind, TerminalRef)>,
-        panes: &[Pane],
-        entries: Vec<crate::history::Entry>,
-    ) -> Result<Self> {
-        let mut places = Vec::new();
-        let entries = entries
-            .into_iter()
-            .map(|entry| {
-                let bound = crate::lifecycle::bound(&entry)?;
-                let topics = bound.iter().map(|(topic, _)| topic.clone()).collect();
-                places.extend(bound);
-                Ok((entry, topics))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Self {
-            panes: Self::pane_keys(&targets, panes),
-            targets,
-            entries,
-            server: server.into(),
-            scopes: Vec::new(),
-            scoped_members: Vec::new(),
-            places,
-        })
-    }
+/// What only the worker does with a plan: check it against the live state
+/// and carry it out.
+trait Carry {
+    fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()>;
+    fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()>;
+}
 
-    /// Deleting one exited conversation from the history, with its topics
-    /// and chats; it closes no terminal.
-    pub(crate) fn exited(server: &str, entry: crate::history::Entry) -> Result<Self> {
-        anyhow::ensure!(entry.exited, "Only an exited conversation can be deleted");
-        Self::new(server, Vec::new(), &[], vec![entry])
-    }
-
-    /// Whether this plan deletes exactly one conversation and closes nothing.
-    pub(crate) fn only_one_conversation(&self) -> bool {
-        self.targets.is_empty()
-            && self.panes.is_empty()
-            && self.scopes.is_empty()
-            && self.scoped_members.is_empty()
-            && self.entries.len() == 1
-    }
-
-    /// Where a planned topic lives and what it is called.
-    pub(crate) fn place(
-        &self,
-        topic: &crate::lifecycle::TopicRef,
-    ) -> Option<&crate::lifecycle::Place> {
-        self.places
-            .iter()
-            .find(|(bound, _)| bound == topic)
-            .map(|(_, place)| place)
-    }
-
+impl Carry for Deletion {
     fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
         for (entry, _) in &self.entries {
             if entry.exited {
@@ -294,7 +118,7 @@ impl Deletion {
 
     /// Carries out the plan for the chooser process `chooser`, which, with its
     /// ancestors, is never closed.
-    pub(crate) fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
+    fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
         self.validate(hosts, chooser)?;
         let directory = crate::lifecycle::directory();
         let requests = crate::lifecycle::prepare(&directory, &self.entries)?;
@@ -432,62 +256,60 @@ impl Deletion {
     }
 }
 
-impl Deletion {
-    /// Rebuilds a confirmed plan from the current state and carries it out
-    /// only if it is unchanged.
-    pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Result<()> {
-        let server = hosts.server_key()?;
-        let mut panes = hosts.panes()?;
-        Monitor::default().refresh(&mut panes);
-        let mut fresh = Deletion::new(
-            &server,
-            confirmed.targets.clone(),
-            &panes,
-            confirmed
-                .entries
-                .iter()
-                .map(|(entry, _)| entry.clone())
-                .collect(),
-        )?;
-        fresh.scoped_members = Deletion::scope_members(&confirmed.scopes, &panes);
-        fresh.scopes = confirmed.scopes.clone();
-        anyhow::ensure!(
-            serde_json::to_value(&fresh)? == serde_json::to_value(confirmed)?,
-            "Selected panes changed; review a fresh confirmation"
-        );
-        fresh.validate_members(&panes)?;
-        fresh.execute(hosts, chooser)?;
-        // A deleted conversation leaves its team; a deleted manager's members are free.
-        let gone: Vec<String> = fresh
+/// Rebuilds a confirmed plan from the current state and carries it out
+/// only if it is unchanged.
+pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Result<()> {
+    let server = hosts.server_key()?;
+    let mut panes = hosts.panes()?;
+    Monitor::default().refresh(&mut panes);
+    let mut fresh = planned(
+        &server,
+        confirmed.targets.clone(),
+        &panes,
+        confirmed
             .entries
             .iter()
-            .map(|(entry, _)| crate::lifecycle::conversation(entry))
-            .collect();
-        let _ = crate::teams::update(|teams| {
-            teams.forget(|key| gone.iter().any(|deleted| deleted == key));
-            Ok(())
-        });
-        let _ = crate::mutes::update(|mutes| {
-            crate::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
-            Ok(())
-        });
-        let processes: Vec<String> = fresh
-            .entries
-            .iter()
-            .map(|(entry, _)| crate::lifecycle::process(entry))
-            .collect();
-        for store in [&crate::kept::KEPT, &crate::kept::EPHEMERAL] {
-            let _ = store.update(|kept| {
-                crate::kept::forget(kept, |key| {
-                    gone.iter().chain(&processes).any(|deleted| deleted == key)
-                });
-                Ok(())
-            });
-        }
-        // A declared agent whose conversation the owner deleted is paused,
-        // and starts fresh when they start it again.
-        let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();
-        let _ = crate::project_file::forget_conversations(&deleted);
+            .map(|(entry, _)| entry.clone())
+            .collect(),
+    )?;
+    fresh.scoped_members = Deletion::scope_members(&confirmed.scopes, &panes);
+    fresh.scopes = confirmed.scopes.clone();
+    anyhow::ensure!(
+        serde_json::to_value(&fresh)? == serde_json::to_value(confirmed)?,
+        "Selected panes changed; review a fresh confirmation"
+    );
+    fresh.validate_members(&panes)?;
+    fresh.execute(hosts, chooser)?;
+    // A deleted conversation leaves its team; a deleted manager's members are free.
+    let gone: Vec<String> = fresh
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::lifecycle::conversation(entry))
+        .collect();
+    let _ = crate::teams::update(|teams| {
+        teams.forget(|key| gone.iter().any(|deleted| deleted == key));
         Ok(())
+    });
+    let _ = crate::mutes::update(|mutes| {
+        crate::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
+        Ok(())
+    });
+    let processes: Vec<String> = fresh
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::lifecycle::process(entry))
+        .collect();
+    for store in [&crate::kept::KEPT, &crate::kept::EPHEMERAL] {
+        let _ = store.update(|kept| {
+            crate::kept::forget(kept, |key| {
+                gone.iter().chain(&processes).any(|deleted| deleted == key)
+            });
+            Ok(())
+        });
     }
+    // A declared agent whose conversation the owner deleted is paused,
+    // and starts fresh when they start it again.
+    let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();
+    let _ = crate::project_file::forget_conversations(&deleted);
+    Ok(())
 }
