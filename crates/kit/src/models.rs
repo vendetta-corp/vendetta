@@ -528,10 +528,11 @@ impl Message {
                 {
                     return voice(&reply.transcript);
                 }
-                if let Some(marks) = &self.marks
-                    && self.text.is_empty()
-                {
-                    return match marks.len() {
+                // Marks on media or on a page's lines.
+                let marks = self.marks.as_ref().map_or(0, Vec::len)
+                    + self.page_marks.as_ref().map_or(0, Vec::len);
+                if marks > 0 && self.text.is_empty() {
+                    return match marks {
                         1 => "1 mark".to_owned(),
                         count => format!("{count} marks"),
                     };

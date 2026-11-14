@@ -859,6 +859,8 @@ fn from_kit(m: KitMessage) -> Option<Message> {
             .marked
             .map(|list| list.into_iter().map(wire_blob).collect()),
         spoken: parsed(&m.spoken),
+        // The app does not draw page marks yet.
+        page_marks: None,
         mentions: parsed(&m.mentions),
         id: m.id,
         topic: m.topic,
