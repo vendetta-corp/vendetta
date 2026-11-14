@@ -170,11 +170,73 @@ pub fn tmux_key(key: &str) -> Option<String> {
     Some(out)
 }
 
+/// What the chooser opens on (docs/hosts.md, "The chooser's command line").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChooserView {
+    Tree,
+    History,
+    Overview,
+}
+
+impl ChooserView {
+    /// The view a host key's action opens: `chooser`, `history`, or
+    /// `overview`; none for another action.
+    pub fn of_action(action: &str) -> Option<Self> {
+        Some(match action {
+            "chooser" => Self::Tree,
+            "history" => Self::History,
+            "overview" => Self::Overview,
+            _ => return None,
+        })
+    }
+
+    /// A popup's title for it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overview => " Overview ",
+            Self::Tree | Self::History => " Muxscope ",
+        }
+    }
+}
+
+/// The chooser's own arguments: the tmux socket, the viewport it opens for,
+/// its config, and the view. The chooser takes them in any order after its
+/// command.
+pub fn chooser_args(
+    view: ChooserView,
+    socket: Option<&str>,
+    client: Option<&str>,
+    config: Option<&str>,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    for (flag, value) in [
+        ("--socket", socket),
+        ("--client", client),
+        ("--config", config),
+    ] {
+        if let Some(value) = value {
+            args.extend([flag.to_owned(), value.to_owned()]);
+        }
+    }
+    match view {
+        ChooserView::Tree => {}
+        ChooserView::History => args.extend(["--focus".to_owned(), "history".to_owned()]),
+        ChooserView::Overview => args.push("--overview".to_owned()),
+    }
+    args
+}
+
 /// The chooser's argv from a `muxscope` argv: its `tui` command, after the
-/// same arguments, such as `--config`.
-pub fn chooser_program(program: &[String]) -> Vec<String> {
+/// same arguments, such as `--config`, then [`chooser_args`].
+pub fn chooser_command(
+    program: &[String],
+    view: ChooserView,
+    socket: Option<&str>,
+    client: Option<&str>,
+) -> Vec<String> {
     let mut chooser = program.to_vec();
     chooser.push("tui".to_owned());
+    chooser.extend(chooser_args(view, socket, client, None));
     chooser
 }
 
@@ -182,6 +244,48 @@ pub fn chooser_program(program: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn the_choosers_command_line_comes_from_one_place() {
+        let program = [
+            "/bin/muxscope".to_owned(),
+            "--config".to_owned(),
+            "/c".to_owned(),
+        ];
+        assert_eq!(
+            chooser_command(
+                &program,
+                ChooserView::History,
+                Some("/s"),
+                Some("/dev/pts/1")
+            ),
+            [
+                "/bin/muxscope",
+                "--config",
+                "/c",
+                "tui",
+                "--socket",
+                "/s",
+                "--client",
+                "/dev/pts/1",
+                "--focus",
+                "history"
+            ]
+        );
+        assert_eq!(
+            chooser_command(&program, ChooserView::Overview, None, None),
+            ["/bin/muxscope", "--config", "/c", "tui", "--overview"]
+        );
+        assert_eq!(
+            chooser_args(ChooserView::Tree, None, None, Some("/c")),
+            ["--config", "/c"]
+        );
+        assert_eq!(
+            ChooserView::of_action("history"),
+            Some(ChooserView::History)
+        );
+        assert_eq!(ChooserView::of_action("master"), None);
+    }
 
     #[test]
     fn bindings_already_in_the_file_load_only_when_asked_again() {

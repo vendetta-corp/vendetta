@@ -13,11 +13,8 @@ from kitty.fast_data_types import get_os_window_size
 
 # Over a connection to another machine, the key belongs to that machine.
 REMOTE = {'ssh', 'mosh-client', 'et', 'autossh'}
-POPUPS = {
-    'chooser': [],
-    'history': ['--focus', 'history'],
-    'overview': ['--overview'],
-}
+# The chooser's popups: their command line comes from host-kitty whole.
+POPUPS = ('chooser', 'history', 'overview')
 NAVIGATION = {
     'master': 'master-focus',
     'previous': 'last-agent',
@@ -140,9 +137,7 @@ def route(boss, window, key, action, style, program):
     place = viewport(boss, window)
     environment = {name: value for name, value in os.environ.items() if name not in ('TMUX', 'TMUX_PANE')}
     if action in POPUPS:
-        # The chooser is muxscope's tui command, after the same arguments.
-        chooser = [*program, 'tui']
-        return {'popup': popup(boss, window, [*chooser, '--client', place, *POPUPS[action]], style)}
+        return {'popup': popup(boss, window, [*program, '--client', place], style)}
     boss.run_background_process([*program, '--client', place, NAVIGATION[action]], env=environment)
     return {'navigate': action}
 

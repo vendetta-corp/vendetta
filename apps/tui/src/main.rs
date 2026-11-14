@@ -37,6 +37,7 @@ pub(crate) mod test_support {
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use muxscope_host::keys::{ChooserView, chooser_args};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -96,47 +97,26 @@ fn worker_tmux_socket() -> Option<PathBuf> {
 
 /// Show the chooser in a popup over `viewport`.
 fn popup(hosts: &host::Hosts, viewport: &str, cli: &Cli) -> Result<()> {
-    let command = chooser_command(
-        hosts.socket(),
-        viewport,
-        cli.config.as_deref(),
-        cli.focus,
-        cli.overview,
-    )?;
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    let title = if cli.overview {
-        " Overview "
+    let view = if cli.overview {
+        ChooserView::Overview
+    } else if cli.focus == Some(config::Focus::History) {
+        ChooserView::History
     } else {
-        " Muxscope "
+        ChooserView::Tree
     };
-    hosts.popup(viewport, title, &command)
-}
-
-/// This chooser's argv for `viewport`.
-fn chooser_command(
-    socket: &Path,
-    viewport: &str,
-    config: Option<&Path>,
-    focus: Option<config::Focus>,
-    overview: bool,
-) -> Result<Vec<String>> {
-    let mut command = vec![
-        std::env::current_exe()?.to_string_lossy().into_owned(),
-        "--socket".to_owned(),
-        socket.to_string_lossy().into_owned(),
-        "--client".to_owned(),
-        viewport.to_owned(),
-    ];
-    if let Some(path) = config {
-        command.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
+    let mut command = vec![std::env::current_exe()?.to_string_lossy().into_owned()];
+    command.extend(chooser_args(
+        view,
+        Some(&hosts.socket().to_string_lossy()),
+        Some(viewport),
+        cli.config.as_deref().map(Path::to_string_lossy).as_deref(),
+    ));
+    // The tree asked for by name, over a config that opens on history.
+    if cli.focus == Some(config::Focus::Tree) {
+        command.extend(["--focus".to_owned(), "tree".to_owned()]);
     }
-    if let Some(focus) = focus {
-        command.extend(["--focus".to_owned(), focus.argument().to_owned()]);
-    }
-    if overview {
-        command.push("--overview".to_owned());
-    }
-    Ok(command)
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    hosts.popup(viewport, view.title(), &command)
 }
 
 #[cfg(test)]

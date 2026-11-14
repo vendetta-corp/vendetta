@@ -110,6 +110,15 @@ you can, so an error means nothing happened.
 A host that cannot do something answers an `error` saying so, except where the table says
 `false` or `null`.
 
+### The chooser's command line
+
+A host's chooser, history, and overview keys run `muxscope [--config FILE] tui`, then
+the chooser's own flags, in any order: `--socket TMUX` (the tmux server whose host it
+uses), `--client VIEWPORT` (the viewport it opens for, which it navigates), `--config
+FILE`, and `--focus history` (history key) or `--overview` (overview key). Each host
+builds it with `muxscope_host::keys::chooser_command`, and adds only what it alone knows,
+such as tmux's `#{q:client_name}` or the Kitty window the key was pressed in.
+
 ## Lifecycle
 
 The worker starts the host as a plugin with the usual environment

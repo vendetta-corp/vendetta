@@ -107,9 +107,9 @@ pub(crate) fn command(
         None => focused_window()?,
     };
     let program = program(path)?;
-    let focus = (action == Action::History).then_some("history");
-    let overview = action == Action::Overview;
-    let chooser = || navigation::chooser_command(hosts, None, path, focus, overview);
+    let view = muxscope_host::keys::ChooserView::of_action(action.name())
+        .unwrap_or(muxscope_host::keys::ChooserView::Tree);
+    let chooser = || navigation::chooser_command(hosts, None, path, view);
     // Where the key acts: in the focused window's own host, else in the
     // viewport inside that window; `host` names the one to use whatever has focus.
     let client = match host {
@@ -146,7 +146,7 @@ pub(crate) fn command(
     let client = client.as_deref();
     match action {
         Action::Chooser | Action::History | Action::Overview => match client {
-            Some(client) => navigation::popup(hosts, client, path, focus, overview),
+            Some(client) => navigation::popup(hosts, client, path, view),
             None => hosts.float(&chooser()?),
         },
         Action::Master => navigation::focus_master(hosts, client, &config.master.project),

@@ -815,7 +815,14 @@ impl Backend for Kitty {
             action.into(),
             self.popup.as_str().into(),
         ];
-        args.extend(program.iter().cloned());
+        // A chooser's popup runs its finished command line; the kitten adds
+        // only the viewport it opens in.
+        match muxscope_host::keys::ChooserView::of_action(action) {
+            Some(view) => args.extend(muxscope_host::keys::chooser_command(
+                program, view, None, None,
+            )),
+            None => args.extend(program.iter().cloned()),
+        }
         let answer = rc::call(
             &instance.socket,
             "kitten",
