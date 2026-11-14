@@ -1,0 +1,21 @@
+# Plugin UI: the dashboard
+
+The Overview, `plugins/dashboard`, as a [plugin page](plugin-ui.md).
+
+`plugins/dashboard` subscribes to `agents`, `project_files`, and `tasks`, reads
+`overview` and `teams` (at most every 300 ms, and each minute), and publishes page
+`overview` and the `nav` contribution `overview` (`label: "Overview"`, `icon: grid`,
+`home`, `modes: [advanced]`, `badge`: agents needing you). Nodes:
+
+| Key | Node |
+|---|---|
+| `top` | `stack`: `head`, `filters`, `notices`, `lanes`, `strip` |
+| `head` | `header` "Overview", subtitle the verdict ("2 agents need you · 3 working", "all quiet"), search, trailing `new` |
+| `new` | `button` "New agent", `plus`, primary, wide, `{navigate: {new_agent: {}}}` |
+| `notices` | `list` of `notice:schedule:ID` (failed, uncertain, or recovery run → the schedule) and `notice:file:FOLDER` (a project file waiting → the project) |
+| `filters` | `filter_bar`: `project` (chips, needing you first, then by name), `provider` (menu), `team` (menu: managers with a card, by title; values conversation keys) |
+| `lanes` | `lanes` of `lane:needs` (Needs you, `ask`, footer `coming`), `lane:working`, `lane:ready`, `lane:ended` (Ended today, tab Ended without a count); `open` needs when it has a card, else working |
+| `agent:KEY` | `agent` per conversation (its key, else its id), once, in its live lane; facets `project`, `provider`, `team` (every manager above it, any depth); search: title, detail, project, provider; `answers` in Needs you; a manager's `actions` Show team `{filter: {team: [KEY]}}` |
+| `coming` | `list` "Coming up", narrow: `run:ID` and `task:ID` rows with `run`/`due` times |
+| `strip` | `stack` row, `strip`, wide: `strip:next` (Next: three runs), `strip:today` (Today: count, overdue, two tasks), `usage` |
+
