@@ -24,8 +24,8 @@ struct NewAgentAsk: Identifiable, Equatable {
 extension AppModel {
     static func uiKey(_ plugin: String, _ page: String) -> String { "\(plugin)/\(page)" }
 
-    /// The contributions as the newest `ui` frame listed them; none from a server without the layer.
-    var uiContributions: [UiContribution] { state.pluginUi > 0 ? uiSlots : [] }
+    /// The contributions as the newest `ui` frame listed them.
+    var uiContributions: [UiContribution] { uiSlots }
 
     /// A slot's contributions in this mode.
     func uiSlot(_ slot: String) -> [UiContribution] {

@@ -50,12 +50,10 @@ export function targetOf(plugin: string, on: UiOn): UiTarget | undefined {
   }
 }
 
-const NONE: UiContribution[] = [];
-
 export class UiSlice {
-  /** The layer's contributions as the newest `ui` frame listed them; none from a server without the layer. */
+  /** The layer's contributions as the newest `ui` frame listed them. */
   uiContributions(this: AppStore): UiContribution[] {
-    return this.state.pluginUiVersion ? this.uiSlots : NONE;
+    return this.uiSlots;
   }
 
   /**

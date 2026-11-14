@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
-/// The layer's version, which `features.plugin_ui` carries.
+/// The layer's version, which each `ui` frame carries.
 pub const VERSION: u32 = 1;
 
 /// A page: its title, its root's key, and every node by key.

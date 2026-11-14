@@ -143,7 +143,6 @@ impl Shared {
             providers: Some(self.providers_version.load(Ordering::Acquire))
                 .filter(|version| *version > 0),
             master_project: Some(self.master_project.clone()).filter(|project| !project.is_empty()),
-            plugin_ui: Some(muxscope_kit::ui::VERSION),
         }
     }
 }

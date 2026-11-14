@@ -45,7 +45,6 @@ extension AppModelTests {
         let simple = UserDefaults.standard.object(forKey: AppModel.simpleKey)
         addTeardownBlock { UserDefaults.standard.set(simple, forKey: AppModel.simpleKey) }
         model.simple = false
-        XCTAssertEqual(model.state.pluginUi, 1)
         let nav = model.uiSlot("nav")
         XCTAssertEqual(nav.map(\.label), ["Overview"])
         XCTAssertEqual(nav.first?.on, .page("overview"))
