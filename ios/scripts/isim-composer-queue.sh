@@ -34,14 +34,14 @@ check() {
 not() { ! "$@"; }
 
 open="wait 4; openurl muxscope://topic/t-running; wait 4"
-run queue "$open; dump views $S/out/typed.txt; shot $S/out/typed.png; tapid queue-turn; wait 3; dump views $S/out/queued.txt; shot $S/out/queued.png; tapid queue-bar; wait 3; dump views $S/out/sheet.txt; quit" MUX_DRAFT="after this"
+run queue "$open; dump views $S/out/typed.txt; shot $S/out/typed.png; tapid queue-turn; wait 5; dump views $S/out/queued.txt; shot $S/out/queued.png; wait 10; tapid queue-bar; wait 5; dump views $S/out/sheet.txt; quit" MUX_DRAFT="after this"
 check has typed queue-turn
 check has typed send
 check not has typed stop-turn
 check not has queued queue-turn
 check has queued stop-turn
 check not has queued send
-# The queue's sheet lists it after the two the mock starts with.
+# The queue's sheet lists it after the two the mock starts with (the mock answers slowly in isim).
 listed() { grep -q 'UILabel .* text=after this$' "$S/out/sheet.txt" && grep -q 'text=Then run the full suite on CI$' "$S/out/sheet.txt"; }
 check listed
 
