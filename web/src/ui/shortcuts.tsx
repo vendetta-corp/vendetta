@@ -205,10 +205,14 @@ export function KeyboardHost() {
   return null;
 }
 
-/** Puts the caret in the open chat's message box, when this device has a keyboard and nothing else is being typed in. */
-export function focusComposerSoon() {
+/**
+ * Puts the caret in the open chat's message box, when this device has a keyboard and nothing else
+ * is being typed in. `opened` says the owner just chose a chat, the one open already too.
+ */
+export function focusComposerSoon(opened = false) {
   // A key pressed since the chat opened (Escape leaving the box, say) has the last word,
   // though the chat drew after it.
+  if (opened) routedAt = presses;
   requestAnimationFrame(() => {
     noteRoute();
     if (presses === routedAt && mayFocusComposer()) runAction("focusComposer");
@@ -472,7 +476,7 @@ function choose(target: JumpTarget) {
   if (target.run) target.run();
   else {
     target.el.click();
-    if (target.el.closest(".sidebar__list")) focusComposerSoon();
+    if (target.el.closest(".sidebar__list")) focusComposerSoon(true);
   }
 }
 
@@ -603,7 +607,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
   const open = (id: string) => {
     onClose();
     store.show({ kind: "topic", topic: id });
-    focusComposerSoon();
+    focusComposerSoon(true);
   };
   const optionId = (i: number) => `switcher-option-${i}`;
   return (
