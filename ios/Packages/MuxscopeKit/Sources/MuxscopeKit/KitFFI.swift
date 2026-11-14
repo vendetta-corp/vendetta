@@ -8869,6 +8869,41 @@ public func taskStatusLabel(status: String) -> String  {
 })
 }
 /**
+ * What a member's team tag reads after its glyph: `also `, the first
+ * managers' names in at most `limit` characters each, then how many more.
+ */
+public func teamMemberNames(names: [String], also: Bool, limit: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_team_member_names(
+        FfiConverterSequenceString.lower(names),
+        FfiConverterBool.lower(also),
+        FfiConverterUInt32.lower(limit),$0
+    )
+})
+}
+/**
+ * What a member's team tag says aloud.
+ */
+public func teamMemberSpoken(names: [String], also: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_team_member_spoken(
+        FfiConverterSequenceString.lower(names),
+        FfiConverterBool.lower(also),$0
+    )
+})
+}
+/**
+ * A name shortened as a team tag shortens it.
+ */
+public func teamShortened(name: String, limit: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_team_shortened(
+        FfiConverterString.lower(name),
+        FfiConverterUInt32.lower(limit),$0
+    )
+})
+}
+/**
  * A team update as the apps show it, as Markdown; none when the text is not one.
  */
 public func teamShown(text: String) -> String?  {
@@ -9580,6 +9615,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_task_status_label() != 48288) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_team_member_names() != 45856) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_team_member_spoken() != 63210) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_team_shortened() != 55174) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_team_shown() != 11462) {

@@ -12,8 +12,6 @@ public enum TeamTag: Equatable, Sendable {
 
     /// How long a manager's name may be in a member's tag.
     public static let limit = 24
-    /// How many managers' names a member's tag shows before counting the rest.
-    public static let named = 2
 
     /// The tags of `topic` among `topics`, `Manager` first. `under` is the
     /// manager a row is drawn directly beneath, which says whose it is
@@ -48,20 +46,25 @@ public enum TeamTag: Equatable, Sendable {
         id.flatMap { topics[$0] }.flatMap { of($0, in: topics, under: under) }
     }
 
-    /// `name` cut to `limit` characters, the last of them an ellipsis.
+    /// `name` cut to `limit` characters, the last of them an ellipsis, as the kit words it.
     public static func shortened(_ name: String, limit: Int = TeamTag.limit) -> String {
-        guard name.count > limit, limit > 0 else { return name }
-        return name.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…"
+        teamShortened(name: name, limit: UInt32(max(0, limit)))
     }
 
-    /// What the tag reads: `Manager`, or `↳`, `also` beneath another manager,
-    /// and the first managers' names shortened, then how many more.
+    /// What the tag reads after its glyph: `Manager`, or `also` beneath
+    /// another manager and the first managers' names, then how many more.
+    public func names(limit: Int = TeamTag.limit) -> String {
+        switch self {
+        case .manager: "Manager"
+        case .member(let names, let also): teamMemberNames(names: names, also: also, limit: UInt32(max(0, limit)))
+        }
+    }
+
+    /// What the tag reads: `Manager`, or `↳` and the managers' names.
     public var text: String {
         switch self {
         case .manager: "Manager"
-        case .member(let names, let also):
-            "↳ " + (also ? "also " : "") + names.prefix(Self.named).map { Self.shortened($0) }.joined(separator: ", ")
-                + (names.count > Self.named ? " +\(names.count - Self.named)" : "")
+        case .member: "↳ " + names()
         }
     }
 
@@ -69,9 +72,7 @@ public enum TeamTag: Equatable, Sendable {
     public var spoken: String {
         switch self {
         case .manager: "Manager"
-        case .member(let names, let also):
-            (also ? "Also managed by " : "Managed by ")
-                + (names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!)
+        case .member(let names, let also): teamMemberSpoken(names: names, also: also)
         }
     }
 }

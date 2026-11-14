@@ -1743,3 +1743,22 @@ pub fn photo_edit_colors() -> Vec<String> {
 pub fn photo_edit_widths() -> Vec<f64> {
     crate::photo_edit::WIDTHS.to_vec()
 }
+
+/// What a member's team tag reads after its glyph: `also `, the first
+/// managers' names in at most `limit` characters each, then how many more.
+#[uniffi::export]
+pub fn team_member_names(names: Vec<String>, also: bool, limit: u32) -> String {
+    crate::team::member_names(&names, also, limit as usize)
+}
+
+/// What a member's team tag says aloud.
+#[uniffi::export]
+pub fn team_member_spoken(names: Vec<String>, also: bool) -> String {
+    crate::team::member_spoken(&names, also)
+}
+
+/// A name shortened as a team tag shortens it.
+#[uniffi::export]
+pub fn team_shortened(name: String, limit: u32) -> String {
+    crate::team::shortened(&name, limit as usize)
+}

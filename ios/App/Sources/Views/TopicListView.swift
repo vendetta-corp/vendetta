@@ -2392,11 +2392,9 @@ struct TeamTagLabel: View {
         case .member(let names, let also):
             // Two names at most, shorter when there are two, then how many more.
             let limit = names.count > 1 ? 14 : 18
-            let named = names.prefix(TeamTag.named).map { TeamTag.shortened($0, limit: limit) }.joined(separator: ", ")
-            let more = names.count > TeamTag.named ? " +\(names.count - TeamTag.named)" : ""
             HStack(spacing: 3) {
                 Image(systemName: "person.2.fill").imageScale(.small).foregroundStyle(tint ?? Quiet.faint)
-                Text((also ? "also " : "") + named + more).foregroundStyle(Quiet.muted)
+                Text(TeamTag.member(names, also: also).names(limit: limit)).foregroundStyle(Quiet.muted)
             }
                 .font(size.map { .system(size: $0, weight: .medium) } ?? Quiet.Fonts.meta.weight(.medium))
                 .lineLimit(1)

@@ -986,6 +986,21 @@ RustBuffer uniffi_muxscope_kit_fn_func_task_priority_label(RustBuffer priority, 
 RustBuffer uniffi_muxscope_kit_fn_func_task_status_label(RustBuffer status, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_MEMBER_NAMES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_MEMBER_NAMES
+RustBuffer uniffi_muxscope_kit_fn_func_team_member_names(RustBuffer names, int8_t also, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_MEMBER_SPOKEN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_MEMBER_SPOKEN
+RustBuffer uniffi_muxscope_kit_fn_func_team_member_spoken(RustBuffer names, int8_t also, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_SHORTENED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_SHORTENED
+RustBuffer uniffi_muxscope_kit_fn_func_team_shortened(RustBuffer name, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_SHOWN
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TEAM_SHOWN
 RustBuffer uniffi_muxscope_kit_fn_func_team_shown(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -2173,6 +2188,24 @@ uint16_t uniffi_muxscope_kit_checksum_func_task_priority_label(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_STATUS_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TASK_STATUS_LABEL
 uint16_t uniffi_muxscope_kit_checksum_func_task_status_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TEAM_MEMBER_NAMES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TEAM_MEMBER_NAMES
+uint16_t uniffi_muxscope_kit_checksum_func_team_member_names(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TEAM_MEMBER_SPOKEN
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TEAM_MEMBER_SPOKEN
+uint16_t uniffi_muxscope_kit_checksum_func_team_member_spoken(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TEAM_SHORTENED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TEAM_SHORTENED
+uint16_t uniffi_muxscope_kit_checksum_func_team_shortened(void
     
 );
 #endif
