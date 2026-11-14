@@ -700,7 +700,7 @@ const settledWhere = async (harness, count) => {
   return harness.settles.at(count - 1);
 };
 
-test('a session waiting on a background subagent reads running, shows its calls, and takes prompts', { timeout: 2000 }, async () => {
+test('a turn that ends while a background subagent and shells work reads idle at once and takes prompts', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   let agents = [];
   harness.$.agent = { list: async () => agents };
@@ -710,37 +710,38 @@ test('a session waiting on a background subagent reads running, shows its calls,
   let call;
   try {
     await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
-    agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' }];
+    // A background subagent and shells Claude lists as working, outliving the turn.
+    agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' },
+      { id: 'shell-1', status: 'running', type: 'local_bash' }, { id: 'shell-2', status: 'running', type: 'local_bash' }];
     await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
-    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'launched' }));
-    const waiting = harness.states.at(-1);
-    assert.equal(waiting.state, 'running');
-    assert.equal(waiting.can_submit, true);
-    assert.deepEqual(waiting.tools, []);
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'Report: done.' }));
+    // The turn ended with its reply: it is finished, whatever still works in the background.
+    const finished = harness.states.at(-1);
+    assert.equal(finished.state, 'idle');
+    assert.equal(finished.can_submit, true);
+    assert.deepEqual(finished.tools, []);
     call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child',
       command: 'sleep 30\necho done', description: 'Wait', timeout: 60000 }, () => local.promise);
-    const busy = await harness.stateWhere(state => state.tools.length === 1);
-    assert.deepEqual(busy.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: false }]);
-    assert.equal(busy.state, 'running');
-    // Idle only as shown: a prompt that must find the session idle waits.
+    harness.heartbeat();
+    await harness.stateWhere(state => state.seq > finished.seq);
+    assert.equal(harness.states.at(-1).state, 'idle', 'a background call keeps it idle');
+    assert.deepEqual(harness.states.at(-1).tools, [], 'and shows no working line');
+    // A prompt that must find the session idle finds it so.
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'only if idle', require_idle: true });
-    assert.equal((await settledWhere(harness, 1)).status, 'rejected');
-    // The main loop is idle, so a prompt runs at once, as one typed now would.
-    harness.poll({ id: 'c'.repeat(32), session_id: 'session', op: 'submit', text: 'next', require_idle: false });
-    assert.equal((await settledWhere(harness, 2)).status, 'accepted');
-    assert.deepEqual(submitted, ['next']);
-    assert.deepEqual(harness.store.get('held')?.value ?? [], []);
-    await harness.invoke('turn.start', { turnId: 'turn-2', text: 'next' }, async () => ({ turnId: 'turn-2' }));
+    assert.equal((await settledWhere(harness, 1)).status, 'accepted');
+    assert.deepEqual(submitted, ['only if idle']);
+    // While a new turn runs, the subagent's call joins its calls as a shown line.
+    await harness.invoke('turn.start', { turnId: 'turn-2', text: 'only if idle' }, async () => ({ turnId: 'turn-2' }));
+    harness.heartbeat();
+    const busy = await harness.stateWhere(state => state.state === 'running' && state.tools.length === 1);
+    assert.deepEqual(busy.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: false }]);
     await harness.invoke('turn.complete', { turnId: 'turn-2', reason: 'answer', isAborted: false }, async () => ({ text: 'ok' }));
-    assert.equal(harness.states.at(-1).state, 'running', 'the subagent still works');
+    assert.equal(harness.states.at(-1).state, 'idle', 'the subagent still works, and the turn ended all the same');
     local.resolve({ result: 'done' });
     await call;
-    const thinking = await harness.stateWhere(state => state.tools[0]?.done === true);
-    assert.deepEqual(thinking.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: true }]);
     agents = [{ id: 'child', status: 'completed', description: 'sheets', type: 'general-purpose' }];
     await harness.invoke('turn.complete', { turnId: 'child-turn', agentId: 'child', reason: 'answer', isAborted: false }, async () => ({ text: 'report' }));
-    const done = await harness.stateWhere(state => state.state === 'idle');
-    assert.deepEqual(done.tools, []);
+    assert.equal(harness.states.at(-1).state, 'idle');
   } finally {
     local.resolve({ result: 'done' });
     if (call) await call.catch(() => {});
@@ -748,10 +749,9 @@ test('a session waiting on a background subagent reads running, shows its calls,
   }
 });
 
-test('a subagent Claude stops, or one it never lists, leaves the session idle', { timeout: 2000 }, async () => {
+test('Claude\'s own forks never keep a turn that ended running', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
-  let agents = [{ id: 'child', status: 'running' }];
-  harness.$.agent = { list: async () => agents };
+  harness.$.agent = { list: async () => [] };
   const local = deferred();
   let call;
   try {
@@ -760,12 +760,8 @@ test('a subagent Claude stops, or one it never lists, leaves the session idle', 
     await harness.invoke('turn.start', { turnId: 'fork-turn', text: '', agentId: 'fork' }, async () => ({ turnId: 'fork-turn' }));
     call = harness.invoke('tool.call', { tool: 'Write', tool_use_id: 'fork-write', agentId: 'fork', file_path: '/memory/notes.md' }, () => local.promise);
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'done' }));
-    assert.equal(harness.states.at(-1).state, 'running');
+    assert.equal(harness.states.at(-1).state, 'idle');
     assert.deepEqual(harness.states.at(-1).tools, []);
-    // Stopped from Claude's own task list: its turn may never complete.
-    agents = [{ id: 'child', status: 'killed' }];
-    harness.heartbeat();
-    assert.deepEqual((await harness.stateWhere(state => state.state !== 'running')).state, 'idle');
   } finally {
     local.resolve({ result: 'done' });
     if (call) await call.catch(() => {});

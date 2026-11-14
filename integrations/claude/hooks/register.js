@@ -172,7 +172,7 @@ export const register = on => {
     try {
       const result = await next(e);
       bridge.turnEnded(e);
-      // Background subagents the turn started keep the session working.
+      // Background subagents the turn started may outlive it; it ends all the same.
       await bridge.refreshAgents(api);
       bridge.loopEnded(undefined);
       if (epoch === bridge.epoch && generation === readiness.generation && (turn === null || turn === e.turnId)) {

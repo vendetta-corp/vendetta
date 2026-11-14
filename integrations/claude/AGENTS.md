@@ -17,10 +17,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   An open permission dialog, the root's or any subagent's, background ones
   included, reads as an approval from Claude's PermissionRequest until the call
   it asks about ends or its loop's turn does; it is observed, never answered.
-  While subagents Claude lists as working run, background ones after the turn
-  that started them ended included, the session reads running and still takes
-  prompts as its idle main loop does; their calls in flight join its tool
-  calls, as a shown line only. Claude's own forks never count.
+  A turn that ends with its reply is finished, whatever background subagents
+  or shells it left running: the session reads its main loop's state, idle,
+  so its managers and the owner hear the turn ended, and it takes prompts. One
+  of them waking it later starts an ordinary new turn. While a turn runs, the
+  calls in flight of subagents Claude lists as working join its tool calls, as
+  a shown line only. Claude's own forks never count.
   After Escape in its terminal Claude drops the Mod's prompts until someone
   types there; Muxscope refuses with that reason and never works around it.
   A live session's cost and its account's limits come from its Mod's reading
@@ -82,9 +84,9 @@ supervised stand-in for the app decline and approve a real Claude permission dia
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
 reads as an approval that refuses Muxscope input, and idle once declined in the terminal,
-and `python3 tests/claude_background.py`, which checks a session waiting on a background
-subagent reads running with the subagent's command among its calls, runs a prompt sent
-meanwhile, and reads idle once the subagent's report has run.
+and `python3 tests/claude_background.py`, which checks a turn that ends while its background
+subagent works reads idle at once, with no working line, runs a prompt sent meanwhile, and
+reads idle again after the subagent's report wakes it into a new turn.
 Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
 session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.

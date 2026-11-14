@@ -321,9 +321,9 @@ export class NativeBridge {
     if (this.calls.size >= MAX_CALLS) this.calls.delete(this.calls.keys().next().value);
     this.calls.set(e.tool_use_id, { agent: e.agentId, tool: e.tool, input: shownInput(e) });
   }
-  // The session waits on its subagents while Claude lists them as working, so
-  // it reads running though the main loop is idle. Claude's own forks
-  // (compaction, memory) are in no list and never count. True when it changed.
+  // The subagents Claude lists as working, whose calls join a running turn's
+  // as a shown line. Claude's own forks (compaction, memory) are in no list
+  // and never count. True when it changed.
   async refreshAgents(api) {
     const epoch = this.epoch;
     let list;
@@ -339,7 +339,7 @@ export class NativeBridge {
     if (await this.refreshAgents(api)) await this.publish(api);
   }
   // The working subagents' calls in flight, oldest first, or with none open
-  // the newest one, done, as the main loop's own are shown.
+  // the newest one, done, as the main loop's own are shown; only while a turn runs.
   subagentTools() {
     const open = [...this.calls.values()].filter(call => this.working.has(call.agent));
     if (open.length) return open.slice(-MAX_SHOWN).map(({ tool, input }) => ({ tool, input, done: false }));
@@ -415,7 +415,10 @@ export class NativeBridge {
     if (this.suspended) return 'unknown';
     if (this.question()) return 'input';
     if (this.asking()) return 'approval';
-    return this.state === 'idle' && this.working.size ? 'running' : this.state;
+    // A turn that ended is over, whatever background subagents or shells it
+    // left running: the session reads its main loop's state. One of them
+    // waking it later starts an ordinary new turn.
+    return this.state;
   }
   loopEnded(agentId) {
     let shown = false;
@@ -438,7 +441,7 @@ export class NativeBridge {
     const approval = this.suspended ? null : this.approval();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
-      tools: this.suspended ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
+      tools: this.suspended || this.state !== 'running' ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
       ...(approval ? { approval } : {}) };
   }
   async post(api, socket, path, body) {

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""A Claude Code session waiting on a background subagent reads running.
+"""A Claude Code turn that ends while its background subagent works is finished.
 
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. The session's turn starts a
-background subagent and ends while the subagent runs a slow shell command.
-Until the subagent's report has run, Muxscope lists the session as running,
-never idle, and shows the subagent's command among its tool calls; a prompt
-sent meanwhile runs at once, as one typed then would. Nothing touches the
-terminal.
+background subagent and ends with its reply while the subagent runs a slow
+shell command. Muxscope lists the session as idle at once, as any finished
+turn (its managers hear of it then), with no working line; a prompt sent
+meanwhile runs as one typed then would. The subagent's report later wakes
+the session into an ordinary new turn, idle again once it ends. Nothing
+touches the terminal.
 """
 import json
 import os
@@ -150,35 +151,31 @@ def main():
             assert receipt.get('submitted') is True, receipt
             wait(lambda: LAUNCHED in screen(), lambda: f'The subagent was not launched:\n{screen()}', timeout=60)
 
-            def working(reason):
-                agent = claude()
-                assert agent and agent['state'] == 'running', \
-                    f'Waiting on its subagent {reason}, the session read {agent and agent["state"]}:\n{screen()}'
-                return agent
-
-            # The main turn is over; only the subagent works.
-            for _ in range(10):
-                agent = working('after its turn ended')
-                time.sleep(.2)
-
             def calls():
                 return control.call('read_agent_progress', {'id': agent['id']})['tools']
 
-            tools = wait(lambda: [tool for tool in calls() if tool.get('detail') == SLEEP],
-                         lambda: f'The subagent\'s command was not among the calls: {calls()}')
-            assert tools == [{'name': 'Bash', 'detail': SLEEP}], tools
+            # The main turn ended with its reply while the subagent still works: it is finished.
+            agent = wait(lambda: state('idle'),
+                         lambda: f'Its turn ended, but with the subagent working the session read {claude()}:\n{screen()}',
+                         timeout=10)
+            assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
+            for _ in range(10):
+                assert state('idle'), f'With only the subagent working, the session read {claude()}:\n{screen()}'
+                time.sleep(.2)
+            assert calls() == [], f'An idle session shows no working line: {calls()}'
 
+            # A prompt sent meanwhile runs at once; while it does, the subagent's command shows.
             receipt = control.call('send_message', {'id': agent['id'], 'text': SECOND})
             assert receipt.get('submitted') is True, receipt
             wait(lambda: SECOND_REPLY in screen(), lambda: f'The prompt sent meanwhile did not run:\n{screen()}')
             assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
-            wait(lambda: state('running'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
-            working('after a prompt sent meanwhile ran')
+            wait(lambda: state('idle'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
 
+            # The subagent's report wakes it into an ordinary new turn, idle again once it ends.
             wait(lambda: NOTIFIED in screen(), lambda: f'The subagent\'s report did not run:\n{screen()}', timeout=60)
-            agent = wait(lambda: state('idle'), lambda: f'Its subagent done, the session stayed busy: {claude()}\n{screen()}')
+            agent = wait(lambda: state('idle'), lambda: f'Its report read, the session stayed busy: {claude()}\n{screen()}')
             assert calls() == [], calls()
-        print('PASS a Claude session waiting on a background subagent reads running and shows its calls')
+        print('PASS a Claude turn that ends while its background subagent works reads idle, and its report runs as a new turn')
     finally:
         if control is not None:
             control.close()
