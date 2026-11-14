@@ -1137,6 +1137,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                             }
                             _ => bail!("Send 1 to {} marks", crate::marks::MAX_MARKS),
                         },
+                        page_marks: page_marks(shared, &value["page_marks"])?,
                     })
                 })();
                 Ok(Some(match outcome {
@@ -1701,6 +1702,24 @@ fn page_request(shared: &Shared, action: Option<&str>, args: &Value) -> Result<O
 }
 
 /// The shared control connection, reopened after it closes.
+/// A send's page marks, checked against the pages as the worker has them.
+fn page_marks(shared: &Shared, value: &Value) -> Result<Option<crate::page_marks::Resolved>> {
+    let marks = crate::page_marks::from_send(value)?;
+    if marks.is_empty() {
+        return Ok(None);
+    }
+    let client = client(shared)?;
+    crate::page_marks::resolve(&marks, |plugin, page| {
+        let value = client.call_timeout(
+            "ui_page",
+            json!({"plugin": plugin, "page": page}),
+            CALL_TIMEOUT,
+        )?;
+        Ok(serde_json::from_value(value)?)
+    })
+    .map(Some)
+}
+
 fn client(shared: &Shared) -> Result<Arc<muxscope_protocol::Client>> {
     let mut client = shared.client.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(current) = client.as_ref().filter(|client| !client.closed()) {

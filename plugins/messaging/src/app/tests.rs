@@ -201,6 +201,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
         .unwrap();
     for (target, bound) in [(prompt.clone(), true), (plain, false)] {
         hub.submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: Some("answer".into()),
@@ -218,6 +219,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     }
     assert!(
         hub.submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: None,
             text: Some("answer".into()),
@@ -237,6 +239,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
     let topic = destination.thread.clone();
     let submit = |text: Option<&str>, reply_to: &str| {
         hub.submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: text.map(str::to_owned),
@@ -259,6 +262,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
     assert!(owner.to_string().contains("no longer available"));
     let owner = hub
         .submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: Some("Opening a chat is slow".into()),
@@ -496,6 +500,7 @@ fn deleted_topics_reject_output_and_input() {
     );
     assert!(
         hub.submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: destination.thread.clone(),
             text: Some("hi".into()),
@@ -532,6 +537,7 @@ fn albums_share_a_group_and_exact_member_ids() {
     };
     let id = hub
         .submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: destination.thread.clone(),
             text: Some("two files".into()),
@@ -1386,6 +1392,7 @@ fn pages_send_text_with_their_title_and_file() {
     let chat = topic(&mut app).thread.unwrap();
     let blob = write_page(&pages, "2026-10-29-arms", "<title>Arms + Core</title>");
     let input = |text: Option<&str>, page: &str| OwnerInput {
+        page_marks: None,
         client_id: "from-page".into(),
         topic: Some(chat.clone()),
         text: text.map(str::to_owned),
@@ -1421,6 +1428,7 @@ fn pages_send_text_with_their_title_and_file() {
     // An ordinary message has no page.
     let plain = hub
         .submit(OwnerInput {
+            page_marks: None,
             page: None,
             ..input(Some("plain"), &blob)
         })
@@ -1443,6 +1451,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     let chat = destination.thread.clone().unwrap();
     let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
     hub.submit(OwnerInput {
+        page_marks: None,
         client_id: "page".into(),
         topic: Some(chat.clone()),
         text: Some("Squat 100x5".into()),
@@ -2280,6 +2289,7 @@ fn marks_name_media_of_the_message_they_reply_to() {
     };
     let send = |reply_to: &str, blob: &str| {
         hub.submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: topic_id.clone(),
             text: None,
@@ -2769,6 +2779,7 @@ fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
         .clone();
     let id = hub
         .submit(OwnerInput {
+            page_marks: None,
             client_id: "c".into(),
             topic: topic_id.clone(),
             text: Some("Both".into()),

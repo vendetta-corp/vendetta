@@ -631,21 +631,22 @@ The agent receives the owner's text, then:
 ```
 Muxscope page marks: the owner marked 2 places on pages. Act on each numbered note.
 
-Mark 1 on change c-7f3a r3 · src/auth.rs, new 42 to new 44
-- Page: diff change-c7f3a-r3 h:2:0 lines 4-6
+Mark 1 on "change c-7f3a r3 · src/auth.rs", new 42 to new 44
+- Page: diff change-c7f3a-r3 "h:2:0" lines 4-6
 - Lines:
   + let retry = 3;
     let wait = 100;
   + loop {
 - Note: "Read this from the config"
 
-Mark 2 on change c-7f3a r3 · src/auth.rs
-- Page: diff change-c7f3a-r3 f:2
+Mark 2 on "change c-7f3a r3 · src/auth.rs"
+- Page: diff change-c7f3a-r3 "f:2"
 - Note: "Split this file"
 ```
 
-`Lines` gives each line as the node's `lines` hold it, a tag and its text, cut at 300
-characters. The owner's message carries `page_marks`, each `{number, plugin, page,
+The item and node are JSON strings. `Lines` gives each line as the node's `lines` hold
+it, a tag and its text, cut at 300 characters. A page's root may name `chat_key`, a
+conversation; devices get it as `chat`, its topic, the chat the marks go to. The owner's message carries `page_marks`, each `{number, plugin, page,
 item, where?, note}` (`where` its labels, such as `new 42 to new 44`), and its history
 copy reads them back from the block, as for [marks](#marks).
 

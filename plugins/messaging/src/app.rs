@@ -3617,11 +3617,21 @@ impl Transport for App {
             // alone is already in the chat as the photo. One someone else
             // sent in the owner's place shows as it was sent.
             // A marked prompt reads back its marks; the text is what precedes them.
-            let marked = (entry.owner && entry.origin.is_none())
+            let paged = (entry.owner && entry.origin.is_none())
+                .then(|| crate::page_marks::parse(&entry.text))
+                .flatten();
+            let marked = (entry.owner && entry.origin.is_none() && paged.is_none())
                 .then(|| crate::marks::parse(&entry.text))
                 .flatten();
             let (text, page) = if entry.owner && entry.origin.is_some() {
                 (entry.text.trim().to_owned(), None)
+            } else if let Some(read) = &paged {
+                (
+                    owner_text(read.before)
+                        .map(|(text, _)| text)
+                        .unwrap_or_default(),
+                    None,
+                )
             } else if let Some(read) = &marked {
                 // Spoken text comes back exactly as it went.
                 if read.voice.message {
@@ -3650,6 +3660,10 @@ impl Transport for App {
                 text,
             );
             message.page = page;
+            if let Some(read) = paged {
+                message.page_marks = read.shown;
+                message.same.push(crate::page_marks::key(read.block));
+            }
             if let Some(read) = marked {
                 let media = self.hub.media();
                 message.marked = read
@@ -4387,6 +4401,8 @@ pub(crate) struct OwnerInput {
     pub page: Option<String>,
     /// The owner's marks on the replied-to message's media.
     pub marks: Vec<wire::Mark>,
+    /// The owner's marks on plugin pages, checked against them.
+    pub page_marks: Option<crate::page_marks::Resolved>,
 }
 
 pub(crate) struct Attachment {
@@ -4437,6 +4453,7 @@ impl Hub {
             return;
         };
         let result = self.submit(OwnerInput {
+            page_marks: None,
             client_id: format!("queue-{}", item.id),
             topic: Some(topic.clone()),
             text: Some(item.text.clone()),
@@ -4859,8 +4876,19 @@ impl Hub {
             .destination(input.topic.as_deref())
             .context("Unknown or deleted app topic")?;
         ensure!(
-            input.text.is_some() || !input.attachments.is_empty() || !input.marks.is_empty(),
+            input.text.is_some()
+                || !input.attachments.is_empty()
+                || !input.marks.is_empty()
+                || input.page_marks.is_some(),
             "Empty message"
+        );
+        ensure!(
+            input.page_marks.is_none()
+                || (input.marks.is_empty()
+                    && input.attachments.is_empty()
+                    && input.page.is_none()
+                    && input.reply_to.is_none()),
+            "Page marks are sent with text alone"
         );
         let marked = if input.marks.is_empty() {
             ensure!(
@@ -5126,8 +5154,11 @@ impl Hub {
             update.sequence = state.next_id() as i64;
         }
         let first = &mut updates[0];
-        first.text = match (&page, &input.text) {
-            (Some((title, path)), Some(text)) => Some(page_prompt(title, path, text)),
+        first.text = match (&page, &input.text, &input.page_marks) {
+            (_, text, Some(marked)) => {
+                Some(crate::page_marks::prompt(text.as_deref(), &marked.block))
+            }
+            (Some((title, path)), Some(text), None) => Some(page_prompt(title, path, text)),
             _ => input.text.clone(),
         };
         first.reply_to = reply_to;
@@ -5166,6 +5197,10 @@ impl Hub {
             }
         } else {
             message.blobs = blobs.into_iter().map(|(_, blob)| blob).collect();
+        }
+        if let Some(marked) = input.page_marks {
+            message.same.push(crate::page_marks::key(&marked.block));
+            message.page_marks = marked.shown;
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;
