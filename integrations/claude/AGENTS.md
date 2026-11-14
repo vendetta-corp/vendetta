@@ -46,7 +46,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   answer the main loop's permission dialog from an app device the messaging plugin
   serves (`answer_agent_approval`, supervised plugins only): the Mod ends that exact
   call, refused, or unrun with a one-time approval of exactly the same call made again
-  within two minutes, allowed only where Claude would ask. A subagent's dialog, a tool
+  within two minutes, allowed only where Claude would ask; either way the turn reads running. A subagent's dialog, a tool
   that needs the person, and one under a ceiling stay the terminal's. Agents, the
   Master, schedules, Telegram, and Discord never answer one.
   Claude conversation reset stays local: reject remote /new and /clear before
