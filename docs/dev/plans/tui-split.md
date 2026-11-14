@@ -6,9 +6,10 @@ through methods.
 
 ## Decisions (owner, 2026-11-14)
 
-- `muxscope-tui` is the chooser; bare `muxscope` prints help. The hosts' chooser,
-  history, and overview keys, and the floating chooser, run `muxscope-tui` beside
-  `muxscope`; navigation keys run `muxscope`.
+- The chooser is `muxscope tui`, a command its plugin registers (binary
+  `muxscope-tui`); bare `muxscope` prints help. The hosts' chooser, history, and
+  overview keys, and the floating chooser, run `muxscope tui`; navigation keys run
+  other `muxscope` commands.
 - Transport: the worker's control socket for agents, history, schedules, tasks, and
   actions; the hosts' sockets (`docs/hosts.md`) for the pane tree, preview, typing,
   popups, and navigation. Not the app transport: it is an optional plugin, built for

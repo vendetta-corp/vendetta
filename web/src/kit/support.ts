@@ -31,7 +31,7 @@ export function serverUrl(text: string): string | undefined {
   return url.toString();
 }
 
-/** `muxscope://pair?url=wss://…&code=…`, as printed by `muxscope-messaging app pair`. */
+/** `muxscope://pair?url=wss://…&code=…`, as printed by `muxscope messaging app pair`. */
 export function parsePairingLink(text: string): PairingLink | undefined {
   const trimmed = text.trim();
   const match = /^muxscope:\/\/pair\?(.*)$/.exec(trimmed);

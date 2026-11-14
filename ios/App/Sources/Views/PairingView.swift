@@ -38,7 +38,7 @@ struct PairingView: View {
                             .foregroundStyle(Quiet.muted)
                             .multilineTextAlignment(.center)
                         DisclosureGroup("Set it up yourself") {
-                            Text("On the computer running Muxscope, run `muxscope-messaging app pair`, then scan the code.")
+                            Text("On the computer running Muxscope, run `muxscope messaging app pair`, then scan the code.")
                                 .font(Quiet.Fonts.meta)
                                 .foregroundStyle(Quiet.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -2,7 +2,7 @@
 
 ## Configuration
 
-`~/.config/muxscope/config.toml` holds every setting; the chooser, `muxscope-tui`, reads its `[tui]` table each time it opens and says there what is wrong with it. Missing fields use defaults. [config.example.toml](../config.example.toml)
+`~/.config/muxscope/config.toml` holds every setting; the chooser, `muxscope tui`, reads its `[tui]` table each time it opens and says there what is wrong with it. Missing fields use defaults. [config.example.toml](../config.example.toml)
 lists the settings. Use `--config PATH`, before any subcommand, for another file.
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state directories.
 

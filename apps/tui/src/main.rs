@@ -1,4 +1,4 @@
-//! `muxscope-tui`: the chooser in the terminal. A client of the user's worker,
+//! `muxscope-tui`, run as `muxscope tui`: the chooser in the terminal. A client of the user's worker,
 //! through its control socket, and of the terminal hosts, through theirs.
 
 mod canvas_ui;

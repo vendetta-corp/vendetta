@@ -79,7 +79,7 @@ pub enum Command {
     Test,
     /// Inspect or retire exact messaging fences offline (`list`, or `retire
     /// --checkpoint C --revision R --operation O --without-replay`); runs
-    /// `muxscope-messaging recovery`.
+    /// `muxscope messaging recovery`.
     #[command(disable_help_flag = true)]
     Recovery {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

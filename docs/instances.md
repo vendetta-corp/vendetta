@@ -155,7 +155,7 @@ failed one shows its output and Retry runs it again from its checks. `remove` sh
 plan first, and goes only while nothing in it changed.
 
 A paired device of yours can add and remove people and their containers. Revoke a lost
-device at once: `muxscope-messaging app devices`, then `muxscope-messaging app revoke ID`.
+device at once: `muxscope messaging app devices`, then `muxscope messaging app revoke ID`.
 
 People see each other's names only. You also see each person's project names and machine
 states, and can start, stop, fetch, recreate, and remove their container projects, and

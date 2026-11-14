@@ -23,7 +23,7 @@ The first client frame must arrive within 10 seconds and is one of:
 | `{"type":"pair","code":"…","device_name":"…"}` | `{"type":"paired","device":"…","token":"…"}`, then a snapshot |
 | `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` then the missed events, or a `snapshot` |
 
-`muxscope-messaging app pair` creates a single-use code valid for 10 minutes;
+`muxscope messaging app pair` creates a single-use code valid for 10 minutes;
 five wrong codes discard it. The token is shown once and stored by the server
 only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|"pairing"|"busy"}`
 and close. Ten failures in a minute make every new attempt wait. Revoked devices

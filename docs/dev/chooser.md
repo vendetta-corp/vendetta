@@ -1,6 +1,6 @@
 # Chooser
 
-Rules for the chooser, `muxscope-tui` (`apps/tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/visibility.rs`, `crates/ui-common`. `muxscope` with no command prints its help; the hosts' chooser, history, and overview keys run `muxscope-tui` beside it, their navigation keys `muxscope`.
+Rules for the chooser, `muxscope tui` (`apps/tui`, binary `muxscope-tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/visibility.rs`, `crates/ui-common`. `muxscope` with no command prints its help; the hosts' chooser, history, and overview keys run `muxscope tui`, their navigation keys other `muxscope` commands.
 
 ## Files
 

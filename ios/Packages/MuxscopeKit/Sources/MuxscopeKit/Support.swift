@@ -1,6 +1,6 @@
 import Foundation
 
-/// `muxscope://pair?url=wss://…&code=…`, as printed by `muxscope-messaging app pair`.
+/// `muxscope://pair?url=wss://…&code=…`, as printed by `muxscope messaging app pair`.
 public struct PairingLink: Equatable, Sendable {
     public var url: URL
     public var code: String

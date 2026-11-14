@@ -291,6 +291,36 @@ live_keys = true          # it reads its [plugins.NAME.keys] again itself when t
                           # a change to them alone does not restart it
 ```
 
+`[[plugins.NAME.commands]]` is manifest too: the `muxscope` commands it registers
+([below](#commands)).
+
+### Commands
+
+A plugin can add commands to `muxscope`: `muxscope NAME ARGS...` runs it, in place of
+`muxscope`, with the same terminal, stdin, stdout, and stderr, and exits with its code.
+Declare each in its table:
+
+```toml
+[plugins.notes]
+command = ["/home/you/bin/notes"]
+
+[[plugins.notes.commands]]
+name = "notes"                 # muxscope notes ...
+description = "Your notes"     # one line, for muxscope --help
+args = ["cli"]                 # after the plugin's command; default none
+```
+
+`muxscope notes add milk` runs `/home/you/bin/notes cli add milk`, after any
+`--config`, `--socket`, and `--client` given to `muxscope` ahead of the name.
+`muxscope notes --help` is the plugin's help. Commands come from the config on disk, so
+they work while the worker is stopped, and only an enabled plugin's. `muxscope --help`
+lists them under their own heading. A name `muxscope` has built in, or one two plugins
+claim, registers nothing; `muxscope config check` and the worker's log say so.
+
+Muxscope's own: `muxscope tui`, the chooser, on unless `[plugins.tui] enabled = false`,
+and `muxscope messaging` (`app pair`, `app devices`, `app revoke`, `recovery`) while
+`[plugins.messaging]` is on.
+
 ### Roles
 
 A role lets one plugin take over a job Muxscope's own plugin does, such as exposing your
