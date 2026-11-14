@@ -154,7 +154,7 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -606,6 +606,48 @@ words.` A spoken mark's line ends with its typed note, if any, then `Spoken note
 
 A history copy reads `spoken` back from the block, transcripts without `blob`; a
 spoken reply's copy has empty `text` and its transcript in `spoken`.
+
+### Page marks
+
+A `send` may instead carry `page_marks`, the owner's notes on lines of a plugin page
+([Plugin UI](dev/plugin-ui.md#elements)), such as a diff, never with `marks`,
+`reply_to`'s media, or attachments:
+
+```json
+{"type":"send","client_id":"c-90","topic":"42","text":"A few things.",
+ "page_marks":[
+  {"number":1,"plugin":"diff","page":"change-c7f3a-r3","node":"h:2:0","line":4,"end_line":6,"note":"Read this from the config"},
+  {"number":2,"plugin":"diff","page":"change-c7f3a-r3","node":"f:2","note":"Split this file"}]}
+```
+
+- 1 to 20, `number` 1 to N in order, `note` 1 to 1,000 characters.
+- `node` is a node of that open page with `mark`; `line` and `end_line` (default
+  `line`) index its `lines` from 0, `end_line` at most 50 past `line`; no `line` marks
+  the node itself. The page is read from the worker as the send arrives; a node it no
+  longer has fails the send with `send_failed` ("The page changed; mark it again").
+
+The agent receives the owner's text, then:
+
+```
+Muxscope page marks: the owner marked 2 places on pages. Act on each numbered note.
+
+Mark 1 on change c-7f3a r3 · src/auth.rs, new 42 to new 44
+- Page: diff change-c7f3a-r3 h:2:0 lines 4-6
+- Lines:
+  + let retry = 3;
+    let wait = 100;
+  + loop {
+- Note: "Read this from the config"
+
+Mark 2 on change c-7f3a r3 · src/auth.rs
+- Page: diff change-c7f3a-r3 f:2
+- Note: "Split this file"
+```
+
+`Lines` gives each line as the node's `lines` hold it, a tag and its text, cut at 300
+characters. The owner's message carries `page_marks`, each `{number, plugin, page,
+item, where?, note}` (`where` its labels, such as `new 42 to new 44`), and its history
+copy reads them back from the block, as for [marks](#marks).
 
 ### Tasks
 
