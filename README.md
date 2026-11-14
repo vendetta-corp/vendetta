@@ -341,7 +341,7 @@ python3 tests/hostless_control.py # agents in a plain terminal, no tmux server
 python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
 (cd web && bun install && bun run check && bun run test && bun run e2e)
 ios/scripts/kit-test.sh           # MuxscopeKit on Linux
-UPDATE_WIRE=1 cargo test -p muxscope-messaging wire_types   # regenerate client types
+UPDATE_WIRE=1 cargo test -p muxscope-app-wire wire_types    # regenerate client types
 UPDATE_WIRE=1 cargo test -p muxscope-messaging fixtures     # and fixtures
 ```
 
