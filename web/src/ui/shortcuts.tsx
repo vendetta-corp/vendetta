@@ -140,6 +140,13 @@ function useAppShortcuts() {
     if (store.route.kind !== "topic") return false;
     store.markReadAll({ chats: [topic ?? store.masterTopic ?? ""] });
   });
+  // The open chat's message, as its Send button sends it; nothing with nothing to send.
+  useShortcut("sendDraft", () => {
+    if (store.route.kind !== "topic") return false;
+    const send = document.querySelector<HTMLButtonElement>(".chat .composer button.send-button[aria-label='Send']:not(:disabled)");
+    if (!send) return false;
+    send.click();
+  });
   useShortcut("leader", () => {
     if (jumping) return leaveJump();
     enterJump();

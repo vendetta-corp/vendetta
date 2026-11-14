@@ -163,7 +163,7 @@ describe("a key hint", () => {
 
   test("screens, chats, and buttons have no keys of their own: jump mode reaches them", () => {
     const ids = ACTIONS.map((a) => a.id);
-    expect(ids).toEqual(["leader", "switcher", "searchChats", "nextChat", "previousChat", "focusComposer", "markRead", "closeChat", "cheatSheet"]);
+    expect(ids).toEqual(["leader", "switcher", "searchChats", "nextChat", "previousChat", "focusComposer", "markRead", "sendDraft", "closeChat", "cheatSheet"]);
     const bound = [...resolve({}, false).values()].flat();
     for (const gone of ["Alt+O", "Alt+J", "Alt+M", "Alt+N", "Alt+Shift+M", "Alt+,", "Alt+\\", "/", "Mod+Shift+F", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Alt+Shift+${n}`)]) expect(bound).not.toContain(gone);
     // Keys kept from before for a removed action read back as nothing.

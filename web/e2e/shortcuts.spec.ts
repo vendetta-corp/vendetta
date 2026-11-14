@@ -145,7 +145,7 @@ test.describe("on a computer", () => {
     await expect(sheet.locator(".cheat-sheet__row", { hasText: "Mark as read" })).toContainText("Alt Shift R");
     await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump mode" })).toContainText("Alt G");
     await expect(sheet.locator(".cheat-sheet__row", { hasText: /Overview|Chat 1/ })).toHaveCount(0);
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Send" })).toContainText("Enter");
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: /^Send\s*Enter$/ })).toContainText("Enter");
     await sheet.getByRole("button", { name: "Change shortcuts" }).click();
     await expect(page).toHaveURL(/#\/shortcuts$/);
     await expect(page.getByRole("region", { name: "Shortcuts" })).toBeInViewport();
@@ -170,4 +170,45 @@ test.describe("on a touch screen", () => {
     await page.waitForTimeout(300);
     await expect(field(page)).not.toBeFocused();
   });
+});
+
+test("Shift+Enter sends the open chat's message from anywhere but a text box", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const field = page.locator(".chat .composer__field");
+  await expect(field).toBeFocused();
+  const sent = (text: string) => page.locator(".chat .bubble", { hasText: text });
+  // In the box, Shift+Enter is a new line, as ever.
+  await page.keyboard.type("first line");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("second line");
+  await expect(sent("second line")).toHaveCount(0);
+  // From a button: the draft goes, as Send sends it; the button does nothing.
+  await page.getByRole("button", { name: "New agent" }).focus();
+  await page.keyboard.press("Shift+Enter");
+  await expect(sent("second line")).toHaveCount(1);
+  await expect(field).toHaveText("");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // From the page itself.
+  await field.focus();
+  await page.keyboard.type("from the page");
+  await field.evaluate((el) => (el as HTMLElement).blur());
+  await page.keyboard.press("Shift+Enter");
+  await expect(sent("from the page")).toHaveCount(1);
+  // Nothing typed: nothing goes.
+  const bubbles = await page.locator(".chat .bubble").count();
+  await page.keyboard.press("Shift+Enter");
+  await page.waitForTimeout(300);
+  await expect(page.locator(".chat .bubble")).toHaveCount(bubbles);
+  // Another text box keeps its own Shift+Enter.
+  await field.focus();
+  await page.keyboard.type("kept for later");
+  await page.getByLabel("Search chats").focus();
+  await page.keyboard.press("Shift+Enter");
+  await page.waitForTimeout(300);
+  await expect(sent("kept for later")).toHaveCount(0);
+  // The cheat sheet says so.
+  await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Send the message, from anywhere but a text box");
 });
