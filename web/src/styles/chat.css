@@ -640,13 +640,3 @@ button.thinking__label {
   }
 }
 
-/* Key hints beside the header's buttons; a narrow window keeps the room for the title. */
-.chat__actions .key-hint--bar {
-  align-self: center;
-  margin: 0 4px 0 -2px;
-}
-@media (max-width: 1099px) {
-  .chat__actions .key-hint--bar {
-    display: none;
-  }
-}
