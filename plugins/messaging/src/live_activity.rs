@@ -197,7 +197,8 @@ fn newly_asks(last: Option<&Content>, now: &Content) -> bool {
 }
 
 /// The status activity: while anything works or needs the owner, and for
-/// [`QUIET_MS`] after, then ended for [`STATUS_DISMISS_MS`].
+/// [`QUIET_MS`] after, then ended for [`STATUS_DISMISS_MS`]. `quiet_since`
+/// is when all went quiet, `None` while something works.
 pub(crate) fn status_wanted(
     status: crate::app::live::StatusLive,
     quiet_since: &mut Option<i64>,
@@ -359,7 +360,8 @@ fn run(
     stop: Arc<AtomicBool>,
 ) {
     let mut sent: HashMap<String, HashMap<String, Sent>> = HashMap::new();
-    let mut quiet_since = None;
+    // Quiet since long ago: nothing shows until something works.
+    let mut quiet_since = Some(0);
     while !stop.load(Ordering::Acquire) {
         thread::sleep(Duration::from_secs(1));
         let now = crate::app_devices::now_ms();

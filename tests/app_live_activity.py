@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Live Activities from the real messaging plugin to a stand-in APNs.
+
+After cargo build --release --locked -p muxscope-messaging:
+    python3 tests/app_live_activity.py
+Runs the real muxscope-messaging plugin as a stand-in worker's supervised
+plugin (as tests/app_machine.py does), with APNs set up with a throwaway key
+and `MUXSCOPE_APNS_URL` pointing its pushes at a loopback stand-in. Pairs a
+device that reports its push-to-start token, then checks: an agent starting
+work push-starts the status activity; an agent's own activity starts with its
+chat, updates at once, and ends with its dismissal; the agent going quiet
+updates the status at low priority; a token APNs disowns is dropped. Never
+reaches Apple. No credentials, tmux, or network.
+"""
+import argparse
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from app_machine import StandIn, connect  # noqa: E402
+from app_transport import ROOT, free_port, wait_for  # noqa: E402
+
+BUNDLE = 'dev.example.muxscope'
+DEVICE = 'ab' * 32
+START = 'cd' * 32
+STATUS_TOKEN = 'ef' * 32
+COACH_TOKEN = '12' * 32
+
+
+class Worker(StandIn):
+    """The machine stand-in, whose agent works or idles, and its Live Activities."""
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.working = False
+        self.live = []
+
+    def agent(self):
+        agent = super().agent()
+        agent['state'] = 'running' if self.working else 'idle'
+        return agent
+
+    def answer(self, method, params, connection, counter):
+        if method == 'live':
+            with self.lock:
+                return {'activities': list(self.live)}
+        return super().answer(method, params, connection, counter)
+
+
+class Apns:
+    """APNs on loopback: keeps each request, answers 200 or a token's status."""
+
+    def __init__(self):
+        self.requests = []
+        self.statuses = {}
+        apns = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                token = self.path.rsplit('/', 1)[-1]
+                apns.requests.append((self.path, {k.lower(): v for k, v in self.headers.items()}, json.loads(body)))
+                status = apns.statuses.get(token, 200)
+                reply = b'' if status == 200 else json.dumps({'reason': 'BadDeviceToken'}).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.origin = f'http://127.0.0.1:{self.server.server_address[1]}'
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def live(self):
+        return [r for r in self.requests if r[1].get('apns-push-type') == 'liveactivity']
+
+    def next(self, seen, description, timeout=30):
+        wait_for(lambda: len(self.live()) > seen, f'no Live Activity push: {description}', timeout=timeout)
+        return self.live()[seen]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
+    plugin = parser.parse_args().binary.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix='muxscope-live-', dir='/tmp') as temporary:
+        root = Path(temporary)
+        env = dict(os.environ)
+        for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                         'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
+            directory = root / variable.lower()
+            directory.mkdir(mode=0o700)
+            env[variable] = str(directory)
+        # A throwaway provider key, made here and never kept.
+        env['TEST_APNS_KEY'] = subprocess.run(
+            ['openssl', 'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256'],
+            capture_output=True, text=True, check=True).stdout
+        port = free_port()
+        config = root / 'config.toml'
+        config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+                          f'public_url = "wss://box.example.invalid:{port}/v1"\n'
+                          '[plugins.messaging.app.apns]\nteam_id = "TEAM123456"\nkey_id = "KEY1234567"\n'
+                          f'topics = ["{BUNDLE}"]\nkey = {{ env = "TEST_APNS_KEY" }}\n')
+        env['MUXSCOPE_CONFIG'] = str(config)
+        worker = Worker(root / 'control.sock')
+        env['MUXSCOPE_CONTROL_SOCKET'] = str(worker.path)
+        apns = Apns()
+        env['MUXSCOPE_APNS_URL'] = apns.origin
+        log = (root / 'plugin.log').open('w')
+        process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        try:
+            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+                                     text=True, timeout=20, check=True).stdout
+            code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
+            client = wait_for(lambda: connect(port), 'the app endpoint did not listen')
+            client.send({'type': 'pair', 'code': code, 'device_name': 'Live smoke'})
+            client.until(lambda f: f['type'] == 'paired', 'paired')
+            snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+            assert snapshot['features'].get('live_activities') is True, snapshot['features']
+            chat = next((t for t in snapshot['topics'] if t['title'] == 'Shopping'), None) or client.until(
+                lambda f: f['type'] == 'topic' and f['topic']['title'] == 'Shopping', 'the chat', timeout=30)['topic']
+            client.send({'type': 'push_token', 'token': DEVICE, 'sandbox': True, 'bundle': BUNDLE})
+            client.until(lambda f: f['type'] == 'push_registered', 'push_registered')
+            client.send({'type': 'live', 'start': START, 'activities': []})
+            time.sleep(2)
+            assert not apns.live(), apns.live()
+            print('PASS the server offers Live Activities and starts none while all is idle')
+
+            # The agent starts work: the status activity push-starts.
+            worker.working = True
+            worker.emit('agents')
+            path, headers, body = apns.next(0, 'the status start')
+            assert path == f'/3/device/{START}', path
+            assert headers['apns-topic'] == f'{BUNDLE}.push-type.liveactivity', headers
+            assert headers['apns-priority'] == '10' and headers['authorization'].startswith('bearer '), headers
+            aps = body['aps']
+            assert aps['event'] == 'start' and aps['attributes-type'] == 'MuxscopeActivity', aps
+            assert aps['attributes']['kind'] == 'status' and aps['input-push-token'] == 1, aps
+            assert aps['content-state']['summary'] == {'needs': 0, 'working': 1, 'ready': 0}, aps
+            assert aps['content-state']['topic'] == chat['id'], aps
+            assert 'sound' not in aps['alert'] and aps['stale-date'] > time.time(), aps
+            status_key = aps['attributes']['key']
+            print('PASS an agent starting work push-starts the status activity')
+
+            # The phone reports it with its token; the agent's own activity starts.
+            client.send({'type': 'live', 'start': START,
+                         'activities': [{'key': status_key, 'token': STATUS_TOKEN}]})
+            now = int(time.time() * 1000)
+            coach = {'id': 'agent:coach', 'conversation_key': worker.agent()['conversation_key'],
+                     'content': {'title': 'Squats', 'subtitle': 'Set 3 of 5', 'progress': {'value': 3, 'total': 5},
+                                 'timer': {'ends': now + 90_000}},
+                     'started_ms': now, 'updated_ms': now, 'state': 'active'}
+            seen = len(apns.live())
+            with worker.lock:
+                worker.live = [coach]
+            worker.emit('live')
+            path, headers, body = apns.next(seen, 'the coach start')
+            aps = body['aps']
+            assert path == f'/3/device/{START}' and aps['event'] == 'start', (path, aps)
+            assert aps['attributes']['kind'] == 'agent' and aps['attributes']['key'].startswith('agent:coach@'), aps
+            assert aps['content-state']['title'] == 'Squats' and aps['content-state']['topic'] == chat['id'], aps
+            assert aps['relevance-score'] == 100, aps
+            coach_key = aps['attributes']['key']
+            client.send({'type': 'live', 'start': START,
+                         'activities': [{'key': status_key, 'token': STATUS_TOKEN},
+                                        {'key': coach_key, 'token': COACH_TOKEN}]})
+            print('PASS an agent\'s own activity push-starts with its chat')
+
+            # Its update goes at once, at priority 10, to its own token.
+            time.sleep(6)
+            seen = len(apns.live())
+            coach = dict(coach, content=dict(coach['content'], subtitle='Set 4 of 5', progress={'value': 4, 'total': 5}))
+            with worker.lock:
+                worker.live = [coach]
+            worker.emit('live')
+            path, headers, body = apns.next(seen, 'the coach update')
+            assert path == f'/3/device/{COACH_TOKEN}' and headers['apns-priority'] == '10', (path, headers)
+            assert body['aps']['event'] == 'update' and body['aps']['content-state']['subtitle'] == 'Set 4 of 5', body
+            print('PASS an agent\'s update reaches its activity at once')
+
+            # It ends, staying five minutes.
+            seen = len(apns.live())
+            ended_ms = int(time.time() * 1000)
+            with worker.lock:
+                worker.live = [dict(coach, state='ended', ended_ms=ended_ms, dismiss_ms=ended_ms + 300_000)]
+            worker.emit('live')
+            path, headers, body = apns.next(seen, 'the coach end')
+            assert path == f'/3/device/{COACH_TOKEN}' and body['aps']['event'] == 'end', (path, body)
+            assert body['aps']['dismissal-date'] == (ended_ms + 300_000) // 1000, body
+            print('PASS an ended activity ends with its dismissal')
+
+            # The agent goes quiet: the status says so, at low priority, once the gap has passed.
+            seen = len(apns.live())
+            worker.working = False
+            worker.emit('agents')
+            path, headers, body = apns.next(seen, 'the quiet status', timeout=40)
+            assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
+            assert body['aps']['event'] == 'update', body
+            assert body['aps']['content-state']['summary'] == {'needs': 0, 'working': 0, 'ready': 1}, body
+            assert body['aps']['content-state']['title'] == 'All quiet', body
+            print('PASS a quiet agent updates the status activity at priority 5')
+
+            # APNs disowns the status token: the server forgets that activity.
+            apns.statuses[STATUS_TOKEN] = 410
+            seen = len(apns.live())
+            worker.working = True
+            worker.emit('agents')
+            apns.next(seen, 'the update to a gone token', timeout=40)
+            [devices] = list(Path(env['XDG_STATE_HOME']).rglob('app-devices.json'))
+
+            def forgotten():
+                live = json.loads(devices.read_text())['devices'][0].get('live') or {}
+                return all(a['key'] != status_key for a in live.get('activities', []))
+            wait_for(forgotten, 'the disowned activity stayed')
+            assert all(DEVICE not in r[0] or r[1]['apns-push-type'] == 'alert' for r in apns.requests)
+            print('PASS a token APNs disowns is dropped')
+            client.close()
+            print('live activity smoke passed')
+        except BaseException:
+            log.flush()
+            print((root / 'plugin.log').read_text()[-4000:])
+            print('errors:', worker.errors[-10:])
+            print('pushes:', json.dumps([(p, b) for p, _, b in apns.requests], indent=1)[-3000:])
+            raise
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            log.close()
+            apns.server.shutdown()
+
+
+if __name__ == '__main__':
+    main()

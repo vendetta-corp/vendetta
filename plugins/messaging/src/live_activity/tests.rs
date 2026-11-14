@@ -165,7 +165,9 @@ fn the_status_activity_stays_two_minutes_after_all_are_quiet() {
         content: status(0, u32::from(active), "t1"),
         active,
     };
-    let mut quiet = None;
+    // As the thread starts: quiet long ago, so nothing shows.
+    let mut quiet = Some(0);
+    assert!(!status_wanted(live(false), &mut quiet, NOW).active);
     assert!(status_wanted(live(true), &mut quiet, NOW).active);
     assert!(status_wanted(live(false), &mut quiet, NOW + 1_000).active);
     assert!(status_wanted(live(false), &mut quiet, NOW + 1_000 + QUIET_MS - 1).active);
