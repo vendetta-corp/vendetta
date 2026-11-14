@@ -242,14 +242,6 @@ pub fn mark_stroke_points(points: &[f64], aspect: f64) -> Vec<f64> {
         .collect()
 }
 
-#[wasm_bindgen(js_name = markSimplify)]
-pub fn mark_simplify(points: &[f64], max: u32, aspect: f64) -> Vec<f64> {
-    marks::simplify(&mark_points(points), max as usize, aspect)
-        .iter()
-        .flat_map(|p| [p.x, p.y])
-        .collect()
-}
-
 #[wasm_bindgen(js_name = markTime)]
 pub fn mark_time(ms: f64) -> String {
     marks::format_time(ms as i64)

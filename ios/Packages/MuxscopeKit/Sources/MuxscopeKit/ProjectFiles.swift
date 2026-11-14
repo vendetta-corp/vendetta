@@ -133,11 +133,6 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public var trustSummary: [String] { view?.trustSummary ?? [] }
 }
 
-/// Why a declared agent failed, as the worker words it.
-public enum DeclaredReason {
-    public static func label(_ reason: String) -> String { declaredReasonLabel(reason: reason) }
-}
-
 extension WireDeclared {
     /// Paused or failed: the owner starts it again.
     public var startable: Bool { paused || failed != nil }

@@ -196,13 +196,6 @@ pub struct KitRect {
 
 use crate::marks;
 
-fn mark_points(points: Vec<KitPoint>) -> Vec<marks::MarkPoint> {
-    points
-        .into_iter()
-        .map(|p| marks::MarkPoint { x: p.x, y: p.y })
-        .collect()
-}
-
 fn mark_rect(r: KitRect) -> marks::MarkRect {
     marks::MarkRect {
         x: r.x,
@@ -247,34 +240,8 @@ pub fn mark_rect_valid(rect: KitRect) -> bool {
 }
 
 #[uniffi::export]
-pub fn mark_stroke_valid(width: f64, points: Vec<KitPoint>) -> bool {
-    marks::stroke_valid(width, &mark_points(points))
-}
-
-#[uniffi::export]
-pub fn mark_stroke_bounds(width: f64, points: Vec<KitPoint>, aspect: f64) -> KitRect {
-    kit_rect(marks::stroke_bounds(width, &mark_points(points), aspect))
-}
-
-#[uniffi::export]
 pub fn mark_stroke_width(width: f64) -> f64 {
     marks::stroke_width(width)
-}
-
-#[uniffi::export]
-pub fn mark_stroke_points(points: Vec<KitPoint>, aspect: f64) -> Vec<KitPoint> {
-    marks::stroke_points(&mark_points(points), aspect)
-        .into_iter()
-        .map(|p| KitPoint { x: p.x, y: p.y })
-        .collect()
-}
-
-#[uniffi::export]
-pub fn mark_simplify(points: Vec<KitPoint>, max: u32, aspect: f64) -> Vec<KitPoint> {
-    marks::simplify(&mark_points(points), max as usize, aspect)
-        .into_iter()
-        .map(|p| KitPoint { x: p.x, y: p.y })
-        .collect()
 }
 
 #[uniffi::export]
@@ -1001,11 +968,6 @@ pub fn declared_state_label(state: String) -> String {
     wire_name(&state)
         .map_or("Not trusted", crate::files::declared_state_label)
         .to_owned()
-}
-
-#[uniffi::export]
-pub fn declared_reason_label(reason: String) -> String {
-    crate::files::reason_label(&reason).to_owned()
 }
 
 /// A declared agent's state with why the worker says.

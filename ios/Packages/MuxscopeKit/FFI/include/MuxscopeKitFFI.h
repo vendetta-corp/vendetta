@@ -372,11 +372,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_declared_detail(RustBuffer state, RustBuf
 RustBuffer uniffi_muxscope_kit_fn_func_declared_line(int8_t paused, RustBuffer failed, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_REASON_LABEL
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_REASON_LABEL
-RustBuffer uniffi_muxscope_kit_fn_func_declared_reason_label(RustBuffer reason, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_SETUP
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_SETUP
 RustBuffer uniffi_muxscope_kit_fn_func_declared_setup(RustBuffer provider, RustBuffer model, RustBuffer effort, int8_t manages, RustCallStatus *_Nonnull out_status
@@ -536,26 +531,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_mark_rect_clamped(RustBuffer rect, double
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_RECT_VALID
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_RECT_VALID
 int8_t uniffi_muxscope_kit_fn_func_mark_rect_valid(RustBuffer rect, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_SIMPLIFY
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_SIMPLIFY
-RustBuffer uniffi_muxscope_kit_fn_func_mark_simplify(RustBuffer points, uint32_t max, double aspect, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_BOUNDS
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_BOUNDS
-RustBuffer uniffi_muxscope_kit_fn_func_mark_stroke_bounds(double width, RustBuffer points, double aspect, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_POINTS
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_POINTS
-RustBuffer uniffi_muxscope_kit_fn_func_mark_stroke_points(RustBuffer points, double aspect, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_VALID
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_VALID
-int8_t uniffi_muxscope_kit_fn_func_mark_stroke_valid(double width, RustBuffer points, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_MARK_STROKE_WIDTH
@@ -1410,12 +1385,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_declared_line(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_REASON_LABEL
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_REASON_LABEL
-uint16_t uniffi_muxscope_kit_checksum_func_declared_reason_label(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_SETUP
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DECLARED_SETUP
 uint16_t uniffi_muxscope_kit_checksum_func_declared_setup(void
@@ -1605,30 +1574,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_mark_rect_clamped(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_RECT_VALID
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_RECT_VALID
 uint16_t uniffi_muxscope_kit_checksum_func_mark_rect_valid(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_SIMPLIFY
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_SIMPLIFY
-uint16_t uniffi_muxscope_kit_checksum_func_mark_simplify(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_BOUNDS
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_BOUNDS
-uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_bounds(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_POINTS
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_POINTS
-uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_points(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_VALID
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_MARK_STROKE_VALID
-uint16_t uniffi_muxscope_kit_checksum_func_mark_stroke_valid(void
     
 );
 #endif

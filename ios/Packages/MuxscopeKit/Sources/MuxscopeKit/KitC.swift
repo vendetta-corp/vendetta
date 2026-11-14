@@ -36,8 +36,4 @@ enum KitC {
     static func strokePoints(_ list: [MarkPoint], aspect: Double) -> [MarkPoint] {
         written(list) { muxscope_kit_c_stroke_points($0, $1, aspect, $2, $3) }
     }
-
-    static func simplify(_ list: [MarkPoint], max: Int, aspect: Double) -> [MarkPoint] {
-        written(list) { muxscope_kit_c_simplify($0, $1, max, aspect, $2, $3) }
-    }
 }
