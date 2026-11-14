@@ -1,0 +1,283 @@
+//! `muxscope NAME ...` for the commands plugins register: each enabled
+//! plugin's manifest names them, resolved from the config on disk, so they
+//! work while the worker is stopped. Built-in commands always win; a name two
+//! plugins claim, or a built-in's, registers nothing and is reported.
+use crate::{config::Config, plugins};
+use anyhow::{Context, Result};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// A command as a plugin's table declares it (docs/plugins.md).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Declared {
+    pub name: String,
+    pub description: String,
+    /// Fixed arguments after the plugin's own argv.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// A command Muxscope's own plugins register: the plugin, then the command.
+pub(crate) const SHIPPED: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "tui",
+        "tui",
+        "The chooser in this terminal: projects, agents, history, and preview",
+        &[],
+    ),
+    (
+        "messaging",
+        "messaging",
+        "Pair and manage app devices (app pair, devices, revoke) and inspect messaging recovery",
+        &[],
+    ),
+];
+
+/// A command `muxscope` runs for a plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Registered {
+    pub name: String,
+    pub description: String,
+    pub plugin: String,
+    /// What runs, before the global options and the rest of the arguments.
+    pub argv: Vec<String>,
+}
+
+/// The commands the config's enabled plugins register, and why any were not.
+#[derive(Debug, Default)]
+pub(crate) struct Commands {
+    pub registered: Vec<Registered>,
+    pub refused: Vec<String>,
+}
+
+impl Commands {
+    pub(crate) fn find(&self, name: &str) -> Option<&Registered> {
+        self.registered.iter().find(|command| command.name == name)
+    }
+
+    /// The help's list of them, under its own heading.
+    pub(crate) fn help(&self) -> Option<String> {
+        if self.registered.is_empty() {
+            return None;
+        }
+        let width = self
+            .registered
+            .iter()
+            .map(|command| command.name.len())
+            .max()
+            .unwrap_or(0);
+        let lines: Vec<String> = self
+            .registered
+            .iter()
+            .map(|command| {
+                format!(
+                    "  {:width$}  {}",
+                    command.name,
+                    command.description,
+                    width = width
+                )
+            })
+            .collect();
+        Some(format!("Plugin commands:\n{}", lines.join("\n")))
+    }
+}
+
+/// Every command enabled plugins declare, before clashes are settled: the
+/// plugin, its argv, and the command.
+fn declared(config: &Config) -> Result<Vec<(String, Vec<String>, Declared)>> {
+    let mut found = Vec::new();
+    for plugin in plugins::with_commands(config)? {
+        for command in plugin.commands {
+            found.push((plugin.name.clone(), plugin.argv.clone(), command));
+        }
+    }
+    Ok(found)
+}
+
+/// The commands plugins register, given the built-in commands' names.
+pub(crate) fn resolve(config: &Config, builtins: &[String]) -> Result<Commands> {
+    let mut commands = Commands::default();
+    let mut by_name: BTreeMap<String, Vec<(String, Vec<String>, Declared)>> = BTreeMap::new();
+    for (plugin, argv, command) in declared(config)? {
+        by_name
+            .entry(command.name.clone())
+            .or_default()
+            .push((plugin, argv, command));
+    }
+    for (name, claims) in by_name {
+        let plugins: Vec<&str> = claims.iter().map(|(plugin, ..)| plugin.as_str()).collect();
+        if builtins.contains(&name) {
+            commands.refused.push(format!(
+                "plugins.{}: command {name} is built into muxscope; it is not registered",
+                plugins.join(", plugins.")
+            ));
+            continue;
+        }
+        if claims.len() > 1 {
+            commands.refused.push(format!(
+                "plugins.{}: each registers command {name}; none is registered",
+                plugins.join(" and plugins.")
+            ));
+            continue;
+        }
+        let (plugin, mut argv, command) = claims.into_iter().next().expect("one claim");
+        argv.extend(command.args);
+        commands.registered.push(Registered {
+            name,
+            description: command.description,
+            plugin,
+            argv,
+        });
+    }
+    Ok(commands)
+}
+
+/// Each plugin command that clashes and is not registered, as a warning on
+/// stderr: from `muxscope config check`, and the worker as it loads plugins.
+pub(crate) fn report(config: &Config) {
+    match resolve(config, &crate::builtin_commands()) {
+        Ok(commands) => {
+            for refused in commands.refused {
+                eprintln!("Plugin commands: {refused}");
+            }
+        }
+        Err(error) => eprintln!("Plugin commands: {error:#}"),
+    }
+}
+
+/// A command's name: lowercase letters, digits, and hyphens, starting with a
+/// letter, up to 64 characters.
+pub(crate) fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Runs `command` in place of this process: its argv, then the global
+/// options `muxscope` was given, then the rest of the arguments. The same
+/// terminal, stdin, stdout, and stderr; its exit code is the command's.
+pub(crate) fn exec(command: &Registered, globals: &[String], rest: &[String]) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let (program, leading) = command
+        .argv
+        .split_first()
+        .context("The plugin's command is empty")?;
+    let error = std::process::Command::new(program)
+        .args(leading)
+        .args(globals)
+        .args(rest)
+        .exec();
+    Err(error).with_context(|| format!("Run {} for muxscope {}", program, command.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(text: &str) -> Config {
+        Config::parse(text, std::path::Path::new("config.toml")).unwrap()
+    }
+
+    fn builtins() -> Vec<String> {
+        ["agent", "config", "schedule"].map(String::from).to_vec()
+    }
+
+    fn names(commands: &Commands) -> Vec<&str> {
+        commands
+            .registered
+            .iter()
+            .map(|command| command.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_tui_is_on_until_turned_off_and_messaging_with_its_plugin() {
+        let none = resolve(&config(""), &builtins()).unwrap();
+        assert_eq!(names(&none), ["tui"]);
+        let tui = none.find("tui").unwrap();
+        assert_eq!(tui.plugin, "tui");
+        assert!(tui.argv[0].ends_with("/muxscope-tui"), "{:?}", tui.argv);
+        let both = resolve(&config("[plugins.messaging]\n"), &builtins()).unwrap();
+        assert_eq!(names(&both), ["messaging", "tui"]);
+        assert!(both.find("messaging").unwrap().argv[0].ends_with("/muxscope-messaging"));
+        let off = resolve(
+            &config("[plugins.tui]\nenabled = false\n[plugins.messaging]\nenabled = false\n"),
+            &builtins(),
+        )
+        .unwrap();
+        assert!(off.registered.is_empty() && off.refused.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_command_runs_its_argv_then_fixed_arguments() {
+        let commands = resolve(
+            &config(
+                "[plugins.notes]\ncommand = ['/opt/notes', '--quiet']\n\
+                 [[plugins.notes.commands]]\nname = 'notes'\ndescription = 'Your notes'\nargs = ['cli']\n",
+            ),
+            &builtins(),
+        )
+        .unwrap();
+        let notes = commands.find("notes").unwrap();
+        assert_eq!(notes.argv, ["/opt/notes", "--quiet", "cli"]);
+        assert_eq!(notes.description, "Your notes");
+        let help = commands.help().unwrap();
+        assert!(help.starts_with("Plugin commands:\n"), "{help}");
+        assert!(help.contains("notes  Your notes"), "{help}");
+    }
+
+    #[test]
+    fn built_ins_win_and_a_name_two_plugins_claim_registers_nothing() {
+        let commands = resolve(
+            &config(
+                "[plugins.a]\ncommand = ['a']\n[[plugins.a.commands]]\nname = 'agent'\ndescription = 'x'\n\
+                 [[plugins.a.commands]]\nname = 'same'\ndescription = 'x'\n\
+                 [plugins.b]\ncommand = ['b']\n[[plugins.b.commands]]\nname = 'same'\ndescription = 'y'\n\
+                 [[plugins.b.commands]]\nname = 'own'\ndescription = 'y'\n",
+            ),
+            &builtins(),
+        )
+        .unwrap();
+        assert_eq!(names(&commands), ["own", "tui"]);
+        assert_eq!(commands.refused.len(), 2, "{:?}", commands.refused);
+        assert!(commands.refused[0].contains("agent is built into muxscope"));
+        assert!(commands.refused[1].contains("plugins.a and plugins.b"));
+    }
+
+    #[test]
+    fn a_disabled_plugin_registers_nothing() {
+        let commands = resolve(
+            &config(
+                "[plugins.notes]\ncommand = ['notes']\nenabled = false\n\
+                 [[plugins.notes.commands]]\nname = 'notes'\ndescription = 'x'\n",
+            ),
+            &builtins(),
+        )
+        .unwrap();
+        assert!(commands.find("notes").is_none());
+    }
+
+    #[test]
+    fn commands_are_checked_as_the_config_loads() {
+        let parse = |text: &str| Config::parse(text, std::path::Path::new("config.toml"));
+        // Muxscope's own plugins declare theirs; a config cannot.
+        assert!(
+            parse("[plugins.messaging]\n[[plugins.messaging.commands]]\nname = 'm'\ndescription = 'x'\n")
+                .is_err()
+        );
+        assert!(
+            parse("[plugins.n]\ncommand = ['n']\n[[plugins.n.commands]]\nname = 'Bad'\ndescription = 'x'\n")
+                .is_err()
+        );
+        assert!(
+            parse("[plugins.n]\ncommand = ['n']\n[[plugins.n.commands]]\nname = 'n'\n").is_err()
+        );
+        // The chooser runs no service: its table holds only enabled.
+        assert!(parse("[plugins.tui]\ncommand = ['x']\n").is_err());
+        parse("[plugins.tui]\nenabled = false\n").unwrap();
+    }
+}

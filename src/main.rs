@@ -46,6 +46,7 @@ mod overview;
 mod pages;
 mod person;
 mod plugin_calls;
+mod plugin_commands;
 mod plugin_ui;
 mod plugins;
 mod project_file;
@@ -83,7 +84,7 @@ pub(crate) mod test_support {
 }
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -283,17 +284,104 @@ enum Action {
     InstallGemini,
     /// Install the OpenCode observer in its config directory's plugins/.
     InstallOpencode,
+    /// A command a plugin registers, such as `tui`.
+    #[command(external_subcommand)]
+    Plugin(Vec<String>),
+}
+
+/// The commands built into `muxscope`, which a plugin's never replace.
+pub(crate) fn builtin_commands() -> Vec<String> {
+    let command = Cli::command();
+    let mut names: Vec<String> = command
+        .get_subcommands()
+        .flat_map(|sub| std::iter::once(sub.get_name()).chain(sub.get_all_aliases()))
+        .map(str::to_owned)
+        .collect();
+    names.push("help".to_owned());
+    names
+}
+
+/// Before the arguments are parsed: the config file named ahead of the
+/// command, and whether the help or a plugin command may need plugins'
+/// commands, which a built-in's run never reads.
+fn plugin_listing() -> (Option<PathBuf>, bool) {
+    let mut config = None;
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--config" => config = arguments.next().map(PathBuf::from),
+            "--socket" | "--client" => {
+                arguments.next();
+            }
+            _ if argument.starts_with("--config=") => {
+                config = argument.strip_prefix("--config=").map(PathBuf::from);
+            }
+            _ if argument.starts_with('-') => {}
+            name => {
+                let builtin =
+                    name != "help" && builtin_commands().iter().any(|known| known == name);
+                return (config, !builtin);
+            }
+        }
+    }
+    (config, true)
+}
+
+/// The commands enabled plugins register, from the config on disk.
+fn plugin_commands(config: Option<PathBuf>) -> Result<plugin_commands::Commands> {
+    let config = config::Config::load(config)?;
+    plugin_commands::resolve(&config, &builtin_commands())
 }
 
 fn main() -> Result<()> {
     muxscope_protocol::few_arenas();
-    let cli = Cli::parse();
+    // Plugin commands under their own heading; an unreadable config lists none.
+    let (config_path, listing) = plugin_listing();
+    let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
+    let mut command = Cli::command();
+    if let Some(help) = listed.as_ref().and_then(plugin_commands::Commands::help) {
+        command = command.after_help(help);
+    }
+    let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
     if cli.command.is_none() {
-        // The chooser is `muxscope-tui`; with no command this prints help.
-        use clap::CommandFactory;
-        Cli::command().print_help()?;
+        command.print_help()?;
         println!();
         return Ok(());
+    }
+    if let Some(Action::Plugin(arguments)) = &cli.command {
+        let (name, rest) = arguments.split_first().context("Name a command")?;
+        let commands = plugin_commands(cli.config.clone())?;
+        let Some(registered) = commands.find(name) else {
+            eprintln!(
+                "error: unrecognized subcommand '{name}'\n\nFor more information, try '--help'."
+            );
+            std::process::exit(2);
+        };
+        // The global options it was given reach the command, then the rest.
+        let mut globals = Vec::new();
+        for (flag, value) in [
+            (
+                "--config",
+                cli.config
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            ),
+            (
+                "--socket",
+                cli.socket
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            ),
+            ("--client", cli.client.clone()),
+        ] {
+            if let Some(value) = value {
+                globals.extend([flag.to_owned(), value]);
+            }
+        }
+        return plugin_commands::exec(registered, &globals, rest);
     }
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
         return claude_bridge::run();

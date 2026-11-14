@@ -53,6 +53,9 @@ pub(crate) struct Manifest {
     /// It reads its `keys` table again itself when it changes: a change there
     /// alone does not restart it.
     pub live_keys: bool,
+    /// It runs no service, only the commands it registers: the worker never
+    /// starts it, and it needs no table to be on.
+    pub commands_only: bool,
 }
 
 const NONE: Manifest = Manifest {
@@ -61,6 +64,7 @@ const NONE: Manifest = Manifest {
     exposes: false,
     proxies: false,
     live_keys: false,
+    commands_only: false,
 };
 const HOST_ONLY: Manifest = Manifest {
     host_only: true,
@@ -72,7 +76,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 15] = [
+const SHIPPED: [(&str, Manifest); 16] = [
     (MESSAGING, NONE),
     ("hud-kitty", HOST_ONLY),
     ("dictation", HOST_ONLY),
@@ -106,6 +110,13 @@ const SHIPPED: [(&str, Manifest); 15] = [
     ),
     (SPEECH, NONE),
     ("personal-hub", HOST_ONLY),
+    (
+        "tui",
+        Manifest {
+            commands_only: true,
+            ..NONE
+        },
+    ),
 ];
 
 /// The manifest of a plugin Muxscope ships.
@@ -135,6 +146,9 @@ pub struct Plugin {
     proxies: bool,
     #[serde(default)]
     live_keys: bool,
+    /// The `muxscope` commands it registers.
+    #[serde(default)]
+    commands: Vec<crate::plugin_commands::Declared>,
     #[serde(flatten)]
     settings: toml::Table,
 }
@@ -157,6 +171,7 @@ impl Plugin {
             exposes: self.exposes,
             proxies: self.proxies,
             live_keys: self.live_keys,
+            commands_only: false,
         })
     }
 
@@ -187,8 +202,72 @@ pub(crate) fn sibling(name: &str) -> Result<PathBuf> {
     Ok(current.with_file_name(name))
 }
 
+/// The plugins the worker runs: enabled, and serving more than commands.
 pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String, &Plugin)> {
-    config.plugins.iter().filter(|(_, plugin)| plugin.enabled)
+    config
+        .plugins
+        .iter()
+        .filter(|(name, plugin)| plugin.enabled && !plugin.manifest(name).commands_only)
+}
+
+/// An enabled plugin's `muxscope` commands, and the argv they start from.
+pub(crate) struct WithCommands {
+    pub name: String,
+    pub argv: Vec<String>,
+    pub commands: Vec<crate::plugin_commands::Declared>,
+}
+
+/// Every enabled plugin that registers `muxscope` commands, with its argv and
+/// the commands: Muxscope's own as it declares them, any
+/// other's as its table does. A plugin that runs only commands is on unless
+/// its table turns it off.
+pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
+    let implicit = Plugin {
+        command: None,
+        enabled: true,
+        host_only: false,
+        delivers_alerts: false,
+        exposes: false,
+        proxies: false,
+        live_keys: false,
+        commands: Vec::new(),
+        settings: toml::Table::new(),
+    };
+    let listed = config
+        .plugins
+        .iter()
+        .map(|(name, plugin)| (name.as_str(), plugin));
+    let unlisted = SHIPPED
+        .iter()
+        .filter(|(name, manifest)| manifest.commands_only && !config.plugins.contains_key(*name))
+        .map(|(name, _)| (*name, &implicit));
+    let mut found = Vec::new();
+    for (name, plugin) in listed.chain(unlisted).filter(|(_, plugin)| plugin.enabled) {
+        let commands: Vec<_> = if shipped_manifest(name).is_some() {
+            crate::plugin_commands::SHIPPED
+                .iter()
+                .filter(|(owner, ..)| *owner == name)
+                .map(
+                    |(_, command, description, args)| crate::plugin_commands::Declared {
+                        name: (*command).to_owned(),
+                        description: (*description).to_owned(),
+                        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                    },
+                )
+                .collect()
+        } else {
+            plugin.commands.clone()
+        };
+        if commands.is_empty() {
+            continue;
+        }
+        found.push(WithCommands {
+            name: name.to_owned(),
+            argv: plugin.argv(name)?,
+            commands,
+        });
+    }
+    Ok(found)
 }
 
 pub fn validate(config: &Config) -> Result<()> {
@@ -215,6 +294,34 @@ pub fn validate(config: &Config) -> Result<()> {
             ensure!(
                 plugin.command.is_some() || shipped,
                 "plugins.{name}.command is required for a plugin Muxscope does not ship"
+            );
+        }
+        ensure!(
+            !shipped || plugin.commands.is_empty(),
+            "plugins.{name}.commands: Muxscope declares its own plugins' commands"
+        );
+        for command in &plugin.commands {
+            ensure!(
+                crate::plugin_commands::valid_name(&command.name),
+                "plugins.{name}.commands: {:?}: command names are lowercase letters, digits, and hyphens",
+                command.name
+            );
+            ensure!(
+                !command.description.trim().is_empty()
+                    && !command.description.contains(['\n', '\r']),
+                "plugins.{name}.commands: {} needs a one-line description",
+                command.name
+            );
+            ensure!(
+                command.args.iter().all(|arg| !arg.contains('\0')),
+                "plugins.{name}.commands: {}: args must not hold NUL bytes",
+                command.name
+            );
+        }
+        if plugin.manifest(name).commands_only {
+            ensure!(
+                plugin.command.is_none() && plugin.settings.is_empty(),
+                "plugins.{name}: it runs no service; its table takes only enabled"
             );
         }
         ensure!(
@@ -318,6 +425,7 @@ impl Supervisor {
         for (name, plugin) in enabled_plugins(config) {
             supervisor.add(name, plugin, table(raw, name, plugin.manifest(name)))?;
         }
+        crate::plugin_commands::report(config);
         Ok(supervisor)
     }
 
@@ -384,6 +492,7 @@ impl Supervisor {
         let mut changes = Changes::default();
         let mut errors = Vec::new();
         self.reap();
+        crate::plugin_commands::report(config);
         let mut index = 0;
         while index < self.plugins.len() {
             let name = self.plugins[index].name.clone();

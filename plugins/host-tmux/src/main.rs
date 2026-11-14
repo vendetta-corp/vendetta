@@ -269,7 +269,7 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
             .collect::<Result<Vec<_>>>()?
             .join(" "))
     };
-    // The chooser's popups run `muxscope-tui`; navigation runs `muxscope`.
+    // The chooser's popups run `muxscope tui`; navigation `muxscope` commands.
     let chooser = words(&muxscope_host::keys::chooser_program(program))?;
     let program = words(program)?;
     let target = "--socket #{q:socket_path} --client #{q:client_name}";
@@ -381,7 +381,8 @@ mod tests {
         )
         .unwrap();
         assert!(
-            spaced.contains("-- \"/tmp/a b/muxscope-tui\" \"--config\" \"/tmp/c.toml\" --socket"),
+            spaced
+                .contains("-- \"/tmp/a b/muxscope\" \"--config\" \"/tmp/c.toml\" \"tui\" --socket"),
             "{spaced}"
         );
     }
@@ -406,7 +407,7 @@ mod tests {
             assert!(text.contains(binding), "{binding} missing from:\n{text}");
         }
         assert!(
-            text.contains("-- \"/home/me/.local/bin/muxscope-tui\" --socket"),
+            text.contains("-- \"/home/me/.local/bin/muxscope\" \"tui\" --socket"),
             "{text}"
         );
         assert!(

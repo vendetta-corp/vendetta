@@ -40,7 +40,7 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version, about, bin_name = "muxscope tui")]
 struct Cli {
     /// The tmux server to show: the one this runs in, else the worker's.
     #[arg(long, global = true)]

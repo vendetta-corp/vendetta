@@ -12,6 +12,7 @@ use std::{
 #[derive(Parser)]
 #[command(
     name = "muxscope-messaging",
+    bin_name = "muxscope messaging",
     version,
     about = "Telegram, Discord, and native app messaging for Muxscope; started by the notification worker"
 )]
