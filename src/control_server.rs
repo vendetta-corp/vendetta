@@ -725,7 +725,7 @@ fn serve(
                     params["since"].as_u64(),
                 ),
                 // Any caller of this user's, as provider calls: the apps act
-                // through messaging, which checks the device's context.
+                // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
                     let (call, plugin, answer) = crate::plugin_ui::begin(&params)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });

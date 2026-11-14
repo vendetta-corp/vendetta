@@ -25,7 +25,7 @@ pub(super) const METHODS: &[Method] = &[
     ("notify_reply", notify_reply),
 ];
 
-/// What messaging and the apps read beside the agent calls.
+/// What chats and the apps read beside the agent calls.
 fn read_final(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadFinal = serde_json::from_value(arguments)?;
     Ok(json!({"text":mcp_messages::read_final(&args.reference)?}))
@@ -260,8 +260,8 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
     Ok(json!({"id": args.id, "approval": approval}))
 }
 
-/// The owner's answer to that dialog, from an app the messaging
-/// plugin serves: never an agent's, the Master's, or a schedule's.
+/// The owner's answer to that dialog, from an app device through the
+/// supervised plugin serving it: never an agent's, the Master's, or a schedule's.
 fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;

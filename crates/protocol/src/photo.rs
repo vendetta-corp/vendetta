@@ -1,19 +1,19 @@
 //! A photo handed to an agent as a file, when it takes no native images:
-//! the paragraph its prompt carries, written by messaging and the worker
-//! alike, and read back by the apps; and the folder messaging keeps such
+//! the paragraph its prompt carries, written by plugins and the worker
+//! alike, and read back by the apps; and the folder a plugin keeps such
 //! files in, which the worker recognises as the owner's uploads.
 
 use std::path::{Path, PathBuf};
 
-/// The private folder beside a messaging checkpoint (`messaging-*.json`) that
-/// holds the files it hands to agents.
+/// The private folder beside a plugin's checkpoint (`NAME.json` in the
+/// notifications directory) that holds the files it hands to agents.
 pub fn media_folder(checkpoint: &Path) -> PathBuf {
     checkpoint.with_extension("media")
 }
 
 /// Whether a folder's name is a [`media_folder`]'s.
 pub fn is_media_folder(name: &str) -> bool {
-    name.starts_with("messaging-") && name.ends_with(".media")
+    name.len() > ".media".len() && name.ends_with(".media")
 }
 
 /// How the paragraph starts.
@@ -50,6 +50,7 @@ mod tests {
         assert!(is_media_folder(
             folder.file_name().unwrap().to_str().unwrap()
         ));
-        assert!(!is_media_folder("messaging-app.json") && !is_media_folder("other.media"));
+        assert!(is_media_folder("other.media"));
+        assert!(!is_media_folder("messaging-app.json") && !is_media_folder(".media"));
     }
 }
