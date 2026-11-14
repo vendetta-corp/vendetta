@@ -1,0 +1,1616 @@
+//! A plugin's page (docs/dev/plugin-ui.md), drawn with the chooser's own
+//! pieces from the keyed nodes the worker holds: layouts as rows, columns,
+//! lanes, and tabs; elements as lines; `agent` as the chooser's agent card;
+//! tones as colours. A node of a kind or route the chooser does not know is
+//! skipped with its subtree. The viewer's filter, focus, and open lane stay
+//! here and never reach the plugin.
+use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW};
+use chrono::{DateTime, Datelike, Local, Utc};
+use muxscope_kit::ui::{Filter, Page, Visible};
+use muxscope_protocol::{Provider, State};
+use muxscope_ui_common::icons::{Icon, IconSet};
+use muxscope_ui_common::team;
+use ratatui::{prelude::*, widgets::Paragraph};
+use serde_json::Value;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet},
+};
+
+/// Below this width a page draws narrow: one lane at a time, `show: narrow`.
+pub(crate) const NARROW_BELOW: u16 = 100;
+
+const KINDS: &[&str] = &[
+    "stack",
+    "lanes",
+    "lane",
+    "list",
+    "grid",
+    "sections",
+    "section",
+    "tabs",
+    "tab",
+    "header",
+    "text",
+    "badge",
+    "button",
+    "row",
+    "notice",
+    "filter_bar",
+    "empty",
+    "agent",
+    "usage",
+];
+
+/// The app pages a `navigate` may open here.
+const ROUTES: &[&str] = &[
+    "new_agent",
+    "schedules",
+    "schedule",
+    "tasks",
+    "task",
+    "project",
+    "home",
+];
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn strings(value: &Value) -> impl Iterator<Item = &str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+/// What a click does, as this client follows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum On {
+    Page(String),
+    Navigate(Route),
+    Action,
+    Filter(BTreeMap<String, Vec<String>>),
+}
+
+/// An app page a `navigate` names, as the chooser opens it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    NewAgent(Option<String>),
+    Schedules,
+    Schedule(String),
+    Tasks,
+    Task(String),
+    Project {
+        name: String,
+        person: Option<String>,
+    },
+    Home,
+}
+
+/// An `on` this client can follow, or none.
+pub(crate) fn on(value: &Value) -> Option<On> {
+    let object = value.as_object()?;
+    if let Some(page) = object.get("page").and_then(Value::as_str) {
+        return Some(On::Page(page.to_owned()));
+    }
+    if object.contains_key("action") {
+        return Some(On::Action);
+    }
+    if let Some(filter) = object.get("filter").and_then(Value::as_object) {
+        return Some(On::Filter(
+            filter
+                .iter()
+                .map(|(facet, values)| {
+                    (facet.clone(), strings(values).map(str::to_owned).collect())
+                })
+                .collect(),
+        ));
+    }
+    let (name, args) = object.get("navigate")?.as_object()?.iter().next()?;
+    let field = |field: &str| args[field].as_str().map(str::to_owned);
+    Some(On::Navigate(match name.as_str() {
+        "new_agent" => Route::NewAgent(field("project")),
+        "schedules" => Route::Schedules,
+        "schedule" => Route::Schedule(field("id")?),
+        "tasks" => Route::Tasks,
+        "task" => Route::Task(field("id")?),
+        "project" => Route::Project {
+            name: field("name")?,
+            person: field("person"),
+        },
+        "home" => Route::Home,
+        _ => return None,
+    }))
+}
+
+/// Whether this client draws a node: a known kind, and an `on` it can
+/// follow when it has one.
+pub(crate) fn drawable(node: &Value) -> bool {
+    let kind = text(&node["kind"]);
+    if !KINDS.contains(&kind) {
+        return false;
+    }
+    match node.get("on") {
+        Some(value) if !value.is_null() => {
+            on(value).is_some()
+                || value["navigate"]
+                    .as_object()
+                    .and_then(|navigate| navigate.keys().next())
+                    .is_some_and(|route| ROUTES.contains(&route.as_str()))
+        }
+        _ => true,
+    }
+}
+
+/// A page that marks a node this client cannot draw `required`.
+pub(crate) fn needs_update(page: &Page) -> bool {
+    page.nodes
+        .values()
+        .any(|node| node["required"] == true && !drawable(node))
+}
+
+/// A project's colour: hue `45 + 30 × color` degrees, as light as the
+/// chooser's other accents.
+pub(crate) fn project_color(color: u8) -> Color {
+    hsl(f64::from((45 + 30 * u32::from(color)) % 360), 0.7, 0.74)
+}
+
+fn hsl(hue: f64, saturation: f64, lightness: f64) -> Color {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let sector = hue.rem_euclid(360.0) / 60.0;
+    let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+    let (r, g, b) = match sector as u8 {
+        0 => (chroma, second, 0.0),
+        1 => (second, chroma, 0.0),
+        2 => (0.0, chroma, second),
+        3 => (0.0, second, chroma),
+        4 => (second, 0.0, chroma),
+        _ => (chroma, 0.0, second),
+    };
+    let base = lightness - chroma / 2.0;
+    let channel = |value: f64| ((value + base) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::Rgb(channel(r), channel(g), channel(b))
+}
+
+fn tone(value: &Value) -> Option<Color> {
+    Some(match value.as_str()? {
+        "ask" => YELLOW,
+        "alarm" => RED,
+        "ok" => GREEN,
+        "accent" => BLUE,
+        "muted" => MUTED,
+        _ => return None,
+    })
+}
+
+/// An overview state's glyph state.
+pub(crate) fn state(name: &str) -> Option<State> {
+    Some(match name {
+        "running" | "starting" => State::Running,
+        "question" => State::Input,
+        "approval" => State::Approval,
+        "idle" => State::Idle,
+        "unknown" => State::Unknown,
+        _ => return None,
+    })
+}
+
+pub(crate) fn state_color(state: Option<State>) -> Color {
+    match state {
+        Some(State::Running) => GREEN,
+        Some(State::Input) => YELLOW,
+        Some(State::Approval) => RED,
+        Some(State::Idle) => BLUE,
+        _ => MUTED,
+    }
+}
+
+/// How long ago, briefly.
+pub(crate) fn ago(ms: i64, now: DateTime<Utc>) -> String {
+    if ms <= 0 {
+        return String::new();
+    }
+    let seconds = (now.timestamp_millis() - ms).max(0) / 1000;
+    match seconds {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
+}
+
+/// A local time: the hour today, else its day too; an all-day time its day.
+pub(crate) fn when(ms: i64, all_day: bool, now: DateTime<Utc>) -> String {
+    let Some(at) = DateTime::from_timestamp_millis(ms) else {
+        return String::new();
+    };
+    let local = at.with_timezone(&Local);
+    let today = now.with_timezone(&Local).date_naive();
+    let days = (local.date_naive() - today).num_days();
+    let day = match days {
+        0 if all_day => "today".to_owned(),
+        0 => String::new(),
+        1 => "tomorrow".into(),
+        -1 => "yesterday".into(),
+        2..=6 => local.format("%a").to_string(),
+        _ if local.year() == today.year() => local.format("%a %-d %b").to_string(),
+        _ => local.format("%-d %b %Y").to_string(),
+    };
+    match (all_day, day.is_empty()) {
+        (true, _) => day,
+        (false, true) => local.format("%H:%M").to_string(),
+        (false, false) => format!("{day} {}", local.format("%H:%M")),
+    }
+}
+
+/// What the page's agent cards show besides the page: what this client
+/// holds of each agent.
+pub(crate) struct Look<'a> {
+    pub icons: &'a IconSet,
+    pub now: DateTime<Utc>,
+    pub teams: &'a team::Roster,
+    /// Each project's colour, by project and the person sharing it.
+    pub colors: &'a HashMap<(String, Option<String>), u8>,
+    /// The focused card's answers, as `1 Yes`, read from its agent.
+    pub answers: Option<Vec<String>>,
+    /// Cards answered here, hidden until the page moves them on.
+    pub answered: &'a HashSet<String>,
+}
+
+impl Look<'_> {
+    fn project(&self, project: &Value) -> Option<(String, Color)> {
+        let name = text(&project["name"]);
+        if name.is_empty() {
+            return None;
+        }
+        let person = project["person"].as_str().map(str::to_owned);
+        let color = self
+            .colors
+            .get(&(name.to_owned(), person))
+            .map_or(MUTED, |color| project_color(*color));
+        Some((name.to_owned(), color))
+    }
+}
+
+/// How tall a node draws: so many rows, or whatever is left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Height {
+    Rows(u16),
+    Fill,
+}
+
+/// What a key or click on the page asks the screen to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// An agent card's own open.
+    Open(String),
+    /// Follow a node's `on`: the node, and the item of its `actions`.
+    Follow(On, String, Option<usize>),
+    /// Ask first, then follow.
+    Confirm(String, On, String),
+}
+
+/// A page as this viewer sees it: the page, the filter, what has the focus,
+/// the open lane and tabs, and where the last drawing put each node that
+/// takes the focus.
+#[derive(Default)]
+pub(crate) struct View {
+    pub page: Page,
+    pub filter: Filter,
+    pub focus: Option<String>,
+    /// Typing into the page's search.
+    pub searching: bool,
+    /// The lane a narrow page shows.
+    lane: Option<String>,
+    /// Each `tabs` node's open tab.
+    tabs: HashMap<String, usize>,
+    /// Each lane's first card drawn.
+    scroll: RefCell<HashMap<String, usize>>,
+    drawn: RefCell<Vec<(String, Rect)>>,
+    narrow: std::cell::Cell<bool>,
+    visible: Visible,
+    hidden: HashSet<String>,
+}
+
+impl View {
+    pub(crate) fn new(page: Page, filter: Filter) -> Self {
+        let mut view = Self {
+            page,
+            filter,
+            ..Self::default()
+        };
+        view.refilter();
+        view
+    }
+
+    /// The page after a patch or a reread: the focus stays on its node while
+    /// it shows.
+    pub(crate) fn set_page(&mut self, page: Page) {
+        self.page = page;
+        self.refilter();
+    }
+
+    pub(crate) fn set_filter(&mut self, filter: Filter) {
+        self.filter = filter;
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
+        self.visible = muxscope_kit::ui::visible(&self.page, &self.filter);
+        self.hidden = self.visible.hidden.iter().cloned().collect();
+    }
+
+    pub(crate) fn node(&self, key: &str) -> Option<&Value> {
+        self.page.nodes.get(key)
+    }
+
+    /// Whether a node draws: a known kind and route, at this width, through
+    /// the filter.
+    fn shown(&self, key: &str, look: &Look) -> Option<&Value> {
+        let node = self.page.nodes.get(key)?;
+        let at = match text(&node["show"]) {
+            "wide" => !self.narrow.get(),
+            "narrow" => self.narrow.get(),
+            _ => true,
+        };
+        (drawable(node) && at && !self.hidden.contains(key) && !look.answered.contains(key))
+            .then_some(node)
+    }
+
+    fn children(&self, node: &Value, field: &str, look: &Look) -> Vec<String> {
+        strings(&node[field])
+            .filter(|key| self.shown(key, look).is_some())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The page's `filter_bar`, if any.
+    pub(crate) fn facets(&self) -> Vec<Facet> {
+        self.page
+            .nodes
+            .values()
+            .find(|node| node["kind"] == "filter_bar")
+            .map(|bar| {
+                bar["facets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|facet| Facet {
+                        id: text(&facet["id"]).to_owned(),
+                        label: text(&facet["label"]).to_owned(),
+                        options: facet["options"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|option| {
+                                (
+                                    text(&option["value"]).to_owned(),
+                                    text(&option["label"]).to_owned(),
+                                )
+                            })
+                            .filter(|(value, _)| !value.is_empty())
+                            .collect(),
+                    })
+                    .filter(|facet| !facet.id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The first `lanes` drawn from the root, through layouts.
+    fn lanes_key(&self, look: &Look) -> Option<String> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![self.page.root.clone()];
+        while let Some(key) = stack.pop() {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let Some(node) = self.shown(&key, look) else {
+                continue;
+            };
+            match text(&node["kind"]) {
+                "lanes" => return Some(key),
+                "agent" | "lane" => {}
+                _ => stack.extend(self.children(node, "children", look).into_iter().rev()),
+            }
+        }
+        None
+    }
+
+    /// Each lane and the cards it shows, in order.
+    fn lanes(&self, look: &Look) -> Vec<(String, Vec<String>)> {
+        let Some(key) = self.lanes_key(look) else {
+            return Vec::new();
+        };
+        let lanes = &self.page.nodes[&key];
+        self.children(lanes, "children", look)
+            .into_iter()
+            .filter(|lane| self.page.nodes[lane]["kind"] == "lane")
+            .map(|lane| {
+                let cards = self
+                    .children(&self.page.nodes[&lane], "children", look)
+                    .into_iter()
+                    .filter(|card| self.page.nodes[card]["kind"] == "agent")
+                    .collect();
+                (lane, cards)
+            })
+            .collect()
+    }
+
+    fn count(&self, key: &str, node: &Value, look: &Look) -> usize {
+        let counted = self
+            .visible
+            .counts
+            .get(key)
+            .map(|count| *count as usize)
+            .unwrap_or_else(|| {
+                strings(&node["children"])
+                    .filter(|child| !self.hidden.contains(*child))
+                    .count()
+            });
+        let answered = strings(&node["children"])
+            .filter(|child| look.answered.contains(*child) && !self.hidden.contains(*child))
+            .count();
+        counted.saturating_sub(answered)
+    }
+
+    // MARK: Drawing
+
+    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, look: &Look) {
+        self.narrow.set(area.width < NARROW_BELOW);
+        self.drawn.borrow_mut().clear();
+        if needs_update(&self.page) {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    "Update Muxscope to see this page.",
+                    Style::default().fg(MUTED),
+                )),
+                area,
+            );
+            return;
+        }
+        self.draw_node(frame, area, &self.page.root, look);
+    }
+
+    /// The nodes that take the focus, as last drawn.
+    pub(crate) fn focusable(&self) -> Vec<(String, Rect)> {
+        self.drawn.borrow().clone()
+    }
+
+    fn height(&self, key: &str, look: &Look) -> Height {
+        let Some(node) = self.shown(key, look) else {
+            return Height::Rows(0);
+        };
+        match text(&node["kind"]) {
+            "stack" if node["style"] == "strip" => Height::Rows(1),
+            "stack" if node["axis"] == "row" => Height::Rows(
+                self.children(node, "children", look)
+                    .iter()
+                    .map(|child| match self.height(child, look) {
+                        Height::Rows(rows) => rows,
+                        Height::Fill => 1,
+                    })
+                    .max()
+                    .unwrap_or(0),
+            ),
+            "stack" | "tab" => {
+                let mut rows = 0u16;
+                for child in self.children(node, "children", look) {
+                    match self.height(&child, look) {
+                        Height::Rows(child) => rows = rows.saturating_add(child),
+                        Height::Fill => return Height::Fill,
+                    }
+                }
+                Height::Rows(rows)
+            }
+            "lanes" | "grid" | "sections" | "tabs" => Height::Fill,
+            "list" => {
+                let shown = self.children(node, "children", look).len() as u16;
+                if shown == 0 && text(&node["empty"]).is_empty() {
+                    Height::Rows(0)
+                } else {
+                    let title = u16::from(!text(&node["title"]).is_empty());
+                    Height::Rows(title + shown.max(1))
+                }
+            }
+            "section" => Height::Rows(
+                1 + self
+                    .children(node, "children", look)
+                    .iter()
+                    .map(|child| match self.height(child, look) {
+                        Height::Rows(rows) => rows,
+                        Height::Fill => 3,
+                    })
+                    .sum::<u16>(),
+            ),
+            "empty" => Height::Rows(if text(&node["text"]).is_empty() { 1 } else { 2 }),
+            "agent" => Height::Rows(self.card_height(key, node, look)),
+            "usage" => Height::Rows(0),
+            "filter_bar" if self.narrow.get() => Height::Rows(0),
+            _ => Height::Rows(1),
+        }
+    }
+
+    fn draw_node(&self, frame: &mut Frame, area: Rect, key: &str, look: &Look) {
+        if area.is_empty() {
+            return;
+        }
+        let Some(node) = self.shown(key, look) else {
+            return;
+        };
+        match text(&node["kind"]) {
+            "stack" if node["style"] == "strip" => self.draw_strip(frame, area, node, look),
+            "stack" if node["axis"] == "row" => {
+                let children = self.children(node, "children", look);
+                let parts = Layout::horizontal(
+                    children
+                        .iter()
+                        .map(|_| Constraint::Fill(1))
+                        .collect::<Vec<_>>(),
+                )
+                .spacing(2)
+                .split(area);
+                for (child, part) in children.iter().zip(parts.iter()) {
+                    self.draw_node(frame, *part, child, look);
+                }
+            }
+            "stack" | "tab" => self.draw_column(frame, area, node, look),
+            "lanes" => self.draw_lanes(frame, area, key, node, look),
+            "lane" => self.draw_lane(frame, area, key, node, look, true),
+            "list" => self.draw_list(frame, area, node, look),
+            "grid" => {
+                let min = node["min_width"].as_u64().unwrap_or(30).max(10) as u16;
+                let columns = (area.width / min).max(1);
+                let children = self.children(node, "children", look);
+                let rows = children.chunks(usize::from(columns)).count().max(1) as u16;
+                let row_height = (area.height / rows).max(1);
+                for (index, child) in children.iter().enumerate() {
+                    let (row, column) = (index as u16 / columns, index as u16 % columns);
+                    let width = area.width / columns;
+                    let cell = Rect::new(
+                        area.x + column * width,
+                        area.y + row * row_height,
+                        width.saturating_sub(1),
+                        row_height,
+                    )
+                    .intersection(area);
+                    self.draw_node(frame, cell, child, look);
+                }
+            }
+            "sections" => self.draw_column(frame, area, node, look),
+            "section" => {
+                let title = Rect { height: 1, ..area };
+                frame.render_widget(
+                    Paragraph::new(Line::styled(
+                        text(&node["title"]).to_owned(),
+                        Style::default().fg(FG).bold(),
+                    )),
+                    title,
+                );
+                let rest = Rect {
+                    y: area.y + 1,
+                    height: area.height.saturating_sub(1),
+                    ..area
+                };
+                self.draw_column(frame, rest, node, look);
+            }
+            "tabs" => self.draw_tabs(frame, area, key, node, look),
+            "header" => self.draw_header(frame, area, node, look),
+            "text" => {
+                let style = match text(&node["style"]) {
+                    "title" => Style::default().fg(FG).bold(),
+                    "caption" | "kicker" => Style::default().fg(MUTED),
+                    _ => Style::default().fg(FG),
+                };
+                let style = tone(&node["tone"]).map_or(style, |color| style.fg(color));
+                frame.render_widget(
+                    Paragraph::new(Line::styled(
+                        dialog::one_line(text(&node["text"])).into_owned(),
+                        style,
+                    )),
+                    area,
+                );
+            }
+            "badge" => {
+                let shown = match node["count"].as_u64() {
+                    Some(count) => count.to_string(),
+                    None => text(&node["text"]).to_owned(),
+                };
+                frame.render_widget(
+                    Paragraph::new(Span::styled(
+                        shown,
+                        Style::default().fg(tone(&node["tone"]).unwrap_or(MUTED)),
+                    )),
+                    area,
+                );
+            }
+            "button" => {
+                let line = self.button_line(key, node);
+                let width = line.width() as u16;
+                let at = Rect {
+                    width: width.min(area.width),
+                    height: 1,
+                    ..area
+                };
+                frame.render_widget(Paragraph::new(line), at);
+                self.drawn.borrow_mut().push((key.to_owned(), at));
+            }
+            "row" => self.draw_row(frame, area, key, node, look, false),
+            "notice" => self.draw_notice(frame, area, key, node, look),
+            "filter_bar" => self.draw_filter_bar(frame, area, look),
+            "empty" => {
+                let mut lines = vec![Line::styled(
+                    text(&node["title"]).to_owned(),
+                    Style::default().fg(MUTED).bold(),
+                )];
+                if !text(&node["text"]).is_empty() {
+                    lines.push(Line::styled(
+                        text(&node["text"]).to_owned(),
+                        Style::default().fg(MUTED),
+                    ));
+                }
+                frame.render_widget(Paragraph::new(lines), area);
+            }
+            "agent" => self.draw_card(frame, area, key, node, look),
+            _ => {}
+        }
+    }
+
+    /// Children one under another, each its height and those that fill
+    /// sharing the rest.
+    fn draw_column(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+        let children = self.children(node, "children", look);
+        let heights: Vec<Height> = children
+            .iter()
+            .map(|child| self.height(child, look))
+            .collect();
+        let constraints: Vec<Constraint> = heights
+            .iter()
+            .map(|height| match height {
+                Height::Rows(rows) => Constraint::Length(*rows),
+                Height::Fill => Constraint::Fill(1),
+            })
+            .collect();
+        let parts = Layout::vertical(constraints).split(area);
+        for (child, part) in children.iter().zip(parts.iter()) {
+            self.draw_node(frame, *part, child, look);
+        }
+    }
+
+    fn draw_header(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+        let mut spans = vec![Span::styled(
+            text(&node["title"]).to_owned(),
+            Style::default().fg(FG).bold(),
+        )];
+        if !self.narrow.get() && !text(&node["subtitle"]).is_empty() {
+            spans.push(Span::styled(
+                format!("  {}", text(&node["subtitle"])),
+                Style::default().fg(MUTED),
+            ));
+        }
+        if node["search"] == true && (self.searching || !self.filter.query.is_empty()) {
+            spans.push(Span::styled("  / ", Style::default().fg(BLUE).bold()));
+            spans.push(Span::styled(
+                self.filter.query.clone(),
+                Style::default().fg(FG),
+            ));
+            if self.searching {
+                spans.push(Span::styled("█", Style::default().fg(BLUE)));
+            }
+        }
+        let trailing = self.children(node, "trailing", look);
+        let buttons: Vec<(String, Line)> = trailing
+            .iter()
+            .filter_map(|key| {
+                let node = self.page.nodes.get(key)?;
+                (node["kind"] == "button").then(|| (key.clone(), self.button_line(key, node)))
+            })
+            .collect();
+        let right: u16 = buttons
+            .iter()
+            .map(|(_, line)| line.width() as u16 + 1)
+            .sum();
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)),
+            Rect {
+                width: area.width.saturating_sub(right),
+                height: 1,
+                ..area
+            },
+        );
+        let mut x = area.right().saturating_sub(right);
+        for (key, line) in buttons {
+            let width = line.width() as u16;
+            let at = Rect::new(x, area.y, width, 1).intersection(area);
+            frame.render_widget(Paragraph::new(line), at);
+            self.drawn.borrow_mut().push((key, at));
+            x += width + 1;
+        }
+    }
+
+    fn button_line(&self, key: &str, node: &Value) -> Line<'static> {
+        let focused = self.focus.as_deref() == Some(key);
+        let label = text(&node["label"]);
+        let style = match text(&node["style"]) {
+            "primary" => Style::default().fg(dialog::BG).bg(BLUE).bold(),
+            "ghost" => Style::default().fg(BLUE),
+            _ => Style::default().fg(FG).bg(SURFACE),
+        };
+        let style = if focused {
+            style.add_modifier(Modifier::REVERSED)
+        } else {
+            style
+        };
+        let icon = if text(&node["icon"]["symbol"]) == "plus" {
+            "+ "
+        } else {
+            ""
+        };
+        Line::from(Span::styled(format!(" {icon}{label} "), style))
+    }
+
+    fn draw_filter_bar(&self, frame: &mut Frame, area: Rect, _look: &Look) {
+        let mut spans = Vec::new();
+        for facet in self.facets() {
+            let picked = self
+                .filter
+                .facets
+                .get(&facet.id)
+                .filter(|picked| !picked.is_empty());
+            let words = match picked {
+                Some(picked) => picked
+                    .iter()
+                    .map(|value| {
+                        facet
+                            .options
+                            .iter()
+                            .find(|(option, _)| option == value)
+                            .map_or(value.as_str(), |(_, label)| label.as_str())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                None => "all".to_owned(),
+            };
+            spans.push(Span::styled(
+                format!("{}: ", facet.label),
+                Style::default().fg(MUTED),
+            ));
+            spans.push(Span::styled(
+                words,
+                if picked.is_some() {
+                    Style::default().fg(BLUE).bold()
+                } else {
+                    Style::default().fg(FG)
+                },
+            ));
+            spans.push(Span::raw("   "));
+        }
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    }
+
+    fn draw_list(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+        let mut area = area;
+        let title = text(&node["title"]);
+        if !title.is_empty() {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    title.to_owned(),
+                    Style::default().fg(FG).bold(),
+                )),
+                Rect { height: 1, ..area },
+            );
+            area.y += 1;
+            area.height = area.height.saturating_sub(1);
+        }
+        let children = self.children(node, "children", look);
+        if children.is_empty() {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    format!("  {}", text(&node["empty"])),
+                    Style::default().fg(MUTED),
+                )),
+                Rect { height: 1, ..area },
+            );
+            return;
+        }
+        for (row, child) in children.iter().enumerate() {
+            let line = Rect {
+                y: area.y + row as u16,
+                height: 1,
+                ..area
+            };
+            if line.y >= area.bottom() {
+                break;
+            }
+            match self.page.nodes.get(child) {
+                Some(child_node) if child_node["kind"] == "row" => {
+                    self.draw_row(frame, line, child, child_node, look, true)
+                }
+                _ => self.draw_node(frame, line, child, look),
+            }
+        }
+    }
+
+    /// A row's or a strip part's inline parts.
+    fn spans(&self, node: &Value, look: &Look) -> Vec<Span<'static>> {
+        node["spans"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|span| {
+                let style = tone(&span["tone"])
+                    .map_or(Style::default().fg(FG), |color| Style::default().fg(color));
+                let style = if span["faint"] == true {
+                    style.fg(MUTED)
+                } else {
+                    style
+                };
+                match span["time"].as_i64() {
+                    Some(ms) => {
+                        let words = match text(&span["style"]) {
+                            "age" => ago(ms, look.now),
+                            _ => when(ms, span["all_day"] == true, look.now),
+                        };
+                        Span::styled(words, style)
+                    }
+                    None => Span::styled(text(&span["text"]).to_owned(), style),
+                }
+            })
+            .collect()
+    }
+
+    fn draw_row(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        key: &str,
+        node: &Value,
+        look: &Look,
+        listed: bool,
+    ) {
+        let focused = self.focus.as_deref() == Some(key);
+        let mut spans = vec![Span::styled(
+            if focused { "▌" } else { " " },
+            Style::default().fg(BLUE),
+        )];
+        if let Some((_, color)) = look.project(&node["project"]) {
+            spans.push(Span::styled("▍", Style::default().fg(color)));
+        }
+        let kicker = text(&node["kicker"]);
+        if !kicker.is_empty() {
+            spans.push(Span::styled(
+                format!("{kicker} "),
+                Style::default()
+                    .fg(tone(&node["tone"]).unwrap_or(MUTED))
+                    .bold(),
+            ));
+        }
+        let mut parts = self.spans(node, look);
+        if listed && !parts.is_empty() {
+            // The first part leads, in the row's tone.
+            let lead = parts.remove(0);
+            spans.push(Span::styled(
+                format!("{} ", lead.content),
+                lead.style.fg(tone(&node["tone"]).unwrap_or(FG)),
+            ));
+        }
+        let title = text(&node["title"]);
+        if !title.is_empty() {
+            spans.push(Span::styled(
+                format!("{} ", dialog::one_line(title)),
+                Style::default().fg(FG),
+            ));
+        }
+        spans.extend(parts);
+        if let Some((name, _)) = look.project(&node["project"]) {
+            spans.push(Span::styled(
+                format!(" · {name}"),
+                Style::default().fg(MUTED),
+            ));
+        }
+        let line = Line::from(spans);
+        let line = if focused {
+            line.style(Style::default().bg(SURFACE))
+        } else {
+            line
+        };
+        frame.render_widget(Paragraph::new(line), area);
+        if node.get("on").is_some_and(|on| !on.is_null()) {
+            self.drawn.borrow_mut().push((key.to_owned(), area));
+        }
+    }
+
+    fn draw_notice(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+        let focused = self.focus.as_deref() == Some(key);
+        let color = tone(&node["tone"]).unwrap_or(YELLOW);
+        let mut spans = vec![
+            Span::styled(if focused { "▌" } else { " " }, Style::default().fg(BLUE)),
+            Span::styled(
+                format!("{} ", text(&node["kicker"])),
+                Style::default().fg(color).bold(),
+            ),
+            Span::styled(
+                dialog::one_line(text(&node["text"])).into_owned(),
+                Style::default().fg(FG),
+            ),
+        ];
+        if let Some((name, project)) = look.project(&node["project"]) {
+            spans.push(Span::styled("  ▍", Style::default().fg(project)));
+            spans.push(Span::styled(name, Style::default().fg(MUTED)));
+        }
+        let line = Line::from(spans);
+        let line = if focused {
+            line.style(Style::default().bg(SURFACE))
+        } else {
+            line
+        };
+        frame.render_widget(Paragraph::new(line), Rect { height: 1, ..area });
+        if node.get("on").is_some_and(|on| !on.is_null()) {
+            self.drawn
+                .borrow_mut()
+                .push((key.to_owned(), Rect { height: 1, ..area }));
+        }
+    }
+
+    /// A footer bar: each part a kicker and its parts, `│` between them.
+    fn draw_strip(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+        let mut x = area.x;
+        for (index, child) in self.children(node, "children", look).iter().enumerate() {
+            let Some(part) = self.page.nodes.get(child) else {
+                continue;
+            };
+            if part["kind"] != "row" {
+                continue;
+            }
+            let focused = self.focus.as_deref() == Some(child.as_str());
+            let mut spans = Vec::new();
+            if index > 0 {
+                spans.push(Span::styled(" │ ", Style::default().fg(SURFACE)));
+            }
+            let kicker = text(&part["kicker"]);
+            if !kicker.is_empty() {
+                spans.push(Span::styled(
+                    format!("{kicker} "),
+                    Style::default().fg(MUTED),
+                ));
+            }
+            let title = text(&part["title"]);
+            if !title.is_empty() {
+                spans.push(Span::styled(format!("{title} "), Style::default().fg(FG)));
+            }
+            for span in self.spans(part, look) {
+                spans.push(Span::styled(format!("{} ", span.content), span.style));
+            }
+            let line = Line::from(spans);
+            let width = (line.width() as u16).min(area.right().saturating_sub(x));
+            let at = Rect::new(x, area.y, width, 1);
+            let line = if focused {
+                line.style(Style::default().bg(SURFACE))
+            } else {
+                line
+            };
+            frame.render_widget(Paragraph::new(line), at);
+            if part.get("on").is_some_and(|on| !on.is_null()) {
+                self.drawn.borrow_mut().push((child.clone(), at));
+            }
+            x += width;
+            if x >= area.right() {
+                break;
+            }
+        }
+    }
+
+    fn draw_tabs(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+        let tabs: Vec<String> = self
+            .children(node, "children", look)
+            .into_iter()
+            .filter(|tab| self.page.nodes[tab]["kind"] == "tab")
+            .collect();
+        if tabs.is_empty() {
+            return;
+        }
+        let open = self.tabs.get(key).copied().unwrap_or(0).min(tabs.len() - 1);
+        let spans: Vec<Span> = tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let title = format!(" {} ", text(&self.page.nodes[tab]["title"]));
+                if index == open {
+                    Span::styled(title, Style::default().fg(BLUE).bold().underlined())
+                } else {
+                    Span::styled(title, Style::default().fg(MUTED))
+                }
+            })
+            .collect();
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)),
+            Rect { height: 1, ..area },
+        );
+        let rest = Rect {
+            y: area.y + 1,
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        self.draw_node(frame, rest, &tabs[open], look);
+    }
+
+    fn draw_lanes(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+        let lanes: Vec<String> = self
+            .children(node, "children", look)
+            .into_iter()
+            .filter(|lane| self.page.nodes[lane]["kind"] == "lane")
+            .collect();
+        if lanes.is_empty() {
+            return;
+        }
+        if !self.narrow.get() {
+            let parts = Layout::horizontal(
+                lanes
+                    .iter()
+                    .map(|_| Constraint::Fill(1))
+                    .collect::<Vec<_>>(),
+            )
+            .spacing(1)
+            .split(area);
+            for (lane, part) in lanes.iter().zip(parts.iter()) {
+                self.draw_lane(frame, *part, lane, &self.page.nodes[lane], look, true);
+            }
+            return;
+        }
+        // Narrow: tabs with counts, and the open lane under them.
+        let open = self.open_lane(key, &lanes, look);
+        let mut spans = Vec::new();
+        for lane in &lanes {
+            let node = &self.page.nodes[lane];
+            let title = match text(&node["tab_title"]) {
+                "" => text(&node["title"]),
+                title => title,
+            };
+            let count = if node["count"] != "none" && node["tab_count"] != false {
+                format!(" {}", self.count(lane, node, look))
+            } else {
+                String::new()
+            };
+            let style = if *lane == open {
+                Style::default().fg(BLUE).bold().underlined()
+            } else {
+                Style::default().fg(MUTED)
+            };
+            spans.push(Span::styled(format!(" {title}{count} "), style));
+        }
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)),
+            Rect { height: 1, ..area },
+        );
+        let rest = Rect {
+            y: area.y + 1,
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        self.draw_lane(frame, rest, &open, &self.page.nodes[&open], look, false);
+    }
+
+    /// The lane a narrow page shows: the one chosen, else the page's `open`.
+    fn open_lane(&self, lanes_key: &str, lanes: &[String], look: &Look) -> String {
+        if let Some(lane) = self.lane.as_ref().filter(|lane| lanes.contains(lane)) {
+            return lane.clone();
+        }
+        // The focused card's lane, then the page's.
+        if let Some(focus) = &self.focus
+            && let Some((lane, _)) = self
+                .lanes(look)
+                .into_iter()
+                .find(|(_, cards)| cards.contains(focus))
+        {
+            return lane;
+        }
+        let named = text(&self.page.nodes[lanes_key]["open"]);
+        lanes
+            .iter()
+            .find(|lane| *lane == named)
+            .unwrap_or(&lanes[0])
+            .clone()
+    }
+
+    fn draw_lane(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        key: &str,
+        node: &Value,
+        look: &Look,
+        titled: bool,
+    ) {
+        let mut area = area;
+        if titled {
+            let glyph = state(text(&node["state"]));
+            let color = tone(&node["tone"]).unwrap_or(match glyph {
+                Some(state) => state_color(Some(state)),
+                None => MUTED,
+            });
+            let mut spans = vec![
+                Span::styled(
+                    format!(
+                        "{} ",
+                        glyph.map_or(look.icons.get(Icon::Exited), |s| look.icons.state(s))
+                    ),
+                    Style::default().fg(color),
+                ),
+                Span::styled(
+                    text(&node["title"]).to_owned(),
+                    Style::default().fg(FG).bold(),
+                ),
+            ];
+            if node["count"] != "none" {
+                spans.push(Span::styled(
+                    format!(" {}", self.count(key, node, look)),
+                    Style::default().fg(MUTED),
+                ));
+            }
+            frame.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect { height: 1, ..area },
+            );
+            area.y += 1;
+            area.height = area.height.saturating_sub(1);
+        }
+        let children = self.children(node, "children", look);
+        let footer = self.children(node, "footer", look);
+        let footer_rows: u16 = footer
+            .iter()
+            .map(|child| match self.height(child, look) {
+                Height::Rows(rows) => rows,
+                Height::Fill => 3,
+            })
+            .sum();
+        let body = Rect {
+            height: area.height.saturating_sub(footer_rows),
+            ..area
+        };
+        if children.is_empty() {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    text(&node["empty"]).to_owned(),
+                    Style::default().fg(MUTED),
+                )),
+                Rect { height: 1, ..body },
+            );
+        } else {
+            self.draw_cards(frame, body, key, &children, look);
+        }
+        let mut y = area.y + body.height;
+        for child in footer {
+            let rows = match self.height(&child, look) {
+                Height::Rows(rows) => rows,
+                Height::Fill => 3,
+            };
+            let at = Rect {
+                y,
+                height: rows.min(area.bottom().saturating_sub(y)),
+                ..area
+            };
+            self.draw_node(frame, at, &child, look);
+            y += rows;
+        }
+    }
+
+    /// A lane's children from its first one shown, which moves to keep the
+    /// focus in view, with a line saying how many more lie above or below.
+    fn draw_cards(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        lane: &str,
+        children: &[String],
+        look: &Look,
+    ) {
+        let heights: Vec<u16> = children
+            .iter()
+            .map(|child| match self.height(child, look) {
+                Height::Rows(rows) => rows,
+                Height::Fill => 3,
+            })
+            .collect();
+        let mut first = self
+            .scroll
+            .borrow()
+            .get(lane)
+            .copied()
+            .unwrap_or(0)
+            .min(children.len().saturating_sub(1));
+        let focused = self
+            .focus
+            .as_ref()
+            .and_then(|focus| children.iter().position(|child| child == focus));
+        // Room for a line above and below when they say more.
+        let fits = |from: usize, to: usize| {
+            let more_above = u16::from(from > 0);
+            let below = u16::from(to + 1 < children.len());
+            heights[from..=to].iter().sum::<u16>() + more_above + below <= area.height
+        };
+        if let Some(focused) = focused {
+            if focused < first {
+                first = focused;
+            }
+            while first < focused && !fits(first, focused) {
+                first += 1;
+            }
+        }
+        self.scroll.borrow_mut().insert(lane.to_owned(), first);
+        let mut y = area.y;
+        if first > 0 {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    format!("  ↑ {} more", first),
+                    Style::default().fg(MUTED),
+                )),
+                Rect::new(area.x, y, area.width, 1),
+            );
+            y += 1;
+        }
+        for (index, child) in children.iter().enumerate().skip(first) {
+            let rows = heights[index];
+            let last = index + 1 == children.len();
+            let room = area.bottom().saturating_sub(y + u16::from(!last));
+            if rows > room {
+                let rest = children.len() - index;
+                frame.render_widget(
+                    Paragraph::new(Line::styled(
+                        format!("  ↓ {rest} more"),
+                        Style::default().fg(MUTED),
+                    )),
+                    Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
+                );
+                break;
+            }
+            self.draw_node(frame, Rect::new(area.x, y, area.width, rows), child, look);
+            y += rows;
+        }
+    }
+
+    fn card_height(&self, key: &str, node: &Value, look: &Look) -> u16 {
+        let agent = &node["agent"];
+        let detail = u16::from(!detail_of(agent).is_empty());
+        let answers = u16::from(self.focus.as_deref() == Some(key) && look.answers.is_some());
+        // Its title, its project and provider, what it does, and a gap.
+        2 + detail + answers + 1
+    }
+
+    /// The chooser's agent card: the state glyph, title, and age; its
+    /// project's mark, provider, team, and mute; what it asks or does; and,
+    /// focused, the answers it can take here.
+    fn draw_card(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+        let agent = &node["agent"];
+        let focused = self.focus.as_deref() == Some(key);
+        let width = usize::from(area.width.saturating_sub(1));
+        let glyph = state(text(&agent["state"]));
+        let icon = glyph.map_or(look.icons.get(Icon::Exited), |s| look.icons.state(s));
+        let provider = Provider::parse(text(&agent["provider"]));
+        let title = match text(&agent["title"]) {
+            "" => dialog::provider_name(provider.unwrap_or(Provider::Codex)),
+            title => title,
+        };
+        let age = ago(agent["updated_ms"].as_i64().unwrap_or_default(), look.now);
+        let tags = look.teams.tags(text(&agent["conversation_key"]));
+        let room = width.saturating_sub(dialog::width(icon) + 2 + dialog::width(&age));
+        let fitted = team::fit(
+            &dialog::one_line(title),
+            tags.manager,
+            "",
+            tags.member.as_deref(),
+            room,
+        );
+        let gap =
+            width.saturating_sub(dialog::width(icon) + 1 + fitted.width() + dialog::width(&age));
+        let mut first = vec![
+            Span::styled(if focused { "▌" } else { " " }, Style::default().fg(BLUE)),
+            Span::styled(format!("{icon} "), Style::default().fg(state_color(glyph))),
+        ];
+        first.extend(tag_spans(fitted, Style::default().fg(FG).bold()));
+        first.push(Span::raw(" ".repeat(gap)));
+        first.push(Span::styled(age, Style::default().fg(MUTED)));
+        let mut second = vec![Span::raw(" ")];
+        let project = serde_json::json!({
+            "name": agent["project"],
+            "person": agent["shared"]["person"],
+        });
+        if let Some((name, color)) = look.project(&project) {
+            second.push(Span::styled("▍", Style::default().fg(color)));
+            second.push(Span::styled(
+                format!("{} ", dialog::head(&name, width / 2)),
+                Style::default().fg(MUTED),
+            ));
+        }
+        let (badge, badge_color) = look.icons.provider(provider);
+        second.push(Span::styled(format!("{badge} "), badge_color));
+        if agent["muted"] == true {
+            second.push(Span::styled(
+                format!("{} ", look.icons.get(Icon::Muted)),
+                Style::default().fg(MUTED),
+            ));
+        }
+        if let Some(schedule) = agent["schedule"].as_str() {
+            second.push(Span::styled(
+                format!("{} {schedule}", look.icons.get(Icon::Clock)),
+                Style::default().fg(MUTED),
+            ));
+        }
+        let mut lines = vec![Line::from(first), Line::from(second)];
+        let detail = detail_of(agent);
+        if !detail.is_empty() {
+            lines.push(Line::styled(
+                format!(
+                    " {}",
+                    dialog::head(&dialog::one_line(&detail), width.saturating_sub(1))
+                ),
+                Style::default().fg(
+                    if glyph == Some(State::Input) || glyph == Some(State::Approval) {
+                        FG
+                    } else {
+                        MUTED
+                    },
+                ),
+            ));
+        }
+        if focused && let Some(answers) = &look.answers {
+            let mut spans = vec![Span::raw(" ")];
+            for (index, answer) in answers.iter().enumerate() {
+                spans.push(Span::styled(
+                    format!("{}", index + 1),
+                    Style::default().fg(BLUE).bold(),
+                ));
+                spans.push(Span::styled(
+                    format!(" {answer}  "),
+                    Style::default().fg(FG),
+                ));
+            }
+            lines.push(Line::from(spans));
+        }
+        let lines: Vec<Line> = if focused {
+            lines
+                .into_iter()
+                .map(|line| line.style(Style::default().bg(SURFACE)))
+                .collect()
+        } else {
+            lines
+        };
+        let card = Rect {
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        frame.render_widget(Paragraph::new(lines), card);
+        self.drawn.borrow_mut().push((key.to_owned(), card));
+    }
+
+    // MARK: Keys
+
+    /// Moves the focus that way: along a lane's cards and between lanes by
+    /// their order, as the apps do, else to the nearest node drawn there.
+    /// Narrow, Left and Right with nothing that way switch lanes.
+    pub(crate) fn step(&mut self, direction: Direction, look: &Look) {
+        let drawn = self.focusable();
+        let lanes = self.lanes(look);
+        let Some(focus) = self.focus.clone().filter(|focus| {
+            drawn.iter().any(|(key, _)| key == focus)
+                || lanes.iter().any(|(_, cards)| cards.contains(focus))
+        }) else {
+            // The first card drawn, or the first node.
+            self.focus = drawn
+                .iter()
+                .find(|(key, _)| {
+                    self.page
+                        .nodes
+                        .get(key)
+                        .is_some_and(|node| node["kind"] == "agent")
+                })
+                .or_else(|| drawn.first())
+                .map(|(key, _)| key.clone());
+            return;
+        };
+        let at_lane = lanes.iter().position(|(_, cards)| cards.contains(&focus));
+        if let Some(lane) = at_lane {
+            let cards = &lanes[lane].1;
+            let index = cards.iter().position(|card| *card == focus).unwrap_or(0);
+            match direction {
+                Direction::Down if index + 1 < cards.len() => {
+                    self.focus = Some(cards[index + 1].clone());
+                    return;
+                }
+                Direction::Up if index > 0 => {
+                    self.focus = Some(cards[index - 1].clone());
+                    return;
+                }
+                Direction::Left | Direction::Right => {
+                    let forward = direction == Direction::Right;
+                    let others: Vec<usize> = if forward {
+                        (lane + 1..lanes.len()).collect()
+                    } else {
+                        (0..lane).rev().collect()
+                    };
+                    if self.narrow.get() {
+                        // The next lane opens, even with no card to focus.
+                        if let Some(&next) = others.first() {
+                            self.lane = Some(lanes[next].0.clone());
+                            let cards = &lanes[next].1;
+                            self.focus =
+                                cards.get(index.min(cards.len().saturating_sub(1))).cloned();
+                        }
+                        return;
+                    }
+                    if let Some(next) = others.into_iter().find(|next| !lanes[*next].1.is_empty()) {
+                        let cards = &lanes[next].1;
+                        self.focus = Some(cards[index.min(cards.len() - 1)].clone());
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        // The nearest node drawn that way.
+        let Some((_, from)) = drawn.iter().find(|(key, _)| *key == focus) else {
+            return;
+        };
+        let center = |rect: &Rect| {
+            (
+                i32::from(rect.x) * 2 + i32::from(rect.width),
+                i32::from(rect.y) * 2 + i32::from(rect.height),
+            )
+        };
+        let (fx, fy) = center(from);
+        let best = drawn
+            .iter()
+            .filter(|(key, _)| *key != focus)
+            .filter_map(|(key, rect)| {
+                let (x, y) = center(rect);
+                let (dx, dy) = (x - fx, y - fy);
+                let (along, across) = match direction {
+                    Direction::Up => (-dy, dx),
+                    Direction::Down => (dy, dx),
+                    Direction::Left => (-dx, dy),
+                    Direction::Right => (dx, dy),
+                };
+                (along > 0).then_some((along + across.abs() * 2, key))
+            })
+            .min_by_key(|(score, _)| *score)
+            .map(|(_, key)| key.clone());
+        if let Some(best) = best {
+            self.focus = Some(best);
+        } else if self.narrow.get()
+            && matches!(direction, Direction::Left | Direction::Right)
+            && let Some(lanes_key) = self.lanes_key(look)
+        {
+            let keys: Vec<String> = lanes.iter().map(|(lane, _)| lane.clone()).collect();
+            let open = self.open_lane(&lanes_key, &keys, look);
+            let at = keys.iter().position(|lane| *lane == open).unwrap_or(0);
+            let next = if direction == Direction::Right {
+                (at + 1).min(keys.len() - 1)
+            } else {
+                at.saturating_sub(1)
+            };
+            self.lane = Some(keys[next].clone());
+        }
+    }
+
+    /// The first or last card of the focused card's lane.
+    pub(crate) fn end(&mut self, last: bool, look: &Look) {
+        let lanes = self.lanes(look);
+        let lane = self
+            .focus
+            .as_ref()
+            .and_then(|focus| lanes.iter().find(|(_, cards)| cards.contains(focus)))
+            .or_else(|| lanes.iter().find(|(_, cards)| !cards.is_empty()));
+        if let Some((_, cards)) = lane {
+            self.focus = if last { cards.last() } else { cards.first() }.cloned();
+        }
+    }
+
+    /// What Enter does on the focused node.
+    pub(crate) fn activate(&mut self) -> Option<Act> {
+        let key = self.focus.clone()?;
+        let node = self.page.nodes.get(&key)?;
+        if node["kind"] == "agent" {
+            return Some(Act::Open(key));
+        }
+        let on = on(&node["on"])?;
+        let confirm = text(&node["confirm"]);
+        if !confirm.is_empty() {
+            return Some(Act::Confirm(confirm.to_owned(), on, key));
+        }
+        Some(Act::Follow(on, key, None))
+    }
+
+    /// The node a click at this cell lands on, which takes the focus.
+    pub(crate) fn click(&mut self, column: u16, row: u16) -> Option<String> {
+        let position = Position::new(column, row);
+        let hit = self
+            .focusable()
+            .into_iter()
+            .find(|(_, rect)| rect.contains(position))
+            .map(|(key, _)| key)?;
+        self.focus = Some(hit.clone());
+        Some(hit)
+    }
+
+    /// Picks these values of facets, as a `filter` click does.
+    pub(crate) fn pick(&mut self, facets: &BTreeMap<String, Vec<String>>) {
+        let mut filter = self.filter.clone();
+        for (facet, values) in facets {
+            filter.facets.insert(facet.clone(), values.clone());
+        }
+        self.set_filter(filter);
+    }
+
+    /// The focused agent card's overview entry.
+    pub(crate) fn agent(&self, key: &str) -> Option<&Value> {
+        self.page
+            .nodes
+            .get(key)
+            .filter(|node| node["kind"] == "agent")
+            .map(|node| &node["agent"])
+    }
+}
+
+/// A `filter_bar` facet: its id, label, and options as `(value, label)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Facet {
+    pub id: String,
+    pub label: String,
+    pub options: Vec<(String, String)>,
+}
+
+/// What a card says it does: its question or approval, the tool it runs,
+/// or its last reply.
+fn detail_of(agent: &Value) -> String {
+    let detail = text(&agent["detail"]);
+    if !detail.is_empty() {
+        return detail.to_owned();
+    }
+    agent["peek"]
+        .as_array()
+        .and_then(|peek| peek.last())
+        .map(|message| {
+            let said = text(&message["text"]);
+            if message["owner"] != true {
+                return said.to_owned();
+            }
+            // A shared conversation's prompt names its sender.
+            match crate::machines_ui::sender(text(&agent["process_key"]), said) {
+                Some((name, rest)) => format!("› {name}: {rest}"),
+                None => format!("› {said}"),
+            }
+        })
+        .unwrap_or_default()
+}
+
+/// A fitted name with its team's tags, the name in `style`.
+pub(crate) fn tag_spans(fitted: team::Fitted, style: Style) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    if !fitted.manager.is_empty() {
+        spans.push(Span::styled(
+            fitted.manager,
+            Style::default().fg(crate::ui::MANAGER).bold(),
+        ));
+    }
+    spans.push(Span::styled(fitted.name, style));
+    if !fitted.member.is_empty() {
+        spans.push(Span::styled(
+            fitted.member,
+            Style::default().fg(crate::ui::MEMBER),
+        ));
+    }
+    spans
+}
+
+/// A way the focus moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

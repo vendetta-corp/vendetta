@@ -261,10 +261,11 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
     Ok(json!({"id": args.id, "approval": approval}))
 }
 
-/// The owner's answer to that dialog, from an app device through the
-/// supervised plugin serving it: never an agent's, the Master's, or a schedule's.
+/// The owner's answer to that dialog, from the chooser or an app device
+/// through the supervised plugin serving it: never an agent's, the Master's,
+/// or a schedule's.
 fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_supervised(name)?;
+    control.require_owner(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
     let refused = json!({"id": args.id, "answered": false, "rejected": true});
     let Ok((_, agent)) = control.resolve(&args.id) else {

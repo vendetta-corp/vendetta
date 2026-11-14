@@ -537,16 +537,7 @@ impl App {
             } else {
                 None
             };
-            screen.draw(
-                frame,
-                &self.config.keys,
-                &self.icons,
-                self.interaction.is_some(),
-                status,
-                self.config.compact.active(area.width, area.height),
-            );
-            // Typing needs the terminal on screen, as in the tree's preview.
-            self.preview_area = screen.terminal_area();
+            screen.draw(frame, &self.config.keys, &self.icons, status);
             // Its agents' close and stop confirm over it, and a rename asks
             // for the name there.
             match &self.mode {

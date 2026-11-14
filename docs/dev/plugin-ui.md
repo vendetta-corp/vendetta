@@ -6,8 +6,8 @@ user is the dashboard: `plugins/dashboard` builds the Overview page from the wor
 `overview`, and the core keeps only the generic slot, page, and element machinery.
 
 The model assumes no browser: every kind is drawable by the web, iOS, and a terminal
-client (the TUI, once it is its own app): layouts are rows, columns, and pages; colours
-are tones; motion is optional; text is plain.
+client (the chooser): layouts are rows, columns, and pages; colours are tones; motion is
+optional; text is plain.
 
 ## Slots
 
@@ -150,7 +150,7 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
   the app's own requests, never a plugin action.
 - Agent text in pages is untrusted and shown as text.
 
-## iOS and terminals
+## iOS and the chooser
 
 iOS draws the same nodes natively (`PluginPageViews.swift`, `PluginUIModel.swift`, the
 kit's `ui_apply`/`ui_visible` in MuxscopeKit's `PluginUI.swift`): the header in the
@@ -159,8 +159,16 @@ and a Filter button with the bar in a sheet); `lanes` as columns from 900 points
 pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
 as its card; `nav` in the home dock with its badge, and wide, the `home` page as the
 detail when nothing is open; `chat_menu` in a chat's row and header menus. iOS draws no
-`usage` yet. A terminal client draws lanes as columns or a lane switcher, tones as
-colours, and skips `usage` and animation.
+`usage` yet.
+
+The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
+itself (`ui_page`, its patches applied with the kit's `ui::apply`, on each `ui` event) and
+calls actions with `ui_call`; its `agent` element is the overview's entry as the plugin
+read it, matched to the chooser's own handles by process. It draws `lanes` as columns
+from 100 columns, else one lane under tabs with counts; tones as colours; `nav` entries
+of Advanced mode as tabs along the top, the `home` page first; buttons, rows, and
+notices as lines that take the focus; and skips `usage`, `chat_menu`, animation, and the
+routes it has no page for (`chat`, `terminal`, `settings`).
 
 ## Providers
 
@@ -183,5 +191,5 @@ Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui` and
 `plugin_calls` tests, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
 `python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
-renderer, `bun run test` and `bun run e2e` in `web/`; for iOS's, `ios/scripts/kit-test.sh`
+renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py`; for iOS's, `ios/scripts/kit-test.sh`
 and `ios/scripts/linux-check.sh --isim`.

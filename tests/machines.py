@@ -340,13 +340,12 @@ listen = "{relay_socket}"
                        if a['provider'] == 'claude'), 'a container process was listed as a host agent'
             print('PASS create_agent in a machine project starts the agent inside, listed with machine')
 
-            # The overview's board shows it, as the overview's lists do.
-            board = owner.call('canvas', {'sizes': []})
-            windows = [w for w in board['windows'] if w.get('key') in
-                       (agent['process_key'], agent.get('conversation_key'))]
-            assert windows, f'the machine agent is not on the board: {board}'
-            assert any(f['project'] == name for f in board['frames']), board['frames']
-            print('PASS the overview\'s board shows the machine agent in its project\'s frame')
+            # The overview shows it, in its project.
+            overview = owner.call('overview')
+            listed = [a for key in ('attention', 'running', 'ready') for a in overview[key]
+                      if a.get('process_key') == agent['process_key']]
+            assert listed and listed[0]['project'] == name, f'the machine agent is not in the overview: {overview}'
+            print('PASS the overview shows the machine agent in its project')
 
             attach_ids = run(['tmux', '-S', str(tmux_socket), 'list-panes', '-a', '-F', '#{pane_id}'],
                              env=env).stdout.split()

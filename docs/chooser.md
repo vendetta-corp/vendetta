@@ -76,7 +76,7 @@ is named with its project. A member of several managers is listed beneath each, 
 `↳ also` and the others' names. When no manager's row is shown (its project folded,
 filtered out, or exited), it stays where it runs.
 
-Wherever a member is not beneath a manager (history, the overview, the board, the
+Wherever a member is not beneath a manager (history, the overview, the
 HUD, confirmations, or its own tab), `↳` and its managers' names follow its name. A
 long name shortens first; both tags stay. A manager the chooser does not list gives
 no `↳`.

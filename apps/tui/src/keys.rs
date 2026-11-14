@@ -56,7 +56,7 @@ actions! {
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
     Calendar: "Personal tasks on a week calendar" => ["C"],
-    Overview: "Overview: every agent's live terminal on a board, and what needs you" => ["w", "Alt+w"],
+    Overview: "Overview: the agents by what they need from you, and the plugins' other pages" => ["w", "Alt+w"],
     NewAgent: "Launch a new agent in its project's Agents tab" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
@@ -69,7 +69,7 @@ actions! {
     PreviewFollow: "Follow preview cursor" => ["V"],
     CycleView: "Cycle all / agents / Codex / omp / Claude / OpenCode / Gemini / Aider" => ["c"],
     Attention: "Toggle needs-you filter" => ["!"],
-    Exited: "Hide or show exited conversations; on the overview's board, every recently ended agent; remembered" => ["e"],
+    Exited: "Hide or show exited conversations; remembered" => ["e"],
     Sort: "Cycle sort" => ["O"],
     Reverse: "Reverse sort" => ["r"],
     Tag: "Tag selected row" => ["t"],
@@ -88,49 +88,19 @@ actions! {
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
-    PanLeft: "Pan the board left" => ["Shift+Left", "H"],
-    PanDown: "Pan the board down" => ["Shift+Down", "J"],
-    PanUp: "Pan the board up" => ["Shift+Up", "K"],
-    PanRight: "Pan the board right" => ["Shift+Right", "L"],
-    ZoomIn: "Zoom in onto the selected window" => ["+", "="],
-    ZoomOut: "Zoom out" => ["-"],
-    ZoomFit: "Fit every window; again, the selected one at 100%" => ["z"],
-    MoveWindow: "Move the selected window; Enter drops it, Esc puts it back" => ["m"],
-    MoveFrame: "Move the selected window's whole project frame" => ["M"],
-    Tidy: "Lay every window out again, after a confirmation" => ["T"],
-    Undo: "Undo your last move or tidy" => ["u"],
-    Redo: "Redo what was undone" => ["U", "Ctrl+r"],
-    Panel: "Show or hide the side panel: needs you, coming up, today, ended" => ["o"],
     Prompt: "Send the selected agent a message" => ["i"],
-    Actions: "The selected window's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
+    Actions: "The selected card's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
     Interrupt: "Interrupt the selected agent's running turn" => [],
-    ProjectColor: "Choose the selected window's project color; right-click a frame's header too" => ["c"],
+    ProjectColor: "Choose the selected card's project color" => ["c"],
+    Filter: "Narrow the page by its filters" => ["f"],
 }
 
 use Action::*;
 
-/// Keys only the overview's board takes. They may share a key with a tree
-/// action, never with one another or with the tree actions the overview also
-/// takes, and never reserve hint letters.
-const BOARD: &[Action] = &[
-    PanLeft,
-    PanDown,
-    PanUp,
-    PanRight,
-    ZoomIn,
-    ZoomOut,
-    ZoomFit,
-    MoveWindow,
-    MoveFrame,
-    Tidy,
-    Undo,
-    Redo,
-    Panel,
-    Prompt,
-    Actions,
-    Interrupt,
-    ProjectColor,
-];
+/// Keys only the overview's pages take. They may share a key with a tree
+/// action, never with one another or with the tree actions the pages also
+/// take, and never reserve hint letters.
+const PAGE: &[Action] = &[Prompt, Actions, Interrupt, ProjectColor, Filter];
 
 /// The tree's actions the overview takes too.
 const SHARED: &[Action] = &[
@@ -148,13 +118,11 @@ const SHARED: &[Action] = &[
     PageUp,
     First,
     Last,
-    FocusHistory,
     FocusMaster,
-    Exited,
     Help,
     Overview,
-    PreviewEnter,
-    PreviewExit,
+    Search,
+    ToggleBranch,
     Stop,
     Close,
     Rename,
@@ -255,10 +223,6 @@ pub struct Keys {
     digits: String,
     alphabet: String,
     prefixes: String,
-    /// The digits and first letters of hints on the overview's board, which
-    /// takes its own keys too.
-    board_digits: String,
-    board_prefixes: String,
 }
 
 impl Default for Keys {
@@ -278,8 +242,6 @@ impl Default for Keys {
             digits: "0123456789".into(),
             alphabet: "abcdefghijklmnopqrstuvwxyz".into(),
             prefixes: String::new(),
-            board_digits: String::new(),
-            board_prefixes: String::new(),
         };
         keys.validate().expect("Valid default shortcuts");
         keys
@@ -363,7 +325,7 @@ impl<'de> Deserialize<'de> for Keys {
             && overrides
                 .bindings
                 .iter()
-                .filter(|(bound, _)| !BOARD.contains(bound))
+                .filter(|(bound, _)| !PAGE.contains(bound))
                 .flat_map(|(_, values)| values)
                 .any(|value| parse(value).ok() == parse("P").ok())
         {
@@ -373,14 +335,14 @@ impl<'de> Deserialize<'de> for Keys {
             && overrides
                 .bindings
                 .iter()
-                .filter(|(bound, _)| !BOARD.contains(bound))
+                .filter(|(bound, _)| !PAGE.contains(bound))
                 .flat_map(|(_, values)| values)
                 .any(|value| parse(value).ok() == parse("d").ok())
         {
             keys.bindings.insert(Action::Mute, Vec::new());
         }
         // The team keys yield to a tree action already bound to theirs; the
-        // board's own keys share them.
+        // pages' own keys share them.
         for (action, key) in [
             (Action::Absorb, "m"),
             (Action::Release, "M"),
@@ -391,7 +353,7 @@ impl<'de> Deserialize<'de> for Keys {
                 && overrides
                     .bindings
                     .iter()
-                    .filter(|(bound, _)| !BOARD.contains(bound))
+                    .filter(|(bound, _)| !PAGE.contains(bound))
                     .flat_map(|(_, values)| values)
                     .any(|value| parse(value).ok() == parse(key).ok())
             {
@@ -423,7 +385,7 @@ impl Keys {
         for (action, values) in self
             .bindings
             .iter()
-            .filter(|(action, _)| !BOARD.contains(action))
+            .filter(|(action, _)| !PAGE.contains(action))
         {
             for (label, binding) in values {
                 if let Some(previous) = seen.insert(binding, action) {
@@ -435,14 +397,14 @@ impl Keys {
                 }
             }
         }
-        let mut board: std::collections::HashMap<&Binding, &Action> = seen
+        let mut page: std::collections::HashMap<&Binding, &Action> = seen
             .iter()
             .filter(|(_, action)| SHARED.contains(action))
             .map(|(binding, action)| (*binding, *action))
             .collect();
-        for action in BOARD {
+        for action in PAGE {
             for (label, binding) in &self.bindings[action] {
-                if let Some(previous) = board.insert(binding, action) {
+                if let Some(previous) = page.insert(binding, action) {
                     bail!(
                         "Shortcut {label:?} is bound to both keys.{} and keys.{}, which the overview both takes; override one with [] or another key",
                         previous.key(),
@@ -486,14 +448,6 @@ impl Keys {
             )
         });
         self.prefixes = self.alphabet.chars().filter(|c| !reserved(*c)).collect();
-        let taken = |c| {
-            board.contains_key(&Binding {
-                code: KeyCode::Char(c),
-                modifiers: KeyModifiers::empty(),
-            })
-        };
-        self.board_digits = self.digits.chars().filter(|c| !taken(*c)).collect();
-        self.board_prefixes = self.alphabet.chars().filter(|c| !taken(*c)).collect();
         ensure!(
             !self.prefixes.is_empty(),
             "Leave at least one jump letter unbound for hint prefixes"
@@ -508,13 +462,13 @@ impl Keys {
 
     /// The tree's action for a key; the overview's own keys never count.
     pub fn action(&self, event: KeyEvent) -> Option<Action> {
-        self.find(event, |action| !BOARD.contains(&action))
+        self.find(event, |action| !PAGE.contains(&action))
     }
 
     /// The overview's action for a key: its own first, then the tree's
-    /// actions it shares.
-    pub fn board_action(&self, event: KeyEvent) -> Option<Action> {
-        self.find(event, |action| BOARD.contains(&action))
+    /// actions its pages share.
+    pub fn page_action(&self, event: KeyEvent) -> Option<Action> {
+        self.find(event, |action| PAGE.contains(&action))
             .or_else(|| self.find(event, |action| SHARED.contains(&action)))
     }
 
@@ -629,7 +583,7 @@ impl Keys {
                     Native,
                 ],
             ),
-            ("Overview", BOARD),
+            ("Overview", PAGE),
             (
                 "General",
                 &[Cancel, Backspace, ClearInput, Help, Quit, Abort],
@@ -660,18 +614,6 @@ impl Keys {
 
     pub fn hint(&self, index: usize, count: usize) -> String {
         hint(&self.digits, &self.prefixes, &self.alphabet, index, count)
-    }
-
-    /// A hint on the overview's board, whose own keys start none; empty
-    /// when every letter is a board key and the digits ran out.
-    pub fn board_hint(&self, index: usize, count: usize) -> String {
-        hint(
-            &self.board_digits,
-            &self.board_prefixes,
-            &self.alphabet,
-            index,
-            count,
-        )
     }
 }
 

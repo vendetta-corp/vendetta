@@ -1111,7 +1111,7 @@ fn serve(
                     );
                     Ok(json!({ "prompts": listed }))
                 }
-                "canvas_move" | "canvas_tidy" | "canvas_color" => {
+                "canvas_color" => {
                     let result = control.call(&method, params);
                     if result.is_ok() {
                         hub.lock().unwrap().publish(&Event::Canvas);

@@ -350,8 +350,13 @@ pub(crate) fn remember(name: &str, value: bool) {
     remember_value(name, serde_json::json!(value));
 }
 
+/// A remembered choice of any shape; `null` when none is.
+pub(crate) fn remembered_value(name: &str) -> serde_json::Value {
+    chooser_choices()[name].clone()
+}
+
 /// Remembers any choice beside the others, as `remember` does.
-fn remember_value(name: &str, value: serde_json::Value) {
+pub(crate) fn remember_value(name: &str, value: serde_json::Value) {
     let path = chooser_state();
     let temporary = path.with_extension(format!("json.{}", std::process::id()));
     let mut choices = chooser_choices();
@@ -614,7 +619,7 @@ struct App {
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
-    overview: Option<crate::overview_ui::Screen>,
+    overview: Option<crate::pages_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     /// A manager's "Team model & effort".
     team_dialog: Option<crate::launch_ui::TeamDialog>,
@@ -1486,54 +1491,6 @@ impl App {
         }
     }
 
-    /// The pane that shows `pid` as pane `id`, while that agent is still in it.
-    fn agent_pane(&self, id: &str, pid: u32) -> Option<&Pane> {
-        self.panes
-            .iter()
-            .find(|candidate| candidate.id == id && candidate.agents.iter().any(|a| a.pid == pid))
-    }
-
-    /// The overview's windows on screen, by pane, with where to capture them.
-    fn overview_panes(&self) -> Vec<(String, TerminalRef)> {
-        self.overview
-            .as_ref()
-            .map(crate::overview_ui::Screen::on_screen)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(id, pid)| Some((id.clone(), self.agent_pane(&id, pid)?.location())))
-            .collect()
-    }
-
-    /// Types into the overview's selected window's terminal, pinned to its
-    /// process as the tree's preview does.
-    fn overview_type(&mut self) {
-        let Some(pane) = self
-            .overview
-            .as_ref()
-            .and_then(crate::overview_ui::Screen::typing_target)
-            .and_then(|(id, pid)| self.agent_pane(&id, pid))
-            .cloned()
-        else {
-            self.error = "Select a window whose agent runs in a tmux pane.".into();
-            return;
-        };
-        match crate::host::pinned(&pane) {
-            Ok(target) => {
-                self.interaction = Some(target);
-                self.preview_scroll = Scroll::default();
-            }
-            Err(error) => self.error = error.to_string(),
-        }
-    }
-
-    /// The ended conversation in the history whose conversation key the
-    /// board names.
-    fn ended_history(&self, key: &str) -> Option<usize> {
-        self.history
-            .iter()
-            .position(|entry| entry.exited && !key.is_empty() && self.conversation(entry) == key)
-    }
-
     /// The tree's close for an ended conversation the overview names: its
     /// deletion from the history, confirmed as there. Nothing else acts on
     /// an ended conversation.
@@ -1606,16 +1563,10 @@ impl App {
     fn overview_action(
         &mut self,
         action: Action,
-        entry: crate::overview_ui::Entry,
+        entry: crate::pages_ui::Entry,
         socket: &std::path::Path,
     ) {
-        if let crate::overview_ui::Entry::Ended(key) = &entry {
-            let found = self
-                .ended_history(key)
-                .map(|index| self.history[index].clone());
-            return self.overview_ended(action, found, socket);
-        }
-        let crate::overview_ui::Entry::Agent {
+        let crate::pages_ui::Entry::Agent {
             pid,
             provider,
             pane,
@@ -1720,10 +1671,10 @@ impl App {
     /// conversation in the history, a schedule, or a task.
     fn open_overview(
         &mut self,
-        entry: crate::overview_ui::Entry,
+        entry: crate::pages_ui::Entry,
         hosts: &Hosts,
     ) -> Option<TerminalRef> {
-        use crate::overview_ui::Entry;
+        use crate::pages_ui::Entry;
         match entry {
             Entry::Agent {
                 pid,
@@ -1761,21 +1712,6 @@ impl App {
                 self.offer_restore(row);
                 None
             }
-            // An ended agent on the board, by its conversation.
-            Entry::Ended(key) => {
-                self.overview = None;
-                if self.hide_exited {
-                    self.hide_exited = false;
-                    self.rebuild();
-                }
-                let found = self.ended_history(&key);
-                let row = self
-                    .history_rows
-                    .iter()
-                    .position(|index| Some(*index) == found);
-                self.offer_restore(row);
-                None
-            }
             Entry::Schedule(id) => {
                 match self
                     .schedules
@@ -1793,34 +1729,6 @@ impl App {
                 }
                 None
             }
-            // A project file: its row selected, and its info open.
-            Entry::ProjectFile(folder) => {
-                self.overview = None;
-                self.focus = Focus::Tree;
-                let project = self
-                    .teams
-                    .files
-                    .iter()
-                    .find(|file| file.folder == folder)
-                    .and_then(|file| {
-                        self.rows
-                            .iter()
-                            .find(|row| row.kind == Kind::Session && row.label == file.project)
-                    })
-                    .map(|row| row.key.clone());
-                if let Some(project) = project {
-                    self.expanded.insert(project, true);
-                    self.rebuild();
-                }
-                let key = crate::project_file_ui::file_row_key(&folder);
-                if let Some(row) = self.rows.iter().position(|row| row.key == key) {
-                    self.selected = row;
-                    self.keep_visible();
-                }
-                self.help_scroll = 0;
-                self.mode = Mode::FileInfo(folder);
-                None
-            }
             Entry::Task(id) => {
                 self.open_tasks(hosts.socket(), false);
                 if let Some(screen) = &mut self.tasks_screen {
@@ -1828,6 +1736,75 @@ impl App {
                 }
                 None
             }
+        }
+    }
+
+    /// Selects a project's session row, as a launch's place.
+    fn select_session(&mut self, name: &str) -> bool {
+        match self
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Session && row.label == name)
+        {
+            Some(row) => {
+                self.focus = Focus::Tree;
+                self.selected = row;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A project a plugin's page names: its row selected in the tree, and
+    /// its `muxscope.toml`'s info when that waits on the owner.
+    fn open_project_named(&mut self, name: &str) {
+        self.overview = None;
+        self.focus = Focus::Tree;
+        let project = self
+            .rows
+            .iter()
+            .find(|row| row.kind == Kind::Session && row.label == name)
+            .map(|row| row.key.clone());
+        let Some(project) = project else {
+            self.error = format!("{name} has no session here; clear the filters to see it.");
+            return;
+        };
+        self.expanded.insert(project.clone(), true);
+        self.rebuild();
+        let waiting = self
+            .teams
+            .files
+            .iter()
+            .find(|file| {
+                file.project == name && (file.state != "trusted" || !file.pending.is_empty())
+            })
+            .map(|file| file.folder.clone());
+        let key = match &waiting {
+            Some(folder) => crate::project_file_ui::file_row_key(folder),
+            None => project,
+        };
+        if let Some(row) = self.rows.iter().position(|row| row.key == key) {
+            self.selected = row;
+            self.keep_visible();
+        }
+        if let Some(folder) = waiting {
+            self.help_scroll = 0;
+            self.mode = Mode::FileInfo(folder);
+        }
+    }
+
+    /// Opens the schedules: the first schedule's, else a new one for the
+    /// selection.
+    fn open_schedule_list(&mut self, socket: &std::path::Path) {
+        match self.schedules.first() {
+            Some(record) => {
+                self.schedule_manager = Some(crate::scheduling_ui::Manager::new(
+                    record.schedule.clone(),
+                    true,
+                    socket,
+                ))
+            }
+            None => self.open_schedules(socket),
         }
     }
 

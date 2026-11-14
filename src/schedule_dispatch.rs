@@ -702,7 +702,7 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
         )
     }
     .map_err(|error| uncertain(error, startup_receipt.clone()))?;
-    // The canvas's note for this schedule is not worth failing the run.
+    // What started it is not worth failing the run.
     let origin = crate::launch::Origin {
         agent: None,
         schedule: Some(schedule.id.clone()),

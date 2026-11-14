@@ -1,13 +1,11 @@
-//! The owner's dashboard and the canvas.
+//! The owner's dashboard and the projects' colours.
 
 use super::*;
-use muxscope_protocol::rpc::canvas::{Canvas, CanvasColor, CanvasMove, CanvasTidy};
+use muxscope_protocol::rpc::overview::CanvasColor;
 
 pub(super) const METHODS: &[Method] = &[
     ("overview", overview),
-    ("canvas", canvas),
-    ("canvas_move", canvas_move),
-    ("canvas_tidy", canvas_tidy),
+    ("project_colors", project_colors),
     ("canvas_color", canvas_color),
 ];
 
@@ -16,7 +14,7 @@ pub(super) const METHODS: &[Method] = &[
 fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     empty(&arguments)?;
-    let (agents, history) = control.one_scan(BOARD_SCAN, |this| {
+    let (agents, history) = control.one_scan(OVERVIEW_SCAN, |this| {
         anyhow::Ok((
             this.call("list_agents", json!({}))?,
             this.call("list_history", json!({}))?,
@@ -57,20 +55,10 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         .map(|(_, list)| list);
     control.peek(lists);
     scheduled_by(&mut overview, &agents);
-    // Each live project's colour, the Master's first as on the board.
-    let mut projects: Vec<String> = Vec::new();
-    if !master.is_empty() {
-        projects.push(master.clone());
-    }
-    for project in overview["projects"].as_array().into_iter().flatten() {
-        if let Some(name) = project["name"].as_str()
-            && !projects.iter().any(|known| known == name)
-        {
-            projects.push(name.to_owned());
-        }
-    }
-    overview["colors"] =
-        json!(crate::canvas::colors(&projects, now.timestamp_millis()).unwrap_or_default());
+    overview["colors"] = json!(
+        crate::project_colors::colors(&live_projects(&overview, &master), now.timestamp_millis())
+            .unwrap_or_default()
+    );
     overview["project_files"] = json!(crate::project_file::overview());
     Ok(overview)
 }
@@ -102,70 +90,53 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
     }
 }
 
-/// The board the desktop clients draw: every live agent as a
-/// window in its project's frame, where the owner left it.
-fn canvas(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
-    let args: Canvas = serde_json::from_value(arguments)?;
-    let heights = crate::canvas::heights(&args.sizes)?;
-    let mut parts = control.canvas_windows(args.exited)?;
-    control.peek([&mut parts.windows]);
-    let Value::Array(windows) = parts.windows else {
-        unreachable!("canvas windows are a list");
-    };
-    crate::canvas::build(
-        windows,
-        parts.notes,
-        &parts.members,
-        &parts.master,
-        &heights,
-        chrono::Utc::now().timestamp_millis(),
-    )
+/// Each live project, the Master's first, which take their colours in this
+/// order.
+fn live_projects(overview: &Value, master: &str) -> Vec<String> {
+    let mut projects: Vec<String> = Vec::new();
+    if !master.is_empty() {
+        projects.push(master.to_owned());
+    }
+    for project in overview["projects"].as_array().into_iter().flatten() {
+        let Some(name) = project["name"].as_str() else {
+            continue;
+        };
+        // A person's shared project has a colour of its own.
+        let name = match project["person"].as_str() {
+            Some(person) => crate::project_colors::shared_project(person, name),
+            None => name.to_owned(),
+        };
+        if !projects.contains(&name) {
+            projects.push(name);
+        }
+    }
+    projects
 }
 
-fn canvas_move(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+/// Every kept project colour, as `overview` has them, without its scans:
+/// what a client draws its own lists in.
+fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: CanvasMove = serde_json::from_value(arguments)?;
-    let heights = crate::canvas::heights(&args.sizes)?;
-    let parts = control.canvas_windows(args.exited)?;
-    crate::canvas::r#move(
-        &args.moves,
-        &parts.members,
-        &parts.master,
-        &heights,
-        chrono::Utc::now().timestamp_millis(),
-    )?;
-    Ok(json!({}))
-}
-
-fn canvas_tidy(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
-    let args: CanvasTidy = serde_json::from_value(arguments)?;
-    let parts = control.canvas_windows(args.exited)?;
-    crate::canvas::tidy(&parts.members, chrono::Utc::now().timestamp_millis())?;
-    Ok(json!({}))
+    empty(&arguments)?;
+    Ok(json!({
+        "colors": crate::project_colors::colors(&[], chrono::Utc::now().timestamp_millis())?
+    }))
 }
 
 fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: CanvasColor = serde_json::from_value(arguments)?;
-    let parts = control.canvas_windows(false)?;
     let project = match &args.person {
         Some(person) => {
             ensure!(
                 muxscope_protocol::valid_person_name(person),
                 "Invalid person name"
             );
-            crate::canvas::shared_project(person, &args.project)
+            crate::project_colors::shared_project(person, &args.project)
         }
         None => args.project.clone(),
     };
-    crate::canvas::recolor(
-        &project,
-        args.color,
-        &parts.members,
-        chrono::Utc::now().timestamp_millis(),
-    )?;
+    crate::project_colors::recolor(&project, args.color, chrono::Utc::now().timestamp_millis())?;
     Ok(json!({}))
 }
 

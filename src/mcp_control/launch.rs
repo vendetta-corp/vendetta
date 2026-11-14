@@ -249,7 +249,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     } else {
         hosts.launch_agent(provider, &args.cwd, destination, &choice, &named)?
     };
-    // The canvas's line to its launcher is not worth failing a launch.
+    // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
         let origin = crate::launch::Origin {
             agent: Some(launcher.clone()),

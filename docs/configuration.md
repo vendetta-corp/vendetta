@@ -71,7 +71,7 @@ things in your [terminals](terminals.md). `[plugins.<name>]` tables turn on [plu
 Every action can be rebound under `[tui.keys]`. A binding replaces that action's whole
 list, and `[]` unbinds it, except that `preview_exit` must keep a key. A key already
 bound to another tree action is refused. Help and the footer show your bindings. The
-overview board's own keys may reuse a key only the tree takes, never one the overview
+overview's own keys may reuse a key only the tree takes, never one the overview
 also takes.
 
 Key names:
@@ -142,24 +142,12 @@ new_session = ["N"]
 focus_master = ["Alt+A"]
 quit = ["q"]
 abort = ["Ctrl+c"]
-# The overview's board
-pan_left = ["Shift+Left", "H"]
-pan_down = ["Shift+Down", "J"]
-pan_up = ["Shift+Up", "K"]
-pan_right = ["Shift+Right", "L"]
-zoom_in = ["+", "="]
-zoom_out = ["-"]
-zoom_fit = ["z"]
-move_window = ["m"]
-move_frame = ["M"]
-tidy = ["T"]
-undo = ["u"]
-redo = ["U", "Ctrl+r"]
-panel = ["o"]
+# The overview's own
 prompt = ["i"]
 project_color = ["c"]
 actions = ["a", "Menu", "Shift+F10"]
 interrupt = []
+filter = ["f"]
 ```
 
 ## How status is detected
