@@ -84,6 +84,40 @@ pub struct ShownViewport {
     pub chooser: bool,
 }
 
+/// A full chooser shows on the caller's terminal (its standard input), for
+/// `client`, the viewport a popup started from; until this connection ends.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChooserShown {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+}
+
+impl Request for ChooserShown {
+    const METHOD: &'static str = "chooser_shown";
+    type Reply = serde_json::Value;
+}
+
+/// The Master key in `viewport`: the chooser in its active pane, if one
+/// shows there, is told to select the Master (`focus_master`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChooserFocusMaster {
+    pub viewport: String,
+}
+
+impl Request for ChooserFocusMaster {
+    const METHOD: &'static str = "chooser_focus_master";
+    type Reply = Forwarded;
+}
+
+/// Whether a chooser took the Master key.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Forwarded {
+    #[serde(default)]
+    pub forwarded: bool,
+}
+
 /// Desktop methods the worker looks for by name in every service
 /// (docs/protocol.md, "Methods the worker asks for"); the shortcuts plugin
 /// serves them on Hyprland and macOS.

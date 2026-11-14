@@ -6,6 +6,7 @@ mod agent_cli;
 mod alerts;
 mod auto_delete;
 mod capabilities;
+mod choosers;
 mod claude_bridge;
 mod claude_install;
 mod claude_proxy;
@@ -67,7 +68,6 @@ mod shared_tools;
 mod shortcut;
 mod terminal;
 mod titles;
-mod visibility;
 
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -539,11 +539,6 @@ fn main() -> Result<()> {
         }
         Some(Action::MasterFocus) => {
             let client = hosts.current_viewport(cli.client.as_deref())?;
-            if let Some(client) = client.as_deref()
-                && visibility::forward_master(&hosts, client)?
-            {
-                return Ok(());
-            }
             navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
         }
         Some(Action::LastAgent) => navigation::focus_previous_agent(&hosts, cli.client.as_deref()),

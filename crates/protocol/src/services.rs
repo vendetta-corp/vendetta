@@ -81,7 +81,8 @@ pub enum CallerKind {
     Worker,
     /// Plugins the worker supervises.
     Plugin,
-    /// The owner's chooser.
+    /// The owner: a process of this user's with no agent among it and its
+    /// ancestors, as the chooser or a shell.
     Owner,
     /// The configured Master's process or one of its descendants.
     Master,

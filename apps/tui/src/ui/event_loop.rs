@@ -32,10 +32,6 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             (!own).then(|| (pane.session.clone(), pane.id.clone())),
         ))
     })();
-    // Register before any worker call: the worker serves schedules, tasks,
-    // and the overview only to choosers it knows.
-    let chooser =
-        muxscope_ui_common::visibility::Chooser::new(hosts.socket(), client.as_deref()).ok();
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -150,6 +146,19 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let hub_receiver;
     let mut app = App::new(config);
     app.wake = Some(wake_sender.clone());
+    // The chooser says it shows, so desktop panels make room, and hears the
+    // Master key pressed where it shows.
+    let (master_sender, masters) = mpsc::channel();
+    let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (socket, client, stop, wake) = (
+            hosts.socket().to_path_buf(),
+            client.clone(),
+            shown.clone(),
+            wake_sender.clone(),
+        );
+        std::thread::spawn(move || announce(&socket, client, &master_sender, &stop, &wake));
+    }
     app.hide_exited = load_hide_exited();
     app.file_open = load_file_open();
     // Tasks come from whichever plugin serves the `tasks` service, through the
@@ -276,6 +285,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 app.large_icons = icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
             }
             app.poll_screens();
+            if masters.try_recv().is_ok() {
+                app.focus_master();
+            }
             if let Some(outcome) = app
                 .overview
                 .as_mut()
@@ -686,7 +698,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     );
     app.large_icons = [None, None];
     ratatui::restore();
-    drop(chooser);
+    shown.store(true, std::sync::atomic::Ordering::Release);
     if let Some(target) = result? {
         hosts.show(client.as_deref(), &target)?;
     } else if native {
@@ -791,4 +803,42 @@ fn overview_outcome(
         Outcome::Project(name) => app.open_project_named(&name),
     }
     Ok(None)
+}
+
+/// Tells the worker this chooser shows, on a connection of its own, until
+/// `stop`; again after the worker restarts. Each `focus_master` event for
+/// this process sends on `master`.
+fn announce(
+    socket: &std::path::Path,
+    client: Option<String>,
+    master: &mpsc::Sender<()>,
+    stop: &std::sync::atomic::AtomicBool,
+    wake: &mpsc::SyncSender<()>,
+) {
+    use muxscope_protocol::{Event, Topic, rpc::desktop::ChooserShown};
+    let me = std::process::id();
+    while !stop.load(std::sync::atomic::Ordering::Acquire) {
+        let connection = crate::server::watch(socket, &[Topic::Choosers]).and_then(|server| {
+            server.request(&ChooserShown {
+                client: client.clone(),
+            })?;
+            Ok(server)
+        });
+        let Ok(connection) = connection else {
+            std::thread::sleep(Duration::from_secs(2));
+            continue;
+        };
+        while !stop.load(std::sync::atomic::Ordering::Acquire) {
+            match connection.next_event(Duration::from_millis(250)) {
+                Ok(Some(Event::FocusMaster { pid })) if pid == me => {
+                    if master.send(()).is_err() {
+                        return;
+                    }
+                    let _ = wake.try_send(());
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
 }

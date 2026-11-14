@@ -119,6 +119,9 @@ pub enum Event {
     Notes,
     /// A full chooser opened or closed; reread `window_viewports`.
     Choosers,
+    /// The chooser of process `pid` selects the Master: the Master key was
+    /// pressed in the viewport it shows in.
+    FocusMaster { pid: u32 },
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -155,7 +158,7 @@ impl Event {
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
-            Self::Choosers => Topic::Choosers,
+            Self::Choosers | Self::FocusMaster { .. } => Topic::Choosers,
             Self::Resync => Topic::Resync,
         }
     }

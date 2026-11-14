@@ -13,6 +13,7 @@ import signal
 import struct
 import subprocess
 import socket
+import sys
 import tempfile
 import termios
 import threading
@@ -28,6 +29,25 @@ ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
 ENV.pop('TMUX_PANE', None)
 ENV.pop('NO_COLOR', None)
+# A process that says it is a chooser shown for another client, on the
+# worker's control socket.
+FOREIGN_CHOOSER = r'''
+import json, socket, sys, time
+connection = socket.socket(socket.AF_UNIX)
+connection.connect(sys.argv[2])
+lines = connection.makefile('rw')
+def call(ident, method, params):
+    lines.write(json.dumps({'type': 'request', 'id': ident, 'method': method, 'params': params}) + '\n')
+    lines.flush()
+    while True:
+        frame = json.loads(lines.readline())
+        if frame.get('type') == 'response' and frame.get('id') == ident:
+            return frame
+call(1, 'hello', {'plugin': 'foreign-chooser', 'protocol': 1})
+if call(2, 'chooser_shown', {'client': sys.argv[1]}).get('error') is not None:
+    sys.exit(1)
+time.sleep(300)
+'''
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
 client = worker = None
@@ -55,6 +75,20 @@ def wait_for(fn, message, timeout=10):
             return result
         time.sleep(0.06)
     raise AssertionError(message)
+
+
+def popup_chooser():
+    """The chooser a popup runs: a muxscope-tui that is not the popup's launcher."""
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv = (entry / 'cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if argv and argv[0] == bytes(TUI) and b'popup' not in argv:
+            return int(entry.name)
+    return None
 
 
 def process_start(pid):
@@ -358,32 +392,28 @@ while True:
         wait_for(panels, 'leaving the chooser tab did not restore the panel')
         tmux('send-keys', '-t', chooser, 'q')
 
-        registry = data.with_suffix('.choosers')
-        wait_for(lambda: not list(registry.glob('*.json')), 'chooser registration did not clean up')
         for killed in (False, True):
             popup = subprocess.Popen([str(TUI), '--socket', socket, '--client', client_name,
                                       '--config', str(config), 'popup'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             popups.append(popup)
-            record = wait_for(lambda: next(iter(registry.glob('*.json')), None), 'popup did not register')
             wait_for(lambda: not panels(), 'Alt+S chooser popup did not hide panel')
             if killed:
-                os.kill(json.loads(record.read_text())['pid'], signal.SIGKILL)
+                os.kill(wait_for(popup_chooser, 'no chooser runs in the popup'), signal.SIGKILL)
             else:
                 os.write(master, b'q')
             wait_for(lambda: popup.poll() is not None, 'popup did not close')
             wait_for(panels, 'closing popup did not restore panel')
-            wait_for(lambda: not record.exists(), 'closed or killed popup left stale registration')
 
-        foreign = registry / 'foreign.json'
-        record = dict(pid=os.getpid(), start=process_start(os.getpid()), tty='/dev/unused-fixture', client='remote-fixture')
-        foreign.write_text(json.dumps(record))
-        time.sleep(0.5)
+        # A chooser that says it shows for another client leaves this one's panel.
+        foreign = subprocess.Popen([sys.executable, '-c', FOREIGN_CHOOSER, 'remote-fixture', str(owned_worker.control_socket(ENV))], env=ENV,
+                                   stdin=slave, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        popups.append(foreign)
+        time.sleep(1)
+        assert foreign.poll() is None, 'the foreign chooser did not announce itself'
         assert panels(), 'a popup on another client hid the local panel'
-        record.update(start='wrong-process-start', client=client_name)
-        foreign.write_text(json.dumps(record))
-        wait_for(lambda: not foreign.exists(), 'PID reuse was not rejected')
-        assert panels()
-        print('PASS chooser pane visibility, Alt+S popup hide/restore, abnormal exits, other-client isolation, PID reuse')
+        foreign.terminate()
+        foreign.wait(timeout=10)
+        print('PASS chooser pane visibility, Alt+S popup hide/restore, abnormal exits, other-client isolation')
 
         records[0].update(state='approval', updated_ms=now + 1000)
         (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
