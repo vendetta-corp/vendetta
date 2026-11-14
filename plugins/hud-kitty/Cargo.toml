@@ -20,6 +20,3 @@ serde_json.workspace = true
 toml.workspace = true
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-ui-common = { path = "../../crates/ui-common" }
-
-[dev-dependencies]
-tempfile.workspace = true

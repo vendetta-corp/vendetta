@@ -2027,7 +2027,6 @@ dependencies = [
  "clap",
  "crossterm",
  "libc",
- "muxscope-credentials",
  "muxscope-host",
  "muxscope-kit",
  "muxscope-media",
@@ -2186,7 +2185,6 @@ dependencies = [
  "muxscope-ui-common",
  "serde",
  "serde_json",
- "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "ureq",
 ]
@@ -2275,7 +2273,6 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
- "tempfile",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -2286,7 +2283,6 @@ dependencies = [
  "anyhow",
  "gtk4",
  "gtk4-layer-shell",
- "muxscope-protocol",
  "muxscope-ui-common",
  "serde",
  "serde_json",
@@ -2351,8 +2347,6 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tungstenite",
- "typeshare",
- "typeshare-core",
  "ureq",
 ]
 
@@ -2455,7 +2449,6 @@ dependencies = [
  "muxscope-ui-common",
  "serde",
  "serde_json",
- "tempfile",
  "toml 0.9.12+spec-1.1.0",
 ]
 
