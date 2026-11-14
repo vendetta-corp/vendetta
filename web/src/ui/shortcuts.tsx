@@ -3,7 +3,7 @@ import { homeOf } from "../kit/ui";
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
-import { ACTIONS, type ActionId, FIXED, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, label, match, refusal, resolve, warning } from "../kit/keymap";
+import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, jumpLabels, jumpLetter, label, match, refusal, resolve, warning } from "../kit/keymap";
 import { needsAttention, stateLabel, type Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
@@ -249,6 +249,10 @@ function useAppShortcuts() {
     if (store.route.kind !== "topic") return false;
     store.toggleInspector();
   });
+  useShortcut("leader", () => {
+    if (jumping) return leaveJump();
+    enterJump();
+  });
   useShortcut("closeChat", () => {
     // Escape closes what is open over the chat, and ends selecting agents, before it leaves it.
     if (store.route.kind !== "topic" || store.selection || escapeTaken) return false;
@@ -316,6 +320,221 @@ export function focusComposerSoon() {
   requestAnimationFrame(() => {
     if (mayFocusComposer()) runAction("focusComposer");
   });
+}
+
+// MARK: Jump mode
+
+/** A thing jump mode labels: its element, and what choosing it does when that is not a click. */
+interface JumpTarget {
+  el: HTMLElement;
+  fixed?: JumpFixed;
+  /** One of the open screen's own controls, not the sidebar's. */
+  screen?: boolean;
+  run?: () => void;
+  label?: string;
+  chip?: HTMLElement;
+  /** The element's own inline position, put back on leaving. */
+  position?: string;
+}
+
+let jumping: { targets: JumpTarget[]; typed: string; off: () => void } | undefined;
+
+const CLICKABLE = 'a[href], button, [role="button"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"], [role="menuitem"], summary, select';
+
+function shown(el: HTMLElement): boolean {
+  if (!el.getClientRects().length) return false;
+  if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return false;
+  return typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+}
+
+/** On screen and not covered: the main screen's controls count only where they can be seen. */
+function inView(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  if (r.width < 4 || r.height < 4 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) return false;
+  const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+  const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+  const hit = document.elementFromPoint(x, y);
+  return !!hit && (el === hit || el.contains(hit));
+}
+
+/**
+ * What jump mode labels, in the order labels go: the fixed screens, then the sidebar's list
+ * (projects and chats, those scrolled away too), the rest of the sidebar, and the open screen's
+ * controls in view.
+ */
+function jumpTargets(): JumpTarget[] {
+  const out: JumpTarget[] = [];
+  const taken = new Set<Element>();
+  const add = (t: JumpTarget) => {
+    if (taken.has(t.el) || !shown(t.el)) return;
+    if (t.fixed && out.some((o) => o.fixed === t.fixed)) return;
+    taken.add(t.el);
+    out.push(t);
+  };
+  const one = (selector: string) => document.querySelector<HTMLElement>(selector) ?? undefined;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-jump]")) {
+    const fixed = el.dataset.jump as JumpFixed;
+    if (fixed in JUMP_FIXED && shown(el)) add({ el, fixed });
+  }
+  const history = [...document.querySelectorAll<HTMLElement>('.sidebar__views [role="radio"]')].find((el) => el.textContent?.trim() === "History");
+  if (history) add({ el: history, fixed: "history" });
+  for (const el of document.querySelectorAll<HTMLElement>('.sidebar__actions button[aria-label="New agent"], .dock__action')) add({ el, fixed: "newAgent" });
+  // Settings is in the sidebar's menu: its label goes on the menu's button, and opens Settings itself.
+  const more = one('.sidebar__actions button[aria-label="More"]');
+  if (more) add({ el: more, fixed: "settings", run: () => store.show({ kind: "settings" }) });
+  const sidebar = one(".sidebar");
+  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__list :is(a.row__link, button.row__link, .project__toggle, .see-all)") ?? []) add({ el });
+  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item, .dock__item, .sidebar__views [role='radio']") ?? []) add({ el });
+  for (const main of document.querySelectorAll<HTMLElement>("main")) for (const el of main.querySelectorAll<HTMLElement>(CLICKABLE)) if (!isTextField(el) && inView(el)) add({ el, screen: true });
+  return out;
+}
+
+/**
+ * Puts a chip with its label on each target: inside a sidebar target, so the labels on rows
+ * scrolled away scroll in with them; over the open screen's controls, on a layer of its own, so
+ * no container that clips its overflow cuts them.
+ */
+function labelTargets(targets: JumpTarget[]) {
+  const labels = jumpLabels(targets);
+  let layer = document.querySelector<HTMLElement>(".jump-layer");
+  targets.forEach((t, i) => {
+    t.label = labels[i];
+    if (!t.label) return;
+    const chip = document.createElement("kbd");
+    chip.className = "key-hint jump-hint";
+    chip.setAttribute("aria-hidden", "true");
+    chip.dataset.jump = t.label;
+    chip.textContent = t.label.toUpperCase();
+    t.chip = chip;
+    // Which label is whose, for a test to read.
+    t.el.dataset.jumpLabel = t.label;
+    if (t.screen) {
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.className = "jump-layer";
+        layer.setAttribute("aria-hidden", "true");
+        document.body.append(layer);
+      }
+      layer.append(chip);
+      return;
+    }
+    if (getComputedStyle(t.el).position === "static") {
+      t.position = t.el.style.position;
+      t.el.style.position = "relative";
+    }
+    t.el.append(chip);
+  });
+  placeChips(targets);
+}
+
+/** Sets the open screen's chips on their controls' corners, inside the window. */
+function placeChips(targets: JumpTarget[]) {
+  for (const t of targets) {
+    if (!t.screen || !t.chip) continue;
+    const r = t.el.getBoundingClientRect();
+    t.chip.style.left = `${Math.max(0, r.left - 6)}px`;
+    t.chip.style.top = `${Math.max(0, r.top - 7)}px`;
+  }
+}
+
+function unlabel(targets: JumpTarget[]) {
+  for (const t of targets) {
+    t.chip?.remove();
+    delete t.el.dataset.jumpLabel;
+    if (t.position !== undefined) t.el.style.position = t.position;
+  }
+  document.querySelector(".jump-layer")?.remove();
+}
+
+/** Shows a label on everything jump mode can reach; the next key chooses one. */
+export function enterJump() {
+  leaveJump();
+  const targets = jumpTargets();
+  labelTargets(targets);
+  const onKey = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
+    const pressed = fromEvent(event, MAC);
+    // Modifiers alone wait for their key.
+    if (!pressed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (currentKeys().get("leader")?.includes(pressed)) return leaveJump();
+    const letter = jumpLetter(event);
+    if (!letter || !jumping) return leaveJump();
+    const typed = jumping.typed + letter;
+    const left = jumping.targets.filter((t) => t.label?.startsWith(typed));
+    const exact = left.find((t) => t.label === typed);
+    if (exact) return choose(exact);
+    if (!left.length) return leaveJump();
+    jumping.typed = typed;
+    for (const t of jumping.targets) {
+      if (!t.chip) continue;
+      const on = !!t.label?.startsWith(typed);
+      t.chip.classList.toggle("is-out", !on);
+      t.chip.classList.toggle("is-typed", on);
+    }
+  };
+  const onPointer = () => leaveJump();
+  // What is shown changed under the labels, a row redrawn or a reply come in: label it afresh,
+  // to the same letters, unless a first letter of two is already typed.
+  let frame = 0;
+  const observer = new MutationObserver((records) => {
+    if (!jumping || jumping.typed || frame) return;
+    const ours = (n: Node) => n instanceof HTMLElement && (n.classList.contains("jump-hint") || n.classList.contains("jump-layer"));
+    if (records.every((r) => ours(r.target) || [...r.addedNodes, ...r.removedNodes].every(ours))) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!jumping || jumping.typed) return;
+      unlabel(jumping.targets);
+      jumping.targets = jumpTargets();
+      labelTargets(jumping.targets);
+      observer.takeRecords();
+    });
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  const onScroll = () => jumping && placeChips(jumping.targets);
+  window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  window.addEventListener("resize", onScroll);
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("pointerdown", onPointer, true);
+  window.addEventListener("blur", onPointer);
+  window.addEventListener("hashchange", onPointer);
+  document.documentElement.classList.add("is-jumping");
+  jumping = {
+    targets,
+    typed: "",
+    off: () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("blur", onPointer);
+      window.removeEventListener("hashchange", onPointer);
+    },
+  };
+}
+
+/** Takes every label down. */
+export function leaveJump() {
+  if (!jumping) return;
+  const was = jumping;
+  jumping = undefined;
+  was.off();
+  document.documentElement.classList.remove("is-jumping");
+  unlabel(was.targets);
+}
+
+/** Does what clicking the target does, once it is scrolled into view. */
+function choose(target: JumpTarget) {
+  leaveJump();
+  target.el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (target.run) target.run();
+  else {
+    target.el.click();
+    if (target.el.closest(".sidebar__list")) focusComposerSoon();
+  }
 }
 
 // MARK: Switcher
@@ -483,6 +702,32 @@ function nthRow(keys: Map<ActionId, string[]>): string | undefined {
   return prefix;
 }
 
+/** What jump mode is, its leader as bound, and the letters that never move. */
+function JumpHelp({ keys }: { keys: Map<ActionId, string[]> }) {
+  const leader = keys.get("leader")?.[0];
+  return (
+    <div className="jump-help">
+      <p className="small muted">
+        {leader ? (
+          <>
+            Press <kbd className="kbd">{label(leader, MAC)}</kbd>, then the letter shown beside what you want: a screen, a project, a chat, or a button.
+          </>
+        ) : (
+          "Give Jump mode a key to put a letter beside every screen, project, chat, and button."
+        )}{" "}
+        These letters stay the same; projects and chats take the rest, in list order, and the open screen's buttons take digits. Esc cancels.
+      </p>
+      <p className="jump-legend small">
+        {JUMP_FIXED_NAMES.map(([id, name]) => (
+          <span key={id}>
+            <kbd className="kbd">{JUMP_FIXED[id].toUpperCase()}</kbd> {name}
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
 /** Every binding now, by group, with the message box's own keys. */
 function CheatSheet({ onClose }: { onClose: () => void }) {
   const overrides = useApp((s) => s.shortcuts);
@@ -507,6 +752,7 @@ function CheatSheet({ onClose }: { onClose: () => void }) {
         </Button>
       }
     >
+      <JumpHelp keys={keys} />
       <div className="cheat-sheet__groups">
         {GROUPS.map((group) => (
           <section key={group} className="cheat-sheet__group" aria-label={group}>
@@ -603,6 +849,7 @@ export function ShortcutsPanel() {
       <p className="muted small">
         Press <kbd className="kbd">?</kbd> anywhere outside a text box to see them. Keys without Ctrl, Alt, or {MAC ? "⌘" : "the Windows key"} wait while you type in a box.
       </p>
+      <JumpHelp keys={keys} />
       {GROUPS.map((group) => (
         <div key={group} className="shortcut-group" role="group" aria-label={group}>
           <h3 className="shortcut-group__title small muted">{group}</h3>

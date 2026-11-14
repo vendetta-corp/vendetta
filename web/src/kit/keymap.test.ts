@@ -218,6 +218,19 @@ describe("jump mode", () => {
     }
   });
 
+  test("the open screen's buttons take digits, and never move a chat's letter", () => {
+    const sidebar = [{ fixed: "tasks" }, ...chats(20)];
+    const alone = jumpLabels(sidebar);
+    const withButtons = jumpLabels([...sidebar, ...Array.from({ length: 30 }, () => ({ screen: true }))]);
+    expect(withButtons.slice(0, sidebar.length)).toEqual(alone);
+    const digits = withButtons.slice(sidebar.length) as string[];
+    expect(digits.every((l) => /^[0-9]{1,2}$/.test(l))).toBe(true);
+    expect(digits[0]).toBe("1");
+    expect(new Set(digits).size).toBe(30);
+    expect(prefixFree(withButtons as string[])).toBe(true);
+    expect(jumpLabels(Array.from({ length: 9 }, () => ({ screen: true })))).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  });
+
   test("a fixed screen twice keeps its letter once; targets past every pair get none", () => {
     expect(jumpLabels([{ fixed: "tasks" }, { fixed: "tasks" }])).toEqual(["t", undefined]);
     const huge = jumpLabels(chats(18 * 26 + 5));
@@ -228,6 +241,8 @@ describe("jump mode", () => {
     expect(jumpLetter(press("C", "KeyC", { shiftKey: true }))).toBe("c");
     expect(jumpLetter(press("ц", "KeyW"))).toBe("w");
     expect(jumpLetter(press("c", "KeyC", { ctrlKey: true }))).toBeUndefined();
-    expect(jumpLetter(press("1", "Digit1"))).toBeUndefined();
+    expect(jumpLetter(press("1", "Digit1"))).toBe("1");
+    expect(jumpLetter(press("!", "Digit1", { altKey: true }))).toBeUndefined();
+    expect(jumpLetter(press("/", "Slash"))).toBeUndefined();
   });
 });
