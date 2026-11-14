@@ -291,7 +291,7 @@ final class MuxscopeUITests: XCTestCase {
         XCTAssertTrue(tasks.waitForExistence(timeout: 5))
         tasks.tap()
         XCTAssertTrue(app.staticTexts["Renew passport"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Overdue"].exists || app.staticTexts["OVERDUE"].exists)
+        XCTAssertTrue(app.staticTexts["Overdue"].exists)
         screenshot(app, "tasks")
     }
 
