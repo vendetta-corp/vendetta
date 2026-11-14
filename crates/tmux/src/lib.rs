@@ -952,12 +952,6 @@ pub fn hook_pane(
     })
 }
 
-/// A pane from one `list-panes` record.
-pub fn parse_pane<A>(line: &str) -> Result<Pane<A>> {
-    let p: Vec<_> = line.split('\t').collect();
-    parse_pane_fields(&p)
-}
-
 fn parse_pane_fields<A>(p: &[&str]) -> Result<Pane<A>> {
     if p.len() != 16 && p.len() != 18 {
         bail!("Invalid tmux pane record");
@@ -1101,7 +1095,8 @@ mod tests {
             "/tmp/a b/it's",
         ]
         .join("\t");
-        let p = parse_pane::<()>(&line).unwrap();
+        let fields: Vec<_> = line.split('\t').collect();
+        let p = parse_pane_fields::<()>(&fields).unwrap();
         assert_eq!(p.window_name, "a: 'tab'");
         assert_eq!(p.cwd, "/tmp/a b/it's");
     }
@@ -1109,13 +1104,10 @@ mod tests {
     #[test]
     fn a_dead_pane_may_have_no_pid() {
         let pane = |pid: &str, dead: &str| {
-            parse_pane::<()>(
-                &[
-                    "$1", "work", "1", "42", "@2", "3", "tab", "1", "%4", "0", "1", pid, "true",
-                    dead, "title", "/tmp",
-                ]
-                .join("\t"),
-            )
+            parse_pane_fields::<()>(&[
+                "$1", "work", "1", "42", "@2", "3", "tab", "1", "%4", "0", "1", pid, "true", dead,
+                "title", "/tmp",
+            ])
         };
         let dead = pane("", "1").unwrap();
         assert!(dead.dead);

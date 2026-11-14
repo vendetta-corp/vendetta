@@ -350,27 +350,26 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn master_pane() -> Pane {
-        muxscope_tmux::parse_pane::<Agent>(
-            &[
-                "$1",
-                "configured-master",
-                "0",
-                "0",
-                "@1",
-                "0",
-                "Master",
-                "1",
-                "%1",
-                "0",
-                "1",
-                "100",
-                "fish",
-                "0",
-                "Master",
-                "/tmp",
-            ]
-            .join("\t"),
-        )
-        .unwrap()
+        Pane {
+            server: String::new(),
+            session: "$1".into(),
+            session_name: "configured-master".into(),
+            managed_project: None,
+            attached: false,
+            activity: 0,
+            window: "@1".into(),
+            window_index: 0,
+            window_name: "Master".into(),
+            window_active: true,
+            id: "%1".into(),
+            index: 0,
+            active: true,
+            pid: 100,
+            command: "fish".into(),
+            dead: false,
+            title: "Master".into(),
+            cwd: "/tmp".into(),
+            agents: vec![],
+        }
     }
 }
