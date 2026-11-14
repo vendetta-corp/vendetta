@@ -229,14 +229,17 @@ tomorrow; swipe the calendar to change the day; pull the lists, Tasks, and Sched
 down to refresh; and drag pins by their grip to reorder them. A mouse and the
 keyboard keep the menus and buttons.
 With a mouse or trackpad, opening a chat puts the caret in its message box, unless you
-are typing somewhere else; Escape leaves the box. Ctrl+K (Cmd+K on a Mac) jumps to any
-chat by a few letters of its name or project, Alt+Shift+1 to 9 opens the list's first
-nine, and `?` outside a text box shows every shortcut. Alt+G starts jump mode, from a text
-box too: a letter shows beside every screen, project, and chat in the sidebar, and a digit
-beside the open screen's buttons; press it to go there, or Escape to cancel. Overview (O),
-Calendar (C), Tasks (T), Schedules (R), History (H), Settings (S), Master (M), and New agent
-(N) always keep their letters; the list takes the rest in order, home row first, with two
-keys each once the letters run out. Settings → Shortcuts rebinds,
+are typing somewhere else; Escape leaves the box. Screens, chats, and buttons have no keys
+of their own: Alt+G starts jump mode, from a text box too, and a letter shows beside every
+screen, project, and chat in the sidebar, and a digit beside the open screen's buttons;
+press it to go there. Escape, or any key without a label, cancels and leaves the caret
+where it was. Overview (O), Calendar (C), Tasks (T), Schedules (R), History (H), Settings
+(S), Master (M), and New agent (N) always keep their letters; the list takes the rest in
+order, home row first, with two keys each once the letters run out. With shortcut hints
+on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
+chat by a few letters of its name or project, Alt+Up and Alt+Down step through the list,
+Alt+I goes to the message box, Alt+R marks the chat read, and `?` outside a text box shows
+every shortcut. Settings → Shortcuts rebinds,
 clears, or resets each one, and warns of a key another action has or the browser uses;
 this browser keeps them. Keys without Ctrl, Alt, or Cmd wait while you type in a box.
 In the composer, Cmd+K links selected text only.
