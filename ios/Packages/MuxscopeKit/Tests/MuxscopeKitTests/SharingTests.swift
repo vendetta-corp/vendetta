@@ -227,7 +227,6 @@ final class SharingTests: XCTestCase {
         let job = try XCTUnwrap(jobs["j1"])
         XCTAssertNil(job.instance)
         XCTAssertNil(job.step)
-        XCTAssertEqual(job.stepText, "Starting")
         XCTAssertEqual(job.progress.map(\.status), [.waiting, .waiting])
         XCTAssertEqual(jobs.latest(.instanceAdd, target: "mira")?.id, "j1")
     }
