@@ -585,7 +585,7 @@ function changePage(c: Change, n?: number): J | undefined {
       // A thread from a later revision is not on an earlier one; one outdated on the latest shows in place on its own.
       if (t.file !== i || (frozen && rev.n !== latest(c).n && t.state !== "outdated")) return;
       const key = `t:${k}`;
-      nodes[key] = { kind: "thread", anchor: { node: t.node ?? `f:${i}`, ...(t.line !== undefined ? { line: t.line } : {}) }, ...(t.number ? { number: t.number } : {}), state: t.state, ...(t.kicker ? { kicker: t.kicker } : {}), items: t.items };
+      nodes[key] = { kind: "thread", anchor: { node: t.node ?? `f:${i}`, ...(t.line !== undefined ? { line: t.line } : {}) }, ...(t.number ? { number: t.number } : {}), state: t.state, ...(t.kicker ? { kicker: t.kicker } : {}), items: t.items.map((i) => ({ ...i })) };
       children.push(key);
     });
     nodes[`f:${i}`] = {
