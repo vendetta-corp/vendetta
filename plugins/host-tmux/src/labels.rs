@@ -3,11 +3,11 @@
 use anyhow::{Result, ensure};
 use muxscope_protocol::{AgentInfo, Heartbeat, State};
 use muxscope_tmux::Tmux;
+use muxscope_ui_common::team::width as cells;
 use muxscope_ui_common::{
     icons::IconSet,
     plugin::{Feed, terminating},
 };
-use ratatui::text::Span;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     time::{Duration, Instant},
@@ -84,12 +84,12 @@ fn publish(tmux: &Tmux, labels: &HashMap<String, String>) -> Result<()> {
 
 pub fn title(value: &str, width: usize) -> String {
     let clean: String = value.chars().filter(|c| !c.is_control()).collect();
-    let clipped = Span::raw(&clean).width() > width;
+    let clipped = cells(&clean) > width;
     let limit = width.saturating_sub(usize::from(clipped));
     let mut used = 0;
     let mut output = String::new();
     for c in clean.chars() {
-        used += Span::raw(c.to_string()).width();
+        used += cells(c.encode_utf8(&mut [0; 4]));
         if used > limit {
             break;
         }

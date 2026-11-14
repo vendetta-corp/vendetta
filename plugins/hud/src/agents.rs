@@ -4,12 +4,11 @@ use crate::section::{Color, Row, Section, Span, Text};
 use anyhow::{Result, ensure};
 use muxscope_protocol::{AgentInfo, Heartbeat, State};
 use muxscope_ui_common::{
-    icons::{Icon, IconSet},
+    icons::{Icon, IconSet, Rgb},
     plugin::Feed,
     rank::ranked,
     team::{MANAGER_TAG, Roster},
 };
-use ratatui::style::Color as Terminal;
 use std::{
     sync::mpsc::{self, Receiver},
     thread,
@@ -85,11 +84,8 @@ fn state_color(state: State) -> Color {
         .map_or(Color::Muted, |(_, color)| *color)
 }
 
-fn terminal_color(color: Terminal) -> Color {
-    match color {
-        Terminal::Rgb(red, green, blue) => Color::Rgb(red, green, blue),
-        _ => Color::Text,
-    }
+fn terminal_color(Rgb(red, green, blue): Rgb) -> Color {
+    Color::Rgb(red, green, blue)
 }
 
 pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {

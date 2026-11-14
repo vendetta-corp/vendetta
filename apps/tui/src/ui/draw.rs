@@ -244,7 +244,7 @@ impl App {
         };
         let mut lines = Vec::new();
         for agent in &agents {
-            let (glyph, provider_color) = self.icons.provider(agent.provider);
+            let (glyph, provider_color) = self.icons.badge(agent.provider);
             let mut spans = vec![Span::styled(
                 format!("{glyph} "),
                 Style::default().fg(provider_color),
@@ -441,7 +441,7 @@ impl App {
         let muted = Style::default().fg(MUTED);
         let mut lines = Vec::new();
         for target in targets {
-            let (glyph, color) = self.icons.provider(target.provider);
+            let (glyph, color) = self.icons.badge(target.provider);
             let key = self
                 .teams
                 .live
@@ -665,7 +665,7 @@ impl App {
         } else {
             self.agent_filter
                 .provider()
-                .map(|provider| self.icons.provider(provider).0)
+                .map(|provider| self.icons.badge(provider).0)
                 .unwrap_or_else(|| self.agent_filter.label())
         };
         let sort = match self.config.sort {
@@ -932,7 +932,7 @@ impl App {
         match &self.mode {
             Mode::Help => {
                 let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n{} ephemeral: deleted once idle\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.icons.get(Icon::Ephemeral), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.badge(Provider::Codex).0, self.icons.badge(Provider::Omp).0, self.icons.badge(Provider::Claude).0, self.icons.badge(Provider::OpenCode).0, self.icons.badge(Provider::Gemini).0, self.icons.badge(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.icons.get(Icon::Ephemeral), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let icon = |icon| self.icons.get(icon);
                 let mut legend = legend;
                 let at = legend.rfind("\n\n").unwrap_or(legend.len());
@@ -993,7 +993,7 @@ impl App {
                     View::All => String::new(),
                     View::Agents => " · agents".into(),
                     provider => {
-                        format!(" {}", self.icons.provider(provider.provider().unwrap()).0)
+                        format!(" {}", self.icons.badge(provider.provider().unwrap()).0)
                     }
                 }
             };
@@ -1308,7 +1308,7 @@ impl App {
                 continue;
             }
             if let Some((_, agent)) = self.placeholder(row) {
-                let (glyph, provider_color) = self.icons.provider(agent.provider_kind());
+                let (glyph, provider_color) = self.icons.badge(agent.provider_kind());
                 let mut badges = self.declared_badges(agent.state, agent.reason.as_deref());
                 if agent.manages {
                     badges.push_str(self.icons.get(Icon::Manager));
@@ -2098,7 +2098,7 @@ fn deletion_lines(
     }
     for (entry, topics) in &deletion.entries {
         let provider = Provider::parse(&entry.provider);
-        let (glyph, color) = icons.provider(provider);
+        let (glyph, color) = icons.badge(provider);
         // Named as the tree names it while it runs; its record can lag.
         let live = panes
             .iter()

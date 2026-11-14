@@ -1,8 +1,8 @@
 //! How a team shows on an agent's row: `[Manager]` before a manager's name,
 //! and `↳ <manager>` after a member's wherever it is not drawn beneath its
 //! manager. The name gives way before either tag does.
-use ratatui::text::Span;
 use std::collections::{HashMap, HashSet};
+use unicode_width::UnicodeWidthStr;
 
 /// The tag before a manager's name.
 pub const MANAGER_TAG: &str = "[Manager]";
@@ -14,7 +14,7 @@ const NAME_KEEPS: usize = 6;
 
 /// Cells `text` takes in a terminal.
 pub fn width(text: &str) -> usize {
-    Span::raw(text).width()
+    text.width()
 }
 
 /// `text` in `cells`, ending in `…` when cut.

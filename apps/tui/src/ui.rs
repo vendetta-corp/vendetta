@@ -37,6 +37,24 @@ const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
 /// A manager's mark: its agents are listed beneath it.
+/// A provider's glyph in its colour, as the chooser draws it.
+pub(crate) trait Badge {
+    fn badge(
+        &self,
+        provider: impl Into<Option<muxscope_protocol::Provider>>,
+    ) -> (&'static str, Color);
+}
+
+impl Badge for IconSet {
+    fn badge(
+        &self,
+        provider: impl Into<Option<muxscope_protocol::Provider>>,
+    ) -> (&'static str, Color) {
+        let (glyph, muxscope_ui_common::icons::Rgb(red, green, blue)) = self.provider(provider);
+        (glyph, Color::Rgb(red, green, blue))
+    }
+}
+
 pub(crate) const MANAGER: Color = Color::Rgb(245, 194, 231);
 /// A member tag: its manager's color, quieter than the Manager tag.
 pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
@@ -743,7 +761,7 @@ fn provider_span(
         _ => None,
     };
     large_icon.map(LargeIcon::span).unwrap_or_else(|| {
-        let (badge, color) = icons.provider(provider);
+        let (badge, color) = icons.badge(provider);
         Span::styled(format!("{badge} "), color)
     })
 }

@@ -1,8 +1,18 @@
 use muxscope_protocol::{Provider, State};
-use ratatui::style::Color;
 use std::{collections::HashSet, process::Command};
 
 pub use muxscope_protocol::Icons;
+
+/// A colour as red, green, and blue, which each client turns into its own;
+/// shown as `#RRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl std::fmt::Display for Rgb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{:02X}{:02X}{:02X}", self.0, self.1, self.2)
+    }
+}
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -151,15 +161,16 @@ impl IconSet {
         self.labels[icon as usize]
     }
 
-    pub fn provider(&self, provider: impl Into<Option<Provider>>) -> (&'static str, Color) {
+    /// A provider's glyph and its colour.
+    pub fn provider(&self, provider: impl Into<Option<Provider>>) -> (&'static str, Rgb) {
         let (icon, color) = match provider.into() {
-            Some(Provider::Codex) => (Icon::Codex, Color::Rgb(203, 166, 247)),
-            Some(Provider::Omp) => (Icon::Pi, Color::Rgb(148, 226, 213)),
-            Some(Provider::Claude) => (Icon::Claude, Color::Rgb(250, 179, 135)),
-            Some(Provider::OpenCode) => (Icon::OpenCode, Color::Rgb(205, 214, 244)),
-            Some(Provider::Gemini) => (Icon::Gemini, Color::Rgb(137, 180, 250)),
-            Some(Provider::Aider) => (Icon::Aider, Color::Rgb(166, 227, 161)),
-            None => return ("Agent", Color::Rgb(127, 132, 156)),
+            Some(Provider::Codex) => (Icon::Codex, Rgb(203, 166, 247)),
+            Some(Provider::Omp) => (Icon::Pi, Rgb(148, 226, 213)),
+            Some(Provider::Claude) => (Icon::Claude, Rgb(250, 179, 135)),
+            Some(Provider::OpenCode) => (Icon::OpenCode, Rgb(205, 214, 244)),
+            Some(Provider::Gemini) => (Icon::Gemini, Rgb(137, 180, 250)),
+            Some(Provider::Aider) => (Icon::Aider, Rgb(166, 227, 161)),
+            None => return ("Agent", Rgb(127, 132, 156)),
         };
         (self.get(icon), color)
     }

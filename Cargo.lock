@@ -2040,7 +2040,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
- "tui-term",
+ "vt100",
 ]
 
 [[package]]
@@ -2224,7 +2224,6 @@ dependencies = [
  "muxscope-protocol",
  "muxscope-tmux",
  "muxscope-ui-common",
- "ratatui",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -2251,7 +2250,6 @@ dependencies = [
  "muxscope-protocol",
  "muxscope-ui-common",
  "pulldown-cmark",
- "ratatui",
  "serde",
  "serde_json",
  "tempfile",
@@ -2518,12 +2516,11 @@ dependencies = [
  "muxscope-host",
  "muxscope-kit",
  "muxscope-protocol",
- "ratatui",
  "serde",
  "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
- "tui-term",
+ "unicode-width",
 ]
 
 [[package]]

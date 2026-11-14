@@ -1,10 +1,8 @@
 //! A pane's visible screen as styled runs of text, for clients that draw it
-//! themselves: the canvas windows of the web client. Untrusted terminal
-//! output, never kept.
-use muxscope_ui_common::preview::Preview;
+//! themselves: `screen`, which the chooser previews a machine's agent with.
+//! Untrusted terminal output, never kept.
 use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
-use tui_term::vt100;
 
 /// The most of a screen sent.
 const COLUMNS: u16 = 300;
@@ -24,15 +22,8 @@ struct Style {
 /// `{cols, rows, lines, hash}`: each row as runs `{t, fg?, bg?, b?, d?, i?,
 /// u?, v?}`, without trailing blanks.
 pub(crate) fn runs(screen: &crate::host::Screen) -> Value {
-    let preview = Preview::new(
-        &screen.text,
-        screen.width,
-        screen.height,
-        screen.cursor_x,
-        screen.cursor_y,
-        false,
-    );
-    let parsed = preview.screen();
+    let parser = parse(screen);
+    let parsed = parser.screen();
     let (rows, cols) = parsed.size();
     let (rows, cols) = (rows.min(ROWS), cols.min(COLUMNS));
     let lines: Vec<Value> = (0..rows)
@@ -105,6 +96,24 @@ pub(crate) fn runs(screen: &crate::host::Screen) -> Value {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (cols, rows, lines.to_string()).hash(&mut hasher);
     json!({"cols": cols, "rows": rows, "lines": lines, "hash": format!("{:016x}", hasher.finish())})
+}
+
+/// The captured screen in a terminal emulator. A capture holds physical
+/// rows: each is placed on its own, so a full last row never wraps and
+/// scrolls the screen up.
+fn parse(screen: &crate::host::Screen) -> vt100::Parser {
+    let height = screen.height.max(1);
+    let mut parser = vt100::Parser::new(height, screen.width.max(1), 0);
+    for (row, line) in screen
+        .text
+        .split_terminator('\n')
+        .take(usize::from(height))
+        .enumerate()
+    {
+        parser.process(format!("\x1b[{};1H", row + 1).as_bytes());
+        parser.process(line.as_bytes());
+    }
+    parser
 }
 
 /// The terminal's own palette for its first 16 colors, exact otherwise.

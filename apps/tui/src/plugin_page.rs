@@ -5,6 +5,7 @@
 //! skipped with its subtree. The viewer's filter, focus, and open lane stay
 //! here and never reach the plugin.
 use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW};
+use crate::ui::Badge as _;
 use chrono::{DateTime, Datelike, Local, Utc};
 use muxscope_kit::ui::{Filter, Page, Visible};
 use muxscope_protocol::{Provider, State};
@@ -1323,7 +1324,7 @@ impl View {
                 Style::default().fg(MUTED),
             ));
         }
-        let (badge, badge_color) = look.icons.provider(provider);
+        let (badge, badge_color) = look.icons.badge(provider);
         second.push(Span::styled(format!("{badge} "), badge_color));
         if agent["muted"] == true {
             second.push(Span::styled(
