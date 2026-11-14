@@ -261,6 +261,20 @@ extension ChatState {
     }
 }
 
+extension ChatState {
+    /// What a chat's row says under its title while its agent is in `state`,
+    /// from its newest message; nil while it holds none.
+    public func rowPreview(_ topic: String?, state: AgentState) -> String? {
+        engine.engine.rowPreview(topic: topic, state: state.rawValue)
+    }
+
+    /// The prose a message the chat shows reads aloud: a running turn's
+    /// response without its tool lines while the chat hides them.
+    public func spokenText(_ message: Message, toolCalls: Bool = true) -> String {
+        engine.engine.spokenText(topic: message.topic, id: message.id, toolCalls: toolCalls)
+    }
+}
+
 extension Message {
     /// As the engine takes it.
     var kit: KitMessage {
@@ -478,6 +492,12 @@ struct Pack {
         message.mentions = decoded(ostr())
         let rev = u64()
         message.rev = rev == 0 ? nil : rev
+        message.isOwn = bool()
+        message.offersSendAgain = bool()
+        message.resendText = ostr()
+        message.isStatus = bool()
+        message.mayBeSpoken = bool()
+        message.parts = opt { p in p.list { p in Message.Part(isStatus: p.bool(), mayBeSpoken: p.bool()) } }
         return message
     }
 }

@@ -40,9 +40,9 @@ final class ProgressTests: XCTestCase {
         return state
     }
 
-    /// What a full edit of the same message would leave.
+    /// What a full edit of the same message would leave, as the engine holds it.
     func edited(_ message: JSON, edited: Int) -> Message {
-        var expected = Message(json: message)!
+        var expected = state(message).find("t1", id: "102")!
         expected.edited = Int64(edited)
         return expected
     }

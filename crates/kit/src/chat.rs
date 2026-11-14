@@ -4,7 +4,7 @@
 //! what it changed (`Report`), so an app updates only those chats and messages
 //! in its own copy. Frames that carry no chat state (results, blobs, tasks,
 //! people) pass through for the app to read itself.
-use crate::models::{Delivery, Message, Sender, Topic};
+use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use muxscope_app_wire as wire;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -837,6 +837,37 @@ impl Chat {
 
     pub fn list(&self, k: &str) -> &[Message] {
         self.state.messages.get(k).map_or(&[], Vec::as_slice)
+    }
+
+    /// What a chat's row says under its title while its agent is in
+    /// `state`, from its newest message; none while it has none.
+    pub fn row_preview(&self, topic: Option<&str>, state: AgentState) -> Option<String> {
+        self.list(&key(topic)).last().map(|m| m.row_preview(state))
+    }
+
+    /// A message as the chat shows it: a held one, or by `id~index` one of
+    /// a running turn's responses (`Message::displayed`).
+    pub fn shown(&self, topic: Option<&str>, id: &str) -> Option<Message> {
+        if let Some(message) = self.find(topic, id) {
+            return Some(message.clone());
+        }
+        let (held, index) = id.rsplit_once('~')?;
+        let index: usize = index.parse().ok()?;
+        let message = self.find(topic, held)?;
+        let count = message.responses.as_ref().map_or(0, Vec::len);
+        (index < count).then(|| message.displayed().swap_remove(index))
+    }
+
+    /// The prose a shown message reads aloud; with `tool_calls` hidden, a
+    /// response without its tool lines, as the chat shows it.
+    pub fn spoken_text(&self, topic: Option<&str>, id: &str, tool_calls: bool) -> String {
+        let Some(mut message) = self.shown(topic, id) else {
+            return String::new();
+        };
+        if !tool_calls && message.step {
+            message.text = crate::markdown::without_tool_calls(&message.text);
+        }
+        message.spoken_text()
     }
 
     fn update(&mut self, topic: Option<&str>, id: &str, change: impl FnOnce(&mut Message)) {

@@ -642,7 +642,13 @@
    "ts": 1700000063000,
    "from": "agent",
    "format": "progress",
-   "text": ""
+   "text": "",
+   "plan": {
+    "title": "Todo",
+    "done": 0,
+    "total": 1,
+    "phases": []
+   }
   }
  ],
  "windows": [

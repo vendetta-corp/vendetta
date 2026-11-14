@@ -583,16 +583,19 @@ final class ChatStateTests: XCTestCase {
     }
 
     func testThinkingResponsesAreMarkedAndNeverSpokenOrPreviewed() {
-        let progress = Message(json: wire([
-            "id": "100", "topic": "t1", "from": "agent", "ts": 1, "format": "progress",
+        var state = loaded()
+        _ = state.apply(messageEvent(6, [
+            "id": "300", "topic": "t1", "from": "agent", "ts": 4000, "format": "progress",
             "responses": ["First reply", "Weighing the options", "Second reply"], "thinking": [1],
-        ]))!
+        ]))
+        let progress = state.find("t1", id: "300")!
         XCTAssertEqual(progress.thinking, [1])
         let rows = progress.displayed.filter { !$0.isStatus }
         XCTAssertEqual(rows.map { $0.isThinking == true }, [false, true, false])
-        XCTAssertEqual(rows[1].spokenText, "")
-        XCTAssertFalse(rows[1].mayBeSpoken)
-        XCTAssertFalse(progress.spokenText.contains("Weighing"))
+        XCTAssertEqual(rows.map(\.mayBeSpoken), [true, false, true])
+        XCTAssertEqual(progress.displayed.map(\.isStatus), [false, false, false, true])
+        XCTAssertEqual(state.spokenText(rows[1]), "")
+        XCTAssertFalse(state.spokenText(progress).contains("Weighing"))
         XCTAssertEqual(progress.preview, "Second reply")
         let thought = Message(json: wire([
             "id": "200", "topic": "t1", "from": "agent", "ts": 2, "format": "progress",
@@ -604,22 +607,21 @@ final class ChatStateTests: XCTestCase {
     }
 
     func testTurnThatOnlyThoughtReadsThinkingOnlyWhileRunning() {
-        let thought = Message(json: wire([
-            "id": "200", "topic": "t1", "from": "agent", "ts": 2, "format": "progress",
+        var state = loaded()
+        _ = state.apply(messageEvent(6, [
+            "id": "300", "topic": "t1", "from": "agent", "ts": 4000, "format": "progress",
             "responses": ["Only thinking"], "thinking": [0],
-        ]))!
-        XCTAssertTrue(thought.onlyThought)
-        XCTAssertEqual(thought.rowPreview(state: .running), "Thinking…")
+        ]))
+        XCTAssertEqual(state.rowPreview("t1", state: .running), "Thinking…")
         // Interrupted before a word: the row says the agent's state.
-        XCTAssertEqual(thought.rowPreview(state: .idle), "Ready")
-        XCTAssertEqual(thought.rowPreview(state: .exited), "Exited")
-        XCTAssertEqual(thought.displayed.first?.rowPreview(state: .idle), "Ready")
-        let said = Message(json: wire([
-            "id": "100", "topic": "t1", "from": "agent", "ts": 1, "format": "progress",
-            "responses": ["Weighing the options", "Second reply"], "thinking": [0],
-        ]))!
-        XCTAssertFalse(said.onlyThought)
-        XCTAssertEqual(said.rowPreview(state: .idle), "Second reply")
+        XCTAssertEqual(state.rowPreview("t1", state: .idle), "Ready")
+        XCTAssertEqual(state.rowPreview("t1", state: .exited), "Exited")
+        _ = state.apply(messageEvent(7, [
+            "id": "300", "topic": "t1", "from": "agent", "ts": 4000, "format": "progress",
+            "responses": ["Weighing the options", "Second reply"], "thinking": [0], "rev": 1,
+        ], type: "edit"))
+        XCTAssertEqual(state.rowPreview("t1", state: .idle), "Second reply")
+        XCTAssertNil(state.rowPreview("t9", state: .idle))
     }
 
     func testEchoBeforeSentReplacesThePlaceholder() {

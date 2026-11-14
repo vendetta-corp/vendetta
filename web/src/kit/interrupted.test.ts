@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromWire, interruptedAt, isStatus } from "./models";
+import { fromWire, interruptedAt } from "./models";
 import type * as Wire from "./wire";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from" | "ts">): Wire.Message {
@@ -18,7 +18,6 @@ describe("interruptedAt", () => {
 
   it("puts the mark of a message not shown, the working line's status, under the last one shown before it", () => {
     const marked = { ...status, interrupted: true };
-    expect(isStatus(marked)).toBe(true);
     expect([...interruptedAt([prompt, reply, marked], [prompt, reply])]).toEqual(["2"]);
   });
 

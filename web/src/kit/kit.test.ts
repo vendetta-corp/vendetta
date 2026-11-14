@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
-import { type Message, currentTool, displayed, foldingResponses, fromWire, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
+import { type Message, currentTool, displayed, foldingResponses, fromWire, groupingImages, inFlight, isFinal, isInBetween, latestLine, rowMessages, toolText } from "./models";
 import { questionCard } from "./question";
 import { type Overview, parseOverview, taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
@@ -11,6 +11,7 @@ import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention }
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
+import { engineMessage, engineState } from "../test/messages";
 
 /** A wire message with the fields every message has. */
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -98,10 +99,10 @@ describe("chat state", () => {
     let state = loaded();
     const voice = wire({ id: "300", topic: "t1", from: "owner", ts: 4000, kind: "voice", blobs: [{ id: "b1", mime: "audio/mp4", size: 3 }] });
     state = step(state, { type: "message", seq: 6, message: voice });
-    expect(preview(chat.find(state, "t1", "300")!)).toBe("Voice message");
+    expect(chat.preview(state, chat.find(state, "t1", "300")!)).toBe("Voice message");
     state = step(state, { type: "edit", seq: 7, message: { ...voice, transcript: "Fix the cache" } });
     expect(chat.find(state, "t1", "300")?.transcript).toBe("Fix the cache");
-    expect(preview(chat.find(state, "t1", "300")!)).toBe("Voice: Fix the cache");
+    expect(chat.preview(state, chat.find(state, "t1", "300")!)).toBe("🎤 Fix the cache");
     expect(chat.search(state, "cache").map((h) => h.message.id)).toEqual(["300"]);
     expect(chat.search(state, "cache", { topic: "t3" })).toEqual([]);
   });
@@ -351,18 +352,18 @@ describe("messages", () => {
   });
 
   it("shows each progress response as its own message, reading its prose", () => {
-    const progress: Message = fromWire(
-      wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], footer: { text: "Todo" } }),
-    );
+    const sent = wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], footer: { text: "Todo" } });
+    const progress: Message = engineMessage(sent);
+    const state = engineState([sent]);
     const shown = displayed(progress);
     expect(shown.map((m) => m.id)).toEqual(["9~0", "9~1", "9"]);
     expect(shown.map((m) => m.text)).toEqual(["First look", "Then a fix\n\nwith detail", ""]);
     expect(shown[0].format).toBe("markdown");
     expect(shown[0].footer).toBeUndefined();
-    expect(spoken(shown[1])).toBe("Then a fix. with detail.");
+    expect(chat.spokenText(state, shown[1])).toBe("Then a fix. with detail.");
     expect(shown[2].footer?.text).toBe("Todo");
-    expect(isStatus(shown[2])).toBe(true);
-    expect(preview(progress)).toBe("Then a fix");
+    expect(shown.map((m) => !!m.isStatus)).toEqual([false, false, true]);
+    expect(chat.preview(state, progress)).toBe("Then a fix");
     expect(displayed({ ...progress, responses: undefined, text: "No responses" })).toHaveLength(1);
   });
 
@@ -371,7 +372,7 @@ describe("messages", () => {
     const live = fromWire(wire({ id: "5", topic: "t", from: "agent", format: "progress", text: "Reading" }));
     const messages = [
       fromWire(wire({ id: "1", topic: "t", from: "owner", text: "Fix it" })),
-      ...displayed(progress).filter((m) => !isStatus(m)),
+      ...displayed(progress).slice(0, -1),
       fromWire(wire({ id: "3", topic: "t", from: "agent", format: "markdown", text: "Fixed" })),
       fromWire(wire({ id: "4", topic: "t", from: "agent", format: "styled", text: "Exited" })),
       live,

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Message, displayed, fromWire } from "../kit/models";
+import * as chat from "../kit/chatState";
+import { type Message, displayed } from "../kit/models";
+import type * as Wire from "../kit/wire";
+import { engineMessage, engineState } from "../test/messages";
 import { Speaker } from "./speech";
 import { narrationCache } from "./storage";
 
@@ -223,7 +226,7 @@ describe("Speaker and thinking", () => {
       asked.push(text);
       return new Promise(() => {});
     };
-    const turn: Message = fromWire({
+    const sent: Wire.Message = {
       id: "7",
       topic: "t",
       from: "agent",
@@ -233,14 +236,17 @@ describe("Speaker and thinking", () => {
       text: "",
       responses: ["Weighing the cache first", "Reading the logs", "Maybe the key is stale", "Found it"],
       thinking: [0, 2],
-    });
-    expect(speaker.speak(turn)).toBe(true);
+    };
+    const state = engineState([sent]);
+    const turn: Message = engineMessage(sent);
+    expect(speaker.speak(turn, chat.spokenText(state, turn))).toBe(true);
     await flush();
     expect(asked).toEqual(["Reading the logs\n\nFound it"]);
     expect(speaker.current?.text).toBe("Reading the logs. Found it.");
     const [thought] = displayed(turn);
     expect(thought.thought).toBe(true);
-    expect(speaker.speak(thought)).toBe(false);
+    expect(thought.mayBeSpoken).toBe(false);
+    expect(speaker.speak(thought, chat.spokenText(state, thought))).toBe(false);
     await flush();
     expect(asked).toHaveLength(1);
   });

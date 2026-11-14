@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
@@ -215,7 +215,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const running = info?.state === "running";
   const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking, showToolCalls)), [list, start, showThinking, showToolCalls]);
   // A turn's working state and plan live in a bar above the composer, not in the list.
-  const status = running ? [...expanded].reverse().find(isStatus) : undefined;
+  const status = running ? [...expanded].reverse().find((m) => m.isStatus) : undefined;
   // When this device first saw the turn run, for the working line's elapsed time.
   const [seen, setSeen] = useState(() => Date.now());
   useEffect(() => {
@@ -232,7 +232,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     return () => clearInterval(timer);
   }, [resumable, expanded.length]);
   const simpleLine = simple && info ? simpleWorking(info.state, expanded, now) : undefined;
-  const separate = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);
+  const separate = useMemo(() => groupingImages(expanded.filter((m) => !m.isStatus)), [expanded]);
   // Each resolved question reads as one line, its pages and typed replies inside.
   const messages = useMemo(() => groupingQuestions(separate), [separate]);
   const gallery = useMemo(() => chatMedia(list, topic), [list, topic]);

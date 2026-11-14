@@ -2,7 +2,7 @@
 import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, resendText, senderName, spoken, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
 import { photoLink } from "../kit/mentions";
 import { type ViewerItem, openMedia } from "../model/viewer";
@@ -11,6 +11,7 @@ import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { UNCONFIRMED, store, useApp } from "../model/store";
+import * as chat from "../kit/chatState";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu, StepTimeline } from "./common";
 import { type LinkHandler, linkified, Markdown, mentionLinked, mentionMarkdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid, UploadProgress } from "./Media";
@@ -36,7 +37,7 @@ function isPage(blob: Blob) {
 /** A dropped prompt again, as a new message: a marked one whole, with its pictures and clips. */
 function resendDropped(message: Message) {
   if (message.marks?.length) void resendMarked(message);
-  else store.send(resendText(message), message.topic);
+  else store.send(message.resendText ?? "", message.topic);
 }
 
 /** What the agent did with a prompt Muxscope accepted: waiting, read, or dropped, with Resend while the chat takes input. */
@@ -56,7 +57,7 @@ function ReceiptMark({ message }: { message: Message }) {
         </span>
       );
     case "dropped": {
-      const text = resendText(message);
+      const text = message.resendText;
       return (
         <span className="receipt receipt--dropped">
           <AlertCircle size={12} aria-hidden /> Not delivered
@@ -100,7 +101,7 @@ export function DeliveryMark({ message }: { message: Message }) {
       return <RejectedMark message={message} />;
     case "failed":
       // Refused for its machine: the worker's sentence says why, and sending again would not help.
-      if (message.refusal) {
+      if (!message.offersSendAgain) {
         return (
           <span className="failed-mark is-refused" role="status">
             <AlertCircle size={13} aria-hidden />
@@ -170,7 +171,7 @@ function RejectedMark({ message }: { message: Message }) {
         {voice && "Refused"}
       </button>
       {/* A refused voice note is not typed again as text is: it offers to go once more. */}
-      {voice && (
+      {voice && message.offersSendAgain && (
         <button type="button" className="failed-mark refused__retry" onClick={() => store.resend(message)} title="Send again">
           Retry
         </button>
@@ -180,7 +181,7 @@ function RejectedMark({ message }: { message: Message }) {
           <span className="refused__title">Not taken</span>
           <span className="refused__reason">{message.reason?.trim() || REFUSED}</span>
           {/* Any refusal can go again, as on iOS; one refused for its machine says why instead. */}
-          {!message.refusal && (
+          {message.offersSendAgain && (
             <Button
               size="sm"
               variant="secondary"
@@ -255,8 +256,7 @@ function FailedMark({ message }: { message: Message }) {
 }
 
 export function ReplyQuote({ message, onClick }: { message: Message; onClick?: () => void }) {
-  const text = message.transcript ?? message.text;
-  const short = spoken(message) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : message.kind === "video" ? "Video" : "Message");
+  const short = useApp((s) => chat.preview(s.state, message)) || "Message";
   return (
     <button type="button" className="reply-quote" onClick={onClick} disabled={!onClick}>
       <span className="reply-quote__who">{senderName(message)}</span>
@@ -519,14 +519,16 @@ export const MessageRow = memo(function MessageRow({
   /** The row its menu stays with while replies move it. */
   const rowRef = useRef<HTMLDivElement>(null);
   // A dropped prompt is sent again, as a new message, only while the chat takes one.
-  const resendable = useApp((s) => message.receipt === "dropped" && (!!resendText(message) || !!message.marks?.length) && takesPrompt(s, message.topic));
+  const resendable = useApp((s) => message.receipt === "dropped" && (!!message.resendText || !!message.marks?.length) && takesPrompt(s, message.topic));
   // A prompt someone else sent is not the owner's: no band, delivery, receipt, or Resend.
   const origin = message.from === "owner" ? message.origin : undefined;
-  const owner = message.from === "owner" && !origin;
+  const owner = !!message.isOwn;
   const card = message.format === "question" ? questionCard(message) : undefined;
   const approval = owner ? undefined : cardOf(message.approval);
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
-  const canListen = !owner && !!spoken(message);
+  const canListen = !!message.mayBeSpoken;
+  // Read aloud as the chat shows it: without its tool lines while the chat hides them.
+  const listen = () => store.speaker.speak(message, chat.spokenText(store.state, message, store.showToolCalls && !store.simple));
   const markable = message.blobs.find((b) => markableItems(message.topic, b.id))?.id;
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
@@ -569,7 +571,7 @@ export const MessageRow = memo(function MessageRow({
 
   const items: MenuItem[] = [
     { label: "Reply", icon: <CornerUpLeft size={15} />, onSelect: () => onReply?.(message), disabled: !onReply },
-    ...(canListen ? [{ label: "Listen", icon: <Volume2 size={15} />, onSelect: () => store.speaker.speak(message) }] : []),
+    ...(canListen ? [{ label: "Listen", icon: <Volume2 size={15} />, onSelect: listen }] : []),
     ...(message.text
       ? [
           { label: "Open in reader", icon: <ScrollText size={15} />, onSelect: () => onRead?.(message), disabled: !onRead },
@@ -582,11 +584,11 @@ export const MessageRow = memo(function MessageRow({
     // An agent's photos, videos, and sounds: the reply they came in opens in Marks.
     // The owner's own videos too, as Muxscope keeps them like an agent's.
     ...((!owner || message.blobs.some(isVideo)) && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
-    ...(message.delivery === "failed" && message.refusal
+    ...(message.delivery === "failed" && !message.offersSendAgain
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"
       ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
-      : message.delivery === "rejected"
+      : message.offersSendAgain
         ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }]
         : []),
   ];
@@ -665,7 +667,7 @@ export const MessageRow = memo(function MessageRow({
             </button>
           )}
           {canListen && (
-            <button type="button" className="icon-button" onClick={() => store.speaker.speak(message)} aria-label="Listen" title="Listen">
+            <button type="button" className="icon-button" onClick={listen} aria-label="Listen" title="Listen">
               <Volume2 size={15} />
             </button>
           )}

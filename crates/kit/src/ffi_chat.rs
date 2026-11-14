@@ -124,7 +124,10 @@ pub struct KitMessage {
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
 /// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
-/// `marks`, `spoken`, and `mentions` as their JSON. MuxscopeKit's `Pack` reads it.
+/// `marks`, `spoken`, and `mentions` as their JSON. After `rev`, what the kit works
+/// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
+/// `may_be_spoken`, and, for a running turn's, the last two of each message
+/// `displayed` shows of it. MuxscopeKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
 impl Pack {
@@ -250,6 +253,19 @@ impl Pack {
         self.json(m.spoken.as_ref());
         self.json(m.mentions.as_ref());
         self.0.extend_from_slice(&m.rev.to_le_bytes());
+        // What the kit works out of it.
+        self.bool(m.is_own());
+        self.bool(m.offers_send_again());
+        self.ostr(m.resend_text().as_deref());
+        self.bool(m.is_status());
+        self.bool(m.may_be_spoken());
+        let parts = m.responses.as_ref().is_some_and(|list| !list.is_empty());
+        self.opt(parts.then(|| m.shown_facts()), |p, list| {
+            p.list(&list, |p, part| {
+                p.bool(part.is_status);
+                p.bool(part.may_be_spoken);
+            })
+        });
     }
 }
 
@@ -763,6 +779,19 @@ impl ChatEngine {
 
     pub fn load_chat(&self, key: String, json: String) -> bool {
         self.with(|chat| chat.load_chat(&key, &json))
+    }
+
+    /// What a chat's row says under its title while its agent is in `state`;
+    /// none while the chat holds no messages.
+    pub fn row_preview(&self, topic: Option<String>, state: String) -> Option<String> {
+        let state = crate::models::AgentState::parse(&state);
+        self.with(|chat| chat.row_preview(topic.as_deref(), state))
+    }
+
+    /// The prose a message the chat shows reads aloud, by its ID or a
+    /// running turn's response's `id~index`.
+    pub fn spoken_text(&self, topic: Option<String>, id: String, tool_calls: bool) -> String {
+        self.with(|chat| chat.spoken_text(topic.as_deref(), &id, tool_calls))
     }
 }
 

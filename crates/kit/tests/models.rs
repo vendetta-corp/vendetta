@@ -64,7 +64,7 @@ fn messages_read_and_derive_as_on_ios() {
             .collect();
         let derived = json!({
             "preview": message.preview(), "rowPreview": rows, "onlyThought": message.only_thought(),
-            "latestLine": message.latest_line(), "isBlank": message.is_blank(),
+            "latestLine": models::latest_line(message.responses.as_ref().and_then(|list| list.last()).unwrap_or(&message.text)), "isBlank": message.is_blank(),
             "imagesOnly": message.is_images_only(), "inBetween": message.is_in_between(),
             "final": message.is_final(), "status": message.is_status(), "resendText": message.resend_text(),
             "offersSendAgain": message.offers_send_again(), "mayBeSpoken": message.may_be_spoken(),
@@ -78,6 +78,16 @@ fn messages_read_and_derive_as_on_ios() {
                 "tracks": models::tracks(b).iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         });
+        // What the engine reports of each shown message, worked out without making them.
+        let facts: Vec<models::Shown> = message
+            .displayed()
+            .iter()
+            .map(|m| models::Shown {
+                is_status: m.is_status(),
+                may_be_spoken: m.may_be_spoken(),
+            })
+            .collect();
+        assert_eq!(message.shown_facts(), facts, "{id}");
         for (key, value) in derived.as_object().unwrap() {
             let expected = if key == "displayed" {
                 Value::from(

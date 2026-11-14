@@ -1,5 +1,5 @@
 // Reading responses aloud, and hands-free voice mode.
-import { type AgentState, type Message, said, spoken } from "../kit/models";
+import { type AgentState, type Message, said } from "../kit/models";
 import { Recorder, type VoiceNote } from "./recorder";
 import { narrationCache } from "./storage";
 
@@ -62,9 +62,8 @@ export class Speaker {
     return this.current?.id === id;
   }
 
-  /** Reads a message's response, without code, tables, or markup. */
-  speak(message: Message): boolean {
-    const text = spoken(message);
+  /** Reads a message's response, without code, tables, or markup: `text`, what the chat state says it reads aloud. */
+  speak(message: Message, text: string): boolean {
     if (!text) return false;
     // The server reads the reply whole, or only its prose; the browser's voice reads the prose. Thinking is never read.
     const whole = message.responses?.length ? said(message).join("\n\n") : message.text;
@@ -352,6 +351,8 @@ export type VoicePhase = "listening" | "sending" | "waiting" | "speaking" | "pau
 export interface VoiceHost {
   sendVoice(topic: string | undefined, note: VoiceNote): void;
   agentState(topic: string | undefined): AgentState | undefined;
+  /** What a message reads aloud. */
+  spokenText(message: Message): string;
   toast(text: string, error?: boolean): void;
 }
 
@@ -490,7 +491,7 @@ export class VoiceMode {
       this.speaker.speakText(message.id, this.topic, "The agent has a question for you on screen.");
       this.set("needsScreen");
     } else if (message.format !== "progress") {
-      if ((this.phase === "waiting" || this.phase === "speaking") && this.speaker.speak(message)) this.set("speaking");
+      if ((this.phase === "waiting" || this.phase === "speaking") && this.speaker.speak(message, this.host.spokenText(message))) this.set("speaking");
     }
   }
 

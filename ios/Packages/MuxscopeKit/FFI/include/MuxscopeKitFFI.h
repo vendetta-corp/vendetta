@@ -332,6 +332,11 @@ RustBuffer uniffi_muxscope_kit_fn_method_chatengine_mark_read(void*_Nonnull ptr,
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_remove(void*_Nonnull ptr, RustBuffer topic, RustBuffer ids, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROW_PREVIEW
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROW_PREVIEW
+RustBuffer uniffi_muxscope_kit_fn_method_chatengine_row_preview(void*_Nonnull ptr, RustBuffer topic, RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SAVE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SAVE_CHAT
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_save_chat(void*_Nonnull ptr, RustBuffer key, RustCallStatus *_Nonnull out_status
@@ -340,6 +345,11 @@ RustBuffer uniffi_muxscope_kit_fn_method_chatengine_save_chat(void*_Nonnull ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SAVE_META
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SAVE_META
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_save_meta(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SPOKEN_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SPOKEN_TEXT
+RustBuffer uniffi_muxscope_kit_fn_method_chatengine_spoken_text(void*_Nonnull ptr, RustBuffer topic, RustBuffer id, int8_t tool_calls, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_UPSERT
@@ -467,6 +477,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_kit_constants(RustCallStatus *_Nonnull ou
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_KIT_VERSION
 RustBuffer uniffi_muxscope_kit_fn_func_kit_version(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LATEST_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LATEST_LINE
+RustBuffer uniffi_muxscope_kit_fn_func_latest_line(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_LOGIN_SOURCE_LINE
@@ -894,11 +909,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_slash_source_label(RustBuffer source, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SLASH_TYPING
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SLASH_TYPING
 RustBuffer uniffi_muxscope_kit_fn_func_slash_typing(RustBuffer text, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SPEAKABLE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SPEAKABLE
-RustBuffer uniffi_muxscope_kit_fn_func_speakable(RustBuffer markdown, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ADDED_HINT
@@ -1560,6 +1570,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_kit_version(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LATEST_LINE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LATEST_LINE
+uint16_t uniffi_muxscope_kit_checksum_func_latest_line(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_SOURCE_LINE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_LOGIN_SOURCE_LINE
 uint16_t uniffi_muxscope_kit_checksum_func_login_source_line(void
@@ -2070,12 +2086,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_slash_typing(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SPEAKABLE
-uint16_t uniffi_muxscope_kit_checksum_func_speakable(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_ADDED_HINT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_ADDED_HINT
 uint16_t uniffi_muxscope_kit_checksum_func_subtitle_added_hint(void
@@ -2436,6 +2446,12 @@ uint16_t uniffi_muxscope_kit_checksum_method_chatengine_remove(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROW_PREVIEW
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROW_PREVIEW
+uint16_t uniffi_muxscope_kit_checksum_method_chatengine_row_preview(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_CHAT
 uint16_t uniffi_muxscope_kit_checksum_method_chatengine_save_chat(void
@@ -2445,6 +2461,12 @@ uint16_t uniffi_muxscope_kit_checksum_method_chatengine_save_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_META
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_META
 uint16_t uniffi_muxscope_kit_checksum_method_chatengine_save_meta(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_SPOKEN_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_SPOKEN_TEXT
+uint16_t uniffi_muxscope_kit_checksum_method_chatengine_spoken_text(void
     
 );
 #endif

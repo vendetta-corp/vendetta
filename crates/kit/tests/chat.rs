@@ -125,3 +125,53 @@ fn server_fixtures_leave_the_state_ios_left() {
     }
     assert!(count > 0);
 }
+
+#[test]
+fn the_engine_words_what_its_chats_show() {
+    use muxscope_kit::models::{AgentState, Message};
+    let mut chat = Chat::new();
+    assert_eq!(chat.row_preview(Some("t1"), AgentState::Idle), None);
+    let turn = json!({
+        "id": "120", "topic": "t1", "from": "agent", "ts": 1_700_001_200_000_i64, "kind": "text",
+        "format": "progress", "text": "", "rev": 0,
+        "responses": ["Let me look.\n⏺ Bash(ls)\nFound it.", "Weighing it", "Fixed."], "thinking": [1],
+    });
+    chat.upsert_all(vec![Message::from_json(turn).unwrap()]);
+    assert_eq!(
+        chat.row_preview(Some("t1"), AgentState::Idle).as_deref(),
+        Some("Fixed.")
+    );
+    // A turn's responses by `id~index`: thinking reads nothing, and with tool
+    // calls hidden a response reads without its tool lines.
+    assert_eq!(
+        chat.spoken_text(Some("t1"), "120~0", true),
+        "Let me look. ⏺ Bash(ls) Found it."
+    );
+    assert_eq!(
+        chat.spoken_text(Some("t1"), "120~0", false),
+        "Let me look. Found it."
+    );
+    assert_eq!(chat.spoken_text(Some("t1"), "120~1", true), "");
+    assert_eq!(
+        chat.spoken_text(Some("t1"), "120", true),
+        "Let me look. ⏺ Bash(ls) Found it. Fixed."
+    );
+    assert_eq!(chat.spoken_text(Some("t1"), "120~3", true), "");
+    assert_eq!(
+        chat.shown(Some("t1"), "120~2").map(|m| m.text).as_deref(),
+        Some("Fixed.")
+    );
+    let thought = json!({
+        "id": "121", "topic": "t1", "from": "agent", "ts": 1_700_001_300_000_i64, "kind": "text",
+        "format": "progress", "text": "", "rev": 0, "responses": ["Weighing it"], "thinking": [0],
+    });
+    chat.upsert_all(vec![Message::from_json(thought).unwrap()]);
+    assert_eq!(
+        chat.row_preview(Some("t1"), AgentState::Running).as_deref(),
+        Some("Thinking…")
+    );
+    assert_eq!(
+        chat.row_preview(Some("t1"), AgentState::Idle).as_deref(),
+        Some("Ready")
+    );
+}

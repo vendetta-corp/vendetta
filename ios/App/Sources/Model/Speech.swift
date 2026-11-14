@@ -67,10 +67,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     func isSpeaking(_ id: String) -> Bool { current?.id == id }
 
-    /// Reads a message's response, without code, tables, or markup.
+    /// Reads a message's response, without code, tables, or markup: `text`,
+    /// what the chat state says it reads aloud.
     @discardableResult
-    func speak(_ message: Message) -> Bool {
-        let text = message.spokenText
+    func speak(_ message: Message, text: String) -> Bool {
         guard !text.isEmpty else { return false }
         // The server reads the reply whole, or only its prose; the phone's voice reads the prose.
         let whole = message.responses.map { $0.joined(separator: "\n\n") } ?? message.text
@@ -532,7 +532,8 @@ final class VoiceMode {
             speaker.speak(id: message.id, topic: topic, text: "The agent has a question for you on screen.")
             phase = .needsScreen
         case .markdown, .plain, .styled:
-            guard phase == .waiting || phase == .speaking, speaker.speak(message) else { return }
+            let text = model?.state.spokenText(message) ?? ""
+            guard phase == .waiting || phase == .speaking, speaker.speak(message, text: text) else { return }
             phase = .speaking
         case .progress:
             break

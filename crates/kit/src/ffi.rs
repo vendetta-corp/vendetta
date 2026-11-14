@@ -39,11 +39,6 @@ pub fn project_color_name(color: u32) -> String {
     crate::colors::project_color_name(color).to_owned()
 }
 
-#[uniffi::export]
-pub fn speakable(markdown: String) -> String {
-    crate::speakable::speakable(&markdown)
-}
-
 /// One tool-call line's tool and what it was given.
 #[derive(uniffi::Record)]
 pub struct ToolCallParts {
@@ -584,6 +579,13 @@ pub fn timer_clock(seconds: i64) -> String {
 #[uniffi::export]
 pub fn timer_widest(seconds: i64) -> String {
     crate::models::timer_widest(seconds)
+}
+
+/// The newest line of a message's newest response, or else its text, as plain
+/// text: what a working agent is on.
+#[uniffi::export]
+pub fn latest_line(text: String) -> String {
+    crate::models::latest_line(&text)
 }
 
 /// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.

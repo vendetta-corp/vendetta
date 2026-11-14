@@ -50,13 +50,8 @@ final class KitBenchmarkTests: XCTestCase {
         print("benchmark reply \(reply.utf8.count) B; chat \(chat.count) messages, \(chat.reduce(0) { $0 + $1.utf8.count }) B")
         Bench.time("Markdown.blocks, 5.5 KB reply") { keep(Markdown.blocks(reply)) }
         Bench.time("Markdown.blocks, 60-message chat") { for text in chat { keep(Markdown.blocks(text)) } }
-        Bench.time("Speakable.text, 5.5 KB reply") { keep(Speakable.text(reply)) }
-        Bench.time("Speakable.text, 60-message chat") { for text in chat { keep(Speakable.text(text)) } }
         Self.each("Markdown.blocks, one-line message", count: 10_000) {
             for _ in 0..<10_000 { keep(Markdown.blocks("Done: the **build** passes.")) }
-        }
-        Self.each("Speakable.text, one-line message", count: 10_000) {
-            for _ in 0..<10_000 { keep(Speakable.text("Done: the **build** passes.")) }
         }
     }
 

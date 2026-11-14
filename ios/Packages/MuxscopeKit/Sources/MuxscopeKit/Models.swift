@@ -540,8 +540,29 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var rev: UInt64?
     public var revision: UInt64 { rev ?? 0 }
 
+    // What the kit works out of it, as the engine reports it.
+
     /// Sent by the owner from this or another app, rather than in their place.
-    public var isOwn: Bool { from == .owner && origin == nil }
+    public var isOwn = false
+    /// Whether a send that failed or was refused offers Send again: never one
+    /// the worker refused for a project machine, which says why instead.
+    public var offersSendAgain = false
+    /// What sending a dropped prompt again sends, as a new message: its text,
+    /// or a voice note's transcript; nil when there is none.
+    public var resendText: String?
+    /// The status and plan that remain of progress once its responses are shown.
+    public var isStatus = false
+    /// Whether it may have prose to read aloud, for views that ask on every
+    /// redraw; `ChatState.spokenText` derives it.
+    public var mayBeSpoken = false
+    /// A running turn's: `isStatus` and `mayBeSpoken` of each message
+    /// `displayed` shows of it, in order.
+    public var parts: [Part]?
+
+    public struct Part: Codable, Equatable, Sendable {
+        public var isStatus: Bool
+        public var mayBeSpoken: Bool
+    }
 
     public var isHistory: Bool { history == true }
 
@@ -561,23 +582,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// The agent's final reply, the one that notifies; only finals are Markdown.
     public var isFinal: Bool { from == .agent && format == .markdown && step != true }
 
-    /// The prose an agent's text reads aloud, if any, derived when it is read:
-    /// of its text, or of each response of a running turn.
-    public var spokenText: String {
-        guard from == .agent, kind == .text else { return "" }
-        // Thinking is the agent's own, never read aloud.
-        guard isThinking != true else { return "" }
-        let parts = format == .progress ? spoken(responses ?? []) : [text]
-        return parts.map(Speakable.text).filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    /// Whether it may have prose to read aloud, without deriving it as
-    /// `spokenText` does, for views that ask on every redraw.
-    public var mayBeSpoken: Bool {
-        guard from == .agent, kind == .text, isThinking != true else { return false }
-        return format == .progress ? spoken(responses ?? []).contains { !$0.isEmpty } : !text.isEmpty
-    }
-
     /// Responses without the agent's thinking.
     func spoken(_ parts: [String]) -> [String] {
         parts.enumerated().filter { thinking?.contains($0.offset) != true }.map(\.element)
@@ -586,16 +590,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var webLinks: [URL] { (links ?? []).compactMap(URL.init(string:)) }
 
     /// The newest line it says, as plain text: what a working agent is on.
-    public var latestLine: String {
-        // Quoted reasoning counts too, without its quote marks.
-        let lines = (responses?.last ?? text).split(whereSeparator: \.isNewline).map {
-            $0.drop { $0 == ">" || $0 == " " }
-        }
-        let line = lines.last { !$0.isEmpty } ?? ""
-        return Self.linkLabels(String(line)).replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "`", with: "")
-            .trimmingCharacters(in: .whitespaces)
-    }
+    public var latestLine: String { MuxscopeKit.latestLine(text: responses?.last ?? text) }
 
     /// How the chat shows this message. Each response of a running turn
     /// becomes its own agent message, like the agent's own interface,
@@ -617,14 +612,23 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             response.step = true
             // An interrupted turn is marked once, after its last response.
             response.interrupted = index == responses.count - 1 ? interrupted : nil
+            response.part(parts.flatMap { index < $0.count ? $0[index] : nil })
             shown.append(response)
         }
         var status = self
         status.text = ""
         status.responses = nil
         status.interrupted = nil
+        status.part(parts?.last)
         shown.append(status)
         return shown
+    }
+
+    /// Takes what the engine said of it as one of the messages `displayed` shows.
+    private mutating func part(_ part: Part?) {
+        isStatus = part?.isStatus ?? false
+        mayBeSpoken = part?.mayBeSpoken ?? false
+        parts = nil
     }
 
     /// The shown messages an "Interrupted" mark goes under: each interrupted
@@ -723,9 +727,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// The status and plan that remain of progress once its responses are shown.
-    public var isStatus: Bool { format == .progress && text.isEmpty }
-
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,
         text: String, format: MessageFormat = .plain, bold: [[Int]] = [], footer: Styled? = nil,
@@ -812,20 +813,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// Whether a send that failed or was refused offers Send again: never one
-    /// the worker refused for a project machine, which says why instead.
-    public var offersSendAgain: Bool {
-        (delivery == .failed || delivery == .rejected) && refusal == nil
-    }
-
-    /// What sending a dropped prompt again sends, as a new message: its text,
-    /// or a voice note's transcript; nil when there is none.
-    public var resendText: String? {
-        let text = kind == .voice ? transcript ?? "" : text
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
     /// A message frame's payload, when it is one.
     public init?(json: JSON) {
         if let wire = try? json.decode(WireMessage.self) {
@@ -875,22 +862,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
                 .replacingOccurrences(of: "`", with: "")
                 .trimmingCharacters(in: .whitespaces)
         }
-    }
-
-    /// Whether a message, or a turn, has said nothing but its thinking.
-    public var onlyThought: Bool {
-        kind == .text && (isThinking == true || responses.map { !$0.isEmpty && spoken($0).isEmpty } == true)
-    }
-
-    /// What a chat's row says under its title while the agent is in `state`:
-    /// a turn that only thought reads "Thinking…" while the agent runs, and
-    /// the agent's state once it stopped without a word, as after an interrupt.
-    public func rowPreview(state: AgentState) -> String {
-        if state != .running && onlyThought { return state.label }
-        let shown = preview
-        if !shown.isEmpty { return shown }
-        // A turn that has only called tools says the newest call, without its mark.
-        return ToolCalls.newest(in: responses.map { spoken($0).last ?? "" } ?? text) ?? ""
     }
 
     /// Markdown links as their labels, as a one-line preview shows them.

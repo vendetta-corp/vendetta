@@ -158,12 +158,4 @@ final class ReceiptTests: XCTestCase {
         _ = state.apply(messageEvent(5, owner("2", ["client_id": "c1", "text": "Then deploy", "receipt": "dropped"]), type: "edit"))
         XCTAssertEqual(state.sent(clientId: "c1", in: "t1")?.receipt, .dropped)
     }
-
-    func testADroppedPromptResendsItsTextOrItsVoiceNotesTranscript() {
-        XCTAssertEqual(Message(id: "1", topic: "t", from: .owner, ts: 1, text: "  Ship it \n").resendText, "Ship it")
-        var voice = Message(id: "2", topic: "t", from: .owner, ts: 1, kind: .voice, text: "")
-        XCTAssertNil(voice.resendText, "nothing to send before its transcription")
-        voice.transcript = "Check the logs"
-        XCTAssertEqual(voice.resendText, "Check the logs")
-    }
 }

@@ -28,11 +28,6 @@ pub fn project_color_name(color: u32) -> String {
     crate::colors::project_color_name(color).to_owned()
 }
 
-#[wasm_bindgen]
-pub fn speakable(markdown: &str) -> String {
-    crate::speakable::speakable(markdown)
-}
-
 /// One tool-call line (`⏺ Bash(cargo test)`) as `[name, detail?]`; none for any other line.
 #[wasm_bindgen(js_name = toolCallLine)]
 pub fn tool_call_line(line: &str) -> Option<Vec<String>> {
@@ -542,6 +537,13 @@ pub fn elapsed_text(seconds: f64) -> String {
 #[wasm_bindgen(js_name = timerClock)]
 pub fn timer_clock(seconds: f64) -> String {
     crate::models::timer_clock(seconds as i64)
+}
+
+/// The newest line of a message's newest response, or else its text, as plain
+/// text: what a working agent is on.
+#[wasm_bindgen(js_name = latestLine)]
+pub fn latest_line(text: &str) -> String {
+    crate::models::latest_line(text)
 }
 
 /// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
