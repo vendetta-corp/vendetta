@@ -56,7 +56,7 @@ libc.workspace = true
 muxscope-host = { path = "crates/host" }
 muxscope-media = { path = "crates/media" }
 muxscope-kit = { path = "crates/kit" }
-muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
+muxscope-protocol = { path = "crates/protocol" }
 muxscope-schedule = { path = "crates/schedule" }
 muxscope-ui-common = { path = "crates/ui-common" }
 png.workspace = true
