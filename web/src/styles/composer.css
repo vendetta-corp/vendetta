@@ -334,10 +334,6 @@
   user-select: none;
   -webkit-user-select: none;
 }
-.send-button.is-queue {
-  background: var(--color-paper-3);
-  color: var(--color-ink);
-}
 /* Nothing to send yet, where no voice note stands in: quiet until something is typed. */
 .send-button:disabled {
   background: var(--color-paper-3);

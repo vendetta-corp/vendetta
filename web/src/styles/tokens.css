@@ -55,7 +55,6 @@
   --measure: 780px;
 
   /* The quiet look (REDESIGN-SPEC.md): type, row metrics, and motion, the same names as iOS's Quiet. */
-  --q-title: 1.625rem;
   --q-big: 2.125rem;
   --q-numeral: 3rem;
   --q-heading: var(--text-lg);
@@ -69,13 +68,9 @@
   --q-gutter: 16px;
   --q-row-pad: 8px;
   --q-line-gap: 2px;
-  --q-glyph: 16px;
   --q-mark: 36px;
   --q-mark-gap: 12px;
-  --q-glyph-gap: 10px;
-  --q-row-1: 36px;
   --q-row-2: 52px;
-  --q-row-3: 64px;
   --q-task-row: 36px;
   --q-section-above: 20px;
   --q-section-below: 6px;
@@ -123,7 +118,6 @@
   --color-accent-2: var(--tone-alarm);
   --color-live: var(--tone-live);
   --color-error: var(--tone-alarm);
-  --color-success: var(--tone-live);
 
   --fill-low: var(--tone-live);
   --fill-mid: var(--tone-ask);
@@ -147,7 +141,6 @@
 
   --color-photo-scrim: oklch(10% 0.004 264 / 0.6);
   --color-photo-ink: oklch(97% 0.002 264);
-  --color-gallery: oklch(7% 0.004 264 / 0.96);
   --color-gallery-ink: oklch(94% 0.003 264);
   --color-gallery-hover: oklch(100% 0 0 / 0.08);
 
@@ -163,7 +156,6 @@
   --accent-orange: oklch(70% 0.16 55);
   --accent-green: oklch(70% 0.15 150);
   --accent-graphite: oklch(70% 0.012 264);
-  --accent-theme: var(--color-ink);
   --accent-l: 78%;
   --owner-l: 25%;
   --owner-edge-l: 34%;

@@ -383,9 +383,6 @@ li.file-info__pending .file-info__detail {
 .stop-button > svg {
   display: block;
 }
-.composer__queue {
-  flex: none;
-}
 /* A turn this device interrupted: said under it, quietly. */
 .interrupted-mark {
   display: flex;

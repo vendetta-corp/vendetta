@@ -231,10 +231,6 @@
   flex-wrap: wrap;
   width: 100%;
 }
-.launch-choices__note {
-  grid-column: 2;
-  margin: 0;
-}
 .launch-choices__text {
   margin: 0;
   padding-top: 6px;
