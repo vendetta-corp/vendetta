@@ -372,7 +372,7 @@ export class AppStore {
     return undefined;
   });
   drafts: Record<string, string> = readLocal("drafts", {});
-  /** What each chat's draft has attached, as the chat list names it ("Photo", "2 files"); the attachments are on this device. */
+  /** What each chat's draft has attached, as the chat list names it ("2 attachments"); the attachments are on this device. */
   draftMedia: Record<string, string> = readLocal("draftMedia", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
@@ -1556,7 +1556,7 @@ export class AppStore {
   setDraftAttachments(attachments: Outgoing[], topic?: string) {
     const k = chat.key(topic);
     void draftAttachments.save(k, attachments);
-    const label = draftAttachmentsLabel(attachments.map((a) => a.kind));
+    const label = draftAttachmentsLabel(attachments.length);
     if (this.draftMedia[k] === label) return;
     const media = { ...this.draftMedia };
     if (label) media[k] = label;

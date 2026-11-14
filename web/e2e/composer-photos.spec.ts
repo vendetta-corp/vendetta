@@ -35,12 +35,12 @@ test("a draft's attachments stay on the device until the message is sent", async
   await open(page, "#/topic/t5");
   await library(page).setInputFiles({ name: "a.png", mimeType: "image/png", buffer: await png(page, 40, 30) });
   await expect(tray(page)).toHaveCount(1);
-  // Leaving the chat keeps it: the list says the draft has a photo.
+  // Leaving the chat keeps it: the list says the draft has an attachment.
   await row(page, "Fix the HUD resize").click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
   await expect(tray(page)).toHaveCount(0);
   const t5 = row(page, "Product photos");
-  await expect(t5.locator(".row__subtitle")).toHaveText("Draft: Photo");
+  await expect(t5.locator(".row__subtitle")).toHaveText("Draft: 1 attachment");
   await t5.click();
   await expect(tray(page)).toHaveCount(1);
   // So does a reload, with the text typed beside it.
