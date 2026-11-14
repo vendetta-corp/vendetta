@@ -179,12 +179,11 @@ def main():
             print('PASS an untrusted file marks its project and the preview says why')
 
             # The dashboard's page lists the file among what needs the owner,
-            # and Enter on its notice shows its info.
+            # and opens on its notice: Enter shows its info.
             key('w')
             wait_for(lambda: 'muxscope.toml waits for you to trust its folder' in screen(),
                      'the overview did not list the project file')
             show('overview, a file waiting for trust')
-            key('Down')
             key('Enter')
             wait_for(lambda: "shop's muxscope.toml" in screen() and 'Folder' in screen(),
                      'Enter in the overview did not show the file')

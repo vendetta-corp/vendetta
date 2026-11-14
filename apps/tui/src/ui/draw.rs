@@ -529,6 +529,10 @@ impl App {
             return;
         }
         // Beneath the schedules and tasks it opens, which return to it.
+        // Selected from the frame after its first, which says what it drew.
+        if let Some(screen) = self.overview.as_mut() {
+            screen.settle();
+        }
         if let Some(screen) = &self.overview {
             let status = if !self.error.is_empty() {
                 Some((crate::machines_ui::refusal(&self.error), true))

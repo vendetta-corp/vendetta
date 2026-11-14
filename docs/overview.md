@@ -14,7 +14,8 @@ team, and notices list schedules that failed and project files that wait on
 you. Along the bottom, the strip shows the next scheduled runs and today's
 tasks. Below 100 columns, one lane shows at a time under tabs with their counts.
 
-Other plugins' pages sit beside the overview as tabs along the top.
+Other plugins' pages sit beside the overview as tabs along the top. A page opens on
+its first card, else its first notice.
 
 | Key | Action |
 |---|---|

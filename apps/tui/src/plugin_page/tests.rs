@@ -335,7 +335,7 @@ fn times_are_worded_as_the_chooser_words_them() {
 }
 
 #[test]
-fn with_no_cards_the_first_key_selects_a_notice_before_a_button() {
+fn with_no_cards_a_notice_is_selected_before_a_button() {
     let mut page = dashboard();
     for lane in ["lane:needs", "lane:working"] {
         page.nodes.get_mut(lane).unwrap()["children"] = json!([]);
@@ -344,4 +344,17 @@ fn with_no_cards_the_first_key_selects_a_notice_before_a_button() {
     screen(&view, 140, 30);
     step(&mut view, Direction::Down);
     assert_eq!(view.focus.as_deref(), Some("notice:a"));
+}
+
+#[test]
+fn a_drawn_page_opens_on_its_first_card_and_keeps_a_selection() {
+    let mut view = View::new(dashboard(), Filter::default());
+    view.settle();
+    assert_eq!(view.focus, None, "nothing is drawn yet");
+    screen(&view, 140, 30);
+    view.settle();
+    assert_eq!(view.focus.as_deref(), Some("agent:ask"));
+    view.focus = Some("agent:two".into());
+    view.settle();
+    assert_eq!(view.focus.as_deref(), Some("agent:two"));
 }
