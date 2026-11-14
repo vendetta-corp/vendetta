@@ -182,9 +182,9 @@ test("the pairing page asks a person for a link or code, the command only behind
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await expect(page.getByText("Ask whoever set up Muxscope for you for a pairing link or code.")).toBeVisible();
-  await expect(page.getByText("muxscope-messaging app pair")).toBeHidden();
+  await expect(page.getByText("muxscope messaging app pair")).toBeHidden();
   await page.getByText("Set it up yourself").tap();
-  await expect(page.getByText("muxscope-messaging app pair")).toBeVisible();
+  await expect(page.getByText("muxscope messaging app pair")).toBeVisible();
 });
 
 test.describe("a short phone screen", () => {

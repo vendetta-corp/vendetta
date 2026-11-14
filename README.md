@@ -60,7 +60,7 @@ Muxscope never replaces them.
 
 ### A chooser in your terminal
 
-Press Alt+s in tmux, or run `muxscope-tui` anywhere. Your projects are on the left with how
+Press Alt+s in tmux, or run `muxscope tui` anywhere. Your projects are on the left with how
 many agents each has waiting, working, ready, and exited, and the selected project's
 agents, tabs, and panes beneath them; Enter goes into them. On the right are activity
 history, with exited conversations ready to restore, and a preview of the selected
@@ -199,7 +199,7 @@ muxscope notify start   # the worker everything talks to
 hooks up each provider it finds without touching your other settings. Restart any agents
 that are already running.
 
-**Open the chooser** by running `muxscope-tui`, or with Alt+s in tmux, which the worker binds
+**Open the chooser** by running `muxscope tui`, or with Alt+s in tmux, which the worker binds
 for you. For the other shortcuts, Kitty, or both together, see [Terminals](docs/terminals.md).
 
 **Connect your phone or browser** by publishing the app port privately and pairing a
@@ -214,7 +214,7 @@ public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 ```sh
 muxscope notify stop && muxscope notify start
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
-muxscope-messaging app pair
+muxscope messaging app pair
 ```
 
 Then open `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code.

@@ -255,7 +255,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Discord progress/replies fit 2,000 UTF-16 units; mentions and previews suppressed.
 # Optional native iOS app, alone or alongside Telegram/Discord. Listens on loopback only;
 # publish it privately, e.g. `tailscale serve --bg --https=8743 http://127.0.0.1:8743`.
-# Pair with `muxscope-messaging app pair`; manage with `app devices` and `app revoke ID`.
+# Pair with `muxscope messaging app pair`; manage with `app devices` and `app revoke ID`.
 # Messages and media stay in memory; only topic names, read markers, and token digests persist.
 # [plugins.messaging.app]
 # listen = "127.0.0.1:8743"
@@ -446,7 +446,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # interval_seconds = 60 # Run again this long after it exits.
 
 [tui]
-# The terminal chooser, `muxscope-tui`, which checks these when it opens.
+# The terminal chooser, `muxscope tui`, which checks these when it opens.
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
 focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening

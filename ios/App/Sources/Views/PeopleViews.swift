@@ -124,7 +124,7 @@ struct PeopleView: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with muxscope-messaging app revoke.")
+                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with muxscope messaging app revoke.")
             }
         }
         .navigationTitle("People")

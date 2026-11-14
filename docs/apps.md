@@ -196,9 +196,9 @@ public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 
 ```sh
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
-muxscope-messaging app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
-muxscope-messaging app devices   # list paired devices
-muxscope-messaging app revoke ID # disconnect a device
+muxscope messaging app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
+muxscope messaging app devices   # list paired devices
+muxscope messaging app revoke ID # disconnect a device
 ```
 
 With `[plugins.tailscale]` ([plugins](plugins.md#tailscale)) you skip the `tailscale serve`
@@ -213,7 +213,7 @@ keeps its own history. Pins and chat pictures persist.
 
 The same port serves the web client: open
 `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code from
-`muxscope-messaging app pair`. `install.sh` builds it (with Bun) into
+`muxscope messaging app pair`. `install.sh` builds it (with Bun) into
 `~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background. Push notifications, also in

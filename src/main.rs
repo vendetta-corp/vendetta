@@ -1,5 +1,5 @@
 //! The `muxscope` binary: the CLI, and the worker and scheduler it starts. The
-//! chooser is `muxscope-tui` (`apps/tui`).
+//! chooser is `muxscope tui` (`apps/tui`), a command its plugin registers.
 
 mod admin;
 mod agent_cli;

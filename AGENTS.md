@@ -10,7 +10,7 @@ messaging is explicitly configured.
 ## Map
 
 - `src/`: the `muxscope` binary: worker, scheduler, and CLI. Each file starts with a `//!` line saying what it holds.
-- `apps/tui`: `muxscope-tui`, the chooser: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
+- `apps/tui`: the chooser, binary `muxscope-tui`, run as `muxscope tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something).
 - `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `muxscope` skills (`skills/`), prompts, and units.
