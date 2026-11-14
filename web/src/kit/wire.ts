@@ -263,10 +263,10 @@ export interface Ref {
 
 export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person" | "plugin";
 
-export type OriginViaKind = "app" | "chooser" | "agent" | "dictation" | "schedule";
+export type OriginViaKind = "app" | "terminal" | "agent" | "dictation" | "schedule";
 
 /**
- * What of a person's sent a prompt: their app or chooser, dictation, a
+ * What of a person's sent a prompt: their app or terminal, dictation, a
  * schedule, or one of their agents, named.
  */
 export interface OriginVia {

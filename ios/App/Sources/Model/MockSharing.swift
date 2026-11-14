@@ -216,7 +216,7 @@ final class MockSharing: @unchecked Sendable {
             ["origin": ana(["kind": "agent", "name": "Planner"]), "history": true]))
         all.append(message(
             307, "ts3", "owner", -290, "Collect the train times for Saturday.",
-            ["origin": ["kind": "person", "name": "Boris", "via": ["kind": "chooser"]], "history": true]))
+            ["origin": ["kind": "person", "name": "Boris", "via": ["kind": "terminal"]], "history": true]))
         all.append(message(308, "ts3", "agent", -288, "The 08:12 and the 09:40 both reach Leipzig before noon.", ["history": true]))
         // Ana prompted groceries, which this person shares with her.
         all.append(message(309, "t-grocery", "owner", 6, "Add oat milk to the pantry list.", ["origin": ana(["kind": "app"]), "history": true]))

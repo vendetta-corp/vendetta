@@ -288,7 +288,7 @@ export function createSharing(d: SharingDeps) {
     d.add({ topic: "ts1", from: "agent", ts: now - 59 * minute, text: "Thursday is now a tofu stir-fry.", history: true });
     // Ana's agent prompted this one: a person card with what of hers sent it.
     d.add({ topic: "ts2", from: "owner", ts: now - 25 * minute, text: "Turn the meal plan into a shopping list.", format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "agent", name: "Planner" } }, history: true });
-    d.add({ topic: "ts3", from: "owner", ts: now - 290 * minute, text: "Collect the train times for Saturday.", format: "plain", origin: { kind: "person", name: "Boris", via: { kind: "chooser" } }, history: true });
+    d.add({ topic: "ts3", from: "owner", ts: now - 290 * minute, text: "Collect the train times for Saturday.", format: "plain", origin: { kind: "person", name: "Boris", via: { kind: "terminal" } }, history: true });
     d.add({ topic: "ts3", from: "agent", ts: now - 288 * minute, text: "The 08:12 and the 09:40 both reach Leipzig before noon.", history: true });
     // Ana prompted groceries, which this person shares with her.
     d.add({ topic: "t9", from: "owner", ts: now - 45 * minute, text: "Add oat milk to the pantry list.", format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "app" } }, history: true });

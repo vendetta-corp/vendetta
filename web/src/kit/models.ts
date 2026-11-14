@@ -567,7 +567,7 @@ export interface Origin {
 }
 
 const ORIGIN_KINDS: readonly string[] = ["agent", "worker", "schedule", "dictation", "person", "plugin"] satisfies Wire.OriginKind[];
-const VIA_KINDS: readonly string[] = ["app", "chooser", "agent", "dictation", "schedule"] satisfies Wire.OriginViaKind[];
+const VIA_KINDS: readonly string[] = ["app", "terminal", "agent", "dictation", "schedule"] satisfies Wire.OriginViaKind[];
 
 function parseOrigin(value: unknown): Origin | undefined {
   const fields = obj(value);

@@ -636,7 +636,7 @@ pub struct Origin {
     pub via: Option<OriginVia>,
 }
 
-/// What of a person's sent a prompt: their app or chooser, dictation, a
+/// What of a person's sent a prompt: their app or terminal, dictation, a
 /// schedule, or one of their agents, named.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -653,7 +653,7 @@ pub struct OriginVia {
 #[serde(rename_all = "snake_case")]
 pub enum OriginViaKind {
     App,
-    Chooser,
+    Terminal,
     Agent,
     Dictation,
     Schedule,

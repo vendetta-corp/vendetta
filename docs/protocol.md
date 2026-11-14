@@ -671,7 +671,7 @@ ones give way to one `resync`.
 
 A prompt over a link is recorded with `origin {kind: "person", name, via?}`: `name` the
 display name of the link's person, `via` `{kind, name?}` what of theirs sent it (`app`,
-`chooser`, `agent` with its title, `dictation`, `schedule`), as their worker says, shown
+`terminal`, `agent` with its title, `dictation`, `schedule`), as their worker says, shown
 and never trusted for rights. A peer cannot claim any other origin.
 
 In a shared conversation the worker begins every prompt the agent gets, the sharer's
