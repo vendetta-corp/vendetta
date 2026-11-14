@@ -2,7 +2,7 @@
 // title, folded command and edit, the provider's reason, and Allow once answering in place.
 // APPROVAL_SHOTS names a folder for pictures.
 import { expect, test } from "@playwright/test";
-import { open, sentFrames } from "./helpers";
+import { open, row, sentFrames } from "./helpers";
 
 const SHOTS = process.env.APPROVAL_SHOTS;
 
@@ -60,6 +60,28 @@ test("approvals are cards in one panel that fold, open, and answer in place", as
   await expect(settled.nth(2).locator(".approval-card__line")).toHaveText("Allowed · runs onceBash · Push the release notes");
   await expect(chat).not.toContainText("Allowed. The agent");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-answered.png` });
+});
+
+test("an answered approval leaves the chat's row, the counts, and the banner within a second, without a reload", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, "#/topic/t3");
+  const notes = row(page, "Release notes");
+  const summary = page.locator(".sidebar__summary");
+  const banner = page.locator(".approval[role=alert]");
+  await expect(notes.locator(".q-mark .state-dot")).toHaveAttribute("aria-label", "Approval required");
+  await expect(notes).toContainText("Approval required");
+  await expect(summary).toHaveAttribute("aria-label", /1 approval/);
+  await expect(banner).toBeVisible();
+  const loads: string[] = [];
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && loads.push(frame.url()));
+
+  await page.getByTestId("approval-card").getByRole("button", { name: "Allow once" }).click();
+  const fast = { timeout: 1000 };
+  await expect(notes.locator(".q-mark .state-dot")).not.toHaveAttribute("aria-label", "Approval required", fast);
+  await expect(notes).not.toContainText("Approval required", fast);
+  await expect(summary).not.toHaveAttribute("aria-label", /approval/, fast);
+  await expect(banner).toHaveCount(0, fast);
+  expect(loads).toEqual([]);
 });
 
 test("an approval card fits a phone", async ({ page }) => {
