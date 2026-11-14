@@ -214,7 +214,9 @@ export function RichField({
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const command = (event.ctrlKey || event.metaKey) && !event.altKey;
     const key = event.key.toLowerCase();
-    if (command && !event.shiftKey && ["b", "i", "e", "k"].includes(key)) {
+    // With nothing selected, ⌘K is the chat switcher's, as in other chat apps; on a selection it links it.
+    const linksNothing = key === "k" && (window.getSelection()?.isCollapsed ?? true);
+    if (command && !event.shiftKey && ["b", "i", "e", "k"].includes(key) && !linksNothing) {
       event.preventDefault();
       format(({ b: "b", i: "i", e: "code", k: "link" } as const)[key as "b" | "i" | "e" | "k"]);
       return;

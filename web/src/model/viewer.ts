@@ -105,6 +105,11 @@ export function openMedia(next: ViewerRequest) {
   changed();
 }
 
+/** Whether the viewer is open. */
+export function mediaOpen(): boolean {
+  return !!request;
+}
+
 export function closeMedia() {
   request = undefined;
   changed();

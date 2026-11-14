@@ -1,0 +1,549 @@
+// Keyboard shortcuts: the keys every screen listens for, the chat switcher, the cheat sheet, and their Settings panel.
+import { Keyboard, RotateCcw, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as chat from "../kit/chatState";
+import { ACTIONS, type ActionId, FIXED, MAC, type Overrides, conflicts, fromEvent, fuzzy, label, match, refusal, resolve, warning } from "../kit/keymap";
+import { needsAttention, stateLabel, type Topic } from "../kit/models";
+import { groupTitle } from "../kit/sharing";
+import { arrange } from "../kit/support";
+import { above, foldTeams } from "../kit/teams";
+import { store, useApp } from "../model/store";
+import { mediaOpen } from "../model/viewer";
+import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, cx } from "./common";
+import { PROVIDER_NAMES } from "./TopicRow";
+import { isTextField, mayFocusComposer } from "./viewport";
+
+// MARK: Actions
+
+/** What an action does where it is shown; false when it has nothing to do there, so the key goes on. */
+type Handler = () => boolean | void;
+
+const handlers = new Map<ActionId, Handler[]>();
+
+/** Takes an action's keys while mounted: the newest screen to take one runs it. */
+export function useShortcut(id: ActionId, handler: Handler, enabled = true) {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => {
+    if (!enabled) return;
+    const run: Handler = () => latest.current();
+    handlers.set(id, [...(handlers.get(id) ?? []), run]);
+    return () => {
+      handlers.set(id, (handlers.get(id) ?? []).filter((h) => h !== run));
+    };
+  }, [id, enabled]);
+}
+
+/** Runs an action as its keys do: false when nothing on screen took it. */
+export function runAction(id: ActionId): boolean {
+  const list = handlers.get(id) ?? [];
+  for (let i = list.length - 1; i >= 0; i--) if (list[i]() !== false) return true;
+  return false;
+}
+
+let resolved: { overrides: Overrides; keys: Map<ActionId, string[]> } | undefined;
+
+/** Each action's keys now: the owner's, else the defaults. */
+export function currentKeys(): Map<ActionId, string[]> {
+  if (!resolved || resolved.overrides !== store.shortcuts) resolved = { overrides: store.shortcuts, keys: resolve(store.shortcuts, MAC) };
+  return resolved.keys;
+}
+
+/** An action's first binding as the keys read, for a tooltip or menu; none while it has none. */
+export function useKeys(id: ActionId): string | undefined {
+  return useApp((s) => {
+    void s.shortcuts;
+    const first = currentKeys().get(id)?.[0];
+    return first ? label(first, MAC) : undefined;
+  });
+}
+
+/** A button's tooltip with its keys after it. */
+export function withKeys(text: string, keys: string | undefined): string {
+  return keys ? `${text} (${keys})` : text;
+}
+
+/** Chats in the list's order, members beneath their managers unless their team is folded. */
+export function orderedTopics(): string[] {
+  const tree = arrange(chat.tree(store.view, "", store.showExited), store.pins);
+  const ids = [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : foldTeams(s.rows, store.foldedTeams).rows.map((r) => r.topic.id)))];
+  return [...new Set(ids)];
+}
+
+function openTopic(): string | undefined {
+  return store.route.kind === "topic" ? store.route.topic : undefined;
+}
+
+/** Where the open chat sits in the list: a member of a folded team at the nearest of its managers shown. */
+function positionIn(list: string[]): number {
+  const open = openTopic() ?? "";
+  const at = list.indexOf(open);
+  if (at >= 0) return at;
+  const shown = above(store.view, open).find((id) => list.includes(id));
+  return shown ? list.indexOf(shown) : -1;
+}
+
+function step(by: 1 | -1) {
+  const list = orderedTopics();
+  if (!list.length) return;
+  const next = list[(positionIn(list) + by + list.length) % list.length];
+  if (next) store.show({ kind: "topic", topic: next });
+}
+
+/** The next chat after the open one waiting on the owner: a question or approval, else one with unread messages. */
+function nextNeedingYou() {
+  const tree = chat.tree(store.view, "", store.showExited);
+  const all = [...new Set([...(tree.master ? [tree.master] : []), ...tree.sections.flatMap((s) => s.rows.map((r) => r.topic))].map((t) => t.id))];
+  const open = openTopic();
+  const after = (ids: string[]) => {
+    const from = open ? all.indexOf(open) : -1;
+    return [...all.slice(from + 1), ...all.slice(0, from + 1)].find((id) => ids.includes(id) && id !== open);
+  };
+  const asking = all.filter((id) => needsAttention(store.view.topics[id]?.state));
+  const unread = all.filter((id) => chat.unread(store.state, id) > 0);
+  const next = after(asking) ?? after(unread);
+  if (next) store.show({ kind: "topic", topic: next });
+  else store.showToast("Nothing needs you");
+}
+
+/** The actions of the whole app; screens take the rest (search, the message box, a new agent). */
+function useAppShortcuts() {
+  useShortcut("switcher", () => store.openKeyboard("switcher"));
+  useShortcut("cheatSheet", () => store.openKeyboard("cheatSheet"));
+  useShortcut("overview", () => store.show(store.simple ? { kind: "home" } : { kind: "overview" }));
+  useShortcut("master", () => {
+    const master = store.masterTopic;
+    if (!master) return store.showToast("No Master is running");
+    store.show({ kind: "topic", topic: master });
+  });
+  useShortcut("talkToMaster", () => {
+    if (store.voiceMode) store.endVoiceMode();
+    else store.startVoiceMode(store.masterTopic);
+  });
+  useShortcut("settings", () => store.show({ kind: "settings" }));
+  useShortcut("tasks", () => store.show({ kind: "tasks" }));
+  useShortcut("schedules", () => store.show({ kind: "schedules" }));
+  useShortcut("nextChat", () => step(1));
+  useShortcut("previousChat", () => step(-1));
+  useShortcut("nextNeedsYou", nextNeedingYou);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const) {
+    // A fixed list of nine: the hooks keep their order.
+    useShortcut(`chat${n}`, () => {
+      const id = orderedTopics()[n - 1];
+      if (!id) return false;
+      store.show({ kind: "topic", topic: id });
+    });
+  }
+  useShortcut("markRead", () => {
+    const topic = openTopic();
+    if (store.route.kind !== "topic") return false;
+    store.markReadAll({ chats: [topic ?? store.masterTopic ?? ""] });
+  });
+  useShortcut("toggleInspector", () => {
+    if (store.route.kind !== "topic") return false;
+    store.toggleInspector();
+  });
+  useShortcut("closeChat", () => {
+    // Escape closes what is open over the chat, and ends selecting agents, before it leaves it.
+    if (store.route.kind !== "topic" || store.selection || escapeTaken) return false;
+    store.show({ kind: "home" });
+  });
+}
+
+/** Something open over the chat that its own Escape closes, as the key went down. */
+let escapeTaken = false;
+
+function overlayOpen(): boolean {
+  return !!store.voiceMode || !!store.selection || mediaOpen() || !!store.marks.editing || !!document.querySelector("dialog[open], .menu-layer, .find, .page-pins__list");
+}
+
+/** Whether a binding holds a modifier other than Shift: only those reach a text field. */
+function held(binding: string): boolean {
+  return /(^|\+)(Mod|Ctrl|Alt|Meta)\+/.test(binding);
+}
+
+/** Listens for every action's keys, and shows the switcher and cheat sheet. */
+export function KeyboardHost() {
+  useAppShortcuts();
+  const which = useApp((s) => s.keyboard);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || store.recordingShortcut) return;
+      const pressed = fromEvent(event, MAC);
+      if (!pressed) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (isTextField(target)) {
+        // Escape leaves the message box, once its own uses of the key (a list, a reply, full screen) are done.
+        if (pressed === "Escape") {
+          if (target!.closest(".composer")) {
+            (target as HTMLElement).blur();
+            event.preventDefault();
+          }
+          return;
+        }
+        // A key that types text types it; only keys with a modifier act from a field.
+        if (!held(pressed)) return;
+      }
+      // An open dialog or menu has the keyboard.
+      if (document.querySelector("dialog[open], .menu-layer")) return;
+      const id = match(currentKeys(), pressed);
+      if (id && runAction(id)) event.preventDefault();
+    };
+    // Before any other listener closes what it opened: whether Escape is theirs.
+    const snap = (event: KeyboardEvent) => {
+      if (event.key === "Escape") escapeTaken = overlayOpen();
+    };
+    window.addEventListener("keydown", snap, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", snap, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  if (which === "switcher") return <Switcher onClose={() => store.openKeyboard()} />;
+  if (which === "cheatSheet") return <CheatSheet onClose={() => store.openKeyboard()} />;
+  return null;
+}
+
+/** Puts the caret in the open chat's message box, when this device has a keyboard and nothing else is being typed in. */
+export function focusComposerSoon() {
+  requestAnimationFrame(() => {
+    if (mayFocusComposer()) runAction("focusComposer");
+  });
+}
+
+// MARK: Switcher
+
+interface Choice {
+  topic: Topic;
+  title: string;
+  project?: string;
+  score: number;
+}
+
+/** Jumps to any chat by its name, or its project's, from the keyboard. */
+function Switcher({ onClose }: { onClose: () => void }) {
+  const state = useApp((s) => s.state);
+  const starting = useApp((s) => s.resuming);
+  const history = useApp((s) => s.history);
+  const simple = useApp((s) => s.simple);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  // After the dialog opened, which puts the focus on its first button.
+  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    // Which provider each chat runs comes from the history.
+    if (!store.history && !store.historyLoading) void store.refreshHistory();
+  }, []);
+  const all = useMemo(() => {
+    void starting;
+    const tree = chat.tree(store.view, "", true);
+    const seen = new Set<string>();
+    const out: Omit<Choice, "score">[] = [];
+    for (const topic of [...(tree.master ? [tree.master] : []), ...tree.sections.flatMap((s) => s.rows.map((r) => r.topic))]) {
+      if (seen.has(topic.id)) continue;
+      seen.add(topic.id);
+      const group = topic.group ? state.groups[topic.group] : undefined;
+      out.push({ topic, title: chat.displayName(state, topic.id), project: group ? groupTitle(group) : undefined });
+    }
+    return out;
+  }, [state, starting]);
+  const providers = useMemo(() => new Map((history ?? []).map((e) => [e.topic, e.provider] as const)), [history]);
+  const shown = useMemo(() => {
+    const q = query.trim();
+    const scored: Choice[] = [];
+    all.forEach((c, i) => {
+      if (!q) return scored.push({ ...c, score: -i });
+      const byName = fuzzy(q, c.title);
+      const byProject = c.project ? fuzzy(q, `${c.project} ${c.title}`) : undefined;
+      const score = Math.max(byName ?? -Infinity, byProject === undefined ? -Infinity : byProject - 200);
+      // Exited agents rank below live ones that match as well.
+      if (score > -Infinity) scored.push({ ...c, score: score - (c.topic.state === "exited" ? 300 : 0) });
+    });
+    return scored.sort((a, b) => b.score - a.score).slice(0, 60);
+  }, [all, query]);
+  useEffect(() => setActive(0), [query]);
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  const open = (id: string) => {
+    onClose();
+    store.show({ kind: "topic", topic: id });
+    focusComposerSoon();
+  };
+  const optionId = (i: number) => `switcher-option-${i}`;
+  return (
+    <Dialog title="Jump to a chat" onClose={onClose} className="switcher">
+      <span className="search">
+        <Search size={15} aria-hidden />
+        <input
+          ref={input}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Chat or project"
+          aria-label="Chat or project"
+          role="combobox"
+          aria-expanded
+          aria-controls="switcher-list"
+          aria-activedescendant={shown.length ? optionId(active) : undefined}
+          spellCheck={false}
+          onKeyDown={(e) => {
+            const count = shown.length;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              if (count) setActive((active + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
+            } else if (e.key === "PageDown" || e.key === "PageUp") {
+              e.preventDefault();
+              if (count) setActive(Math.max(0, Math.min(count - 1, active + (e.key === "PageDown" ? 8 : -8))));
+            } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              const pick = shown[active];
+              if (pick) open(pick.topic.id);
+            }
+          }}
+        />
+      </span>
+      <div className="switcher__list" role="listbox" id="switcher-list" aria-label="Chats" ref={list}>
+        {!shown.length && <p className="muted switcher__none">{all.length ? "No chat matches." : "No chats yet."}</p>}
+        {shown.map((c, i) => {
+          const provider = providers.get(c.topic.id);
+          const state = c.topic.state;
+          return (
+            <div
+              key={c.topic.id}
+              id={optionId(i)}
+              data-index={i}
+              role="option"
+              aria-selected={i === active}
+              className={cx("switcher__option", i === active && "is-active", state === "exited" && "is-exited")}
+              onMouseMove={() => i !== active && setActive(i)}
+              onClick={() => open(c.topic.id)}
+            >
+              <ChatMark state={state} master={c.topic.master} avatar={c.topic.avatar} />
+              <span className="switcher__text">
+                <span className="switcher__title">{c.title}</span>
+                <span className="switcher__where small muted">
+                  {provider && !simple && <ProviderIcon provider={provider} decorative />}
+                  {c.topic.master ? "Master" : c.project ?? "Other"}
+                  {provider && !simple && <span className="visually-hidden">, {PROVIDER_NAMES[provider] ?? provider}</span>}
+                </span>
+              </span>
+              <span className="switcher__state small">
+                <StateDot state={state} size={7} /> {stateLabel[state]}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="switcher__help small muted">
+        <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> to choose, <kbd className="kbd">Enter</kbd> to open, <kbd className="kbd">Esc</kbd> to close
+      </p>
+    </Dialog>
+  );
+}
+
+// MARK: Cheat sheet
+
+const GROUPS = ["Go to", "Chats", "This chat", "Help"] as const;
+
+function Binding({ keys }: { keys: string[] }) {
+  if (!keys.length) return <span className="muted small">None</span>;
+  return (
+    <>
+      {keys.map((k, i) => (
+        <span key={k}>
+          {i > 0 && <span className="muted small"> or </span>}
+          <kbd className="kbd">{label(k, MAC)}</kbd>
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Chat 1 to 9 read as one row when they keep their pattern. */
+function nthRow(keys: Map<ActionId, string[]>): string | undefined {
+  const first = keys.get("chat1")?.[0];
+  if (!first?.endsWith("+1") || keys.get("chat1")!.length !== 1) return undefined;
+  const prefix = first.slice(0, -1);
+  for (let n = 2; n <= 9; n++) {
+    const bound = keys.get(`chat${n}` as ActionId) ?? [];
+    if (bound.length !== 1 || bound[0] !== `${prefix}${n}`) return undefined;
+  }
+  return prefix;
+}
+
+/** Every binding now, by group, with the message box's own keys. */
+function CheatSheet({ onClose }: { onClose: () => void }) {
+  const overrides = useApp((s) => s.shortcuts);
+  const keys = useMemo(() => resolve(overrides, MAC), [overrides]);
+  const nth = nthRow(keys);
+  return (
+    <Dialog
+      title="Keyboard shortcuts"
+      onClose={onClose}
+      wide
+      className="cheat-sheet"
+      footer={
+        <Button
+          size="sm"
+          icon={<Keyboard size={14} />}
+          onClick={() => {
+            onClose();
+            store.show({ kind: "settings", section: "shortcuts" });
+          }}
+        >
+          Change shortcuts
+        </Button>
+      }
+    >
+      <div className="cheat-sheet__groups">
+        {GROUPS.map((group) => (
+          <section key={group} className="cheat-sheet__group" aria-label={group}>
+            <h3>{group}</h3>
+            <dl>
+              {ACTIONS.filter((a) => a.group === group).map((a) => {
+                if (nth !== undefined && /^chat[2-9]$/.test(a.id)) return null;
+                if (nth !== undefined && a.id === "chat1")
+                  return (
+                    <div key={a.id} className="cheat-sheet__row">
+                      <dt>Chat 1 to 9 in the list</dt>
+                      <dd>
+                        <kbd className="kbd">{label(`${nth}1`, MAC).slice(0, -1)}1…9</kbd>
+                      </dd>
+                    </div>
+                  );
+                return (
+                  <div key={a.id} className="cheat-sheet__row">
+                    <dt>{a.label}</dt>
+                    <dd>
+                      <Binding keys={keys.get(a.id) ?? []} />
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </section>
+        ))}
+        <section className="cheat-sheet__group" aria-label="Message box">
+          <h3>Message box</h3>
+          <dl>
+            {FIXED.map((f) => (
+              <div key={f.label} className="cheat-sheet__row">
+                <dt>{f.label}</dt>
+                <dd>
+                  <Binding keys={f.keys} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      </div>
+    </Dialog>
+  );
+}
+
+// MARK: Settings
+
+/** Settings → Shortcuts: every action's keys, recorded anew, cleared, or reset. */
+export function ShortcutsPanel() {
+  const overrides = useApp((s) => s.shortcuts);
+  const keys = useMemo(() => resolve(overrides, MAC), [overrides]);
+  const clashes = useMemo(() => conflicts(keys), [keys]);
+  const [recording, setRecording] = useState<ActionId>();
+  const [refused, setRefused] = useState<{ id: ActionId; text: string }>();
+  useEffect(() => {
+    if (!recording) return;
+    store.setRecordingShortcut(true);
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) return setRecording(undefined);
+      const binding = fromEvent(event, MAC);
+      if (!binding) return;
+      const no = refusal(binding, MAC);
+      if (no) return setRefused({ id: recording, text: no });
+      store.setShortcut(recording, [binding]);
+      setRefused(undefined);
+      setRecording(undefined);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      store.setRecordingShortcut(false);
+    };
+  }, [recording]);
+  const name = (id: ActionId) => ACTIONS.find((a) => a.id === id)?.label ?? id;
+  return (
+    <section className="panel shortcuts-panel" aria-label="Shortcuts">
+      <SectionLabel title="Shortcuts">
+        <Button size="sm" variant="ghost" icon={<RotateCcw size={14} />} disabled={!Object.keys(overrides).length} onClick={() => store.resetShortcuts()}>
+          Reset all
+        </Button>
+      </SectionLabel>
+      <p className="muted small">
+        Press <kbd className="kbd">?</kbd> anywhere outside a text box to see them. Keys without Ctrl, Alt, or {MAC ? "⌘" : "the Windows key"} wait while you type in a box.
+      </p>
+      {GROUPS.map((group) => (
+        <div key={group} className="shortcut-group" role="group" aria-label={group}>
+          <h3 className="shortcut-group__title small muted">{group}</h3>
+          {ACTIONS.filter((a) => a.group === group).map((a) => {
+            const bound = keys.get(a.id) ?? [];
+            const notes = [
+              ...bound.flatMap((k) => {
+                const others = (clashes.get(k) ?? []).filter((id) => id !== a.id);
+                const words = warning(k, MAC);
+                return [
+                  ...(others.length ? [{ text: `${label(k, MAC)} is also ${others.map(name).join(", ")}: only the one listed first runs.`, alarm: true }] : []),
+                  ...(words ? [{ text: `${label(k, MAC)}: ${words}`, alarm: false }] : []),
+                ];
+              }),
+              ...(refused?.id === a.id ? [{ text: refused.text, alarm: true }] : []),
+            ];
+            const isRecording = recording === a.id;
+            return (
+              <div key={a.id} className={cx("shortcut", isRecording && "is-recording")} data-action={a.id}>
+                <span className="shortcut__label">{a.label}</span>
+                <span className="shortcut__keys" aria-live="polite">
+                  {isRecording ? <span className="shortcut__prompt small">Press the keys · Esc cancels</span> : <Binding keys={bound} />}
+                </span>
+                <span className="shortcut__actions">
+                  <Button size="sm" variant="ghost" label={isRecording ? `Cancel changing ${a.label}` : `Change ${a.label}`} pressed={isRecording} onClick={() => setRecording(isRecording ? undefined : a.id)}>
+                    {isRecording ? "Cancel" : "Change"}
+                  </Button>
+                  {bound.length > 0 && !isRecording && (
+                    <Button size="sm" variant="ghost" label={`Clear ${a.label}`} onClick={() => store.setShortcut(a.id, [])}>
+                      Clear
+                    </Button>
+                  )}
+                  {overrides[a.id] && !isRecording && (
+                    <Button size="sm" variant="ghost" label={`Reset ${a.label}`} onClick={() => store.setShortcut(a.id, undefined)}>
+                      Reset
+                    </Button>
+                  )}
+                </span>
+                {notes.map((n) => (
+                  <p key={n.text} className={cx("shortcut__note small", n.alarm ? "tone-alarm-text" : "muted")} role={n.alarm ? "alert" : undefined}>
+                    {n.text}
+                  </p>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      <div className="shortcut-group" role="group" aria-label="Message box">
+        <h3 className="shortcut-group__title small muted">Message box</h3>
+        {FIXED.map((f) => (
+          <div key={f.label} className="shortcut">
+            <span className="shortcut__label">{f.label}</span>
+            <span className="shortcut__keys">
+              <Binding keys={f.keys} />
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

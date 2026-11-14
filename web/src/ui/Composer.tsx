@@ -16,6 +16,7 @@ import { finePointer } from "./viewport";
 import { ReplyQuote } from "./MessageRow";
 import { press } from "./press";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
+import { focusComposerSoon, useShortcut } from "./shortcuts";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
@@ -512,6 +513,15 @@ export function Composer({
   useEffect(() => {
     if (replyTo) field.current?.focus();
   }, [replyTo]);
+  // Opening a chat, or another one, puts the caret here on a computer with a keyboard,
+  // unless the owner is typing elsewhere; a touch screen keeps its keyboard down.
+  useEffect(() => {
+    focusComposerSoon();
+  }, [topic]);
+  useShortcut("focusComposer", () => {
+    if (!field.current) return false;
+    field.current.focus();
+  });
   // Pasted photos and files attach as picked ones do, pasted in the field or anywhere in
   // the chat outside other inputs and dialogs; text pasted with them still goes in the field.
   const attachedCount = useRef(0);
@@ -710,7 +720,11 @@ export function Composer({
                 if (event.key === "Escape" && expanded) {
                   event.preventDefault();
                   setExpanded(false);
-                } else if (event.key === "Escape" && replyTo) setReplyTo(undefined);
+                } else if (event.key === "Escape" && replyTo) {
+                  // The reply goes first; the next Escape leaves the box.
+                  event.preventDefault();
+                  setReplyTo(undefined);
+                }
               }}
             />
             {/* In the box's top-right corner, as Telegram's: Expand once the text is multi-line, Collapse full screen. */}

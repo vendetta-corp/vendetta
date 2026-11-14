@@ -35,6 +35,7 @@ import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
+import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
@@ -58,7 +59,7 @@ export type Route =
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "overview" }
   | { kind: "history" }
-  | { kind: "settings"; section?: "connections" | "claude-login" }
+  | { kind: "settings"; section?: "connections" | "claude-login" | "shortcuts" }
   | { kind: "people" }
   | { kind: "sharing" }
   | { kind: "items"; provider: string; owner: string };
@@ -97,7 +98,7 @@ export function routePath(route: Route): string {
 }
 
 /** Routes an app link names: `muxscope://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "claude-login", "connections", "items", "overview", "voice"]);
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "claude-login", "connections", "items", "overview", "voice", "shortcuts"]);
 
 /** This client's own address for a `muxscope://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -136,6 +137,7 @@ export function parseRoute(hash: string): Route {
       return { kind: "settings" };
     case "connections":
     case "claude-login":
+    case "shortcuts":
       return { kind: "settings", section: head };
     case "items":
       // A provider's rows: one's own (from Connections), or a person's or the admin's machines' (from People).
@@ -332,6 +334,12 @@ export class AppStore {
   inspection?: Inspection;
   /** The inspector beside a chat, where there is room for it: shown unless the owner hid it, remembered. */
   inspectorOpen: boolean = readLocal<unknown>("inspectorOpen", true) !== false;
+  /** The owner's own keyboard shortcuts, where they differ from the defaults. */
+  shortcuts: Overrides = readOverrides(readLocal<unknown>("shortcuts", null), MAC);
+  /** The keyboard's own dialog open: the chat switcher or the shortcuts' cheat sheet. */
+  keyboard?: "switcher" | "cheatSheet";
+  /** Settings is recording a shortcut: no shortcut runs meanwhile. */
+  recordingShortcut = false;
   /** The inspector's view beside a chat, kept across chats and reloads. */
   inspectorView: InspectorView | undefined = (["terminal", "team"] as const).find((v) => v === readLocal<unknown>("inspectorView", null));
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
@@ -1428,6 +1436,31 @@ export class AppStore {
     this.inspection = undefined;
     if (this.inspectorView !== "team") this.inspectorView = undefined;
     writeLocal("inspectorView", this.inspectorView ?? null);
+    this.changed();
+  }
+
+  /** Sets one action's keys, or with none puts back its defaults; remembered. */
+  setShortcut(id: ActionId, keys: string[] | undefined) {
+    this.shortcuts = rebind(this.shortcuts, id, keys, MAC);
+    writeLocal("shortcuts", Object.keys(this.shortcuts).length ? this.shortcuts : null);
+    this.changed();
+  }
+
+  /** Every action back to its default keys. */
+  resetShortcuts() {
+    this.shortcuts = {};
+    writeLocal("shortcuts", null);
+    this.changed();
+  }
+
+  /** Opens the chat switcher or the cheat sheet, or with nothing closes them. */
+  openKeyboard(which?: "switcher" | "cheatSheet") {
+    this.keyboard = which;
+    this.changed();
+  }
+
+  setRecordingShortcut(on: boolean) {
+    this.recordingShortcut = on;
     this.changed();
   }
 

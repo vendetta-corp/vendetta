@@ -1,0 +1,141 @@
+import { describe, expect, test } from "vitest";
+import { ACTIONS, type KeyPress, conflicts, fromEvent, fuzzy, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
+
+const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
+
+describe("a binding", () => {
+  test("parses to one spelling, modifiers in order", () => {
+    expect(normalize("shift+alt+k", false)).toBe("Alt+Shift+K");
+    expect(normalize("Ctrl+K", false)).toBe("Mod+K");
+    expect(normalize("Cmd+K", true)).toBe("Mod+K");
+    expect(normalize("Meta+K", true)).toBe("Mod+K");
+    expect(normalize("Ctrl+K", true)).toBe("Ctrl+K");
+    expect(normalize("alt+down", false)).toBe("Alt+ArrowDown");
+    expect(normalize("esc", false)).toBe("Escape");
+    expect(normalize("Mod++", false)).toBe("Mod++");
+    expect(normalize("f5", false)).toBe("F5");
+  });
+
+  test("of a character Shift types keeps no Shift", () => {
+    expect(normalize("Shift+?", false)).toBe("?");
+    expect(normalize("?", false)).toBe("?");
+    expect(normalize("Shift+1", false)).toBe("Shift+1");
+  });
+
+  test("that is not one is refused", () => {
+    expect(parse("", false)).toBeUndefined();
+    expect(parse("Ctrl+", false)).toBeUndefined();
+    expect(parse("Hyper+K", false)).toBeUndefined();
+    expect(parse("Ctrl+Banana", false)).toBeUndefined();
+  });
+
+  test("reads as the platform writes keys", () => {
+    expect(label("Mod+K", true)).toBe("⌘K");
+    expect(label("Mod+K", false)).toBe("Ctrl K");
+    expect(label("Alt+Shift+1", true)).toBe("⌥⇧1");
+    expect(label("Alt+ArrowDown", false)).toBe("Alt ↓");
+  });
+
+  test("without a modifier types text, so it waits outside fields", () => {
+    expect(typesText("?", false)).toBe(true);
+    expect(typesText("/", false)).toBe(true);
+    expect(typesText("Shift+A", false)).toBe(true);
+    expect(typesText("Alt+N", false)).toBe(false);
+    expect(typesText("Escape", false)).toBe(false);
+  });
+});
+
+describe("a key press", () => {
+  test("reads letters and digits from where they sit", () => {
+    // ⌥N on a Mac types "˜"; Alt+Shift+1 types "!": both still read as their keys.
+    expect(fromEvent(press("˜", "KeyN", { altKey: true }), true)).toBe("Alt+N");
+    expect(fromEvent(press("!", "Digit1", { altKey: true, shiftKey: true }), false)).toBe("Alt+Shift+1");
+    expect(fromEvent(press("k", "KeyK", { metaKey: true }), true)).toBe("Mod+K");
+    expect(fromEvent(press("k", "KeyK", { ctrlKey: true }), false)).toBe("Mod+K");
+    expect(fromEvent(press("k", "KeyK", { ctrlKey: true }), true)).toBe("Ctrl+K");
+  });
+
+  test("reads other keys from what they type, and with Alt from where they sit", () => {
+    expect(fromEvent(press("?", "Slash", { shiftKey: true }), false)).toBe("?");
+    expect(fromEvent(press("≤", "Comma", { altKey: true }), true)).toBe("Alt+,");
+    expect(fromEvent(press("ArrowDown", "ArrowDown", { altKey: true }), false)).toBe("Alt+ArrowDown");
+    expect(fromEvent(press("Escape", "Escape"), false)).toBe("Escape");
+  });
+
+  test("of a modifier alone is no binding", () => {
+    expect(fromEvent(press("Shift", "ShiftLeft", { shiftKey: true }), false)).toBeUndefined();
+    expect(fromEvent(press("Control", "ControlLeft", { ctrlKey: true }), false)).toBeUndefined();
+  });
+});
+
+describe("the keymap", () => {
+  test("binds every action to its defaults, with no conflicts and nothing the browser keeps", () => {
+    for (const mac of [false, true]) {
+      const keys = resolve({}, mac);
+      expect(keys.size).toBe(ACTIONS.length);
+      expect(conflicts(keys).size).toBe(0);
+      for (const bound of keys.values()) for (const k of bound) expect(reserved(k, mac)?.kind).not.toBe("taken");
+    }
+    expect(resolve({}, false).get("switcher")).toEqual(["Mod+K"]);
+    expect(resolve({}, false).get("chat3")).toEqual(["Alt+Shift+3"]);
+  });
+
+  test("matches a press to its action", () => {
+    const keys = resolve({}, false);
+    expect(match(keys, "Mod+K")).toBe("switcher");
+    expect(match(keys, "?")).toBe("cheatSheet");
+    expect(match(keys, "Mod+Shift+F")).toBe("findInChat");
+    expect(match(keys, "Mod+Y")).toBeUndefined();
+  });
+
+  test("finds actions that share a binding", () => {
+    const overrides = rebind({}, "overview", ["Alt+N"], false);
+    const found = conflicts(resolve(overrides, false));
+    expect([...found.entries()]).toEqual([["Alt+N", ["overview", "newAgent"]]]);
+    // The first listed takes the key while they share it.
+    expect(match(resolve(overrides, false), "Alt+N")).toBe("overview");
+  });
+
+  test("keeps only what differs from the defaults", () => {
+    let o = rebind({}, "switcher", ["Alt+P"], false);
+    expect(o).toEqual({ switcher: ["Alt+P"] });
+    o = rebind(o, "markRead", [], false);
+    expect(o).toEqual({ switcher: ["Alt+P"], markRead: [] });
+    expect(resolve(o, false).get("markRead")).toEqual([]);
+    // Set back to its default, or reset, an action keeps nothing.
+    expect(rebind(o, "switcher", ["ctrl+k"], false)).toEqual({ markRead: [] });
+    expect(rebind(o, "markRead", undefined, false)).toEqual({ switcher: ["Alt+P"] });
+  });
+
+  test("reads back what was kept, dropping what is not an action or a key", () => {
+    const kept = JSON.parse(JSON.stringify(rebind(rebind({}, "switcher", ["Alt+P"], false), "markRead", [], false)));
+    expect(readOverrides(kept, false)).toEqual({ switcher: ["Alt+P"], markRead: [] });
+    expect(readOverrides({ nope: ["Alt+P"], switcher: ["Ctrl+Nonsense", 4, "alt+p"], overview: "Alt+O" }, false)).toEqual({ switcher: ["Alt+P"] });
+    expect(readOverrides(null, false)).toEqual({});
+    expect(readOverrides([], false)).toEqual({});
+  });
+
+  test("knows what the browser keeps and what it would lose", () => {
+    expect(reserved("Ctrl+T", false)).toEqual({ kind: "taken", what: "opens a tab" });
+    expect(reserved("Mod+3", true)?.kind).toBe("taken");
+    expect(reserved("Mod+,", true)?.kind).toBe("taken");
+    expect(reserved("Mod+,", false)).toBeUndefined();
+    expect(reserved("Ctrl+L", false)?.kind).toBe("browser");
+    expect(reserved("Alt+2", false)?.kind).toBe("browser");
+    expect(reserved("Alt+2", true)).toBeUndefined();
+    expect(refusal("Ctrl+W", false)).toBe("The browser keeps Ctrl W: it closes the tab.");
+    expect(refusal("Ctrl+L", false)).toBeUndefined();
+    expect(warning("Ctrl+L", false)).toBe("It replaces the browser’s own: it goes to the address bar.");
+  });
+});
+
+describe("the switcher's match", () => {
+  test("ranks a leading or whole-word match above letters scattered", () => {
+    const names = ["web-shortcuts", "overview dashboard", "shared web tools", "wbs"];
+    const ranked = names.map((n) => [n, fuzzy("web", n)] as const).filter(([, s]) => s !== undefined).sort((a, b) => b[1]! - a[1]!);
+    expect(ranked.map(([n]) => n)).toEqual(["web-shortcuts", "shared web tools"]);
+    expect(fuzzy("wbsc", "web-shortcuts")).toBeGreaterThan(0);
+    expect(fuzzy("xyz", "web-shortcuts")).toBeUndefined();
+    expect(fuzzy("", "anything")).toBe(0);
+  });
+});

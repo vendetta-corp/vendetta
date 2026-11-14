@@ -12,6 +12,7 @@ import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, teamSize } from ".
 import { store, useApp } from "../model/store";
 import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
+import { useKeys } from "./shortcuts";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import { TeamChoicesDialog } from "./TeamChoices";
@@ -156,6 +157,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const starting = useApp((s) => !!topic.declared && s.fileBusy.has(`${topic.declared.folder} agent:${topic.declared.id}`));
   const menu = useMenu();
   const simple = useApp((s) => s.simple);
+  const openHere = useApp((s) => s.route.kind === "topic" && s.route.topic === topic.id);
+  const readKeys = useKeys("markRead");
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
   const voiceOn = useApp((s) => s.state.transcription);
@@ -193,7 +196,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         // Ephemeral and kept exclude each other: Muxscope clears the other.
         return { label: topic.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: topic.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling, onSelect: () => void store.ephemeralAgent({ topic: topic.id }, !topic.ephemeral) };
       case "read":
-        return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markReadAll({ chats: [topic.id] }) };
+        // The keys mark the open chat read: the hint shows only in its own menu.
+        return { label: "Mark as read", icon: <MailOpen size={15} />, hint: openHere ? readKeys : undefined, onSelect: () => store.markReadAll({ chats: [topic.id] }) };
       case "usage":
         return { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) };
       case "terminal":
