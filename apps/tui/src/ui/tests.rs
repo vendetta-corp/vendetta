@@ -495,7 +495,7 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
         app.mute_targets(true),
         Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
     );
-    // The board's key takes its window's agent alone.
+    // An overview card's key takes its agent alone.
     assert_eq!(
         app.mute_targets(false),
         Ok((vec!["k-201".to_owned()], true))
@@ -1517,13 +1517,14 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     app.mode = Mode::FileInfo(folder.clone());
     rendered(&mut app, 40, 14);
     assert!(app.help_max_scroll > 0);
-    // From the overview: its row selected, and its info open.
+    // A page's notice for the project, its file waiting for trust: its
+    // file's row selected, and its info open.
     app.mode = Mode::Normal;
     app.selected = 0;
-    app.open_overview(
-        crate::overview_ui::Entry::ProjectFile(folder.clone()),
-        hosts,
-    );
+    app.teams.files =
+        crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    app.open_project_named("shop");
     assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
     assert_eq!(app.rows[app.selected].key, key);
 }
@@ -2004,7 +2005,7 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     app.tags = app.rows.iter().map(|row| row.key.clone()).collect();
     let tagged = app.tags.clone();
     let pane = app.panes[1].clone();
-    let entry = crate::overview_ui::Entry::Agent {
+    let entry = crate::pages_ui::Entry::Agent {
         pid: pane.agents[0].pid,
         provider: pane.agents[0].provider.as_str().into(),
         pane: pane.id.clone(),
@@ -2045,7 +2046,7 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     );
     assert_eq!(*input, agent.title);
     app.mode = Mode::Normal;
-    let gone = crate::overview_ui::Entry::Agent {
+    let gone = crate::pages_ui::Entry::Agent {
         pid: 1,
         provider: "codex".into(),
         pane: "%404".into(),
@@ -2519,7 +2520,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
     let entry = app.history[0].clone();
     let hosts = &crate::host::tests::hosts("/unused".into());
     let opened = app.open_overview(
-        crate::overview_ui::Entry::Agent {
+        crate::pages_ui::Entry::Agent {
             pid: entry.pid,
             provider: entry.provider.clone(),
             pane: String::new(),
@@ -2533,7 +2534,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
 }
 
 #[test]
-fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
+fn an_ended_agent_on_a_page_is_restored_or_deleted_from_the_history() {
     let mut app = App::new(Config {
         icons: crate::config::Icons::Text,
         ..tree()
@@ -2546,48 +2547,26 @@ fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
     app.update_history(vec![other, entry.clone()]);
     app.hide_exited = true;
     app.rebuild();
-    let key = muxscope_protocol::conversation_key(
-        &entry.boot,
-        &entry.provider,
-        entry.pid,
-        &entry.process_start,
-        &entry.session_id,
-    );
+    let ended = || crate::pages_ui::Entry::Agent {
+        pid: entry.pid,
+        provider: entry.provider.clone(),
+        pane: String::new(),
+        exited: true,
+    };
     let hosts = &crate::host::tests::hosts("/unused".into());
     // Enter selects its history row, where Enter restores it.
-    let opened = app.open_overview(crate::overview_ui::Entry::Ended(key.clone()), hosts);
+    let opened = app.open_overview(ended(), hosts);
     assert!(opened.is_none() && !app.hide_exited && app.focus == Focus::History);
     let selected = app.history_rows[app.history_selected];
     assert_eq!(app.history[selected].pid, entry.pid);
     assert!(app.notice.starts_with("Enter restores"), "{}", app.notice);
     // Its close asks to delete it from the history; nothing else acts.
     let socket = std::path::Path::new("/unused");
-    app.overview_action(
-        Action::Stop,
-        crate::overview_ui::Entry::Ended(key.clone()),
-        socket,
-    );
+    app.overview_action(Action::Stop, ended(), socket);
     assert!(app.error.contains("has ended"), "{}", app.error);
     app.error.clear();
-    app.overview_action(Action::Close, crate::overview_ui::Entry::Ended(key), socket);
+    app.overview_action(Action::Close, ended(), socket);
     assert!(matches!(app.mode, Mode::Kill { .. }), "{}", app.error);
-    // A conversation the history no longer has is said to be gone.
-    app.mode = Mode::Normal;
-    app.overview_action(
-        Action::Close,
-        crate::overview_ui::Entry::Ended("conversation:gone".into()),
-        socket,
-    );
-    assert_eq!(app.error, "That conversation is no longer in the history.");
-    app.error.clear();
-    assert!(
-        app.open_overview(
-            crate::overview_ui::Entry::Ended("conversation:gone".into()),
-            hosts
-        )
-        .is_none()
-    );
-    assert!(app.error.contains("not visible"), "{}", app.error);
 }
 
 #[test]

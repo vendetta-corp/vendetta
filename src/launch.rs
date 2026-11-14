@@ -453,7 +453,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
             Some(&guard),
         )?;
         guard.record(host, &receipt)?;
-        // The canvas's line to what launched it is not worth failing a restore.
+        // What launched it is not worth failing a restore.
         let origin = Origin {
             agent: saved.launched_by.clone(),
             schedule: saved.scheduled_by.clone(),

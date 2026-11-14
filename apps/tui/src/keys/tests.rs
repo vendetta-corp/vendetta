@@ -19,11 +19,11 @@ fn keep_defaults_to_capital_p_in_the_tree_and_yields_to_a_custom_p() {
 }
 
 #[test]
-fn mute_defaults_to_d_acts_on_the_board_and_yields_to_a_custom_d() {
+fn mute_defaults_to_d_acts_on_the_overview_and_yields_to_a_custom_d() {
     let keys = Keys::default();
     let d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::empty());
     assert_eq!(keys.action(d), Some(Action::Mute));
-    assert_eq!(keys.board_action(d), Some(Action::Mute));
+    assert_eq!(keys.page_action(d), Some(Action::Mute));
     assert!(!keys.prefixes.contains('d'));
     let keys: Keys = toml::from_str("down = ['d']").unwrap();
     assert_eq!(keys.label(Action::Mute), "");
@@ -123,12 +123,11 @@ fn team_keys_act_in_the_tree_only_and_yield_to_a_custom_binding() {
     let char = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
     assert_eq!(keys.action(char('m')), Some(Action::Absorb));
     assert_eq!(keys.action(char('M')), Some(Action::Release));
-    assert_eq!(keys.board_action(char('M')), Some(Action::MoveFrame));
+    assert_eq!(keys.page_action(char('M')), None);
     assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('m')));
-    // The example config's board keys keep the tree's.
-    let keys: Keys = toml::from_str("move_window = ['m']\nmove_frame = ['M']").unwrap();
+    // A page's own key on m leaves the tree's.
+    let keys: Keys = toml::from_str("filter = ['m']").unwrap();
     assert_eq!(keys.label(Action::Absorb), "m");
-    assert_eq!(keys.label(Action::Release), "M");
     // A tree action already on m or M keeps it.
     let legacy: Keys = toml::from_str("search = ['m']\npreview = ['M']").unwrap();
     assert_eq!(legacy.label(Action::Absorb), "");
@@ -144,7 +143,7 @@ fn team_choice_defaults_to_capital_e_in_the_tree_and_yields_to_a_custom_e() {
     let keys = Keys::default();
     let e = KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT);
     assert_eq!(keys.action(e), Some(Action::TeamChoice));
-    assert_eq!(keys.board_action(e), None);
+    assert_eq!(keys.page_action(e), None);
     assert_eq!(Action::TeamChoice.key(), "team_choice");
     // A capital never starts a hint; the lowercase e stays the exited key.
     assert_eq!(
@@ -188,30 +187,6 @@ fn tasks_default_yields_to_an_existing_custom_p() {
 }
 
 #[test]
-fn board_hints_skip_the_overviews_own_keys() {
-    let keys = Keys::default();
-    let labels: Vec<_> = (0..400).map(|i| keys.board_hint(i, 400)).collect();
-    assert_eq!(labels[0], "0");
-    assert_eq!(labels[10], "baa");
-    assert_eq!(
-        labels.iter().collect::<HashSet<_>>().len(),
-        labels.len(),
-        "unique"
-    );
-    for label in &labels[10..] {
-        let first = label.chars().next().unwrap();
-        let key = KeyEvent::new(KeyCode::Char(first), KeyModifiers::empty());
-        assert_eq!(keys.board_action(key), None, "{label}");
-    }
-    // A tree key the board leaves alone may start a board hint.
-    assert!(keys.board_prefixes.contains('n') && !keys.board_prefixes.contains('m'));
-    // With every letter the board's, only digits are hints.
-    let keys: Keys = toml::from_str("jump_alphabet = 'ab'\nmove_window = ['b']").unwrap();
-    assert_eq!(keys.board_hint(3, 20), "3");
-    assert_eq!(keys.board_hint(10, 20), "");
-}
-
-#[test]
 fn remapping_reserves_hints_and_rejects_collisions() {
     let keys: Keys =
         toml::from_str("down = ['n']\nnew_agent = []\njump_digits = '1234567890'").unwrap();
@@ -248,46 +223,38 @@ fn remapping_reserves_hints_and_rejects_collisions() {
 }
 
 #[test]
-fn board_keys_share_tree_keys_without_reserving_hints() {
+fn page_keys_share_tree_keys_without_reserving_hints() {
     let keys = Keys::default();
     let char = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
-    // + expands every branch in the tree and zooms in on the board.
-    assert_eq!(keys.action(char('+')), Some(Action::ExpandAll));
-    assert_eq!(keys.board_action(char('+')), Some(Action::ZoomIn));
-    // m makes a manager in the tree and moves a window on the board.
-    assert_eq!(keys.action(char('m')), Some(Action::Absorb));
-    assert_eq!(keys.board_action(char('m')), Some(Action::MoveWindow));
-    // The board takes the tree's shared keys as they are.
-    assert_eq!(keys.board_action(char('j')), Some(Action::Down));
-    assert_eq!(keys.board_action(char('x')), Some(Action::Close));
-    assert_eq!(
-        keys.board_action(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)),
-        Some(Action::PanLeft)
-    );
-    // Tree-only keys mean nothing on the board.
-    assert_eq!(keys.board_action(char('/')), None);
-    // Board letters the tree leaves alone stay hint prefixes there.
-    for letter in ['u', 'z', 'o', 'i', 'a'] {
+    // f jumps in the tree and filters a page.
+    assert_eq!(keys.action(char('f')), Some(Action::Jump));
+    assert_eq!(keys.page_action(char('f')), Some(Action::Filter));
+    // The pages take the tree's shared keys as they are.
+    assert_eq!(keys.page_action(char('j')), Some(Action::Down));
+    assert_eq!(keys.page_action(char('x')), Some(Action::Close));
+    assert_eq!(keys.page_action(char('/')), Some(Action::Search));
+    // Tree-only keys mean nothing on a page.
+    assert_eq!(keys.page_action(char('m')), None);
+    assert_eq!(keys.page_action(char('+')), None);
+    // Page letters the tree leaves alone stay hint prefixes there.
+    for letter in ['i', 'a'] {
         assert!(keys.prefixes.contains(letter), "{letter}");
     }
-    // A board key may reuse a tree-only key, never one the board shares.
-    let keys: Keys = toml::from_str("move_window = ['/']").unwrap();
-    assert_eq!(keys.board_action(char('/')), Some(Action::MoveWindow));
-    assert_eq!(keys.action(char('/')), Some(Action::Search));
-    let Err(error) = toml::from_str::<Keys>("move_window = ['x']") else {
-        panic!("a board key took the board's close");
+    // A page key may reuse a tree-only key, never one the pages share.
+    let keys: Keys = toml::from_str("filter = ['m']").unwrap();
+    assert_eq!(keys.page_action(char('m')), Some(Action::Filter));
+    assert_eq!(keys.action(char('m')), Some(Action::Absorb));
+    let Err(error) = toml::from_str::<Keys>("filter = ['x']") else {
+        panic!("a page key took the pages' close");
     };
     assert!(
-        error
-            .to_string()
-            .contains("keys.close and keys.move_window"),
+        error.to_string().contains("keys.close and keys.filter"),
         "{error}"
     );
-    assert!(toml::from_str::<Keys>("undo = ['z']").is_err());
 }
 
 #[test]
-fn the_actions_menu_key_opens_on_the_board_only_and_is_configurable() {
+fn the_actions_menu_key_opens_on_the_overview_only_and_is_configurable() {
     let keys = Keys::default();
     let plain = |code| KeyEvent::new(code, KeyModifiers::empty());
     for event in [
@@ -295,27 +262,27 @@ fn the_actions_menu_key_opens_on_the_board_only_and_is_configurable() {
         plain(KeyCode::Menu),
         KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT),
     ] {
-        assert_eq!(keys.board_action(event), Some(Action::Actions), "{event:?}");
+        assert_eq!(keys.page_action(event), Some(Action::Actions), "{event:?}");
         assert_eq!(keys.action(event), None, "{event:?}");
     }
     assert_eq!(keys.label(Action::Actions), "a/Menu/Shift+F10");
-    assert_eq!(keys.board_action(plain(KeyCode::F(10))), None);
-    // `a` still starts tree hints; the board takes the tree's rename.
+    assert_eq!(keys.page_action(plain(KeyCode::F(10))), None);
+    // `a` still starts tree hints; the overview takes the tree's rename.
     assert!(keys.prefixes.contains('a'));
     assert_eq!(
-        keys.board_action(plain(KeyCode::Char('R'))),
+        keys.page_action(plain(KeyCode::Char('R'))),
         Some(Action::Rename)
     );
     // Interrupt has no key until one is configured.
     assert_eq!(keys.label(Action::Interrupt), "");
     let keys: Keys = toml::from_str("actions = ['F2']\ninterrupt = ['I']").unwrap();
     assert_eq!(
-        keys.board_action(plain(KeyCode::F(2))),
+        keys.page_action(plain(KeyCode::F(2))),
         Some(Action::Actions)
     );
-    assert_eq!(keys.board_action(plain(KeyCode::Char('a'))), None);
+    assert_eq!(keys.page_action(plain(KeyCode::Char('a'))), None);
     assert_eq!(
-        keys.board_action(plain(KeyCode::Char('I'))),
+        keys.page_action(plain(KeyCode::Char('I'))),
         Some(Action::Interrupt)
     );
     // It never takes a key the overview already acts on.
@@ -328,12 +295,12 @@ fn the_actions_menu_key_opens_on_the_board_only_and_is_configurable() {
 }
 
 #[test]
-fn the_project_color_key_reuses_the_trees_view_key_on_the_board_only() {
+fn the_project_color_key_reuses_the_trees_view_key_on_the_overview_only() {
     let keys = Keys::default();
     let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::empty());
-    // c cycles the tree's view and colors the board's project.
+    // c cycles the tree's view and colors a card's project.
     assert_eq!(keys.action(c), Some(Action::CycleView));
-    assert_eq!(keys.board_action(c), Some(Action::ProjectColor));
+    assert_eq!(keys.page_action(c), Some(Action::ProjectColor));
     assert_eq!(keys.label(Action::ProjectColor), "c");
     assert!(
         keys.sections()
@@ -342,12 +309,12 @@ fn the_project_color_key_reuses_the_trees_view_key_on_the_board_only() {
     );
     let keys: Keys = toml::from_str("project_color = ['F3']").unwrap();
     assert_eq!(
-        keys.board_action(KeyEvent::new(KeyCode::F(3), KeyModifiers::empty())),
+        keys.page_action(KeyEvent::new(KeyCode::F(3), KeyModifiers::empty())),
         Some(Action::ProjectColor)
     );
-    assert_eq!(keys.board_action(c), None);
+    assert_eq!(keys.page_action(c), None);
     // It never takes a key the overview already acts on.
-    for taken in ["a", "m", "x", "Enter"] {
+    for taken in ["a", "f", "x", "Enter"] {
         assert!(
             toml::from_str::<Keys>(&format!("project_color = ['{taken}']")).is_err(),
             "{taken}"

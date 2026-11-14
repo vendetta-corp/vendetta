@@ -60,7 +60,7 @@ pub enum Event {
     Alerts,
     /// An agent's or plugin's Live Activity started, changed, or ended; reread `live`.
     Live,
-    /// A canvas window was moved or the canvas tidied.
+    /// A project's colour changed.
     Canvas,
     /// A team changed: a manager, or who it manages; reread `teams`.
     Teams,

@@ -372,16 +372,6 @@ impl Judge {
         Ok(Self::with(policy, enabled, master, live))
     }
 
-    /// The judge, only while auto-delete is on or a conversation is
-    /// ephemeral: there is nothing to date otherwise.
-    pub(crate) fn wanted(master: Option<&str>, live: HashSet<String>) -> Option<Self> {
-        let (enabled, _) = configured().ok()?;
-        if !enabled && crate::kept::EPHEMERAL.current().is_empty() {
-            return None;
-        }
-        Self::now(master, live).ok()
-    }
-
     /// The judge for `policy`, deleting conversations that are not
     /// ephemeral only when `enabled`.
     fn with(

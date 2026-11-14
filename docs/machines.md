@@ -225,8 +225,7 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.
 - A schedule in a machine project starts a new agent each run; reusing schedules stay on
   the host.
-- An agent's `muxscope alert` and `muxscope timer` stay inside its machine, the board
-  (`canvas`) shows the host's agents only, and `[auto_delete]` deletes the host's
+- An agent's `muxscope alert` and `muxscope timer` stay inside its machine, and `[auto_delete]` deletes the host's
   conversations only.
 - Telegram, Discord, and the apps send a machine agent photos and text, not documents.
   A page its reply links is copied from the machine as `NAME--page`.

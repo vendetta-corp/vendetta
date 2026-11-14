@@ -611,74 +611,7 @@ pub(super) fn event(
                 Err(error) => app.error = error.to_string(),
             }
         }
-        Some(Action::NewAgent) => {
-            // Tagged agents get a new manager; it starts where the first one runs.
-            let team = app.tagged_team_agents();
-            let in_terminal = launch_host.is_none() && crate::launch_options::terminal();
-            if !team.is_empty() && in_terminal {
-                app.error = "A manager starts in its project's Agents tab, and this chooser starts agents in a new terminal window; open the chooser in tmux to start one.".into();
-                return Ok(Flow::Stay);
-            }
-            if let Some(refusal) = app.team_refusal(&team) {
-                app.error = refusal;
-                return Ok(Flow::Stay);
-            }
-            let (project, cwd) = match team.first() {
-                Some(first) => (first.project.clone(), first.cwd.clone()),
-                None => match app.launch_place() {
-                    Some(place) => place,
-                    None => (
-                        String::new(),
-                        std::env::current_dir()?.to_string_lossy().into_owned(),
-                    ),
-                },
-            };
-            let provider = crate::launch_options::default_provider();
-            // A collaborator's agent in a shared project starts in its sharer's machine.
-            if team.is_empty()
-                && let Some((machine, _)) = app.selected_received()
-                && let Some(shared) = &machine.shared
-            {
-                let mut dialog =
-                    crate::launch_ui::Dialog::new(String::new(), String::new(), Vec::new())
-                        .in_shared(crate::launch_ui::SharedProject {
-                            person: shared.person.clone(),
-                            project: machine.sharer_project.clone(),
-                            by: shared.by.clone(),
-                        });
-                dialog.seed_provider(provider);
-                app.launch_dialog = Some(dialog);
-                return Ok(Flow::Stay);
-            }
-            let mut dialog = crate::launch_ui::Dialog::new(
-                project,
-                cwd,
-                app.config.master.sessions.profiles.clone(),
-            )
-            .on_server(app.server.clone());
-            // Started from a plain terminal, new agents open beside it.
-            match &launch_host {
-                Some(host) => dialog = dialog.in_host(host.clone()),
-                None if in_terminal => dialog = dialog.in_terminal(),
-                None => {}
-            }
-            if !team.is_empty() {
-                dialog = dialog.managing(
-                    team.into_iter()
-                        .map(|agent| crate::launch_ui::Member {
-                            name: if agent.project.is_empty() {
-                                agent.name
-                            } else {
-                                format!("{} · {}", agent.name, agent.project)
-                            },
-                            key: agent.key,
-                        })
-                        .collect(),
-                );
-            }
-            dialog.seed_provider(provider);
-            app.launch_dialog = Some(dialog);
-        }
+        Some(Action::NewAgent) => new_agent(app, launch_host)?,
         Some(Action::Tag) => {
             if let Some(row) = app.rows.get(app.selected)
                 && (row.pane.is_some() || row.hostless().is_some())
@@ -727,7 +660,7 @@ pub(super) fn event(
             return Ok(Flow::Native);
         }
         Some(Action::Overview) => {
-            app.overview = Some(crate::overview_ui::Screen::new(
+            app.overview = Some(crate::pages_ui::Screen::new(
                 hosts.clone(),
                 false,
                 app.wake.clone(),
@@ -759,6 +692,74 @@ pub(super) fn event(
         _ => {}
     }
     Ok(Flow::Stay)
+}
+
+/// The launch dialog: for the tagged agents' new manager, where the first
+/// runs, else where the selection is.
+pub(super) fn new_agent(app: &mut App, launch_host: &Option<String>) -> Result<()> {
+    // Tagged agents get a new manager; it starts where the first one runs.
+    let team = app.tagged_team_agents();
+    let in_terminal = launch_host.is_none() && crate::launch_options::terminal();
+    if !team.is_empty() && in_terminal {
+        app.error = "A manager starts in its project's Agents tab, and this chooser starts agents in a new terminal window; open the chooser in tmux to start one.".into();
+        return Ok(());
+    }
+    if let Some(refusal) = app.team_refusal(&team) {
+        app.error = refusal;
+        return Ok(());
+    }
+    let (project, cwd) = match team.first() {
+        Some(first) => (first.project.clone(), first.cwd.clone()),
+        None => match app.launch_place() {
+            Some(place) => place,
+            None => (
+                String::new(),
+                std::env::current_dir()?.to_string_lossy().into_owned(),
+            ),
+        },
+    };
+    let provider = crate::launch_options::default_provider();
+    // A collaborator's agent in a shared project starts in its sharer's machine.
+    if team.is_empty()
+        && let Some((machine, _)) = app.selected_received()
+        && let Some(shared) = &machine.shared
+    {
+        let mut dialog = crate::launch_ui::Dialog::new(String::new(), String::new(), Vec::new())
+            .in_shared(crate::launch_ui::SharedProject {
+                person: shared.person.clone(),
+                project: machine.sharer_project.clone(),
+                by: shared.by.clone(),
+            });
+        dialog.seed_provider(provider);
+        app.launch_dialog = Some(dialog);
+        return Ok(());
+    }
+    let mut dialog =
+        crate::launch_ui::Dialog::new(project, cwd, app.config.master.sessions.profiles.clone())
+            .on_server(app.server.clone());
+    // Started from a plain terminal, new agents open beside it.
+    match &launch_host {
+        Some(host) => dialog = dialog.in_host(host.clone()),
+        None if in_terminal => dialog = dialog.in_terminal(),
+        None => {}
+    }
+    if !team.is_empty() {
+        dialog = dialog.managing(
+            team.into_iter()
+                .map(|agent| crate::launch_ui::Member {
+                    name: if agent.project.is_empty() {
+                        agent.name
+                    } else {
+                        format!("{} · {}", agent.name, agent.project)
+                    },
+                    key: agent.key,
+                })
+                .collect(),
+        );
+    }
+    dialog.seed_provider(provider);
+    app.launch_dialog = Some(dialog);
+    Ok(())
 }
 
 impl App {

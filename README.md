@@ -78,14 +78,14 @@ Below 100 columns it drops to a compact layout that works over SSH from a phone,
 
 <br clear="right">
 
-### A board of everything running
+### Everything running, by what it needs from you
 
-Press Alt+w. Every agent is a window showing its live terminal, inside its project's
-frame. A side panel lists what needs you, what is scheduled next, and what ended. Pan,
-zoom, and drag windows around. The web and iPhone apps show the same agents as a
-dashboard of lanes: what needs you, what works, what is ready, and what ended today.
+Press Alt+w. Your agents show in lanes: what needs you, what works, what is ready, and
+what ended today, with the next scheduled runs and today's tasks along the bottom.
+Answer a question or an approval on its card, or press Enter to go to its pane. The web
+and iPhone apps show the same dashboard.
 
-![The overview in the terminal: project frames with live agent terminals, launch lines, a minimap, and a side panel](docs/images/overview.png)
+![The overview dashboard in the web client](docs/images/web-dashboard.png)
 
 [The overview](docs/overview.md)
 
@@ -235,7 +235,7 @@ There is no App Store build of the iPhone app yet;
        ▼
   ┌──────────────────────────────────────────────────┐
   │ Worker, one per user                             │
-  │ agents, history, schedules, the board's layout   │
+  │ agents, history, schedules, project colours      │
   └───┬───────────────────┬───────────────────┬──────┘
       │ private control socket                │
       ▼                   ▼                   ▼
@@ -279,7 +279,7 @@ There is no App Store build of the iPhone app yet;
 | --- | --- |
 | [Install](docs/install.md) | Requirements, provider integrations, upgrading, macOS, tmux setup |
 | [The chooser](docs/chooser.md) | Status icons, keys, preview, compact layout, agents outside tmux, history, auto-delete |
-| [Overview](docs/overview.md) | The board, its keys, and the side panel |
+| [Overview](docs/overview.md) | The dashboard of lanes, its keys, and the plugins' pages |
 | [Managed agents](docs/agents.md) | The Agents tab, launch arguments, the idle timeout |
 | [iOS and web apps](docs/apps.md) | Pages, alerts and timers, connecting, the protocol |
 | [Telegram and Discord](docs/messaging.md) | Setup, commands, stopping and deleting, uncertain operations |

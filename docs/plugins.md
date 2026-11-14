@@ -502,7 +502,7 @@ runs this example, and is a starting point for a test of your own.
 | Caller | Can call |
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
-| Supervised plugins and your chooser | The overview, the board, live terminal screens, schedule snapshots, confirmed deletions |
+| Supervised plugins and your chooser | The overview, project colours, live terminal screens, schedule snapshots, confirmed deletions, answering approvals |
 | Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name |
 
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`

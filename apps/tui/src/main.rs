@@ -1,7 +1,6 @@
 //! `muxscope-tui`, run as `muxscope tui`: the chooser in the terminal. A client of the user's worker,
 //! through its control socket, and of the terminal hosts, through theirs.
 
-mod canvas_ui;
 mod chooser_layout;
 mod config;
 mod dialog;
@@ -11,7 +10,8 @@ mod keys;
 mod launch_options;
 mod launch_ui;
 mod machines_ui;
-mod overview_ui;
+mod pages_ui;
+mod plugin_page;
 mod preview;
 mod project_file_ui;
 mod scheduling_ui;

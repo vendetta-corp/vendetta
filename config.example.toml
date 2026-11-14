@@ -586,21 +586,21 @@ preview_right = ["Alt+Right"]
 preview_follow = ["V"]
 cycle_view = ["c"]
 attention = ["!"]
-exited = ["e"] # hide or show exited conversations; on the overview's board, every recently ended agent; remembered
+exited = ["e"] # hide or show exited conversations; remembered
 sort = ["O"]
 reverse = ["r"]
 tag = ["t"]
 tag_all = ["T"]
 clear_tags = ["Ctrl+t"]
 clear_input = ["Ctrl+u"] # clear the text being typed
-overview = ["w", "Alt+w"] # the overview: every agent's terminal on a board
+overview = ["w", "Alt+w"] # the overview: the dashboard plugin's page, and the other plugins' pages beside it
 close = ["x"]
 close_tagged = ["X"]
 stop = ["S"]
 rename = ["R"]
 absorb = ["m"] # the selected agent manages the tagged ones
 release = ["M"] # out of their team; on a manager, its team dissolves
-mute = ["d"] # mute or unmute the selected or tagged agents; the overview's window too
+mute = ["d"] # mute or unmute the selected or tagged agents; the overview's card too
 keep = ["P"] # keep the selected or tagged conversations from auto-delete, or stop keeping them
 team_choice = ["E"] # the selected manager's team model & effort: what its new agents run on, by provider
 trust = ["A"] # trust the selected project's muxscope.toml, approve what it added, or stop trusting it, after a confirmation
@@ -612,22 +612,11 @@ new_agent = ["n"] # shared managed launch: provider, project, cwd, optional prov
 new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]
 abort = ["Ctrl+c"]
-# The overview's board only. These may reuse a tree-only key, never one the
-# overview also takes, such as arrows, Enter, Esc, Tab, g, e, S, x, R, s, or ?.
-pan_left = ["Shift+Left", "H"]
-pan_down = ["Shift+Down", "J"]
-pan_up = ["Shift+Up", "K"]
-pan_right = ["Shift+Right", "L"]
-zoom_in = ["+", "="]
-zoom_out = ["-"]
-zoom_fit = ["z"] # every window; again, the selected one at 100%
-move_window = ["m"] # arrows move it, Enter drops, Esc puts it back
-move_frame = ["M"] # the selected window's whole project frame
-tidy = ["T"] # lay every window out again, after a confirmation
-undo = ["u"] # your last move or tidy
-redo = ["U", "Ctrl+r"]
-panel = ["o"] # side panel: needs you, coming up, today, recently ended
+# The overview's pages only. These may reuse a tree-only key, never one the
+# overview also takes, such as arrows, Enter, Esc, Tab, /, S, x, R, s, d, or ?.
+# 1-9 answer the selected card's question or approval.
 prompt = ["i"] # message the selected agent
-actions = ["a", "Menu", "Shift+F10"] # the selected window's actions menu; right-click a window for it too
+actions = ["a", "Menu", "Shift+F10"] # the selected card's actions menu; right-click a card for it too
 interrupt = [] # end the selected agent's running turn; also in its actions menu
-project_color = ["c"] # the selected window's project color; right-click a frame's header for it too
+project_color = ["c"] # the selected card's project color
+filter = ["f"] # the page's filters

@@ -251,7 +251,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         });
     }
     if overview {
-        app.overview = Some(crate::overview_ui::Screen::new(
+        app.overview = Some(crate::pages_ui::Screen::new(
             hosts.clone(),
             true,
             app.wake.clone(),
@@ -276,8 +276,13 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 app.large_icons = icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
             }
             app.poll_screens();
-            if let Some(screen) = &mut app.overview {
-                screen.poll();
+            if let Some(outcome) = app
+                .overview
+                .as_mut()
+                .and_then(crate::pages_ui::Screen::poll)
+                && let Some(target) = overview_outcome(&mut app, outcome, &hosts, &launch_host)?
+            {
+                return Ok(target);
             }
             if let Some((clean, message)) = app.stopping.as_ref().and_then(|r| r.try_recv().ok()) {
                 if clean {
@@ -476,26 +481,6 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 && app.preview_visible(size.width, size.height)
                 && (app.selected_pane().is_some() || app.selected_machine().is_some())
                 && !matches!(app.mode, Mode::Help);
-            // The overview's windows show their terminals, captured on its
-            // own thread: at the preview's frame rate at full size, slower
-            // as blocks, and not at all beneath the screens it opens.
-            if let Some(screen) = &app.overview {
-                let wanted = if app.schedule_manager.is_none() && app.tasks_screen.is_none() {
-                    app.overview_panes()
-                } else {
-                    Vec::new()
-                };
-                let interval = if screen.zoom() >= 1.0 {
-                    preview_interval
-                } else {
-                    preview_interval.max(Duration::from_millis(250))
-                };
-                // Each capture launches a tmux client: at most about forty a second.
-                let interval = interval.max(
-                    Duration::from_millis(25) * u32::try_from(wanted.len()).unwrap_or(u32::MAX),
-                );
-                screen.want(wanted, interval);
-            }
             let capturing = preview_visible;
             // A machine agent's screen comes from the worker, by its process key.
             let target = preview_visible
@@ -617,45 +602,32 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 continue;
             }
-            // A close, stop, or rename over the overview takes its keys, as
-            // its agent's terminal does while typing into it.
+            // A close, stop, or rename over the overview takes its keys.
             if let Some(screen) = &mut app.overview
-                && app.interaction.is_none()
                 && !matches!(
                     app.mode,
                     Mode::Kill { .. } | Mode::Stop(_) | Mode::Name { .. }
                 )
             {
                 let outcome = match event {
-                    Event::Mouse(mouse) => screen.mouse(mouse),
+                    Event::Mouse(mouse) => screen.mouse(mouse, &app.icons),
                     Event::Paste(text) => {
                         screen.paste(&text);
-                        crate::overview_ui::Outcome::Stay
+                        crate::pages_ui::Outcome::Stay
                     }
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if app.config.keys.board_action(key) == Some(Action::Abort) {
+                        if app.config.keys.page_action(key) == Some(Action::Abort) {
                             return Ok(None);
                         }
                         app.error.clear();
                         app.notice.clear();
                         app.warning.clear();
-                        screen.key(key, &app.config.keys)
+                        screen.key(key, &app.config.keys, &app.icons)
                     }
-                    _ => crate::overview_ui::Outcome::Stay,
+                    _ => crate::pages_ui::Outcome::Stay,
                 };
-                match outcome {
-                    crate::overview_ui::Outcome::Stay => {}
-                    crate::overview_ui::Outcome::Close if screen.standalone => return Ok(None),
-                    crate::overview_ui::Outcome::Close => app.overview = None,
-                    crate::overview_ui::Outcome::Open(entry) => {
-                        if let Some(target) = app.open_overview(entry, &hosts) {
-                            return Ok(Some(target));
-                        }
-                    }
-                    crate::overview_ui::Outcome::Act(action, entry) => {
-                        app.overview_action(action, entry, hosts.socket())
-                    }
-                    crate::overview_ui::Outcome::Type => app.overview_type(),
+                if let Some(target) = overview_outcome(&mut app, outcome, &hosts, &launch_host)? {
+                    return Ok(target);
                 }
                 continue;
             }
@@ -779,4 +751,44 @@ fn worker_schedules(socket: &std::path::Path) -> Result<muxscope_schedule::Snaps
         running: value["running"] == true,
         runs: serde_json::from_value(value["runs"].clone())?,
     })
+}
+
+/// What the overview's outcome does in the chooser: `Some` ends it, with
+/// the pane to show.
+fn overview_outcome(
+    app: &mut App,
+    outcome: crate::pages_ui::Outcome,
+    hosts: &Hosts,
+    launch_host: &Option<String>,
+) -> Result<Option<Option<TerminalRef>>> {
+    use crate::pages_ui::Outcome;
+    match outcome {
+        Outcome::Stay => {}
+        Outcome::Close
+            if app
+                .overview
+                .as_ref()
+                .is_some_and(|screen| screen.standalone) =>
+        {
+            return Ok(Some(None));
+        }
+        Outcome::Close => app.overview = None,
+        Outcome::Open(entry) => {
+            if let Some(target) = app.open_overview(entry, hosts) {
+                return Ok(Some(Some(target)));
+            }
+        }
+        Outcome::Act(action, entry) => app.overview_action(action, entry, hosts.socket()),
+        // The launch dialog, over the overview, in the project the page named.
+        Outcome::NewAgent(project) => {
+            if let Some(project) = project {
+                app.select_session(&project);
+            }
+            keys::new_agent(app, launch_host)?;
+        }
+        Outcome::Schedules => app.open_schedule_list(hosts.socket()),
+        Outcome::Tasks => app.open_tasks(hosts.socket(), false),
+        Outcome::Project(name) => app.open_project_named(&name),
+    }
+    Ok(None)
 }

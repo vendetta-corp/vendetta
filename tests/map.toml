@@ -86,8 +86,8 @@ before = ["release"]
 note = "Also with `--socket` on the live server after installing its documented extended-key settings. Never type into user panes."
 
 [[test]]
-run = "python3 tests/tmux_canvas.py"
-paths = ["src/canvas.rs", "apps/tui/src/canvas_ui.rs", "src/overview.rs", "apps/tui/src/overview_ui.rs"]
+run = "python3 tests/tmux_pages.py"
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/overview.rs", "src/mcp_control/overview.rs", "src/project_colors.rs", "src/plugin_ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
 before = ["release"]
 
 [[test]]

@@ -118,9 +118,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "delete_history" => return delete_history(control, &links, args),
         "answer_agent_approval" => {
-            if needs_machine(control, args) && !control.supervised_caller() {
+            if needs_machine(control, args) && !control.owner_caller() {
                 bail!(
-                    "answer_agent_approval is only available to plugins supervised by this worker"
+                    "answer_agent_approval is only available to the owner's clients and plugins supervised by this worker"
                 );
             }
             return by_id(control, &links, name, args);

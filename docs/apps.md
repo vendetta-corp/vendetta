@@ -41,8 +41,8 @@ and its own screen) marks every chat the project shows, muted and exited ones in
 and the bar of several chosen chats marks each, a chosen manager's team with it. A toast
 says how many chats it marked; every device follows.
 
-**Delete**, wherever a chat is offered (its menu, a row's, a project's page, the
-board, history, and several chats selected at once), asks right there, then stops
+**Delete**, wherever a chat is offered (its menu, a row's, a project's page,
+history, and several chats selected at once), asks right there, then stops
 the agent if it is idle and deletes it with its chat and history in Muxscope, its
 Telegram topics and Discord channels; its files stay. The Master, a kept chat, a
 manager whose team still has members, and an agent working or asking are refused,
