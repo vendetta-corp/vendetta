@@ -326,7 +326,9 @@ Copy links as printed; never build or shorten one.
 If you have a manager, every turn you end reaches it as a team update. End a turn only
 with a finished report, a blocker, or a question; never to say "still waiting" or "one
 test passed". Wait for background work inside the turn (Monitor with an until-loop, or a
-foreground command up to the tool's limit). Send one report per task, leading with the
+foreground command up to the tool's limit). When a background task's notice, a monitor event
+or a partial result wakes you before the work is done, don't end the turn there: act on it
+if it needs action, then start the next wait in the same turn. Send one report per task, leading with the
 result. Before you report, stop your background shells and subagents: while any run, the
 turn counts as still running and your report reaches nobody.
 
