@@ -28,6 +28,7 @@ mod kept;
 mod launch;
 mod lifecycle;
 mod listing;
+mod live;
 mod machines;
 mod master_start;
 mod mcp_bridge;
@@ -272,6 +273,12 @@ enum Action {
         #[arg(long, value_enum, default_value = "ping")]
         sound: alerts::Sound,
     },
+    /// Show a Live Activity on the owner's iPhone: what this agent is doing,
+    /// with progress, a timer, and counters. One per agent.
+    Live {
+        #[command(subcommand)]
+        command: live::Command,
+    },
     #[command(hide = true)]
     ClaudeBridge,
     /// Inside a machine: the host worker's link to this machine's worker.
@@ -428,6 +435,9 @@ fn main() -> Result<()> {
             sound,
         };
         return alerts::command(&timer.into(), "Timer");
+    }
+    if let Some(Action::Live { command }) = cli.command {
+        return live::command(command);
     }
     if let Some(Action::Person { name, command }) = &cli.command {
         return person::run(name, command);

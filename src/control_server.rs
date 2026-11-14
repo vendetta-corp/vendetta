@@ -155,6 +155,8 @@ struct Hub {
     tests: HashMap<u64, std::collections::BTreeMap<String, Option<bool>>>,
     /// Agents' alerts, pending and recently fired, kept in memory only.
     alerts: crate::alerts::Alerts,
+    /// Agents' and plugins' Live Activities, kept in memory only.
+    live: crate::live::Live,
     /// The actions for desktop-wide keys each plugin's connection offers, with
     /// its name; the worker's own under [`OWN_ACTIONS`].
     actions: std::collections::BTreeMap<u64, (String, Vec<muxscope_protocol::Action>)>,
@@ -224,6 +226,12 @@ impl Hub {
 
     /// A full watcher misses that listing; the next change carries current state.
     fn deliver(&mut self, listing: &Listing) {
+        if self
+            .live
+            .sweep(chrono::Utc::now().timestamp_millis(), Some(listing))
+        {
+            self.publish(&Event::Live);
+        }
         self.watchers.retain(|watcher| {
             !matches!(
                 watcher.try_send(listing.clone()),
@@ -1037,6 +1045,9 @@ fn serve(
                 "alert" => alert(hub, &mut control, peer_pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
                 "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
+                "live_set" => live_set(hub, &mut control, supervision, peer_pid, params),
+                "live_end" => live_end(hub, &mut control, supervision, peer_pid, params),
+                "live" => Ok(json!({"activities": hub.lock().unwrap().live.list()})),
                 "prompts" => {
                     let prompts = hub.lock().unwrap().prompts.clone();
                     let conversation = params["conversation_key"].as_str();
@@ -1726,12 +1737,81 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     }
 }
 
-/// Fires the alerts that came due and tells subscribers.
+/// Fires the alerts that came due, ends Live Activities past their age, and
+/// tells subscribers.
 fn fire_alerts(hub: &Mutex<Hub>) {
     let mut hub = hub.lock().unwrap();
-    if hub.alerts.fire(chrono::Utc::now().timestamp_millis()) {
+    let now = chrono::Utc::now().timestamp_millis();
+    if hub.alerts.fire(now) {
         hub.publish(&Event::Alerts);
     }
+    if hub.live.sweep(now, None) {
+        hub.publish(&Event::Live);
+    }
+}
+
+/// Who a Live Activity request comes from: a supervised plugin by name, else
+/// the agent among the peer and its ancestors, as for alerts, else the root chat.
+fn live_caller(
+    control: &mut Control,
+    supervision: &Supervision,
+    peer: u32,
+) -> Result<crate::live::Caller> {
+    if let Some(plugin) = supervision.plugin(peer) {
+        return Ok(crate::live::Caller::Plugin(plugin));
+    }
+    let listing = control.call("list_agents", json!({}))?;
+    let agents = listing["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    Ok(
+        match crate::alerts::caller(
+            peer,
+            &crate::codex::processes(),
+            agents,
+            crate::codex::process_start,
+        ) {
+            Some(key) => crate::live::Caller::Agent(key),
+            None => crate::live::Caller::Root,
+        },
+    )
+}
+
+fn live_set(
+    hub: &Mutex<Hub>,
+    control: &mut Control,
+    supervision: &Supervision,
+    peer: u32,
+    params: Value,
+) -> Result<Value> {
+    let set: crate::live::Set = serde_json::from_value(params)?;
+    let caller = live_caller(control, supervision, peer)?;
+    let mut hub = hub.lock().unwrap();
+    let activity = serde_json::to_value(hub.live.set(
+        &caller,
+        set,
+        chrono::Utc::now().timestamp_millis(),
+    )?)?;
+    hub.publish(&Event::Live);
+    Ok(activity)
+}
+
+fn live_end(
+    hub: &Mutex<Hub>,
+    control: &mut Control,
+    supervision: &Supervision,
+    peer: u32,
+    params: Value,
+) -> Result<Value> {
+    let end: crate::live::End = serde_json::from_value(params)?;
+    let caller = live_caller(control, supervision, peer)?;
+    let mut hub = hub.lock().unwrap();
+    let activity = hub
+        .live
+        .end(&caller, end, chrono::Utc::now().timestamp_millis())?;
+    hub.publish(&Event::Live);
+    Ok(serde_json::to_value(activity)?)
 }
 
 fn fingerprint(value: &impl Hash) -> u64 {
