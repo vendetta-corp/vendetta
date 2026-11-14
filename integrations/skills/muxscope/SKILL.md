@@ -22,8 +22,8 @@ phone.
   show it as your turn's plan, so the owner sees progress at a glance.
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
-- On the overview board of the app and the web client they can also watch
-  this terminal live, as it looks right now. That shows work in progress; the
+- From the dashboard of the app and the web client they can also open this
+  terminal and watch it live, as it looks right now. That shows work in progress; the
   reply is still what they read.
 
 This holds for Claude Code, OMP, and Codex, whose transcripts Muxscope reads.
