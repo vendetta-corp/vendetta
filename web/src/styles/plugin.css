@@ -68,28 +68,92 @@
 }
 .ui-row {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: var(--space-sm);
+  width: 100%;
   min-width: 0;
-  padding: 6px 0;
+  padding: 10px var(--space-xs);
   border: 0;
+  border-radius: var(--q-chip-radius);
   background: none;
   color: var(--q-ink-2);
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
+  text-decoration: none;
 }
-button.ui-row {
+.ui-stack.is-column > .ui-row + .ui-row,
+.ui-section > .ui-row + .ui-row {
+  border-top: var(--rule-hair) solid var(--q-rule);
+  border-radius: 0;
+}
+button.ui-row,
+a.ui-row {
   cursor: pointer;
 }
-.ui-row__kicker {
-  font-weight: 600;
+button.ui-row:hover,
+a.ui-row:hover {
+  background: var(--color-hover);
 }
-.ui-row__title {
+.ui-row:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.ui-row > .q-pbar {
+  align-self: stretch;
+}
+.ui-row__body {
+  display: grid;
+  gap: 2px;
+  flex: 1;
   min-width: 0;
+}
+.ui-row__kicker {
+  color: var(--q-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ui-row__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.ui-row__title {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-ink);
+  font-size: var(--q-row-title);
+}
+.ui-row__spans {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-left: auto;
+  flex: none;
+  color: var(--q-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.dash.is-phone .ui-row__line {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.dash.is-phone .ui-row__title {
+  flex-basis: 100%;
+  white-space: normal;
+}
+.dash.is-phone .ui-row__spans {
+  margin-left: 0;
+  justify-content: flex-start;
 }
 button.dash-notice {
   width: 100%;
@@ -97,4 +161,508 @@ button.dash-notice {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* MARK: Pages that scroll as one: changes, files, and threads */
+
+.ui-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-xl);
+}
+.ui-scroll > :not(.dash-top, .dash-filters) {
+  margin-inline: var(--q-gutter);
+}
+.ui-scroll > .ui-stack.is-row {
+  gap: var(--space-xs);
+}
+.ui-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.ui-scroll .ui-section__title {
+  margin: var(--space-xs) 0 var(--space-2xs);
+}
+a.btn {
+  text-decoration: none;
+}
+
+/* Counts of lines added and removed, and a file's status letter: the app's live and alarm tones. */
+.ui-stats {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+  font-size: var(--text-xs);
+}
+.ui-stats .is-add,
+.ui-status.is-add {
+  color: var(--tone-live);
+}
+.ui-stats .is-del,
+.ui-status.is-del {
+  color: var(--tone-alarm);
+}
+.ui-status {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  font: 600 var(--text-2xs) / 1 var(--font-mono);
+  color: var(--q-muted);
+}
+.ui-status.is-moved {
+  color: var(--tone-ready);
+}
+
+/* The file tree: folders folded to their common path. */
+.ui-tree ul {
+  margin: 0;
+  padding: var(--space-2xs) 0;
+  list-style: none;
+  border: var(--rule-hair) solid var(--q-rule);
+  border-radius: var(--radius-card);
+}
+.ui-tree li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: var(--space-xs);
+}
+.ui-tree__folder {
+  min-height: 26px;
+  padding-left: var(--space-xs);
+  color: var(--q-muted);
+  font-size: var(--text-xs);
+}
+.ui-tree__folder > svg {
+  margin-left: var(--space-xs);
+  flex: none;
+}
+.ui-tree__file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--q-chip-radius);
+  background: none;
+  color: var(--q-ink-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.ui-tree__file:hover {
+  background: var(--color-hover);
+  color: var(--q-ink);
+}
+.ui-tree__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* A file: its header sticks to the top of the page while its lines scroll under it. */
+.ui-file {
+  --diff-add: color-mix(in oklab, var(--tone-live) 13%, transparent);
+  --diff-add-strong: color-mix(in oklab, var(--tone-live) 24%, transparent);
+  --diff-del: color-mix(in oklab, var(--tone-alarm) 13%, transparent);
+  --diff-del-strong: color-mix(in oklab, var(--tone-alarm) 24%, transparent);
+  --diff-pick: color-mix(in oklab, var(--tone-ask) 22%, transparent);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-card);
+  background: var(--q-paper);
+  min-width: 0;
+}
+.ui-file + .ui-file {
+  margin-top: var(--space-xs);
+}
+.ui-file__head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 40px;
+  padding: 0 var(--space-xs) 0 2px;
+  border-bottom: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--q-paper-2);
+}
+.ui-file.is-collapsed .ui-file__head {
+  border-bottom-color: transparent;
+  border-radius: var(--radius-card);
+}
+.ui-file__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--q-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ui-file__toggle > svg {
+  flex: none;
+  color: var(--q-muted);
+}
+.ui-file__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  direction: ltr;
+}
+.ui-file__old {
+  color: var(--q-muted);
+}
+.ui-file__arrow {
+  color: var(--q-faint);
+}
+.ui-reason {
+  flex: none;
+  padding: 1px 6px;
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--q-chip-radius);
+  color: var(--q-muted);
+  font-size: var(--text-2xs);
+}
+.ui-file__comment {
+  flex: none;
+}
+.ui-file__none {
+  margin: 0;
+  padding: var(--space-sm);
+  color: var(--q-muted);
+  font-size: var(--text-sm);
+}
+.ui-file__more {
+  padding: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.ui-file > .ui-thread,
+.ui-file > .ui-note {
+  margin: var(--space-xs);
+}
+
+/* Hunks: plain monospace lines, numbered on each side; unified narrow, side by side wide. */
+.ui-hunk {
+  font: var(--text-xs) / 1.55 var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0, "liga" 0;
+  color: var(--q-ink-2);
+}
+.ui-hunk__head {
+  padding: 4px var(--space-xs);
+  background: color-mix(in oklab, var(--tone-ready) 8%, transparent);
+  color: var(--q-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ui-hunk + .ui-hunk:not(.is-continued) {
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.ui-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+}
+.ui-line.is-pair {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.ui-side {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+}
+.ui-side + .ui-side {
+  border-left: var(--rule-hair) solid var(--q-rule);
+}
+.ui-line.is-add,
+.ui-side.is-add {
+  background: var(--diff-add);
+}
+.ui-line.is-del,
+.ui-side.is-del {
+  background: var(--diff-del);
+}
+.ui-side.is-none {
+  background: color-mix(in oklab, var(--q-paper-2) 60%, transparent);
+}
+.ui-line__nums {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--q-faint);
+  font: inherit;
+  user-select: none;
+  touch-action: none;
+}
+.ui-line__n {
+  min-width: 5ch;
+  padding: 0 6px 0 4px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ui-side .ui-line__n {
+  min-width: 4.5ch;
+}
+button.ui-line__nums {
+  cursor: pointer;
+}
+button.ui-line__nums:hover,
+button.ui-line__nums[aria-pressed="true"] {
+  background: var(--diff-pick);
+  color: var(--q-ink);
+}
+button.ui-line__nums:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.ui-line.is-add .ui-line__nums,
+.ui-side.is-add .ui-line__nums {
+  background: var(--diff-add-strong);
+}
+.ui-line.is-del .ui-line__nums,
+.ui-side.is-del .ui-line__nums {
+  background: var(--diff-del-strong);
+}
+.ui-line.is-selected,
+.ui-side.is-selected,
+.ui-line.is-selected .ui-line__nums,
+.ui-side.is-selected .ui-line__nums {
+  background: var(--diff-pick);
+}
+.ui-line.is-marked {
+  box-shadow: inset 3px 0 0 var(--tone-ask);
+}
+.ui-line__code {
+  min-width: 0;
+  padding: 0 var(--space-xs) 0 2px;
+  color: var(--q-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.ui-line__sign {
+  display: inline-block;
+  width: 2ch;
+  color: var(--q-muted);
+  user-select: none;
+}
+.ui-line.is-ctx .ui-line__code,
+.ui-side.is-ctx .ui-line__code {
+  color: var(--q-ink-2);
+}
+.ui-pin {
+  position: absolute;
+  left: 2px;
+  top: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  background: var(--tone-ask);
+  color: var(--q-paper);
+}
+.ui-file__head .ui-pin {
+  position: static;
+  border: 0;
+  cursor: pointer;
+}
+.ui-hunk__after {
+  padding: var(--space-xs);
+  border-block: var(--rule-hair) solid var(--q-rule);
+  background: var(--q-paper);
+  font-family: var(--font-body);
+}
+.ui-hunk__after:empty {
+  display: none;
+}
+.ui-hunk__after > * + * {
+  margin-top: var(--space-xs);
+}
+
+/* A thread under its line: who said what; outdated ones dimmed. */
+.ui-thread {
+  display: grid;
+  gap: var(--space-xs);
+  max-width: 760px;
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-card);
+  background: var(--q-paper-2);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  white-space: normal;
+}
+.ui-thread.is-outdated,
+.ui-thread.is-addressed {
+  opacity: 0.6;
+}
+.ui-thread__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--q-muted);
+  font-size: var(--text-xs);
+}
+.ui-thread__state {
+  font-weight: 600;
+}
+.ui-thread__item {
+  display: grid;
+  gap: 2px;
+}
+.ui-thread__item + .ui-thread__item {
+  padding-top: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.ui-thread__who {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  color: var(--q-ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.ui-thread__time {
+  color: var(--q-faint);
+  font-weight: 400;
+}
+.ui-thread__text {
+  margin: 0;
+  color: var(--q-ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A note being written for a mark, under what it marks. */
+.ui-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  max-width: 760px;
+  padding: var(--space-xs);
+  border: var(--rule-hair) solid var(--tone-ask);
+  border-radius: var(--radius-card);
+  background: var(--q-paper);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+}
+.ui-note > .mark-badge {
+  margin-top: 2px;
+}
+.ui-note__body {
+  display: grid;
+  gap: var(--space-2xs);
+  flex: 1;
+  min-width: 0;
+}
+.ui-note__where {
+  color: var(--q-muted);
+  font-size: var(--text-xs);
+}
+.ui-note__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.ui-note__spacer {
+  flex: 1;
+}
+
+/* The marks waiting to be sent: a tray at the bottom of the page. */
+.ui-marks {
+  flex: none;
+  display: grid;
+  gap: var(--space-xs);
+  max-height: 46%;
+  padding: var(--space-xs) var(--q-gutter) var(--space-sm);
+  border-top: var(--rule-hair) solid var(--q-rule-2);
+  background: var(--q-paper);
+  overflow-y: auto;
+}
+.ui-marks.is-folded {
+  padding-bottom: var(--space-xs);
+}
+.ui-marks__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.ui-marks__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--q-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ui-marks__send {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-xs);
+}
+.ui-marks__send textarea {
+  flex: 1;
+}
+.ui-marks__problem {
+  margin: 0;
+  color: var(--q-muted);
+  font-size: var(--text-xs);
+}
+
+/* Page marks as the owner's message shows them. */
+.marked.is-page .marked__where {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.marked__item {
+  overflow-wrap: anywhere;
+}
+
+/* A phone: file headers stick beside the shell's round back button. */
+.dash.is-phone .ui-file__head {
+  padding-left: 44px;
+}
+.dash.is-phone .ui-marks__send {
+  flex-direction: column;
+  align-items: stretch;
 }
