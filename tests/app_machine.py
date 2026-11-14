@@ -206,7 +206,9 @@ def main():
                 return client.until(lambda f: seen.append(f) or (f['type'] == 'topic' and predicate(f['topic'])),
                                     description, timeout=30)['topic']
 
-            chat = topic(lambda t: t['title'] == 'Shopping', 'the machine agent got no chat')
+            # The chat may come before the worker names its machine; it follows.
+            chat = topic(lambda t: t['title'] == 'Shopping' and 'machine' in t,
+                         'the machine agent got no chat with its machine')
             assert chat['machine'] == {'name': 'groceries', 'state': 'running'}, chat
             print('PASS a machine agent\'s chat carries its machine')
 
