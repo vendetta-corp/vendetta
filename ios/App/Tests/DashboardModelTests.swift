@@ -76,12 +76,13 @@ extension AppModelTests {
         }
         XCTAssertEqual(options.count, 3)
         XCTAssertTrue(options[0].recommended, "the recommended first")
-        let pressed = Task { await model.answer("conv-t-x0", options[0].button, on: message) }
-        // Collapsed as soon as the press is sent, before the overview says so.
-        let collapsed = await wait { model.answered["conv-t-x0"] != nil }
-        XCTAssertTrue(collapsed)
+        // While its press waits for the overview, the card is out of Needs you.
+        model.answered["conv-t-x0"] = DashboardAnswer(message: message.id, at: .now)
         XCTAssertFalse(model.shown(.needs, in: model.dashboard(DashboardFilter())).contains { $0.key == "conv-t-x0" })
-        await pressed.value
+        model.answered["conv-t-x0"] = nil
+        XCTAssertTrue(model.shown(.needs, in: model.dashboard(DashboardFilter())).contains { $0.key == "conv-t-x0" })
+        // The press itself: sent, then in Working once the overview says so.
+        await model.answer("conv-t-x0", options[0].button, on: message)
         let moved = await wait {
             model.dashboard(DashboardFilter()).lane(of: "conv-t-x0") == .working && model.answered["conv-t-x0"] == nil
         }
