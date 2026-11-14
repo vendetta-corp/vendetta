@@ -227,16 +227,10 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
     );
     let runtime = runtime(&admin_runtime()?, name);
     muxscope_protocol::private_state_directory(&runtime)?;
-    // `messaging …` is their messaging plugin's own command, beside this one.
-    let (program, args) = match command.split_first() {
-        Some((first, rest)) if first == "messaging" => {
-            (crate::plugins::sibling("muxscope-messaging")?, rest)
-        }
-        _ => (std::env::current_exe()?, command),
-    };
-    let mut child = std::process::Command::new(program);
+    // Their own `muxscope`, so their config's plugins register its commands.
+    let mut child = std::process::Command::new(std::env::current_exe()?);
     child
-        .args(args)
+        .args(command)
         // Podman reads its own configuration from the admin's folders.
         .env(
             ADMIN_CONFIG_HOME,
