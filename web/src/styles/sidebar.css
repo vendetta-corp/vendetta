@@ -590,7 +590,8 @@ span.row__delete {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.team-tag--member.is-opening {
+/* Only the drawn glyph and names open the manager; the rest of the line is the row's. */
+.team-tag--member.is-opening :is(.team-tag__glyph, .team-tag__names) {
   cursor: pointer;
 }
 .team-tag--member.is-opening:hover {

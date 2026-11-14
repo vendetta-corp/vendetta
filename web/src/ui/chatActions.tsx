@@ -9,7 +9,7 @@ import { type Topic, startable } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type HistoryEntry } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
-import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, teamSize } from "../kit/teams";
+import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, memberTags, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -242,7 +242,9 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     ],
   };
   const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
-  const items = withPluginItems(chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action))), pluginItems);
+  const leads = useApp((s) => (s.simple ? "" : memberTags(s.state, topic.id, under).map((t) => `${t.id}\t${t.name}`).join("\n")));
+  const actions = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  const items = withPluginItems(withManagerItems(actions, leads), pluginItems);
   return {
     swipes,
     onContextMenu: menu.fromContext,
@@ -271,4 +273,17 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       </>
     ),
   };
+}
+
+/**
+ * A member's Open Manager items, at the end of the menu's first group or after item
+ * `at`: one manager's, or each of several by name. `leads` is the managers its tag
+ * names, a line each, id and name.
+ */
+export function withManagerItems(items: MenuItem[], leads: string, after?: number): MenuItem[] {
+  if (!leads) return items;
+  const tags = leads.split("\n").map((line) => line.split("\t") as [string, string]);
+  const opens = tags.map(([id, name]): MenuItem => ({ label: tags.length === 1 ? "Open manager" : `Open ${name}`, icon: <UsersRound size={15} />, onSelect: () => store.show({ kind: "topic", topic: id }) }));
+  const at = after ?? items.indexOf(separator);
+  return at < 0 ? [...items, separator, ...opens] : [...items.slice(0, at), ...opens, ...items.slice(at)];
 }

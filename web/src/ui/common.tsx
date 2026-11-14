@@ -194,6 +194,18 @@ const MEMBER_NAMED = 2;
 /** "A", "A and B", "A, B and C". */
 const spokenList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
+/** Where the last press went down, before a touch screen moves it onto something it can press. */
+let pressedAt: { x: number; y: number } | undefined;
+if (typeof window !== "undefined") window.addEventListener("pointerdown", (e) => (pressedAt = { x: e.clientX, y: e.clientY }), true);
+
+/** Whether a point lies on a member tag's drawn glyph or names: its separator and the room around them are the row's. */
+function onDrawnTag(tag: HTMLElement, point: { x: number; y: number }): boolean {
+  return [...tag.querySelectorAll(".team-tag__glyph, .team-tag__names")].some((part) => {
+    const r = part.getBoundingClientRect();
+    return point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom;
+  });
+}
+
 /**
  * A member's reference after its name, away from its managers, as on iOS: the
  * team glyph in the first one's colour, "also" beneath another of them, the
@@ -209,6 +221,8 @@ export function MemberTag({ tags, also = false, opens = false, member, className
   const more = tags.length - shown.length;
   // One manager's chat at a tap; several from a short list of their names. Inside a row's link, never the row's.
   const open = (event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
+    // A press beside the drawn tag, or one a touch screen moved onto it, is the row's.
+    if ("clientX" in event && event.detail > 0 && !onDrawnTag(event.currentTarget, pressedAt ?? { x: event.clientX, y: event.clientY })) return;
     event.preventDefault();
     event.stopPropagation();
     if (tags.length === 1) store.show({ kind: "topic", topic: tags[0][0] });
@@ -250,7 +264,7 @@ export function MemberTag({ tags, also = false, opens = false, member, className
         tabIndex={0}
         aria-haspopup={tags.length > 1 ? "menu" : undefined}
         onClick={open}
-        onPointerDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => onDrawnTag(e.currentTarget, { x: e.clientX, y: e.clientY }) && e.stopPropagation()}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && open(e)}
       >
         {content}
