@@ -95,7 +95,11 @@ pub struct Visible {
 }
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
-    value.as_array().into_iter().flatten().filter_map(Value::as_str)
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
 }
 
 /// Whether a node passes: for each facet with picks, one of its values is
@@ -140,7 +144,9 @@ pub fn visible(page: &Page, filter: &Filter) -> Visible {
         .filter(|(_, node)| node["count"] == "visible")
         .map(|(key, node)| {
             let shown = strings(&node["children"])
-                .filter(|child| page.nodes.contains_key(*child) && !hidden.contains(&child.to_string()))
+                .filter(|child| {
+                    page.nodes.contains_key(*child) && !hidden.contains(&child.to_string())
+                })
                 .count();
             (key.clone(), u32::try_from(shown).unwrap_or(u32::MAX))
         })
@@ -243,7 +249,10 @@ mod tests {
 
     #[test]
     fn json_wrappers_keep_a_page_they_cannot_patch() {
-        assert_eq!(apply_json("{\"root\":\"r\"}", "nonsense"), "{\"root\":\"r\"}");
+        assert_eq!(
+            apply_json("{\"root\":\"r\"}", "nonsense"),
+            "{\"root\":\"r\"}"
+        );
         let out = apply_json(
             "{\"rev\":1,\"title\":\"T\",\"root\":\"r\",\"nodes\":{}}",
             "{\"rev\":2,\"set\":{\"r\":{\"kind\":\"text\"}}}",
