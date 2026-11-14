@@ -90,8 +90,6 @@ pub enum Event {
     /// What is exposed changed; the plugin that exposes rereads
     /// `expose_targets`.
     ExposeTargets,
-    /// The plugin that exposes reported; reread `tailnet`.
-    Tailnet,
     /// A provider appeared, went, or changed state; reread `providers`.
     Providers,
     /// A call waits for the plugin that owns `provider`, which reads it with
@@ -150,7 +148,6 @@ impl Event {
             Self::ProxyTargets => Topic::Proxy,
             Self::ClaudeLogin => Topic::ClaudeLogin,
             Self::ExposeTargets => Topic::Expose,
-            Self::Tailnet => Topic::Tailnet,
             Self::Providers => Topic::Providers,
             Self::ProviderCall { .. } => Topic::ProviderCalls,
             Self::Ui { .. } => Topic::Ui,
@@ -188,7 +185,6 @@ pub enum Topic {
     Proxy,
     ClaudeLogin,
     Expose,
-    Tailnet,
     Providers,
     ProviderCalls,
     Ui,

@@ -236,13 +236,10 @@ fn valid(report: &Value) -> bool {
         })
 }
 
-/// The plugin's report, kept until the next. Returns whether it changed.
-pub fn report(report: Value) -> Result<bool> {
+/// The plugin's report, kept until the next.
+pub fn report(report: Value) -> Result<()> {
     ensure!(valid(&report), "expose_report takes {{node, targets}}");
-    let mut kept = reports().lock().unwrap();
-    let changed = kept.as_ref() != Some(&report);
-    *kept = Some(report.clone());
-    drop(kept);
+    *reports().lock().unwrap() = Some(report.clone());
     std::thread::Builder::new()
         .name("tailnet-follow".into())
         .spawn(move || {
@@ -250,12 +247,12 @@ pub fn report(report: Value) -> Result<bool> {
                 eprintln!("Tailnet addresses: {error:#}");
             }
         })?;
-    Ok(changed)
+    Ok(())
 }
 
 /// The plugin ended: its report goes with it.
-pub fn forget() -> bool {
-    reports().lock().unwrap().take().is_some()
+pub fn forget() {
+    reports().lock().unwrap().take();
 }
 
 /// `tailnet`: the latest report, each target with its addresses and a
