@@ -418,8 +418,9 @@ Bun.serve({
       return new Response(owner.id);
     }
     if (url.pathname === "/drop") {
-      // The next frame of this type ("send") closes its connection unread.
-      drops.add(url.searchParams.get("request") ?? "send");
+      // The next frame of this type ("send") closes its connection unread;
+      // with `taken`, Muxscope takes it first and the connection closes before it answers.
+      drops.add((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""));
       return new Response("dropping");
     }
     if (url.pathname === "/machine") {
@@ -532,6 +533,10 @@ Bun.serve({
         return ws.close();
       }
       if (drops.delete(frame.type)) return ws.close();
+      if (drops.delete(`${frame.type}:taken`)) {
+        ws.close();
+        return void handle(ws, frame);
+      }
       const key = `${frame.type}.${frame.action}`;
       const respond = () =>
         key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message, ...(failures[key].reason && { reason: failures[key].reason }) })) : handle(ws, frame);

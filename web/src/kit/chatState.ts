@@ -462,9 +462,14 @@ export function removeWhere(state: ChatState, topic: string | undefined, matches
   return ids.length ? call(state, (e) => e.remove(topic, ids))[0] : state;
 }
 
-/** The client IDs of the owner's messages still waiting for Muxscope to confirm them. */
-export function unconfirmed(state: ChatState): string[] {
-  return Object.values(state.messages).flatMap((list) => list.flatMap((m) => (m.from === "owner" && m.delivery === "sending" && m.clientId ? [m.clientId] : [])));
+/**
+ * The owner's sends still waiting for Muxscope read as failed, "Not
+ * confirmed": a dropped connection hears nothing more of them. Muxscope's
+ * echo of one it had after all clears the failure. With their client IDs.
+ */
+export function failUnconfirmed(state: ChatState): [ChatState, string[]] {
+  const [next, report] = call(state, (e) => e.failUnconfirmed());
+  return [next, report.failed ?? []];
 }
 
 /** The owner's message a send placed in the chat, until Muxscope confirms it. */
