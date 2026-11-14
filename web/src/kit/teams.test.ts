@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { RULE, chatMenu } from "./chatMenu";
-import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
-import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTag, memberTags, rowMemberTags, teamSize, toggleFold } from "./teams";
+import { type Launch, arrange, claimLaunches, withLaunches } from "./support";
+import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTags, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
@@ -208,7 +208,7 @@ describe("a member of several managers", () => {
   it("names, beneath one manager, the others; at the top level or in its chat, every one", () => {
     const state = both();
     const section = sectionOf(chat.tree(state), "muxscope")!;
-    const tags = (under: string) => rowMemberTags(state, section.rows.find((r) => r.topic.id === "a" && chat.rowManager(r) === under)!).map((t) => t.name);
+    const tags = (under: string) => { const row = section.rows.find((r) => r.topic.id === "a" && chat.rowManager(r) === under)!; return memberTags(state, row.topic.id, chat.rowManager(row)).map((t) => t.name); };
     expect(tags("lead")).toEqual(["c"]);
     expect(tags("c")).toEqual(["lead"]);
     expect(memberTags(state, "a").map((t) => t.id)).toEqual(["lead", "c"]);
@@ -291,8 +291,8 @@ describe("a manager's launch", () => {
     const state = world();
     const known = Object.keys(state.topics);
     const launch: Launch = { id: "m", project: "dot", since: 1000, known, manager: true, until: 1000 + 300_000 };
-    expect(pendingLaunches([launch], state, 1000 + 200_000)).toEqual([launch]);
-    expect(pendingLaunches([launch], state, 1000 + 300_000)).toEqual([]);
+    expect(claimLaunches([launch], state, 1000 + 200_000).pending).toEqual([launch]);
+    expect(claimLaunches([launch], state, 1000 + 300_000).pending).toEqual([]);
     const placed = withLaunches(chat.tree(state), [launch]);
     expect(placed.sections[0]).toMatchObject({ title: "dot", rows: [], topics: [], launches: [launch] });
   });
@@ -300,7 +300,7 @@ describe("a manager's launch", () => {
 
 describe("team tags", () => {
   const tagged = (state: chat.ChatState, tree: chat.Tree, title: string) =>
-    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${rowMemberTags(state, r).length ? ` ↳ ${rowMemberTags(state, r).map((t) => t.name).join(", ")}` : ""}`);
+    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${memberTags(state, r.topic.id, chat.rowManager(r)).length ? ` ↳ ${memberTags(state, r.topic.id, chat.rowManager(r)).map((t) => t.name).join(", ")}` : ""}`);
 
   it("tags a sub-manager beneath its manager as Manager only, and with its manager's name where it stands alone", () => {
     const state = nested();
@@ -321,7 +321,7 @@ describe("team tags", () => {
 
   it("names the manager as it is titled now, clipped", () => {
     const long = world((t) => t.map((x) => (x.id === "lead" ? { ...x, title: "Review team agents and await requests" } : x)));
-    const name = memberTag(long, "a");
+    const name = memberTags(long, "a")[0]?.name;
     expect(name).toBe(clip("Review team agents and await requests"));
     expect(name).toBe("Review team agents and…");
     expect(Array.from(name ?? "").length).toBeLessThanOrEqual(MEMBER_TAG_LENGTH);
@@ -332,13 +332,13 @@ describe("team tags", () => {
 
   it("tags no member whose manager is unknown here, and never the Master", () => {
     const gone = world((t) => t.filter((x) => x.id !== "lead"));
-    expect(memberTag(gone, "a")).toBeUndefined();
-    expect(memberTag(world(), "c")).toBeUndefined();
-    expect(memberTag(world(), "missing")).toBeUndefined();
+    expect(memberTags(gone, "a")[0]?.name).toBeUndefined();
+    expect(memberTags(world(), "c")[0]?.name).toBeUndefined();
+    expect(memberTags(world(), "missing")[0]?.name).toBeUndefined();
     const underMaster = world((t) => t.map((x) => (x.id === "a" ? { ...x, managers: ["tm"] } : x)));
-    expect(memberTag(underMaster, "a")).toBeUndefined();
+    expect(memberTags(underMaster, "a")[0]?.name).toBeUndefined();
     const self = world((t) => t.map((x) => (x.id === "c" ? { ...x, managers: ["c"] } : x)));
-    expect(memberTag(self, "c")).toBeUndefined();
+    expect(memberTags(self, "c")[0]?.name).toBeUndefined();
     const masterManager = world((t) => t.map((x) => (x.id === "tm" ? { ...x, manager: true } : x)));
     expect(isManager(masterManager.topics.tm)).toBe(false);
     expect(isManager(world().topics.lead)).toBe(true);

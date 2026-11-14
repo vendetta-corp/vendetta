@@ -13,8 +13,8 @@ import { parseRuns } from "./schedules";
 import { type Message, displayed, elapsedText, fromWire, kindOf, originLabel, parseToolLine, preview, rowPreview, rowsFrom, windowStart, withoutTools } from "./models";
 import type * as Wire from "./wire";
 import { countdown } from "./timers";
-import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized, renderedBytes } from "./cues";
-import { parseVtt, roleWords, trackTitle } from "./vtt";
+import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized } from "./cues";
+import { parseVtt, trackTitle } from "./vtt";
 import { arrange } from "./support";
 import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
@@ -207,7 +207,6 @@ describe("the shared kit's cases", () => {
     for (const { track, text, hint } of subs.added) close(addedHint(text, track), hint);
     for (const t of subs.titles) {
       expect(trackTitle({ id: "", file_name: "", role: t.role, label: t.label, cues: 1, ...(t.language ? { language: t.language } : {}) })).toBe(t.title);
-      expect(roleWords(t.role)).toBe(t.words);
     }
     const cue = { number: 2, startMs: 1000, endMs: 2000, text: "same words" };
     for (const { case: c, mark } of subs.changes) {
@@ -215,9 +214,8 @@ describe("the shared kit's cases", () => {
       expect(made ? { ...made, number: 1 } : null, JSON.stringify(c)).toEqual(mark && { ...mark, number: 1 });
     }
     for (const { mark, blob, cues, spoken, problem } of subs.problems) expect(cueProblem(mark, blob, cues ?? undefined, spoken) ?? null, JSON.stringify(mark)).toBe(problem);
-    for (const { marks, problem, bytes } of subs.sends) {
+    for (const { marks, problem } of subs.sends) {
       expect(cueSendProblem(marks, subs.media, subs.table) ?? null).toBe(problem);
-      expect(renderedBytes(marks, subs.media, subs.table)).toBe(bytes);
     }
   });
   it("builds the chat list, project pages, pins, searches, and Simple's lists", () => {

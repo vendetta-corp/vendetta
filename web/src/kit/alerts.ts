@@ -77,8 +77,3 @@ export function alertNotes(sound: AlertSound): Note[] {
       );
   }
 }
-
-/** How long a sound lasts, in seconds. */
-export function alertLength(sound: AlertSound): number {
-  return Math.max(...alertNotes(sound).map((note) => note.at + note.length));
-}

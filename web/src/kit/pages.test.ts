@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALERT_SOUNDS, ALERT_WINDOW, alertLength, alertNotes, soundFor } from "./alerts";
+import { ALERT_SOUNDS, ALERT_WINDOW, alertNotes, soundFor } from "./alerts";
 import * as chat from "./chatState";
 import { type Message, fromWire } from "./models";
 import { PAGE_STATE_LIMIT, exchange, linkedPageName, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
@@ -112,7 +112,7 @@ describe("messages from pages and alerts", () => {
     const count = (sound: (typeof ALERT_SOUNDS)[number]) => alertNotes(sound).length;
     expect(count("alarm")).toBeGreaterThan(Math.max(count("ping"), count("chime"), count("bell")));
     expect(Math.max(...alertNotes("alarm").map((n) => n.gain))).toBeGreaterThanOrEqual(Math.max(...alertNotes("chime").map((n) => n.gain)));
-    for (const sound of ALERT_SOUNDS) expect(alertLength(sound)).toBeLessThan(4);
+    for (const sound of ALERT_SOUNDS) expect(Math.max(...alertNotes(sound).map((n) => n.at + n.length))).toBeLessThan(4);
   });
 });
 

@@ -1,5 +1,5 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
-import { type ChatState, type TreeRow, rowManager, tree } from "./chatState";
+import { type ChatState, type TreeRow, tree } from "./chatState";
 import { type AgentState, type Topic, needsAttention } from "./models";
 import { teamMemberNames, teamMemberSpoken, teamShortened } from "./rust";
 
@@ -161,14 +161,4 @@ export function memberTags(state: Pick<ChatState, "topics">, topic: string | und
     .filter((id) => id !== under && !state.topics[id].master)
     .map((id) => ({ id, name: clip(state.topics[id].title) }))
     .filter((tag) => !!tag.name);
-}
-
-/** The first of a member's tags, where only one shows; none when it is in no team. */
-export function memberTag(state: Pick<ChatState, "topics">, topic: string | undefined): string | undefined {
-  return memberTags(state, topic)[0]?.name;
-}
-
-/** A list row's member tags: every manager but the one it is listed beneath, which already says whose it is. */
-export function rowMemberTags(state: Pick<ChatState, "topics">, row: TreeRow): MemberTagOf[] {
-  return memberTags(state, row.topic.id, rowManager(row));
 }

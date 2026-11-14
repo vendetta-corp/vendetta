@@ -158,9 +158,6 @@ export function writeMarkdown(lines: Line[]): string {
     .join("\n");
 }
 
-/** Markdown as it reads back from the editor: what the owner sees is what is sent. */
-export const roundTrip = (markdown: string) => writeMarkdown(parseMarkdown(markdown));
-
 // MARK: Lines → HTML
 
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

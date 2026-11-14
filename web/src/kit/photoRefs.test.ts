@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { photoLink, photoMention, photoName, photoNumbers, photoOutgoing, photoRefs, photoRemoved } from "./mentions";
 import { mentionShown } from "./rust";
-import { markdownHtml, roundTrip } from "./richText";
+import { markdownHtml, parseMarkdown, writeMarkdown } from "./richText";
 
 const photo = { kind: "photo" };
 const file = { kind: "document" };
@@ -51,6 +51,6 @@ describe("a message's own photos named with @Photo N", () => {
     );
     // Not inside code or links, nor a longer word.
     expect(markdownHtml("`@Photo 1` [@Photo 2](https://x.dev) a@Photo 3")).not.toContain("photo-ref");
-    expect(roundTrip("Circle @Photo 2 ")).toBe("Circle @Photo 2 ");
+    expect(writeMarkdown(parseMarkdown("Circle @Photo 2 "))).toBe("Circle @Photo 2 ");
   });
 });

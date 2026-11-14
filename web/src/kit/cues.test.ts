@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DraftMark, MAX_BYTES, addedCue, editHint, editText, editTitle, editedMark, addedHint, cueHeading, cueMark, cueMarksProblem, cueTable, cueWords, hintText, lengthHint, renderedBytes } from "./cues";
+import { type DraftMark, addedCue, editHint, editText, editTitle, editedMark, addedHint, cueHeading, cueMark, cueProblem, cueSendProblem, cueTable, cueWords, hintText, lengthHint } from "./cues";
 import { type MarkDraft, addMark, cueMark as cueMarkOn, fromWireMark, newDraft, setCue, wireMark } from "./marks";
 import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
@@ -40,6 +40,15 @@ function draft(): MarkDraft {
   d = set(d, cueMark({ video, track: onscreen, cue: onscreenCues[0], edit: "change", text: " 40% OFF " }));
   d = set(d, cueMark({ video, track: narration, cue: n[1], spoken: true }), undefined, true);
   return d;
+}
+
+/** The checks the editor makes on a send's cue marks: each cue mark, then across the send. */
+function cueMarksProblem(marks: Wire.Mark[], media: Wire.BlobRef[], table: Record<string, Cue[]>, spoken: number[] = []): string | undefined {
+  for (const mark of marks.filter((m) => m.track !== undefined)) {
+    const problem = cueProblem(mark, media.find((b) => b.id === mark.blob), mark.track ? table[mark.track] : undefined, spoken.includes(mark.number));
+    if (problem) return problem;
+  }
+  return cueSendProblem(marks, media, table);
 }
 
 const wire = (d: MarkDraft) => d.marks.map(wireMark);
@@ -96,7 +105,6 @@ describe("cue edits into marks", () => {
     expect(check(base, [])).toBe("Mark 1 is on media that is gone.");
     // Not loaded yet.
     expect(check(base, [blob], {})).toBe("Mark 1's subtitles haven't loaded yet.");
-    expect(check(edit(1, { note: "x".repeat(1001) }))).toBe("Mark 2's note is longer than 1000 characters.");
   });
 
   it("check the size at 48 KiB", () => {
@@ -104,10 +112,9 @@ describe("cue edits into marks", () => {
     const many: Cue[] = Array.from({ length: 20 }, (_, i) => ({ number: i + 1, startMs: (i + 1) * 400, endMs: (i + 1) * 400 + 300, text: '"'.repeat(1000) }));
     const wide = { ...blob, subtitles: blob.subtitles!.map((t) => (t.id === narration ? { ...t, cues: 20 } : t)) };
     const marks = many.map((cue, i): Wire.Mark => ({ number: i + 1, blob: video, note: long, start_ms: cue.startMs, end_ms: cue.endMs, track: narration, cue: cue.number, cue_edit: "change", suggest: long }));
-    expect(renderedBytes(marks, [wide], { [narration]: many })).toBeGreaterThan(MAX_BYTES);
     expect(cueMarksProblem(marks, [wide], { [narration]: many })).toBe("Too much for one message; send fewer marks.");
     // A plain few fit.
-    expect(renderedBytes(wire(draft()), [blob], cues)).toBeLessThan(8 * 1024);
+    expect(cueSendProblem(wire(draft()), [blob], cues)).toBeUndefined();
   });
 
   it("keep one mark per cue on the editor's draft, and words edited back are none", () => {

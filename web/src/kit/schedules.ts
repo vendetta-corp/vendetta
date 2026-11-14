@@ -123,10 +123,6 @@ function fromKit(s: KitSchedule): Schedule {
   };
 }
 
-export function parseSchedule(record: unknown): Schedule | undefined {
-  return parseStatus({ schedules: [record] }).schedules[0];
-}
-
 export function once(schedule: Schedule): Date | undefined {
   return parseInstant(schedule.at);
 }

@@ -135,6 +135,18 @@
   {
    "cron": "0 25 * * *",
    "words": "Daily at 25:00"
+  },
+  {
+   "cron": "0 9 * * 1",
+   "words": "Mondays at 09:00"
+  },
+  {
+   "cron": "0 12 25 12 *",
+   "words": "Yearly on December 25 at 12:00"
+  },
+  {
+   "cron": "0 9-17 * * *",
+   "words": "On cron"
   }
  ],
  "declared": [

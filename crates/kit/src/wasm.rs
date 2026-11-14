@@ -775,13 +775,6 @@ pub fn subtitle_send_problem(marks: &str, media: &str, cues: &str) -> Option<Str
     crate::subtitles::send_problem(&marks, &media, &cues)
 }
 
-#[wasm_bindgen(js_name = subtitleRenderedBytes)]
-pub fn subtitle_rendered_bytes(marks: &str, media: &str, cues: &str) -> u32 {
-    crate::subtitles::read_send(marks, media, cues).map_or(0, |(marks, media, cues)| {
-        crate::subtitles::rendered_bytes(&marks, &media, &cues) as u32
-    })
-}
-
 #[wasm_bindgen(js_name = subtitleCueHeading)]
 pub fn subtitle_cue_heading(
     edit: Option<String>,
@@ -800,17 +793,6 @@ pub fn subtitle_cue_words(
     suggest: Option<String>,
 ) -> Option<String> {
     crate::subtitles::cue_words(cue_edit(edit), current.as_deref(), suggest.as_deref())
-}
-
-#[wasm_bindgen(js_name = subtitleRoleWords)]
-pub fn subtitle_role_words(role: Option<String>) -> String {
-    let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
-    crate::subtitles::role_words(role).to_owned()
-}
-
-#[wasm_bindgen(js_name = cronWords)]
-pub fn cron_words(cron: &str) -> String {
-    crate::files::cron_words(cron)
 }
 
 /// A `ProjectFile` as the wire has it, in JSON, to `files::FileView` in JSON.
