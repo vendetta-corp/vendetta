@@ -2126,7 +2126,7 @@ fn a_finished_deletion_says_what_it_did() {
     let mut deletion = deletion.clone();
     deletion.entries.clear();
     assert_eq!(deletion_done(&deletion), "Closed 3 terminals");
-    // Only topics left to delete are said to wait on the messaging worker.
+    // Only topics left to delete are said to wait on the plugin serving them.
     let entry = activity(&app.panes[0], State::Idle, 0);
     deletion.entries.push((entry.clone(), Vec::new()));
     assert_eq!(
@@ -2148,7 +2148,7 @@ fn a_finished_deletion_says_what_it_did() {
     deletion.targets.clear();
     assert_eq!(
         deletion_done(&deletion),
-        "Deleted 2 conversations; the messaging worker has yet to delete 1 Telegram topic and 1 app chat"
+        "Deleted 2 conversations; the plugin serving them has yet to delete 1 Telegram topic and 1 app chat"
     );
 }
 

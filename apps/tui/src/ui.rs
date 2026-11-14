@@ -527,8 +527,8 @@ fn topic_kind(deletion: &Deletion, topic: &muxscope_protocol::TopicRef) -> &'sta
     }
 }
 
-/// What a carried-out deletion did, and the topics and chats the messaging
-/// worker has yet to delete.
+/// What a carried-out deletion did, and the topics and chats the plugin
+/// serving them has yet to delete.
 fn deletion_done(deletion: &Deletion) -> String {
     let count =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -565,7 +565,7 @@ fn deletion_done(deletion: &Deletion) -> String {
             .map(|(kind, n)| count(n, kind, &format!("{kind}s")))
             .collect();
         done += &format!(
-            "; the messaging worker has yet to delete {}",
+            "; the plugin serving them has yet to delete {}",
             kinds.join(" and ")
         );
     }
