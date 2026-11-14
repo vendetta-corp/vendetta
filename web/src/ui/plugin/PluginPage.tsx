@@ -49,7 +49,7 @@ interface PageContext {
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
-  follow: (on: UiOn, node: string) => void;
+  follow: (on: UiOn, node: string, item?: number) => void;
   openFilters: () => void;
   search: React.RefObject<HTMLInputElement | null>;
 }
@@ -140,9 +140,9 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(
-    (on: UiOn, node: string) => {
+    (on: UiOn, node: string, item?: number) => {
       if ("filter" in on) return setFilter((f) => ({ ...f, facets: { ...f.facets, ...on.filter } }));
-      if ("action" in on) return void store.uiAction(plugin, node, { page: pageId });
+      if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item });
       const target = targetOf(plugin, on);
       if (target?.kind === "route") store.show(target.route);
       else if (target?.kind === "terminal") store.inspect(target.topic);
@@ -593,9 +593,9 @@ function ListNode({ node }: { node: UiNode }) {
 // MARK: Agents and lanes
 
 const actionsOf = (node: UiNode): CardAction[] =>
-  (Array.isArray(node.actions) ? node.actions : []).flatMap((a): CardAction[] => {
+  (Array.isArray(node.actions) ? node.actions : []).flatMap((a, item): CardAction[] => {
     const on = a && typeof a === "object" ? knownOn((a as Record<string, unknown>).on) : undefined;
-    return on && typeof a.label === "string" ? [{ label: a.label, icon: a.icon && typeof a.icon === "object" ? a.icon : typeof a.icon === "string" ? { symbol: a.icon } : undefined, on }] : [];
+    return on && typeof a.label === "string" ? [{ label: a.label, icon: a.icon && typeof a.icon === "object" ? a.icon : typeof a.icon === "string" ? { symbol: a.icon } : undefined, on, item }] : [];
   });
 
 function AgentNode({ k, node }: { k: string; node: UiNode }) {
@@ -603,7 +603,7 @@ function AgentNode({ k, node }: { k: string; node: UiNode }) {
   const place = useContext(Place);
   const agent = node.agent as OverviewAgent | undefined;
   const actions = useMemo(() => actionsOf(node), [node]);
-  const onAction = useCallback((on: UiOn) => c.follow(on, k), [c.follow, k]);
+  const onAction = useCallback((a: CardAction) => c.follow(a.on, k, a.item), [c.follow, k]);
   if (!agent || typeof agent !== "object" || typeof agent.title !== "string") return null;
   return <AgentCard agent={agent} cardKey={k} lane={place.lane} answers={node.answers === true} actions={actions} focused={c.focused === k} onFocus={c.onFocus} onConfirm={c.onConfirm} onAnswered={c.onAnswered} onAction={onAction} />;
 }
@@ -694,7 +694,7 @@ function Pager({ lanes, open }: { lanes: string[]; open: string }) {
           return (
             <button key={key} type="button" role="tab" aria-selected={page === index} className={cx("dash-tab", page === index && "is-on")} onClick={() => go(index)}>
               {text(lane.tab_title) || text(lane.title)}
-              {lane.count !== "none" && <Count value={laneCount(c, key, lane)} />}
+              {lane.count !== "none" && lane.tab_count !== false && <Count value={laneCount(c, key, lane)} />}
             </button>
           );
         })}

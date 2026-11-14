@@ -143,8 +143,8 @@ export class UiSlice {
    * Calls a plugin's action through a contribution (by id) or a page's node
    * (by key); shows what its reply says and follows its `on`.
    */
-  async uiAction(this: AppStore, plugin: string, node: string, options: { page?: string; context?: Record<string, unknown> } = {}): Promise<boolean> {
-    const outcome = await this.request({ type: "ui_action", plugin, ...(options.page ? { page: options.page } : {}), node, ...(options.context ? { context: options.context } : {}) }, 15);
+  async uiAction(this: AppStore, plugin: string, node: string, options: { page?: string; item?: number; context?: Record<string, unknown> } = {}): Promise<boolean> {
+    const outcome = await this.request({ type: "ui_action", plugin, ...(options.page ? { page: options.page } : {}), node, ...(options.item !== undefined ? { item: options.item } : {}), ...(options.context ? { context: options.context } : {}) }, 15);
     if (outcome.kind !== "done") {
       this.showToast(outcome.message, true);
       return false;

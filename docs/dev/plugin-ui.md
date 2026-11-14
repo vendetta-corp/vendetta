@@ -51,8 +51,8 @@ and `required: true`.
 |---|---|---|
 | `stack` | `axis` (`column`, `row`), `style` (`strip` for a footer bar) | children in order |
 | `lanes` | `open` (a lane key), `animate: "move"` | `lane` children side by side; narrow: pages to swipe under tabs with counts, opening on `open`; arrows move between cards, Enter opens, `t` the terminal, 1–3/`a`/`d` answer, `/` searches, Escape clears it |
-| `lane` | `id`, `title`, `tab_title?`, `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
-| `list` | `title?`, `empty?` | rows; nothing when empty and no `empty` |
+| `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
+| `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty` |
 | `grid` | `min_width` (in characters) | cells; fewer columns when narrow |
 | `sections` / `section` | `title` | titled groups |
 | `tabs` / `tab` | `title` | one shown |
@@ -141,12 +141,12 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 
 | Key | Node |
 |---|---|
-| `top` | `stack`: `head`, `notices`, `filters`, `lanes`, `strip` |
+| `top` | `stack`: `head`, `filters`, `notices`, `lanes`, `strip` |
 | `head` | `header` "Overview", subtitle the verdict ("2 agents need you · 3 working", "all quiet"), search, trailing `new` |
 | `new` | `button` "New agent", `plus`, primary, wide, `{navigate: {new_agent: {}}}` |
 | `notices` | `list` of `notice:schedule:ID` (failed, uncertain, or recovery run → the schedule) and `notice:file:FOLDER` (a project file waiting → the project) |
 | `filters` | `filter_bar`: `project` (chips, needing you first, then by name), `provider` (menu), `team` (menu: managers with a card, by title; values conversation keys) |
-| `lanes` | `lanes` of `lane:needs` (Needs you, `ask`, footer `coming`), `lane:working`, `lane:ready`, `lane:ended` (Ended today, tab Ended, `count: none`); `open` needs when it has a card, else working |
+| `lanes` | `lanes` of `lane:needs` (Needs you, `ask`, footer `coming`), `lane:working`, `lane:ready`, `lane:ended` (Ended today, tab Ended without a count); `open` needs when it has a card, else working |
 | `agent:KEY` | `agent` per conversation (its key, else its id), once, in its live lane; facets `project`, `provider`, `team` (every manager above it, any depth); search: title, detail, project, provider; `answers` in Needs you; a manager's `actions` Show team `{filter: {team: [KEY]}}` |
 | `coming` | `list` "Coming up", narrow: `run:ID` and `task:ID` rows with `run`/`due` times |
 | `strip` | `stack` row, `strip`, wide: `strip:next` (Next: three runs), `strip:today` (Today: count, overdue, two tasks), `usage` |

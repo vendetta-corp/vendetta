@@ -13,7 +13,7 @@ const LANES = [
   { key: "lane:needs", id: "needs", list: "attention", title: "Needs you", state: "question", tone: "ask", empty: "Nothing waiting" },
   { key: "lane:working", id: "working", list: "running", title: "Working", state: "running", empty: "Nothing working" },
   { key: "lane:ready", id: "ready", list: "ready", title: "Ready", state: "idle", empty: "Nothing ready" },
-  { key: "lane:ended", id: "ended", list: "ended", title: "Ended today", tab_title: "Ended", state: "exited", empty: "Nothing ended today", count: "none" },
+  { key: "lane:ended", id: "ended", list: "ended", title: "Ended today", tab_title: "Ended", state: "exited", empty: "Nothing ended today", tab_count: false },
 ] as const;
 
 /** What tests switch: the dashboard plugin on or off, and nodes a newer plugin would add. */
@@ -109,7 +109,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
   providers.sort();
   managers.sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
 
-  nodes.top = { kind: "stack", children: ["head", "notices", "filters", "lanes", "strip"] };
+  nodes.top = { kind: "stack", children: ["head", "filters", "notices", "lanes", "strip"] };
   nodes.head = { kind: "header", title: "Overview", subtitle: verdict(o), search: true, trailing: ["new"] };
   nodes.new = { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", show: "wide", on: { navigate: { new_agent: {} } } };
   const notices: string[] = [];
