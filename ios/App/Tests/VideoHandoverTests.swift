@@ -12,6 +12,8 @@ import XCTest
 @MainActor
 final class VideoHandoverTests: XCTestCase {
     var directory: URL!
+    /// The models a test made: their kept-copy downloads end with it.
+    var models: [AppModel] = []
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -22,6 +24,8 @@ final class VideoHandoverTests: XCTestCase {
     }
 
     override func tearDown() {
+        for model in models { model.videoCache.clear() }
+        models = []
         try? FileManager.default.removeItem(at: directory)
         MockSocket.mediaURL = nil
     }
@@ -32,14 +36,20 @@ final class VideoHandoverTests: XCTestCase {
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
+        // Copies this test's players keep go with it, never into another test's.
+        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"))
+        models.append(model)
         model.start()
         let deadline = Date().addingTimeInterval(5)
         while !model.isOnline && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         return model
     }
 
-    let intro = Blob(id: "m-vid-intro", mime: "video/mp4", size: 1, width: 160, height: 90, durationMs: 1000)
-    let portrait = Blob(id: "m-vid-portrait", mime: "video/mp4", size: 1, width: 160, height: 90, durationMs: 1000)
+    // As big as the video the mock streams for them, so the copy kept beside a
+    // playing tile downloads whole once and never asks for a fresh URL.
+    static let size = (try? FileManager.default.attributesOfItem(atPath: TestFiles.url("media/tiny.mp4").path))?[.size] as? Int ?? 0
+    let intro = Blob(id: "m-vid-intro", mime: "video/mp4", size: VideoHandoverTests.size, width: 160, height: 90, durationMs: 1000)
+    let portrait = Blob(id: "m-vid-portrait", mime: "video/mp4", size: VideoHandoverTests.size, width: 160, height: 90, durationMs: 1000)
     var items: [MediaItem] {
         [
             MediaItem(blob: intro, message: "1", topic: "t-media"),
@@ -92,6 +102,8 @@ final class VideoHandoverTests: XCTestCase {
         XCTAssertTrue(player.currentItem === item)
         XCTAssertEqual(tile.loads, 1)
         XCTAssertEqual(MockSocket.mediaAsks[intro.id], 1, "no new media request for it")
+        // The copy kept beside it downloads once, from the same URL.
+        XCTAssertEqual(model.videoCache.fetches[intro.id], 1)
     }
 
     func testExpandedWhileStillLoadingAsksOnce() async throws {
