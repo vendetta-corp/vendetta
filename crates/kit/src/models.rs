@@ -270,6 +270,8 @@ pub struct Message {
     pub marks: Option<Vec<wire::Mark>>,
     pub marked: Option<Vec<Blob>>,
     pub spoken: Option<Vec<wire::Spoken>>,
+    #[serde(default)]
+    pub page_marks: Option<Vec<wire::PageMarkShown>>,
     /// The agents and tasks an owner message names, as links.
     #[serde(default)]
     pub mentions: Option<Vec<crate::mentions::Link>>,
@@ -350,6 +352,7 @@ impl Message {
             marks: some_vec(message.marks),
             marked: some_vec(message.marked),
             spoken: some_vec(message.spoken),
+            page_marks: some_vec(message.page_marks),
             mentions: None,
             rev: message.rev,
         };
@@ -608,6 +611,7 @@ impl Message {
             && self.alert.is_none()
             && self.marks.as_ref().is_none_or(Vec::is_empty)
             && self.spoken.as_ref().is_none_or(Vec::is_empty)
+            && self.page_marks.as_ref().is_none_or(Vec::is_empty)
     }
 
     /// Its photos and videos, in order: what the gallery lists.

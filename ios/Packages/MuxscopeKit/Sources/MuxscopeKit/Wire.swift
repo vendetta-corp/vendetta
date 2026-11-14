@@ -174,6 +174,48 @@ public struct WireMark: Codable, Equatable, Sendable {
 	}
 }
 
+/// The owner's note on a plugin page's node (docs/app-protocol.md, "Page
+/// marks"): a line or range of its `lines`, from 0, or the node itself.
+public struct WirePageMark: Codable, Equatable, Sendable {
+	public let number: UInt32
+	public let plugin: String
+	public let page: String
+	public let node: String
+	public let line: UInt32?
+	public let end_line: UInt32?
+	public let note: String
+
+	public init(number: UInt32, plugin: String, page: String, node: String, line: UInt32?, end_line: UInt32?, note: String) {
+		self.number = number
+		self.plugin = plugin
+		self.page = page
+		self.node = node
+		self.line = line
+		self.end_line = end_line
+		self.note = note
+	}
+}
+
+/// A page mark as a message shows it: what it is on, in the plugin's words.
+public struct WirePageMarkShown: Codable, Equatable, Sendable {
+	public let number: UInt32
+	public let plugin: String
+	public let page: String
+	public let item: String
+	/// The lines' labels, such as `new 42 to new 44`; absent for the node.
+	public let `where`: String?
+	public let note: String
+
+	public init(number: UInt32, plugin: String, page: String, item: String, where: String?, note: String) {
+		self.number = number
+		self.plugin = plugin
+		self.page = page
+		self.item = item
+		self.where = `where`
+		self.note = note
+	}
+}
+
 public struct WireQuestionOption: Codable, Equatable, Sendable {
 	public let number: UInt32
 	public let label: String
@@ -579,8 +621,10 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// The owner's voice in a marked send: one per spoken mark note, and one
 	/// without `mark` for the message's own text.
 	public let spoken: [WireSpoken]?
+	/// The owner's marks on lines of plugin pages, such as a diff.
+	public let page_marks: [WirePageMarkShown]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -620,6 +664,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.marks = marks
 		self.marked = marked
 		self.spoken = spoken
+		self.page_marks = page_marks
 	}
 }
 

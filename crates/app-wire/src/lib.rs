@@ -229,6 +229,36 @@ pub struct Mark {
     pub suggest: Option<String>,
 }
 
+/// The owner's note on a plugin page's node (docs/app-protocol.md, "Page
+/// marks"): a line or range of its `lines`, from 0, or the node itself.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageMark {
+    pub number: u32,
+    pub plugin: String,
+    pub page: String,
+    pub node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    pub note: String,
+}
+
+/// A page mark as a message shows it: what it is on, in the plugin's words.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageMarkShown {
+    pub number: u32,
+    pub plugin: String,
+    pub page: String,
+    pub item: String,
+    /// The lines' labels, such as `new 42 to new 44`; absent for the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+    pub note: String,
+}
+
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MarkRect {
@@ -501,6 +531,9 @@ pub struct Message {
     /// without `mark` for the message's own text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spoken: Vec<Spoken>,
+    /// The owner's marks on lines of plugin pages, such as a diff.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_marks: Vec<PageMarkShown>,
 }
 
 /// A spoken note on a marked send, or its spoken text.
@@ -2249,6 +2282,7 @@ impl Message {
             marks: Vec::new(),
             marked: Vec::new(),
             spoken: Vec::new(),
+            page_marks: Vec::new(),
         }
     }
 
