@@ -768,8 +768,6 @@ pub struct ShareTo {
 
 /// A share this person gave (`shares` `list`).
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Share {
     pub id: String,
@@ -783,8 +781,6 @@ pub struct Share {
 
 /// A share another person gave this one.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceivedShare {
     pub id: String,
@@ -801,8 +797,6 @@ pub struct ReceivedShare {
 
 /// `shares` `list` and the `shares` event.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shares {
     pub given: Vec<Share>,
@@ -811,8 +805,6 @@ pub struct Shares {
 
 /// A person on this computer: an instance, or the admin.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     /// Their name on this computer; what shares name.
@@ -827,8 +819,6 @@ pub struct Person {
 /// A slow step's job: an instance or a container project being made,
 /// updated, or removed.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
@@ -932,8 +922,6 @@ impl Job {
 }
 
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
@@ -946,8 +934,6 @@ pub enum JobKind {
 }
 
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
@@ -959,7 +945,6 @@ pub enum JobState {
 /// The People `instances` answer: each person's instance, and the picker of
 /// what the admin shares with their own container projects (`name: "_machines"`).
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstancesResult {
     pub instances: Vec<Instance>,
@@ -969,8 +954,6 @@ pub struct InstancesResult {
 
 /// One person, as the admin's People screen lists it.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {
     pub name: String,
@@ -1001,7 +984,6 @@ pub struct Instance {
 /// actions, and flow kinds they do not know, and show an unknown status as
 /// its `detail`.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Provider {
     pub id: String,
@@ -1030,7 +1012,6 @@ pub struct Provider {
 /// show an unknown `status` as its `detail`. With `reload`, turning it on asks
 /// whether to reload the person's running conversations now.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderEntry {
     pub id: String,
@@ -1052,7 +1033,6 @@ pub struct ProviderEntry {
 /// `sparkles`, `server`, `person`, `box`; any other is drawn as `box`), or a
 /// small PNG or SVG data URL.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderIcon {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1062,7 +1042,6 @@ pub struct ProviderIcon {
 }
 
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderState {
     /// `not_connected`, `connecting`, `connected`, `error`, `shared`, `off`,
@@ -1081,7 +1060,6 @@ pub struct ProviderState {
 /// How to connect: `device_code` (show `code`, open `url`), `open_url`, or
 /// `secret` (a field labelled `label`, sent with `submit`).
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderFlow {
     pub kind: String,
@@ -1102,7 +1080,6 @@ pub struct ProviderFlow {
 /// What a provider serves: `project_source` (New project lists its items,
 /// `label`), `git_host` (`hosts`), or a kind a newer client knows.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderOffer {
     pub kind: String,
@@ -1114,7 +1091,6 @@ pub struct ProviderOffer {
 
 /// `providers` → `list`, and the `providers` event.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Providers {
     pub version: u32,
@@ -1123,7 +1099,6 @@ pub struct Providers {
 
 /// One item of a project source, from `call` with action `list`.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderItem {
     pub id: String,
@@ -1140,8 +1115,6 @@ pub struct ProviderItem {
 /// Where the Tailscale plugin serves an instance: by port, and at its own
 /// name once a tailnet admin approved it.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-ts-services.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceAddress {
     /// `answering` (at its name), `waiting` (for approval), `unavailable`
@@ -1167,8 +1140,6 @@ pub struct InstanceAddress {
 }
 
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceProject {
     pub name: String,
@@ -1182,8 +1153,6 @@ pub struct InstanceProject {
 
 /// A new instance's pairing code, to hand over.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pairing {
     pub code: String,
@@ -1195,8 +1164,6 @@ pub struct Pairing {
 
 /// A container project (`projects` `list`).
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContainerProject {
     pub name: String,
@@ -1219,8 +1186,6 @@ pub struct ContainerProject {
 }
 
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerState {
@@ -1234,8 +1199,6 @@ pub enum ContainerState {
 
 /// How a container project began.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerOrigin {
@@ -1244,11 +1207,10 @@ pub enum ContainerOrigin {
     Clone,
 }
 
-/// The admin's Claude proxy (`claude_login`, CONTRACT-proxy.md): the login's
+/// The admin's Claude proxy (`claude_login`): the login's
 /// expiry and each target's state and use, never a token.
 #[typeshare]
-// Shown by the apps' Settings (CONTRACT-proxy.md).
-#[allow(dead_code)]
+// Shown by the apps' Settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaudeLogin {
     pub plugin: ProxyPlugin,
@@ -1258,7 +1220,6 @@ pub struct ClaudeLogin {
 }
 
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProxyPlugin {
@@ -1268,7 +1229,6 @@ pub enum ProxyPlugin {
 }
 
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginSource {
     /// The admin's login is there.
@@ -1281,7 +1241,6 @@ pub struct LoginSource {
 }
 
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefreshState {
@@ -1293,7 +1252,6 @@ pub enum RefreshState {
 
 /// A machine, or an instance's host Claude, served on a socket of its own.
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginTarget {
     /// `machine:NAME`, `instance:NAME`, or `instance:NAME/machine:NAME`.
@@ -1312,7 +1270,6 @@ pub struct LoginTarget {
 }
 
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginTargetKind {
@@ -1321,7 +1278,6 @@ pub enum LoginTargetKind {
 }
 
 #[typeshare]
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginTargetState {

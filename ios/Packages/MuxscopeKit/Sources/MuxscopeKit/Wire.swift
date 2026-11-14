@@ -1338,7 +1338,7 @@ public struct WireLoginTarget: Codable, Equatable, Sendable {
 	}
 }
 
-/// The admin's Claude proxy (`claude_login`, CONTRACT-proxy.md): the login's
+/// The admin's Claude proxy (`claude_login`): the login's
 /// expiry and each target's state and use, never a token.
 public struct WireClaudeLogin: Codable, Equatable, Sendable {
 	public let plugin: WireProxyPlugin
