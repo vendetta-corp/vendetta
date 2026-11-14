@@ -88,9 +88,6 @@ extension WireJob {
     public var title: String { sharingJobTitle(kind: kind.rawValue, target: target) }
 
     public var running: Bool { state == .running }
-
-    /// The step it is on in words, as the server says it, or "Starting" before the first.
-    public var stepText: String { step_label ?? "Starting" }
 }
 
 /// The jobs as the server last sent them, newest first.

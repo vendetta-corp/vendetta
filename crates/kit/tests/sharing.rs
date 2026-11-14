@@ -29,10 +29,6 @@ fn jobs_read_as_on_ios() {
             case["title"],
             "{job}"
         );
-        assert_eq!(
-            sharing::step_text(job["step_label"].as_str()),
-            case["stepText"]
-        );
         let steps = strs(&job["steps"]);
         let labels = strs(&job["labels"]);
         let statuses = sharing::job_steps(&steps, job["step"].as_str(), s(&job["state"]));

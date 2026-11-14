@@ -118,11 +118,6 @@ pub fn step_label<'a>(steps: &[&'a str], labels: &[&'a str], index: usize) -> &'
     labels.get(index).copied().unwrap_or(steps[index])
 }
 
-/// The step a job is on in words, or "Starting" before the first.
-pub fn step_text(step_label: Option<&str>) -> &str {
-    step_label.unwrap_or("Starting")
-}
-
 /// A person's row's second line: up or down, current or behind, and their
 /// state while it is not ready.
 pub fn instance_status(worker_running: bool, linked: bool, current: bool, state: &str) -> String {

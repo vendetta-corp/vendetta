@@ -85,13 +85,6 @@ pub fn crop_clamped(crop: MarkRect) -> MarkRect {
     crate::marks::rect_clamped(crop, MIN_CROP)
 }
 
-/// The picture's size after a crop, in whole pixels, at least one.
-pub fn cropped_size(width: f64, height: f64, crop: MarkRect) -> (u32, u32) {
-    let crop = crop_clamped(crop);
-    let side = |value: f64| (value.round() as u32).max(1);
-    (side(width * crop.w), side(height * crop.h))
-}
-
 /// An arrow's head, in pixels for a line `width` pixels wide from `from` to
 /// `to`: the tip, its two barbs, and where the line meets the head, so the
 /// line ends there and its end hides under the head.
@@ -184,7 +177,6 @@ mod tests {
             h: 0.5,
         };
         assert!((cropped(&shapes, quarter, 1.0)[0].width - 0.02).abs() < 1e-12);
-        assert_eq!(cropped_size(4000.0, 3000.0, quarter), (2000, 1500));
         // A crop past the picture is brought inside it, never under the least.
         let wild = crop_clamped(MarkRect {
             x: 0.9,

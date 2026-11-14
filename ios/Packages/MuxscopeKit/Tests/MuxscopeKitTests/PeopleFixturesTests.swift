@@ -30,7 +30,7 @@ final class PeopleFixturesTests: XCTestCase {
         var out: [String: JSON] = [:]
         out["jobs"] = .array(try input["jobs"].array!.map { j in
             let job = try j.decode(WireJob.self)
-            return ["job": j, "title": .string(job.title), "stepText": .string(job.stepText),
+            return ["job": j, "title": .string(job.title),
                 "progress": .array(job.progress.map { ["title": .string($0.title), "status": .string("\($0.status)")] })]
         })
         out["instances"] = .array(try input["instances"].array!.map { i in
