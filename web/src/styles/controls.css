@@ -587,3 +587,17 @@ input[type="range"] {
   margin: var(--space-sm) 0 var(--space-xs);
   font-weight: 600;
 }
+
+/* MARK: Key hints: a control's keys beside it, quiet and small, only the glyphs in mono. */
+.key-hint {
+  flex: none;
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: var(--radius-tag);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--q-rule-2);
+  font: 400 var(--text-2xs) / 16px var(--font-mono);
+  color: var(--q-faint);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}

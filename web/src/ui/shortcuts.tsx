@@ -1,17 +1,17 @@
 // Keyboard shortcuts: the keys every screen listens for, the chat switcher, the cheat sheet, and their Settings panel.
 import { Keyboard, RotateCcw, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
-import { ACTIONS, type ActionId, FIXED, MAC, type Overrides, conflicts, fromEvent, fuzzy, label, match, refusal, resolve, warning } from "../kit/keymap";
+import { ACTIONS, type ActionId, FIXED, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, label, match, refusal, resolve, warning } from "../kit/keymap";
 import { needsAttention, stateLabel, type Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
 import { above, foldTeams } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
-import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, cx } from "./common";
+import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, Switch, cx } from "./common";
 import { PROVIDER_NAMES } from "./TopicRow";
-import { isTextField, mayFocusComposer } from "./viewport";
+import { isTextField, keyboardAtHand, mayFocusComposer } from "./viewport";
 
 // MARK: Actions
 
@@ -56,6 +56,65 @@ export function useKeys(id: ActionId): string | undefined {
     const first = currentKeys().get(id)?.[0];
     return first ? label(first, MAC) : undefined;
   });
+}
+
+// MARK: Hints
+
+const KEYBOARD_QUERY = "(hover: hover) and (pointer: fine)";
+
+function onKeyboardChange(changed: () => void) {
+  if (typeof matchMedia !== "function") return () => {};
+  const query = matchMedia(KEYBOARD_QUERY);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
+
+/** Whether controls show their keys now: the owner wants them, and a keyboard is at hand, never on a touch screen. */
+export function useHintsShown(): boolean {
+  const keyboard = useSyncExternalStore(onKeyboardChange, keyboardAtHand, () => false);
+  return useApp((s) => s.shortcutHints) && keyboard;
+}
+
+/** An action's first binding as a key hint beside its control; none while hints are off or it is unbound. */
+export function useHint(id: ActionId): string | undefined {
+  const shown = useHintsShown();
+  const first = useApp((s) => {
+    void s.shortcuts;
+    return currentKeys().get(id)?.[0];
+  });
+  return shown && first ? hint(first, MAC) : undefined;
+}
+
+/** A small, quiet chip with an action's keys, where hints show and it has any. */
+export function KeyHint({ action, className }: { action: ActionId; className?: string }) {
+  const keys = useHint(action);
+  return keys ? <HintChip keys={keys} className={className} /> : null;
+}
+
+/** The chip itself: decorative, as the control's name and tooltip already say its keys. */
+export function HintChip({ keys, className }: { keys: string; className?: string }) {
+  return (
+    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys} data-long={[...keys].length > 4 || undefined}>
+      {keys}
+    </kbd>
+  );
+}
+
+let order: { version: number; list: string[] } | undefined;
+
+/** The hint on a chat row: the Master's own keys on the Master, else Chat 1 to 9 on the first nine, as their keys count them. */
+export function useRowHint(topic: string): string | undefined {
+  const shown = useHintsShown();
+  const keys = useApp((s) => {
+    if (!shown) return undefined;
+    void s.shortcuts;
+    const bound = currentKeys();
+    if (s.view.topics[topic]?.master && bound.get("master")?.[0]) return bound.get("master")![0];
+    if (!order || order.version !== s.version) order = { version: s.version, list: orderedTopics() };
+    const at = order.list.indexOf(topic);
+    return at >= 0 && at < 9 ? bound.get(`chat${at + 1}` as ActionId)?.[0] : undefined;
+  });
+  return keys ? hint(keys, MAC) : undefined;
 }
 
 /** A button's tooltip with its keys after it. */
@@ -227,6 +286,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
   const starting = useApp((s) => s.resuming);
   const history = useApp((s) => s.history);
   const simple = useApp((s) => s.simple);
+  const hintsShown = useHintsShown();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -337,9 +397,11 @@ function Switcher({ onClose }: { onClose: () => void }) {
           );
         })}
       </div>
-      <p className="switcher__help small muted">
-        <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> to choose, <kbd className="kbd">Enter</kbd> to open, <kbd className="kbd">Esc</kbd> to close
-      </p>
+      {hintsShown && (
+        <p className="switcher__help small muted">
+          <HintChip keys="↑" /> <HintChip keys="↓" /> to choose, <HintChip keys="Enter" /> to open, <HintChip keys="Esc" /> to close
+        </p>
+      )}
     </Dialog>
   );
 }
@@ -449,6 +511,7 @@ function CheatSheet({ onClose }: { onClose: () => void }) {
 /** Settings → Shortcuts: every action's keys, recorded anew, cleared, or reset. */
 export function ShortcutsPanel() {
   const overrides = useApp((s) => s.shortcuts);
+  const hintsOn = useApp((s) => s.shortcutHints);
   const keys = useMemo(() => resolve(overrides, MAC), [overrides]);
   const clashes = useMemo(() => conflicts(keys), [keys]);
   const [recording, setRecording] = useState<ActionId>();
@@ -482,6 +545,14 @@ export function ShortcutsPanel() {
           Reset all
         </Button>
       </SectionLabel>
+      <div className="setting">
+        <Keyboard size={18} aria-hidden />
+        <div className="setting__text">
+          <strong>Show shortcut hints</strong>
+          <span className="small muted">Each control with keys shows them beside it, on a computer with a keyboard.</span>
+        </div>
+        <Switch checked={hintsOn} label="Show shortcut hints" onChange={(on) => store.setShortcutHints(on)} />
+      </div>
       <p className="muted small">
         Press <kbd className="kbd">?</kbd> anywhere outside a text box to see them. Keys without Ctrl, Alt, or {MAC ? "⌘" : "the Windows key"} wait while you type in a box.
       </p>

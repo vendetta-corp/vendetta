@@ -118,7 +118,7 @@
   .sidebar__nav {
     display: none;
   }
-  .sidebar__search .kbd {
+  .sidebar__search .key-hint {
     display: none;
   }
   .sidebar__list {

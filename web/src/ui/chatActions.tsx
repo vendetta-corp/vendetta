@@ -12,7 +12,7 @@ import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, teamSize } from ".
 import { store, useApp } from "../model/store";
 import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
-import { useKeys } from "./shortcuts";
+import { useHint } from "./shortcuts";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import { TeamChoicesDialog } from "./TeamChoices";
@@ -158,7 +158,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const menu = useMenu();
   const simple = useApp((s) => s.simple);
   const openHere = useApp((s) => s.route.kind === "topic" && s.route.topic === topic.id);
-  const readKeys = useKeys("markRead");
+  const readKeys = useHint("markRead");
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
   const voiceOn = useApp((s) => s.state.transcription);

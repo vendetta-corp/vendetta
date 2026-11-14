@@ -22,6 +22,7 @@ export type ActionId =
   | "nextNeedsYou"
   | "focusComposer"
   | "markRead"
+  | "markAllRead"
   | "toggleInspector"
   | "closeChat"
   | "cheatSheet"
@@ -49,6 +50,7 @@ export const ACTIONS: readonly Action[] = [
   { id: "nextChat", label: "Next chat", group: "Chats", keys: ["Alt+ArrowDown"] },
   { id: "previousChat", label: "Previous chat", group: "Chats", keys: ["Alt+ArrowUp"] },
   { id: "nextNeedsYou", label: "Next chat that needs you", group: "Chats", keys: ["Alt+J"] },
+  { id: "markAllRead", label: "Mark all as read", group: "Chats", keys: [] },
   ...NTH,
   { id: "focusComposer", label: "Message box", group: "This chat", keys: ["Alt+I"] },
   { id: "findInChat", label: "Search in chat", group: "This chat", keys: ["/", "Mod+Shift+F"] },
@@ -222,6 +224,11 @@ export function label(binding: string, mac: boolean): string {
   const mods = MODIFIERS.filter((m) => chord.mods.has(m)).map((m) => names[m]);
   const key = SYMBOLS[chord.key] ?? chord.key;
   return mac ? [...mods, key].join("") : [...mods, key].join(" ");
+}
+
+/** A binding as a key hint beside its control: "⌥⇧1" on a Mac, "Alt+Shift+1" elsewhere. */
+export function hint(binding: string, mac: boolean): string {
+  return mac ? label(binding, mac) : label(binding, mac).split(" ").join("+");
 }
 
 /** Whether a binding needs no modifier but Shift, so it would type into a field: there it waits. */
