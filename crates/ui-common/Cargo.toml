@@ -2,7 +2,7 @@
 name = "muxscope-ui-common"
 version = "0.1.0"
 edition = "2024"
-description = "Presentation code the Muxscope chooser shares with its HUD and tab plugins"
+description = "Presentation code the Muxscope worker, chooser, and plugins share: glyphs, ranking, team tags, and the plugin feed"
 license = "AGPL-3.0-only"
 
 [dependencies]
@@ -10,11 +10,10 @@ libc.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
-ratatui.workspace = true
-tui-term.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+unicode-width.workspace = true
 muxscope-host = { path = "../host" }
 muxscope-kit = { path = "../kit" }
 muxscope-protocol = { path = "../protocol" }

@@ -18,7 +18,6 @@ libc.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ratatui.workspace = true
 toml.workspace = true
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-ui-common = { path = "../../crates/ui-common" }

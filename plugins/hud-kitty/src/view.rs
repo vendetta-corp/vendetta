@@ -124,7 +124,9 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     for (index, row) in rows.iter().take(inner.height as usize).enumerate() {
-        let (provider, provider_color) = icons.provider(row.provider);
+        let (provider, muxscope_ui_common::icons::Rgb(red, green, blue)) =
+            icons.provider(row.provider);
+        let provider_color = Color::Rgb(red, green, blue);
         let color = match row.state {
             State::Running => Color::Rgb(166, 227, 161),
             State::Input => Color::Rgb(249, 226, 175),

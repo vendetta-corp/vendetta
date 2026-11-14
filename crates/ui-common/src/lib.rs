@@ -1,13 +1,13 @@
-//! Presentation code shared by the chooser and the HUD and tab plugins:
-//! glyphs and colors, agent ranking, chooser visibility records, and the
-//! per-server runtime files they share.
+//! Presentation code the worker, the chooser, and the plugins share, none of
+//! it tied to a terminal library: glyphs and colours, agent ranking, team
+//! tags, chooser visibility records, the per-server runtime files, and the
+//! plugin feed.
 
 pub mod cards;
 pub mod desktop;
 pub mod hyprland;
 pub mod icons;
 pub mod plugin;
-pub mod preview;
 pub use muxscope_protocol::process;
 pub mod rank;
 pub mod runtime;

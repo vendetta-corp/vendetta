@@ -3,6 +3,7 @@
 //! yet, and the owner's decisions (trust, approve, stop trusting, start),
 //! each confirmed with what the listing says it runs and sent with the hash
 //! the listing named.
+use crate::ui::Badge as _;
 use muxscope_protocol::Provider;
 use muxscope_protocol::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
 use muxscope_ui_common::icons::{Icon, IconSet};
@@ -182,7 +183,7 @@ fn target(file: &File, schedule: &ScheduleStatus) -> String {
 /// What a decision lists of an agent: provider, model, effort, and team.
 fn agent_row(file: &File, agent: &AgentStatus, icons: &IconSet) -> Line<'static> {
     let muted = Style::default().fg(MUTED);
-    let (glyph, color) = icons.provider(agent.provider_kind());
+    let (glyph, color) = icons.badge(agent.provider_kind());
     let mut about = vec![
         agent
             .provider_kind()
@@ -599,7 +600,7 @@ pub(crate) fn info(
 
 /// One declared agent: its provider, state mark, name, and reason.
 pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
-    let (glyph, color) = icons.provider(agent.provider_kind());
+    let (glyph, color) = icons.badge(agent.provider_kind());
     let mut spans = vec![Span::styled(
         format!("{glyph} "),
         Style::default().fg(color),
