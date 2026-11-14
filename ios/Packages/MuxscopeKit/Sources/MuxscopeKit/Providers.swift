@@ -83,8 +83,6 @@ public enum ProviderFlow: Equatable, Sendable {
     case secret(label: String, placeholder: String?, helpURL: URL?)
     case unknown(String)
 
-    public static let updateNote = "Update the app to connect this"
-
     public init(_ flow: WireProviderFlow) {
         let read = providerFlow(
             flow: KitFlow(

@@ -119,7 +119,7 @@ final class ProvidersTests: XCTestCase {
         // A known kind without what it needs, or with an address that is not the web's.
         XCTAssertEqual(flow(["kind": "device_code", "url": "https://example.test"]), .unknown("device_code"))
         XCTAssertEqual(flow(["kind": "open_url", "url": "javascript:alert(1)"]), .unknown("open_url"))
-        XCTAssertEqual(ProviderFlow.updateNote, "Update the app to connect this")
+        XCTAssertEqual(Kit.constants.updateNote, "Update the app to connect this")
     }
 
     func testExpiryCountsDown() {

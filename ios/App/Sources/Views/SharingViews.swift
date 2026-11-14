@@ -86,7 +86,7 @@ struct ShareSheet: View {
             Form {
                 if !shareable {
                     Section {
-                        Label(onlyContainersShare, systemImage: "shippingbox")
+                        Label(Kit.constants.onlyContainers, systemImage: "shippingbox")
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("share-host-note")
                     }
@@ -123,7 +123,7 @@ struct ShareSheet: View {
                     } header: {
                         Text("Share \(project)")
                     } footer: {
-                        Text(shareSummary)
+                        Text(Kit.constants.shareSummary)
                     }
                     if !current.isEmpty {
                         Section("Shared With") {

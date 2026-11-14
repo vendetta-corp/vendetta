@@ -1298,7 +1298,7 @@ final class AppModelTests: XCTestCase {
             MockSocket.projectFiles[1] = .object(blog)
         }
         await model.trust(shown)
-        XCTAssertEqual(model.toast?.text, ProjectFile.changedMessage)
+        XCTAssertEqual(model.toast?.text, Kit.constants.changedMessage)
         XCTAssertEqual(model.projectFiles.files(in: "blog").first?.hash, "blog-2", "read again")
         XCTAssertEqual(model.projectFiles.files(in: "blog").first?.state, .untrusted)
         await model.trust(try XCTUnwrap(model.projectFiles.files(in: "blog").first))

@@ -261,7 +261,6 @@ pub fn summary(time: Option<MarkTime>, region: Option<RegionKind>) -> String {
 }
 
 pub const MAX_CLIPS: usize = 21;
-pub const MAX_VOICE_SECONDS: i64 = 15 * 60;
 pub const MAX_VOICE_BYTES: i64 = 16 * 1024 * 1024;
 
 /// Why a send's recordings (seconds, bytes) can't go together, else none.

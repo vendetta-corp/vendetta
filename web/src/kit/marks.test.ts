@@ -254,12 +254,12 @@ describe("recordings", () => {
   it("are checked together", () => {
     let d = newDraft("1", "t", ["m-a"]);
     for (let i = 0; i < 3; i++) d = add(d, { blob: "m-a", region: { rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }, voice: clip(290) });
-    expect(voiceProblem(d)).toBeUndefined();
+    expect(voiceProblem(d, 900)).toBeUndefined();
     d = { ...d, replyVoice: clip(60) };
-    expect(voiceProblem(d)).toBe("The recordings come to 15:30; one send takes at most 15:00. Shorten or delete some.");
+    expect(voiceProblem(d, 900)).toBe("The recordings come to 15:30; one send takes at most 15:00. Shorten or delete some.");
     expect(voiceProblem(d, 1200)).toBeUndefined();
     d = { ...d, replyVoice: clip(10, 17 * 1024 * 1024) };
-    expect(voiceProblem(d)).toBe("The recordings are larger than one send takes. Shorten or delete some.");
+    expect(voiceProblem(d, 900)).toBe("The recordings are larger than one send takes. Shorten or delete some.");
     expect(wireMark(d.marks[0])).not.toHaveProperty("voice");
   });
 

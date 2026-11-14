@@ -208,7 +208,6 @@ export type ConnectFlow =
   | { kind: "secret"; label: string; placeholder?: string; helpUrl?: URL }
   | { kind: "unknown" };
 
-export const UPDATE_NOTE = "Update the app to connect this";
 
 /** Only web addresses are opened: a provider's data names no other scheme. */
 export function webUrl(text: string | undefined): URL | undefined {

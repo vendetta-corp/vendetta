@@ -267,12 +267,12 @@ final class VoiceLimitTests: XCTestCase {
         var draft = MarkDraft(message: "1", topic: "t", blobs: ["m-a"])
         func clip(_ seconds: Int, _ bytes: Int = 1000) -> Blob { Blob(id: UUID().uuidString, mime: "audio/mp4", size: bytes, duration: seconds) }
         for _ in 0..<3 { draft.add(Mark(blob: "m-a", region: .rect(MarkRect(x: 0, y: 0, w: 0.1, h: 0.1)), voice: clip(290))) }
-        XCTAssertNil(draft.voiceProblem())
+        XCTAssertNil(draft.voiceProblem(maxSeconds: 900))
         draft.replyVoice = clip(60)
-        XCTAssertNotNil(draft.voiceProblem(), "16:30 is over 15 minutes")
+        XCTAssertNotNil(draft.voiceProblem(maxSeconds: 900), "16:30 is over 15 minutes")
         XCTAssertNil(draft.voiceProblem(maxSeconds: 1200))
         draft.replyVoice = clip(10, 17 * 1024 * 1024)
-        XCTAssertNotNil(draft.voiceProblem())
+        XCTAssertNotNil(draft.voiceProblem(maxSeconds: 900))
         draft.replyVoice = nil
         XCTAssertEqual(draft.clips.count, 3)
         // Recordings never go in what `send` takes for a mark.

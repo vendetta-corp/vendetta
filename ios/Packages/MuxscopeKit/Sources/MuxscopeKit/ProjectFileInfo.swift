@@ -38,10 +38,6 @@ extension ProjectFile {
 
     /// Its state on one line, as the folded section shows it.
     public var stateLine: String { view?.stateLine ?? state.label }
-
-    /// What trust means, and where the file is changed.
-    public static let trustNote =
-        "Trusting a folder lets its muxscope.toml start agents and run schedules on this machine. The file is edited in its repository, not here."
 }
 
 extension ProjectFiles {

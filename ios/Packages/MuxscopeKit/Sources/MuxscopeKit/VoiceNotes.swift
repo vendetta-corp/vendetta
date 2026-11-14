@@ -4,7 +4,7 @@ import Foundation
 /// one, and when to show the time left.
 public enum VoiceLimit {
     /// The limit before the server says one.
-    public static let standard = 300
+    public static let standard = Int(Kit.constants.voiceSeconds)
     /// The time left shows once this little remains.
     public static let warning: TimeInterval = 60
 

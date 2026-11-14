@@ -53,12 +53,6 @@ extension ProjectGroup {
     public var shareable: Bool { machine != nil && sharedBy == nil }
 }
 
-/// Said in place of Share for a host project.
-public let onlyContainersShare = "Only container projects can be shared."
-
-/// What a share gives, for the share sheet.
-public let shareSummary = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and the machine stay yours."
-
 // MARK: Jobs
 
 /// One step of a job as the app lists it.

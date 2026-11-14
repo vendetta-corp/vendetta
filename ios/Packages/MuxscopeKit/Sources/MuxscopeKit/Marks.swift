@@ -264,9 +264,6 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     public var replyVoice: Blob?
     private var nextSeq = 1
 
-    /// Voice a send may carry, all clips together. One place, until Muxscope says its own.
-    public static let maxVoiceSeconds = 15 * 60
-
     /// Every recording the draft holds: the marks' notes, then the reply.
     public var clips: [Blob] { marks.compactMap(\.voice) + (replyVoice.map { [$0] } ?? []) }
 
@@ -279,7 +276,7 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     }
 
     /// Why its recordings can't go together, else nil.
-    public func voiceProblem(maxSeconds: Int = MarkDraft.maxVoiceSeconds) -> String? {
+    public func voiceProblem(maxSeconds: Int) -> String? {
         let clips = clips
         return markVoiceProblem(
             seconds: clips.map { Int64($0.duration ?? 0) }, bytes: clips.map { Int64($0.size) }, maxSeconds: Int64(maxSeconds))

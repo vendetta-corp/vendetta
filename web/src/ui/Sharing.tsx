@@ -1,6 +1,7 @@
 // People, container projects, and shares: the admin's People screen, the
 // machine panel, new container projects with their jobs, the share sheet, the
 // Claude login, and the marks shared chats carry (docs/app-protocol.md).
+import { KIT } from "../kit/constants";
 import { ArrowLeftRight, ArrowUpCircle, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useState } from "react";
@@ -16,7 +17,6 @@ import {
   type ShareTo,
   type Share,
   type ReceivedShare,
-  ONLY_CONTAINERS,
   cloneName,
   inputBlocked,
   jobSteps,
@@ -1390,7 +1390,7 @@ export function ShareSheet({ project, shareable: can, onClose }: { project: stri
   return (
     <Dialog title={<span className="machine-title"><Share2 size={16} aria-hidden /> Share {project}</span>} onClose={onClose} className="share-sheet">
       {!can ? (
-        <p className="muted">{ONLY_CONTAINERS}</p>
+        <p className="muted">{KIT.onlyContainers}</p>
       ) : (
         <>
           {people.length === 0 ? (
@@ -1418,7 +1418,7 @@ export function ShareSheet({ project, shareable: can, onClose }: { project: stri
               </Button>
             </div>
           )}
-          <p className="small muted">They see every chat in it, now and later, and can prompt, answer, interrupt, resume, and start agents there. Stopping, deleting, approvals, and its machine stay yours.</p>
+          <p className="small muted">{KIT.shareSummary}</p>
           <h3 className="share-sheet__heading">Shared with</h3>
           {current.length === 0 ? (
             <p className="small muted">Nobody yet.</p>

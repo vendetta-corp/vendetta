@@ -1,6 +1,7 @@
 // The owner's marks on one reply's photos, videos, and audio files: boxes and
 // highlights, each with a note, on photos and paused frames, and frames and
 // segments of videos and sounds. Closing keeps a draft; Send replies.
+import { KIT } from "../kit/constants";
 import { ArrowUp, ChevronLeft, Highlighter, ChevronRight, Image as ImageIcon, Mic, MicOff, Pause, Play, Trash2, Video, Volume2, VolumeX, Waves, X } from "lucide-react";
 import { type ComponentType, createContext, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -13,7 +14,6 @@ import {
   type MediaItem,
   type VoiceClip,
   MAX_MARKS,
-  MAX_VOICE_SECONDS,
   VideoFrames,
   addMark,
   canMark,
@@ -144,7 +144,7 @@ const isTyping = (target: EventTarget | null) => target instanceof HTMLElement &
 export function MarkEditor({ items, start, time: startTime = 0, onClose }: { items: MediaItem[]; start: string; time?: number; onClose: () => void }) {
   const group = items[0].group;
   const transcription = useApp((s) => s.state.transcription);
-  const voiceLimit = useApp((s) => s.state.voiceMaxSeconds) ?? MAX_VOICE_SECONDS;
+  const voiceLimit = useApp((s) => s.state.voiceMaxSeconds) ?? KIT.voiceSeconds;
   const [current, setCurrent] = useState(items.some((i) => i.blob.id === start) ? start : items[0].blob.id);
   const [draft, setDraftState] = useState(() => restored(store.marks.draft(group), items));
   const [tool, setTool] = useState<MarkTool>("box");

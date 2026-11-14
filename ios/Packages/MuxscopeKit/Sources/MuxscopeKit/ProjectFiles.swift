@@ -108,7 +108,6 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
         message?.hasPrefix("changed") == true
     }
 
-    public static let changedMessage = "muxscope.toml changed since it was shown. Look at it again."
 
     /// A pending item as listed: an agent by its name.
     public func label(_ item: Pending) -> String { pendingWords(item)?.label ?? "\(item.kind) \(item.id)" }
