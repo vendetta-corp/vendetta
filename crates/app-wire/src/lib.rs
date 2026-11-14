@@ -1717,6 +1717,10 @@ pub struct Features {
     /// docs/dev/plugin-ui.md); absent from a server without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_ui: Option<u32>,
+    /// The server takes the `live` frame and shows Live Activities through
+    /// APNs (`[plugins.messaging.app.apns]` set).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_activities: bool,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.

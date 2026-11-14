@@ -1645,8 +1645,11 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The plugin UI layer's version (slots and plugin pages,
 	/// docs/dev/plugin-ui.md); absent from a server without it.
 	public let plugin_ui: UInt32?
+	/// The server takes the `live` frame and shows Live Activities through
+	/// APNs (`[plugins.messaging.app.apns]` set).
+	public let live_activities: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?, master_project: String?, plugin_ui: UInt32?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?, master_project: String?, plugin_ui: UInt32?, live_activities: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -1657,6 +1660,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.providers = providers
 		self.master_project = master_project
 		self.plugin_ui = plugin_ui
+		self.live_activities = live_activities
 	}
 }
 

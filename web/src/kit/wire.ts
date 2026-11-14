@@ -1041,6 +1041,11 @@ export interface Features {
 	 * docs/dev/plugin-ui.md); absent from a server without it.
 	 */
 	plugin_ui?: number;
+	/**
+	 * The server takes the `live` frame and shows Live Activities through
+	 * APNs (`[plugins.messaging.app.apns]` set).
+	 */
+	live_activities?: boolean;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */
