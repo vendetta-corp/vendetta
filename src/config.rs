@@ -27,7 +27,7 @@ impl<T> Live<T> {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub icons: Icons,
-    /// The TUI's settings, which `muxscope-tui` reads.
+    /// The TUI's settings, which `muxscope tui` reads.
     pub tui: toml::Table,
     pub notifications: crate::notifications::Settings,
     pub master: muxscope_protocol::Master,

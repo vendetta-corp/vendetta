@@ -140,8 +140,8 @@ def route(boss, window, key, action, style, program):
     place = viewport(boss, window)
     environment = {name: value for name, value in os.environ.items() if name not in ('TMUX', 'TMUX_PANE')}
     if action in POPUPS:
-        # The chooser is muxscope-tui beside muxscope, with the same arguments.
-        chooser = [os.path.join(os.path.dirname(program[0]), 'muxscope-tui'), *program[1:]]
+        # The chooser is muxscope's tui command, after the same arguments.
+        chooser = [*program, 'tui']
         return {'popup': popup(boss, window, [*chooser, '--client', place, *POPUPS[action]], style)}
     boss.run_background_process([*program, '--client', place, NAVIGATION[action]], env=environment)
     return {'navigate': action}
