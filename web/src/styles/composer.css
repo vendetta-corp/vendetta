@@ -328,12 +328,6 @@
   color: var(--color-accent-ink);
   cursor: pointer;
 }
-/* Held for its menu: no text selection or system callout on a long press. */
-.send-button {
-  -webkit-touch-callout: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
 /* Nothing to send yet, where no voice note stands in: quiet until something is typed. */
 .send-button:disabled {
   background: var(--color-paper-3);

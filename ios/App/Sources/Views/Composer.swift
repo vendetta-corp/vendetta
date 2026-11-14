@@ -177,7 +177,7 @@ struct Composer: View {
     @ViewBuilder
     private var actionButtons: some View {
         // While the turn runs and nothing is typed or attached: Stop, beside the voice button.
-        // Once something is, Send alone, whose menu queues or stops.
+        // Once text is typed: Queue beside Send; with attachments, Send alone.
         if !recorder.active, running, let topic, !canSend {
             Button { Task { await model.interrupt(topic: topic) } } label: {
                 Image(systemName: "stop.fill")
@@ -198,6 +198,25 @@ struct Composer: View {
             .accessibilityIdentifier("stop-turn")
             .transition(.scale.combined(with: .opacity))
         }
+        // While the turn runs with text typed: Queue for after it, beside Send, quieter than it.
+        if !recorder.active, running, topic != nil, canSend, attachments.isEmpty, !model.simple {
+            Button(action: enqueue) {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Quiet.ink)
+                    .frame(width: 44, height: 44)
+                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius)
+                            .strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Queue for After This Turn")
+            .accessibilityHint("Sends it once the agent's turn ends")
+            .accessibilityIdentifier("queue-turn")
+            .transition(.scale.combined(with: .opacity))
+        }
         // The voice button stays in one branch, so a recording's hold survives.
         if !recorder.active && (canSend || (!model.listing.transcription && !(running && topic != nil))) {
             // Where Muxscope transcribes nothing, Send stands in for the voice button.
@@ -213,19 +232,6 @@ struct Composer: View {
             .disabled(!canSend)
             .accessibilityLabel("Send")
             .accessibilityIdentifier("send")
-            .contextMenu {
-                if running, let topic {
-                    if attachments.isEmpty && !model.simple {
-                        Button(action: enqueue) {
-                            Label("Queue for After This Turn", systemImage: "clock.arrow.circlepath")
-                        }
-                    }
-                    Button(role: .destructive) { Task { await model.interrupt(topic: topic) } } label: {
-                        Label("Stop", systemImage: "stop.circle")
-                    }
-                    .disabled(model.interrupting.contains(topic))
-                }
-            }
             .transition(.scale.combined(with: .opacity))
         } else if model.listing.transcription || recorder.active {
             voiceButton

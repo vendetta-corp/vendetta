@@ -37,6 +37,8 @@ struct UITestScenario {
             blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
         // The scenarios show Advanced, all of it, unless `-UITestSimple 1` (MUX_SIMPLE=1) tests Simple.
         model.simple = MockSharing.option("-UITestSimple", "MUX_SIMPLE") == "1"
+        // `MUX_DRAFT=TEXT` starts the running chat with TEXT typed, for isim, whose keyboard covers the composer.
+        if let draft = ProcessInfo.processInfo.environment["MUX_DRAFT"] { model.setDraft(draft, for: "t-running") }
         return model
     }
 }

@@ -8,8 +8,7 @@ test("queues messages for after the turn, edits and reorders them", async ({ pag
   // Not a mode: Queue keeps this one message for after the turn; Ctrl+Enter does too.
   const field = page.getByLabel("Message", { exact: true });
   await field.fill("first queued");
-  await page.getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Queue for after this turn" }).click();
+  await page.getByRole("button", { name: "Queue for after this turn" }).click();
   await expect(field).toHaveText("");
   await field.fill("second queued");
   await page.keyboard.press("Control+Enter");

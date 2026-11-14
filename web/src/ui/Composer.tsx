@@ -14,7 +14,6 @@ import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { finePointer } from "./viewport";
 import { ReplyQuote } from "./MessageRow";
-import { press } from "./press";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { HintChip, focusComposerSoon, useHint, useHintsShown, useShortcut } from "./shortcuts";
@@ -462,7 +461,6 @@ export function Composer({
   const photos = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const attachMenu = useMenu();
-  const sendMenu = useMenu();
   // Agents and tasks picked with @, referenced when the message goes.
   const [mentioned, setMentioned] = useState<Mention[]>([]);
   /** The caret's line before it, for @ mentions; null without a caret. */
@@ -638,21 +636,6 @@ export function Composer({
     if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
   };
 
-  // While the turn runs, Send's menu queues the text for after it or stops it; otherwise it sends now or queues, as before.
-  const sendMenuItems = !topic
-    ? []
-    : running
-      ? [
-          ...(queues ? [{ label: "Queue for after this turn", icon: <ListPlus size={15} />, onSelect: () => void enqueue() }] : []),
-          { label: "Stop", icon: <Square size={15} />, onSelect: () => void store.interruptAgent(topic), disabled: interrupting },
-        ]
-      : !attachments.length && !simple
-        ? [
-            { label: "Send now", icon: <ArrowUp size={15} />, onSelect: send },
-            { label: "Queue for after this turn", icon: <ListPlus size={15} />, onSelect: () => void enqueue() },
-          ]
-        : [];
-
   const placeholder = replyTo?.replyPrompt ? "Your answer" : topic ? "Message" : "Message Muxscope";
 
   return (
@@ -820,22 +803,28 @@ export function Composer({
             )}
           </>
         )}
-        {/* While the turn runs with nothing typed: Stop beside the mic. Once something is typed or attached: Send alone, whose menu queues or stops. */}
+        {/* While the turn runs with nothing typed: Stop beside the mic. Once text is typed: Queue beside Send; with attachments, Send alone. Stop is in the chat's menu too. */}
         {stops && (
           <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic!)} disabled={interrupting} aria-label="Stop" title="Stop: end the agent’s turn">
             <Square size={14} fill="currentColor" />
           </button>
+        )}
+        {/* While the turn runs with text typed: Queue, where the voice button was, beside Send. */}
+        {queues && !recording && (
+          <span className="hinted composer__queue">
+            <button type="button" className="stop-button queue-button" onClick={() => void enqueue()} aria-label="Queue for after this turn" title={`Queue for after this turn (${mod}+Enter)`}>
+              <ListPlus size={17} />
+            </button>
+            {hintsOn && <HintChip keys={`${mod}+Enter`} className="key-hint--caption" />}
+          </span>
         )}
         {stops && !voiceOn ? null : canSend && !recording ? (
           <button
             type="button"
             className="send-button"
             onClick={send}
-            onContextMenu={sendMenuItems.length ? sendMenu.fromContext : undefined}
-            onPointerDown={sendMenuItems.length ? (event) => event.button === 0 && press(event, { hold: sendMenu.openAt }) : undefined}
             aria-label="Send"
-            aria-haspopup={sendMenuItems.length ? "menu" : undefined}
-            title={running && topic ? `Send (Enter). Hold for Queue (${mod}+Enter) or Stop` : `Send (Enter). ${topic ? `Queue for after the turn with ${mod}+Enter` : ""}`}
+            title={topic && !simple && !attachments.length ? `Send (Enter). Queue for after the turn with ${mod}+Enter` : "Send (Enter)"}
           >
             <ArrowUp size={18} />
           </button>
@@ -897,7 +886,6 @@ export function Composer({
           ]}
         />
       )}
-      {sendMenu.at && sendMenuItems.length > 0 && <Menu at={sendMenu.at} onClose={sendMenu.close} items={sendMenuItems} />}
     </div>
   );
 }

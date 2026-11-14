@@ -29,55 +29,62 @@ for (const size of [
   test.describe(size.name, () => {
     test.use({ viewport: size.viewport });
 
-    test(`a running chat: Stop and the mic, then Send alone held for Queue and Stop (${size.name})`, async ({ page }) => {
+    test(`a running chat: Stop and the mic, then Queue beside Send (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t1");
       await expect(page.locator(".working")).toBeVisible();
       expect(await buttons(page)).toEqual(["Attach", "Stop", "Record a voice message"]);
       // The mic's slot (its wrapper), which Send takes.
       const micBox = (await row(page).locator(".voice-button").boundingBox())!;
-      const empty = (await row(page).locator(".composer__field").boundingBox())!;
+      const stopBox = (await row(page).getByRole("button", { name: "Stop" }).boundingBox())!;
       await expect(page.locator(".composer").getByRole("button", { name: "Voice", exact: true })).toHaveCount(0);
       await shot(page, `running-empty-${size.name}`);
 
       const field = page.getByLabel("Message", { exact: true });
       await field.fill("after this");
-      expect(await buttons(page)).toEqual(["Attach", "Send"]);
+      expect(await buttons(page)).toEqual(["Attach", "Queue for after this turn", "Send"]);
       const send = row(page).getByRole("button", { name: "Send", exact: true });
-      // Send takes the mic's place, under the same thumb; the field takes Stop's width and keeps its place.
-      expect(await send.boundingBox()).toEqual(micBox);
-      const typed = (await row(page).locator(".composer__field").boundingBox())!;
-      expect(typed.x).toBe(empty.x);
-      expect(typed.width).toBeGreaterThan(empty.width);
+      const queue = row(page).getByRole("button", { name: "Queue for after this turn" });
+      // Send takes the mic's place, under the same thumb; Queue takes Stop's, right beside Send, as big, and quieter.
+      const sendBox = (await send.boundingBox())!;
+      expect(sendBox).toEqual(micBox);
+      const queueBox = (await queue.boundingBox())!;
+      expect(queueBox).toEqual(stopBox);
+      expect({ width: queueBox.width, height: queueBox.height }).toEqual({ width: sendBox.width, height: sendBox.height });
+      expect(sendBox.x - (queueBox.x + queueBox.width)).toBeLessThan(16);
+      const colors = async (el: typeof send) => el.evaluate((b) => getComputedStyle(b).backgroundColor);
+      expect(await colors(queue)).not.toEqual(await colors(send));
+      await expect(queue).toHaveAttribute("title", /Queue for after this turn \((Ctrl|⌘)\+Enter\)/);
       await shot(page, `running-typed-${size.name}`);
 
+      // Send has no hidden menu: held or right-clicked, nothing opens.
       await send.click({ button: "right" });
-      expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.trim())).toEqual(["Queue for after this turn", "Stop"]);
-      // The picture after the menu's entrance has settled.
-      if (process.env.COMPOSER_SHOTS) await page.waitForTimeout(400);
-      await shot(page, `running-menu-${size.name}`);
-      await page.getByRole("menuitem", { name: "Queue for after this turn" }).click();
+      await expect(page.getByRole("menuitem")).toHaveCount(0);
+
+      await queue.click();
       await expect(field).toHaveText("");
       await expect(page.locator(".working__queue")).toContainText("1 queued");
+      // With the text gone, Stop and the mic are back.
+      expect(await buttons(page)).toEqual(["Attach", "Stop", "Record a voice message"]);
 
       // Ctrl+Enter still queues.
       await field.fill("and this");
       await field.press("Control+Enter");
       await expect(page.locator(".working__queue")).toContainText("2 queued");
 
-      // Held, Send's menu stops the turn, and the typed text stays.
-      await field.fill("not yet");
-      const box = (await send.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await expect(page.getByRole("menuitem", { name: "Stop" })).toBeVisible();
-      await page.mouse.up();
-      await page.getByRole("menuitem", { name: "Stop" }).click();
-      await expect(page.getByRole("status").filter({ hasText: "Interrupted" })).toBeVisible();
-      await expect(field).toHaveText("not yet");
-      await expect(page.locator(".message--owner", { hasText: "not yet" })).toHaveCount(0);
+      if (size.name === "desktop") {
+        // Its key shows beneath it, and jump mode reaches it by its own label.
+        await field.fill("by its label");
+        await expect(row(page).locator(".composer__queue .key-hint")).toHaveText(/^(Ctrl|⌘)\+Enter$/);
+        await field.blur();
+        await page.keyboard.press("Alt+g");
+        const label = await expect.poll(() => queue.getAttribute("data-jump-label")).toMatch(/^[0-9A-Za-z]+$/).then(() => queue.getAttribute("data-jump-label"));
+        for (const key of label!.toLowerCase()) await page.keyboard.press(key);
+        await expect(page.locator(".working__queue")).toContainText("3 queued");
+        await expect(field).toHaveText("");
+      }
     });
 
-    test(`a running chat's Send sends at once; with a photo its menu is Stop alone (${size.name})`, async ({ page }) => {
+    test(`a running chat's Send sends at once; with a photo there is no Queue (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t1");
       const field = page.getByLabel("Message", { exact: true });
       await field.fill("now, please");
@@ -91,8 +98,7 @@ for (const size of [
       });
       await page.locator("input[type=file][accept='image/*,video/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
       await expect(page.getByLabel("Attachments").locator(".tray__item")).toHaveCount(1);
-      await row(page).getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
-      expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.trim())).toEqual(["Stop"]);
+      expect(await buttons(page)).toEqual(["Attach", "Send"]);
     });
 
     test(`without transcription, a running chat's empty composer has Stop alone (${size.name})`, async ({ page }) => {
@@ -100,7 +106,7 @@ for (const size of [
       expect(await buttons(page)).toEqual(["Attach", "Stop"]);
     });
 
-    test(`an idle chat is as before: Send with a menu to send now or queue (${size.name})`, async ({ page }) => {
+    test(`an idle chat is as before: Send alone, with no menu (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t4");
       await expect(row(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
       // Voice is a chip above the field, at its left, not a button inside it.
@@ -113,8 +119,10 @@ for (const size of [
       expect(Math.abs(chip.x - box.x)).toBeLessThanOrEqual(1);
       await shot(page, `idle-${size.name}`);
       await page.getByLabel("Message", { exact: true }).fill("hello");
+      // Idle, Queue has nothing to wait for: Send alone, with no hidden menu.
+      expect(await buttons(page)).toEqual(["Attach", "Send"]);
       await row(page).getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
-      expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.trim())).toEqual(["Send now", "Queue for after this turn"]);
+      await expect(page.getByRole("menuitem")).toHaveCount(0);
     });
   });
 }
