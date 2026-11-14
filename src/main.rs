@@ -184,6 +184,14 @@ enum Action {
         #[command(subcommand)]
         command: instances::Command,
     },
+    /// A one-time pairing code for a new app device, from the plugin that
+    /// pairs them; what `muxscope instance pair` runs as the person.
+    #[command(hide = true)]
+    Pair {
+        /// Print `{code, qr, web_url, expires_ms}` as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Runs a person's Muxscope command in their folders (their units run this).
     #[command(hide = true)]
     Person {
@@ -494,6 +502,12 @@ fn main() -> Result<()> {
     harnesses::configure(&config.harnesses);
     terminal::configure(&config.launch);
     relay::configure(&config.teams);
+    if let Some(Action::Pair { json }) = cli.command {
+        use std::os::unix::process::CommandExt;
+        let argv = plugins::pairing(&config, cli.config.as_deref(), json)?;
+        let error = std::process::Command::new(&argv[0]).args(&argv[1..]).exec();
+        return Err(error).with_context(|| format!("Run {}", argv[0]));
+    }
     if let Some(Action::Page { command }) = cli.command {
         return pages::command(command);
     }
