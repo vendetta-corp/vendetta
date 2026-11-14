@@ -20,6 +20,3 @@ ureq.workspace = true
 muxscope-git-proxy = { path = "../../crates/git-proxy" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-ui-common = { path = "../../crates/ui-common" }
-
-[dev-dependencies]
-tempfile.workspace = true

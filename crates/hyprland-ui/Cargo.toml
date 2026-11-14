@@ -9,7 +9,6 @@ license = "AGPL-3.0-only"
 anyhow.workspace = true
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
-muxscope-protocol = { path = "../protocol" }
 muxscope-ui-common = { path = "../ui-common" }
 serde.workspace = true
 serde_json.workspace = true
