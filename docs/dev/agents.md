@@ -54,7 +54,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
   guards. An event no manager took gives the owner its alert; none is retried. A manager turn a notice
   starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
   manager flags it during the turn (`muxscope agent notify`); a turn anyone else
-  prompts is never quiet.
+  prompts is never quiet. A member's finished turn, question, or error a manager was
+  told of and has not acted on since (no prompt, answer, interrupt, close, rename,
+  release, or deletion of it from that manager, and no owner prompt) brings that
+  manager one reminder team update `[teams] remind_after` later (default 15m, `off`
+  never), a newer event replacing it; kept in memory only.
 - All Muxscope-managed launches use fresh native panes in the real project's
   explicitly owned `Agents` window, pinned at index zero on the same tmux socket.
   Keep physical session/window/pane IDs separate from validated managed ownership

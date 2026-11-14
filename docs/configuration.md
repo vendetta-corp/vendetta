@@ -50,6 +50,11 @@ columns = [
 `[layout]` places and sizes the chooser's panels; see [Layout](chooser.md#layout).
 `[auto_delete]` deletes stopped conversations after a while, except those you keep;
 see [Auto-delete](chooser.md#auto-delete).
+`[teams] remind_after` (default `"15m"`) reminds a manager, once, of a member's
+finished turn, question, or error it was told of in a team update and has not acted
+on since: no prompt, answer, rename, release, or deletion of that member from it, and
+no prompt from you. Each level of nested teams is reminded the same way. Use a
+duration such as `"15m"`, `"1h"`, or `"30s"`; `"off"` or `"0"` turns reminders off.
 `[machines]` runs listed projects' agents in containers; see [Machines](machines.md).
 
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when

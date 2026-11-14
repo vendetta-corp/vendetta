@@ -3326,9 +3326,60 @@ impl Control {
             .flat_map(|methods| methods.iter())
             .find(|(method, _)| *method == name)
             .with_context(|| format!("Unknown tool: {name}"))?;
-        handler(self, name, arguments)
+        if !ACTS.contains(&name) || self.relay {
+            return handler(self, name, arguments);
+        }
+        let result = handler(self, name, arguments.clone());
+        if let Ok(value) = &result {
+            self.acted(&arguments, value);
+        }
+        result
+    }
+
+    /// A manager acted on members, or the owner did: their reminders, the
+    /// manager's or every one's, are settled. A refused act settles nothing.
+    fn acted(&mut self, arguments: &Value, value: &Value) {
+        if value["rejected"] == true || value["submitted"] == false {
+            return;
+        }
+        let mut members: Vec<String> = Vec::new();
+        if let Some(id) = arguments["id"].as_str()
+            && let Ok((conversation, process)) = self.identity_keys(id)
+        {
+            members.extend([conversation, process]);
+        }
+        for key in ["conversation_key", "agent"] {
+            if let Some(key) = arguments[key].as_str() {
+                members.push(key.to_owned());
+            }
+        }
+        if let Some(agents) = arguments["agents"].as_array() {
+            members.extend(agents.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+        if members.is_empty() {
+            return;
+        }
+        if self.is_owner() {
+            crate::relay::acted(None, &members);
+        } else if let Some(caller) = self.launcher() {
+            crate::relay::acted(Some(&caller), &members);
+        }
     }
 }
+
+/// What a manager does to a member that settles a reminder of its last
+/// event: a prompt, an answer, an interrupt, closing, renaming, releasing,
+/// or deleting it; the owner's too.
+const ACTS: &[&str] = &[
+    "send_message",
+    "answer_agent_question",
+    "answer_agent_approval",
+    "interrupt_agent",
+    "close_agent",
+    "rename_agent",
+    "release_agents",
+    "delete_agent",
+];
 
 /// What a conversation key names, a live agent before a recorded
 /// conversation: its provider, session, and transcript hint. The history is

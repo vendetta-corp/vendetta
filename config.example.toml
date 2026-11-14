@@ -497,6 +497,13 @@ max_entries = 200
 # Keep only selected lifecycle activities in the list.
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 
+[teams]
+# A manager told of a member's finished turn, question, or error in a team update,
+# and that has not acted on that member since (prompted, answered, renamed,
+# released, or deleted it), gets a reminder team update this long after, once.
+# "15m", "1h", "30s"; "off" or "0" never.
+remind_after = "15m"
+
 [auto_delete]
 # The worker deletes a conversation stopped longer than `after` from Muxscope, as x
 # does: its history entry, Telegram topics, Discord channels, and app chats. Files stay.

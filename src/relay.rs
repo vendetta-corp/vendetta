@@ -4,13 +4,17 @@
 //! `send_message`'s guards, so the managers can tell the owner what matters.
 //! An event no manager takes goes back to be the owner's alert; none is
 //! retried. A muted manager in others' teams is a member like any: its events
-//! reach its own managers only, never one further up.
+//! reach its own managers only, never one further up. A finished turn, a
+//! question, or an error a manager was told of and has not acted on since is
+//! told again once, `[teams] remind_after` later.
 use muxscope_protocol::reference;
+use serde::Deserialize;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
         Mutex,
+        atomic::{AtomicI64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     },
     thread,
@@ -54,6 +58,149 @@ pub(crate) struct Event<T> {
     /// When the agent's state changed, in Unix milliseconds.
     pub at_ms: i64,
     pub fallback: Option<T>,
+}
+
+/// `[teams]`: how the worker follows up the team updates it sends.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// How long after a team update a manager that has not acted on a member's
+    /// finished turn, question, or error is reminded of it, once: `15m`, `1h`,
+    /// `30s`; `off` or `0` never.
+    pub remind_after: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            remind_after: "15m".into(),
+        }
+    }
+}
+
+const DEFAULT_REMIND_MS: i64 = 15 * 60_000;
+static REMIND_AFTER_MS: AtomicI64 = AtomicI64::new(DEFAULT_REMIND_MS);
+
+/// `remind_after` in milliseconds, 0 when off: days, hours, and minutes as
+/// auto-delete's durations, or whole seconds (`30s`).
+fn remind_after_ms(text: &str) -> anyhow::Result<i64> {
+    let text = text.trim();
+    if text == "off" || text == "0" {
+        return Ok(0);
+    }
+    if let Some(seconds) = text.strip_suffix('s')
+        && !seconds.is_empty()
+        && seconds.bytes().all(|b| b.is_ascii_digit())
+    {
+        let seconds: i64 = seconds.parse()?;
+        anyhow::ensure!(seconds > 0, "remind_after must be positive, or off");
+        return Ok(seconds.saturating_mul(1000));
+    }
+    let ms = crate::auto_delete::duration_ms(text)?;
+    anyhow::ensure!(ms > 0, "remind_after must be positive, or off");
+    Ok(ms)
+}
+
+/// Checks `[teams]` as the worker loads it.
+pub(crate) fn validate(settings: &Settings) -> anyhow::Result<()> {
+    remind_after_ms(&settings.remind_after)
+        .map(|_| ())
+        .map_err(|error| anyhow::anyhow!("[teams] remind_after: {error}"))
+}
+
+/// Applies `[teams]` at start and on each config reload.
+pub(crate) fn configure(settings: &Settings) {
+    if let Ok(ms) = remind_after_ms(&settings.remind_after) {
+        REMIND_AFTER_MS.store(ms, Ordering::Relaxed);
+    }
+}
+
+/// A member's event a manager was told of in a team update, waiting for it to
+/// act: reminded once at `due_ms`, unless it acts first.
+struct Reminder {
+    manager: String,
+    event: Event<()>,
+    due_ms: i64,
+}
+
+static REMINDERS: Mutex<Vec<Reminder>> = Mutex::new(Vec::new());
+/// The most reminders kept; the oldest go first.
+const REMINDERS_MAX: usize = 1024;
+
+fn reminders<R>(change: impl FnOnce(&mut Vec<Reminder>) -> R) -> R {
+    change(
+        &mut REMINDERS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
+
+/// Waits for `manager` to act on the members whose events it was just told
+/// of: their finished turns, questions, and errors, a newer one replacing an
+/// older one of the same member.
+fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
+    let after = REMIND_AFTER_MS.load(Ordering::Relaxed);
+    if after <= 0 {
+        return;
+    }
+    reminders(|list| {
+        for event in events
+            .iter()
+            .filter(|event| matches!(event.kind, Kind::Finished | Kind::Question | Kind::Error))
+        {
+            list.retain(|reminder| {
+                !(reminder.manager == manager && reminder.event.member == event.member)
+            });
+            list.push(Reminder {
+                manager: manager.to_owned(),
+                event: event.copy(),
+                due_ms: now_ms.saturating_add(after),
+            });
+        }
+        let excess = list.len().saturating_sub(REMINDERS_MAX);
+        list.drain(..excess);
+    });
+}
+
+/// A manager (`Some`) acted on these members, or the owner (`None`) did:
+/// their reminders to it, or to every manager, are settled.
+pub(crate) fn acted(manager: Option<&str>, members: &[String]) {
+    reminders(|list| {
+        list.retain(|reminder| {
+            let mine = manager.is_none_or(|manager| manager == reminder.manager);
+            let member = members
+                .iter()
+                .any(|key| *key == reminder.event.member || *key == reminder.event.process);
+            !(mine && member)
+        });
+    });
+}
+
+/// The reminders due by `now_ms`, by manager, taken: each is sent once.
+/// None while reminders are off, which drops those waiting.
+fn take_due(now_ms: i64) -> Vec<(String, Vec<Event<()>>)> {
+    let off = REMIND_AFTER_MS.load(Ordering::Relaxed) <= 0;
+    reminders(|list| {
+        if off {
+            list.clear();
+            return Vec::new();
+        }
+        let (due, waiting): (Vec<Reminder>, Vec<Reminder>) = std::mem::take(list)
+            .into_iter()
+            .partition(|reminder| reminder.due_ms <= now_ms);
+        *list = waiting;
+        let mut by_manager: Vec<(String, Vec<Event<()>>)> = Vec::new();
+        for reminder in due {
+            match by_manager
+                .iter_mut()
+                .find(|(manager, _)| *manager == reminder.manager)
+            {
+                Some((_, events)) => events.push(reminder.event),
+                None => by_manager.push((reminder.manager, vec![reminder.event])),
+            }
+        }
+        by_manager
+    })
 }
 
 /// The relay's thread: takes events, gives back the owner's alerts for
@@ -165,6 +312,9 @@ fn run<T>(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        for (manager, events) in take_due(chrono::Utc::now().timestamp_millis()) {
+            remind(tmux_socket, &mut control, &manager, events);
+        }
         let now = Instant::now();
         let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut batches)
             .into_iter()
@@ -265,9 +415,67 @@ fn deliver(
             "Manager relay: {} events not taken by a manager: {reason}",
             events.len()
         ),
-        None => taken.extend(events.iter().map(|told| told.id)),
+        None => {
+            arm(
+                &batch.manager,
+                &shown,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            taken.extend(events.iter().map(|told| told.id));
+        }
     }
     taken
+}
+
+/// Reminds a manager, once, of members' events it was told of and has not
+/// acted on since: those still in its team.
+fn remind(
+    tmux_socket: &std::path::Path,
+    control: &mut Option<crate::mcp_control::Control>,
+    manager: &str,
+    events: Vec<Event<()>>,
+) {
+    let teams = crate::teams::current();
+    let events: Vec<Event<()>> = events
+        .into_iter()
+        .filter(|event| {
+            [&event.member, &event.process]
+                .iter()
+                .any(|key| teams.manages(manager, key))
+        })
+        .collect();
+    if events.is_empty() {
+        return;
+    }
+    if control.is_none() {
+        *control = crate::host::open(Some(tmux_socket.to_path_buf()))
+            .ok()
+            .map(|host| {
+                crate::mcp_control::Control::new(host)
+                    .for_relay()
+                    .local_only()
+            });
+    }
+    let above = !teams.managers_of(manager).is_empty() && crate::mutes::current().contains(manager);
+    let refused = match control.as_mut() {
+        Some(control) => control.tell_team_update(manager, &reminder(&events, above)),
+        None => Some("No terminal host".into()),
+    };
+    if let Some(reason) = refused {
+        eprintln!(
+            "Manager relay: a reminder of {} events not taken: {reason}",
+            events.len()
+        );
+    }
+}
+
+/// The line a reminder adds under the team update's header.
+const REMINDER_LINE: &str = "Reminder: you have not acted on these members since their team update. \
+     Act on each now: answer it, send it its next task, or release or delete it.\n";
+
+/// A team update reminding a manager of members' events it has not acted on.
+pub(crate) fn reminder<T>(events: &[Event<T>], above: bool) -> String {
+    notice(events, above).replacen(NOTICE_HEADER, &format!("{NOTICE_HEADER}{REMINDER_LINE}"), 1)
 }
 
 /// One line of an agent's text, without control characters, at most `limit`.
@@ -553,6 +761,116 @@ mod tests {
             at_ms: 0,
             fallback: None,
         }
+    }
+
+    #[test]
+    fn remind_after_takes_durations_seconds_or_off() {
+        assert_eq!(remind_after_ms("15m").unwrap(), 15 * 60_000);
+        assert_eq!(remind_after_ms("1h30m").unwrap(), 90 * 60_000);
+        assert_eq!(remind_after_ms("30s").unwrap(), 30_000);
+        assert_eq!(remind_after_ms("off").unwrap(), 0);
+        assert_eq!(remind_after_ms("0").unwrap(), 0);
+        assert!(remind_after_ms("soon").is_err());
+        assert!(remind_after_ms("0s").is_err());
+        assert!(validate(&Settings::default()).is_ok());
+        assert!(
+            validate(&Settings {
+                remind_after: "later".into()
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner_acts() {
+        let member = |key: &str, kind: Kind, text: &str| Event {
+            member: key.into(),
+            process: format!("{key}-process"),
+            ..event(kind, "Docs pass", text)
+        };
+        REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
+        // Two members' events reach `lead`; a third's reaches `boss` above it.
+        arm(
+            "remind-lead",
+            &[
+                member("remind-a", Kind::Finished, "Report: done."),
+                member("remind-b", Kind::Question, "Which?"),
+                member("remind-c", Kind::Approval, ""),
+            ],
+            1_000,
+        );
+        arm(
+            "remind-boss",
+            &[member("remind-lead", Kind::Finished, "Team done.")],
+            1_000,
+        );
+        // Not yet due.
+        let mine = |due: Vec<(String, Vec<Event<()>>)>| -> Vec<(String, Vec<String>)> {
+            due.into_iter()
+                .filter(|(manager, _)| manager.starts_with("remind-"))
+                .map(|(manager, events)| (manager, events.into_iter().map(|e| e.member).collect()))
+                .collect()
+        };
+        assert_eq!(mine(take_due(60_999)), vec![]);
+        // The lead answered b; the owner prompted the lead itself.
+        acted(Some("remind-lead"), &["remind-b-process".into()]);
+        acted(None, &["remind-lead".into()]);
+        // Only a's finished turn is due, once; an approval is the owner's, never reminded.
+        assert_eq!(
+            mine(take_due(61_000)),
+            vec![("remind-lead".into(), vec!["remind-a".into()])]
+        );
+        assert_eq!(mine(take_due(1_000_000)), vec![]);
+        // Another manager's act settles nothing of the lead's; a newer turn replaces the older.
+        arm(
+            "remind-lead",
+            &[member("remind-a", Kind::Finished, "First.")],
+            2_000,
+        );
+        arm(
+            "remind-lead",
+            &[member("remind-a", Kind::Finished, "Second.")],
+            3_000,
+        );
+        acted(Some("remind-other"), &["remind-a".into()]);
+        let due = take_due(63_000);
+        let lead: Vec<_> = due
+            .iter()
+            .filter(|(manager, _)| manager == "remind-lead")
+            .collect();
+        assert_eq!(lead.len(), 1);
+        assert_eq!(lead[0].1.len(), 1);
+        assert_eq!(lead[0].1[0].text, "Second.");
+        // Off: nothing is set, and what waited is dropped.
+        arm(
+            "remind-lead",
+            &[member("remind-a", Kind::Error, "Failed.")],
+            4_000,
+        );
+        REMIND_AFTER_MS.store(0, Ordering::Relaxed);
+        arm(
+            "remind-lead",
+            &[member("remind-b", Kind::Finished, "Late.")],
+            4_000,
+        );
+        assert_eq!(mine(take_due(i64::MAX)), vec![]);
+        REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
+        assert_eq!(mine(take_due(i64::MAX)), vec![]);
+        REMIND_AFTER_MS.store(DEFAULT_REMIND_MS, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_reminder_is_a_team_update_that_says_to_act_now_with_the_same_links() {
+        let event = event(Kind::Finished, "Docs pass", "Report: the docs build.");
+        let text = reminder(std::slice::from_ref(&event), false);
+        assert!(is_notice(&text), "{text}");
+        assert!(
+            text.contains("Reminder: you have not acted on these members since their team update."),
+            "{text}"
+        );
+        assert!(text.contains("Act on each now"), "{text}");
+        assert!(text.contains("finished its turn: [reply]("), "{text}");
+        assert_eq!(text.matches("Reminder:").count(), 1);
     }
 
     #[test]
