@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, type KeyPress, conflicts, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
+import { ACTIONS, JUMP_FIXED, type KeyPress, conflicts, jumpLabels, jumpLetter, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -164,5 +164,70 @@ describe("a key hint", () => {
   test("Mark all as read has none until it is bound", () => {
     expect(resolve({}, false).get("markAllRead")).toEqual([]);
     expect(resolve(rebind({}, "markAllRead", ["Alt+Shift+R"], false), false).get("markAllRead")).toEqual(["Alt+Shift+R"]);
+  });
+});
+
+describe("jump mode", () => {
+  const chats = (n: number) => Array.from({ length: n }, () => ({}));
+  const prefixFree = (labels: string[]) => labels.every((a, i) => labels.every((b, j) => i === j || !b.startsWith(a)));
+
+  test("its leader, Alt+A, is no other action's key", () => {
+    const keys = resolve({}, false);
+    expect(keys.get("leader")).toEqual(["Alt+A"]);
+    expect(conflicts(keys).has("Alt+A")).toBe(false);
+    expect(reserved("Alt+A", false)).toBeUndefined();
+    expect(reserved("Alt+A", true)).toBeUndefined();
+  });
+
+  test("fixed screens keep their letters, wherever they sit and whatever else shows", () => {
+    const one = jumpLabels([{}, { fixed: "calendar" }, {}, { fixed: "tasks" }, { fixed: "history" }]);
+    expect(one[1]).toBe("c");
+    expect(one[3]).toBe("t");
+    expect(one[4]).toBe("h");
+    const other = jumpLabels([{ fixed: "tasks" }, ...chats(40), { fixed: "calendar" }]);
+    expect(other[0]).toBe("t");
+    expect(other.at(-1)).toBe("c");
+    expect(jumpLabels([{ fixed: "overview" }, { fixed: "settings" }])).toEqual(["o", "s"]);
+  });
+
+  test("chats take the letters left, home row first, never a fixed screen's", () => {
+    const labels = jumpLabels([{ fixed: "master" }, ...chats(5)]);
+    expect(labels).toEqual(["m", "a", "d", "f", "g", "j"]);
+    const all = jumpLabels(chats(18)) as string[];
+    for (const letter of Object.values(JUMP_FIXED)) expect(all).not.toContain(letter);
+    expect(new Set(all).size).toBe(18);
+  });
+
+  test("past the letters, two-letter labels that no single letter starts", () => {
+    const labels = jumpLabels([{ fixed: "calendar" }, { fixed: "tasks" }, ...chats(60)]);
+    expect(labels.slice(0, 2)).toEqual(["c", "t"]);
+    const rest = labels.slice(2) as string[];
+    expect(rest.every((l) => !!l)).toBe(true);
+    expect(new Set(rest).size).toBe(60);
+    expect(prefixFree(labels as string[])).toBe(true);
+    // The first chats keep single letters; the least handy free letters lead the pairs.
+    expect(rest[0]).toBe("a");
+    expect(rest.filter((l) => l.length === 1).length).toBeGreaterThan(10);
+    expect(rest.at(-1)!.length).toBe(2);
+    // More than 26 targets of any kind still clash nowhere.
+    for (const n of [19, 26, 27, 43, 44, 200, 450]) {
+      const many = jumpLabels([{ fixed: "settings" }, ...chats(n)]) as string[];
+      expect(many.every((l) => !!l)).toBe(true);
+      expect(new Set(many).size).toBe(n + 1);
+      expect(prefixFree(many)).toBe(true);
+    }
+  });
+
+  test("a fixed screen twice keeps its letter once; targets past every pair get none", () => {
+    expect(jumpLabels([{ fixed: "tasks" }, { fixed: "tasks" }])).toEqual(["t", undefined]);
+    const huge = jumpLabels(chats(18 * 26 + 5));
+    expect(huge.filter((l) => l === undefined).length).toBe(5);
+  });
+
+  test("reads a letter by where it sits, and nothing with a modifier", () => {
+    expect(jumpLetter(press("C", "KeyC", { shiftKey: true }))).toBe("c");
+    expect(jumpLetter(press("ц", "KeyW"))).toBe("w");
+    expect(jumpLetter(press("c", "KeyC", { ctrlKey: true }))).toBeUndefined();
+    expect(jumpLetter(press("1", "Digit1"))).toBeUndefined();
   });
 });

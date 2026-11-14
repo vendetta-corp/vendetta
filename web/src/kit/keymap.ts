@@ -26,6 +26,7 @@ export type ActionId =
   | "toggleInspector"
   | "closeChat"
   | "cheatSheet"
+  | "leader"
   | `chat${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 
 export interface Action {
@@ -39,6 +40,7 @@ const NTH: Action[] = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => ({ id: `
 
 /** Every action, in the order Settings and the cheat sheet list them. */
 export const ACTIONS: readonly Action[] = [
+  { id: "leader", label: "Jump mode: a key on everything", group: "Go to", keys: ["Alt+A"] },
   { id: "switcher", label: "Jump to a chat", group: "Go to", keys: ["Mod+K"] },
   { id: "overview", label: "Overview", group: "Go to", keys: ["Alt+O"] },
   { id: "master", label: "Master", group: "Go to", keys: ["Alt+Shift+M"] },
@@ -399,6 +401,72 @@ export function fuzzy(query: string, name: string): number | undefined {
     from = i + 1;
   }
   return score - n.length / 100;
+}
+
+// MARK: Jump mode
+
+/** The letters jump mode labels with, the home row first. */
+export const JUMP_LETTERS = "asdfghjklqwertyuiopzxcvbnm";
+
+/** The screens that keep their letter, so the same keys always reach them. */
+export const JUMP_FIXED = {
+  overview: "o",
+  calendar: "c",
+  tasks: "t",
+  schedules: "r",
+  history: "h",
+  settings: "s",
+  master: "m",
+  newAgent: "n",
+} as const;
+
+export type JumpFixed = keyof typeof JUMP_FIXED;
+
+/** The fixed screens as the cheat sheet names them, in its order. */
+export const JUMP_FIXED_NAMES: readonly [JumpFixed, string][] = [
+  ["overview", "Overview"],
+  ["calendar", "Calendar"],
+  ["tasks", "Tasks"],
+  ["schedules", "Schedules"],
+  ["history", "History"],
+  ["settings", "Settings"],
+  ["master", "Master"],
+  ["newAgent", "New agent"],
+];
+
+/**
+ * Each target's label in jump mode, in the order given: a fixed screen its own letter, the rest
+ * the letters no fixed screen keeps, home row first. When they run out, the last free letters
+ * become the first of two, so no label starts another; none for targets past even those.
+ */
+export function jumpLabels(targets: readonly { fixed?: string }[]): (string | undefined)[] {
+  const fixed: Record<string, string> = JUMP_FIXED;
+  const reserved = new Set(Object.values(fixed));
+  const free = [...JUMP_LETTERS].filter((l) => !reserved.has(l));
+  const used = new Set<string>();
+  const out: (string | undefined)[] = targets.map(() => undefined);
+  const rest: number[] = [];
+  targets.forEach((t, i) => {
+    const letter = t.fixed !== undefined && Object.hasOwn(fixed, t.fixed) ? fixed[t.fixed] : undefined;
+    if (letter === undefined) rest.push(i);
+    else if (!used.has(letter)) {
+      used.add(letter);
+      out[i] = letter;
+    }
+  });
+  // Fewest prefixes that fit them all: each one trades a single letter for 26 pairs.
+  const prefixes = rest.length <= free.length ? 0 : Math.min(free.length, Math.ceil((rest.length - free.length) / (JUMP_LETTERS.length - 1)));
+  const singles = free.slice(0, free.length - prefixes);
+  const labels = [...singles, ...free.slice(free.length - prefixes).flatMap((p) => [...JUMP_LETTERS].map((l) => p + l))];
+  rest.forEach((i, n) => (out[i] = labels[n]));
+  return out;
+}
+
+/** The letter a key press types in jump mode: a letter with no modifier but Shift. */
+export function jumpLetter(event: KeyPress): string | undefined {
+  if (event.ctrlKey || event.altKey || event.metaKey) return undefined;
+  const letter = /^Key([A-Z])$/.exec(event.code);
+  return letter ? letter[1].toLowerCase() : undefined;
 }
 
 /** Whether this browser runs on a Mac, where Mod is ⌘. */
