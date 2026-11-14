@@ -3,6 +3,7 @@
 //! agent's, or a project header's session, and the command shows it here.
 use crate::host::{Hosts, Pane, TerminalRef};
 use anyhow::{Context, Result, ensure};
+use muxscope_host::keys::{ChooserView, chooser_args};
 use muxscope_protocol::rpc::desktop::{
     AgentLocation, ChooserFocusMaster, MasterLocation, PreviousAgent,
 };
@@ -234,13 +235,11 @@ pub(crate) fn popup(
     hosts: &Hosts,
     viewport: &str,
     config: Option<&std::path::Path>,
-    focus: Option<&str>,
-    overview: bool,
+    view: ChooserView,
 ) -> Result<()> {
-    let command = chooser_command(hosts, Some(viewport), config, focus, overview)?;
+    let command = chooser_command(hosts, Some(viewport), config, view)?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    let title = if overview { " Overview " } else { " Muxscope " };
-    hosts.popup(viewport, title, &command)
+    hosts.popup(viewport, view.title(), &command)
 }
 
 /// The chooser's argv (`muxscope tui`), for `viewport` or for none.
@@ -248,32 +247,20 @@ pub(crate) fn chooser_command(
     hosts: &Hosts,
     viewport: Option<&str>,
     config: Option<&std::path::Path>,
-    focus: Option<&str>,
-    overview: bool,
+    view: ChooserView,
 ) -> Result<Vec<String>> {
-    let mut command = vec![
-        crate::plugins::sibling("muxscope")?
-            .to_string_lossy()
-            .into_owned(),
-        "tui".to_owned(),
-        "--socket".to_owned(),
-        hosts.socket().to_string_lossy().into_owned(),
-    ];
-    if let Some(viewport) = viewport {
-        command.extend(["--client".to_owned(), viewport.to_owned()]);
-    }
-    if let Some(path) = config {
-        command.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
-    }
-    if let Some(focus) = focus {
-        command.extend(["--focus".to_owned(), focus.to_owned()]);
-    }
-    if overview {
-        command.push("--overview".to_owned());
-    }
+    let muxscope = crate::plugins::sibling("muxscope")?
+        .to_string_lossy()
+        .into_owned();
+    let mut command = vec![muxscope, "tui".to_owned()];
+    command.extend(chooser_args(
+        view,
+        Some(&hosts.socket().to_string_lossy()),
+        viewport,
+        config.map(|path| path.to_string_lossy()).as_deref(),
+    ));
     Ok(command)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

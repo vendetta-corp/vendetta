@@ -126,15 +126,6 @@ pub enum Focus {
     History,
 }
 
-impl Focus {
-    pub fn argument(self) -> &'static str {
-        match self {
-            Self::Tree => "tree",
-            Self::History => "history",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Sort {

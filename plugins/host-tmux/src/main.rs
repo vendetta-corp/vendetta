@@ -270,7 +270,8 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
             .join(" "))
     };
     // The chooser's popups run `muxscope tui`; navigation `muxscope` commands.
-    let chooser = words(&muxscope_host::keys::chooser_program(program))?;
+    use muxscope_host::keys::{ChooserView, chooser_command};
+    let chooser = |view| words(&chooser_command(program, view, None, None));
     let program = words(program)?;
     let target = "--socket #{q:socket_path} --client #{q:client_name}";
     let mut lines = String::from(
@@ -278,15 +279,17 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
     );
     for (action, key) in table.bindings() {
         let key = tmux_key(key).with_context(|| format!("tmux has no key {key}"))?;
-        let popup = |title: &str, extra: &str| {
-            format!(
-                "bind-key -n {key} run-shell -C 'display-popup -c #{{q:client_name}} -E -w 95% -h 95% -T \" {title} \" -- {chooser} {target}{extra}'\n",
-            )
+        let popup = |view: ChooserView| -> Result<String> {
+            Ok(format!(
+                "bind-key -n {key} run-shell -C 'display-popup -c #{{q:client_name}} -E -w 95% -h 95% -T \"{}\" -- {} {target}'\n",
+                view.title(),
+                chooser(view)?,
+            ))
         };
         lines.push_str(&match action {
-            "chooser" => popup("Muxscope", ""),
-            "history" => popup("Muxscope", " --focus history"),
-            "overview" => popup("Overview", " --overview"),
+            "chooser" | "history" | "overview" => {
+                popup(ChooserView::of_action(action).expect("a chooser's action"))?
+            }
             "master" => {
                 format!("bind-key -n {key} run-shell -b '{program} {target} master-focus'\n")
             }
@@ -393,9 +396,9 @@ mod tests {
         for binding in [
             "bind-key -n M-s run-shell -C 'display-popup",
             "bind-key -n M-d ",
-            "--focus history",
+            "\"tui\" \"--focus\" \"history\" --socket",
             "bind-key -n M-w ",
-            "--overview",
+            "\"tui\" \"--overview\" --socket",
             "bind-key -n M-A run-shell -b",
             "master-focus",
             "bind-key -n M-D run-shell -b",
