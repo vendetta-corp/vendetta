@@ -68,34 +68,9 @@ struct PhotoEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            GeometryReader { geometry in
-                let frame = PhotoRender.fitted(edit.base.size, in: geometry.size)
-                ZStack(alignment: .topLeading) {
-                    Image(uiImage: edit.base)
-                        .resizable()
-                        .frame(width: frame.width, height: frame.height)
-                    Canvas { context, size in
-                        context.withCGContext { cg in
-                            PhotoRender.draw(edit.shapes + (drawing.map { [$0] } ?? []), in: cg, size: size)
-                        }
-                    }
-                    .frame(width: frame.width, height: frame.height)
-                    .allowsHitTesting(false)
-                    if tool == .crop, let crop {
-                        CropShade(crop: crop).frame(width: frame.width, height: frame.height).allowsHitTesting(false)
-                    }
-                }
-                .frame(width: frame.width, height: frame.height)
-                .contentShape(Rectangle())
-                .gesture(drag(in: frame))
-                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Photo")
-                .accessibilityHint(tool == .crop ? "Drag across the part to keep" : "Drag to draw a \(tool.label.lowercased())")
-                .accessibilityIdentifier("photo-editor-canvas")
-            }
-            .padding(12)
-            .background(Color.black)
+            stage
+                .padding(12)
+                .background(Color.black)
             if tool == .crop {
                 cropBar
             } else {
@@ -106,10 +81,45 @@ struct PhotoEditor: View {
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("photo-editor")
-        .alert("Text", isPresented: Binding(get: { typing != nil }, set: { if !$0 { typing = nil } })) {
+        .alert("Text", isPresented: typingShown) {
             TextField("Text on the photo", text: $typed)
             Button("Cancel", role: .cancel) { typing = nil }
             Button("Add") { addText() }
+        }
+    }
+
+    private var typingShown: Binding<Bool> {
+        Binding(get: { typing != nil }, set: { if !$0 { typing = nil } })
+    }
+
+    /// The photo fitted to the space, what is drawn over it, and the crop being chosen.
+    private var stage: some View {
+        GeometryReader { geometry in
+            let frame = PhotoRender.fitted(edit.base.size, in: geometry.size)
+            picture(frame)
+                .frame(width: frame.width, height: frame.height)
+                .contentShape(Rectangle())
+                .gesture(drag(in: frame))
+                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Photo")
+                .accessibilityHint(tool == .crop ? "Drag across the part to keep" : "Drag to draw a \(tool.label.lowercased())")
+                .accessibilityIdentifier("photo-editor-canvas")
+        }
+    }
+
+    private func picture(_ frame: CGSize) -> some View {
+        let shapes = edit.shapes + (drawing.map { [$0] } ?? [])
+        return ZStack(alignment: .topLeading) {
+            Image(uiImage: edit.base)
+                .resizable()
+                .frame(width: frame.width, height: frame.height)
+            Image(uiImage: PhotoRender.overlay(shapes, size: frame))
+                .frame(width: frame.width, height: frame.height)
+            .allowsHitTesting(false)
+            if tool == .crop, let crop {
+                CropShade(crop: crop).frame(width: frame.width, height: frame.height).allowsHitTesting(false)
+            }
         }
     }
 
@@ -371,6 +381,16 @@ enum PhotoRender {
         return renderer(size).image { context in
             edit.base.draw(in: CGRect(origin: .zero, size: size))
             draw(edit.shapes, in: context.cgContext, size: size)
+        }
+    }
+
+    /// The shapes alone, on a clear picture of the size shown.
+    static func overlay(_ shapes: [EditShape], size: CGSize) -> UIImage {
+        guard size.width >= 1, size.height >= 1 else { return UIImage() }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            draw(shapes, in: context.cgContext, size: size)
         }
     }
 
