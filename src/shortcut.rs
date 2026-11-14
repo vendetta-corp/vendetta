@@ -149,14 +149,7 @@ pub(crate) fn command(
             Some(client) => navigation::popup(hosts, client, path, focus, overview),
             None => hosts.float(&chooser()?),
         },
-        Action::Master => {
-            if let Some(client) = client
-                && crate::visibility::forward_master(hosts, client)?
-            {
-                return Ok(());
-            }
-            navigation::focus_master(hosts, client, &config.master.project)
-        }
+        Action::Master => navigation::focus_master(hosts, client, &config.master.project),
         Action::Previous => navigation::focus_previous_agent(hosts, client),
         Action::Agents => {
             let client = client.context("This project's Agents need a terminal that shows it")?;

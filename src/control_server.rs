@@ -626,22 +626,13 @@ fn serve(
             let supervision = supervision.clone();
             move || reporter || supervision.plugin(peer_pid).is_some()
         })
-        .owner({
-            let tmux_socket = tmux_socket.to_path_buf();
-            move || reporter || chooser_peer(peer_pid, &tmux_socket)
-        })
+        .owner(move || reporter || owner_peer(peer_pid))
         .peer(peer_pid)
         .machine_link(reporter)
         .prompts(prompts)
         .sharing_scans(scans);
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
-    // A chooser registers before it connects; its connections opening and
-    // ending tell desktop panels to look again.
-    let chooser = chooser_registered(peer_pid, tmux_socket);
-    if chooser {
-        hub.lock().unwrap().publish(&Event::Choosers);
-    }
     let mut proxy_reported = false;
     let mut shares_reported = false;
     let mut declared_providers = false;
@@ -855,7 +846,7 @@ fn serve(
                     let caller = service_caller(
                         &mut control,
                         supervision.plugin(peer_pid),
-                        chooser_peer(peer_pid, tmux_socket),
+                        owner_peer(peer_pid),
                         &allowed,
                     )
                     .map_err(|why| {
@@ -1111,6 +1102,25 @@ fn serve(
                     );
                     Ok(json!({ "prompts": listed }))
                 }
+                // Any caller: it says only where the caller itself shows.
+                "chooser_shown" => (|| {
+                    let args: muxscope_protocol::rpc::desktop::ChooserShown =
+                        serde_json::from_value(params)?;
+                    crate::choosers::show(connection, peer_pid, args.client)?;
+                    hub.lock().unwrap().publish(&Event::Choosers);
+                    Ok(json!({}))
+                })(),
+                // Any caller, as anyone may press the Master key: a chooser
+                // only selects its Master.
+                "chooser_focus_master" => (|| {
+                    let args: muxscope_protocol::rpc::desktop::ChooserFocusMaster =
+                        serde_json::from_value(params)?;
+                    let chooser = crate::choosers::in_viewport(control.hosts(), &args.viewport)?;
+                    if let Some(pid) = chooser {
+                        hub.lock().unwrap().publish(&Event::FocusMaster { pid });
+                    }
+                    Ok(json!({"forwarded": chooser.is_some()}))
+                })(),
                 "canvas_color" => {
                     let result = control.call(&method, params);
                     if result.is_ok() {
@@ -1150,7 +1160,7 @@ fn serve(
         hub.publish(&Event::Tailnet);
     }
     hub.shown.holders.remove(&connection);
-    if chooser {
+    if crate::choosers::hide(connection) {
         hub.publish(&Event::Choosers);
     }
     if published_ui && let Some(plugin) = crate::plugin_ui::forget(connection) {
@@ -1198,7 +1208,7 @@ fn proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
 /// so this keeps them from owner methods by accident; it is not a security
 /// boundary, as same-user processes never are.
 /// The first kind of caller a method allows that this peer is: a supervised
-/// plugin, the owner's chooser, the configured Master or one under it, then
+/// plugin, the owner, the configured Master or one under it, then
 /// anyone. The Master is looked up only when nothing before it matched; why
 /// it could not be, when nothing matched, follows the refusal.
 fn service_caller(
@@ -1237,23 +1247,10 @@ fn service_caller(
     Err(why)
 }
 
-/// Whether `pid` is a running chooser's, by its registration.
-fn chooser_registered(pid: u32, tmux_socket: &Path) -> bool {
-    let start = crate::codex::process_start(pid);
-    if start.is_empty() {
-        return false;
-    }
-    let Ok(directory) = muxscope_ui_common::runtime::runtime_file(tmux_socket, "display.choosers")
-    else {
-        return false;
-    };
-    muxscope_ui_common::visibility::live_records(&directory)
-        .iter()
-        .any(|record| record.pid == pid && record.start == start)
-}
-
-fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
-    if !chooser_registered(pid, tmux_socket) {
+/// Whether `pid` acts for the owner: a process of this user with no agent
+/// among it and its ancestors, as an owner's shell or the chooser is.
+fn owner_peer(pid: u32) -> bool {
+    if crate::codex::process_start(pid).is_empty() {
         return false;
     }
     let processes = crate::codex::processes();

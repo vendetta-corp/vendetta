@@ -1,6 +1,6 @@
 # Chooser
 
-Rules for the chooser, `muxscope tui` (`apps/tui`, binary `muxscope-tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/visibility.rs`, `crates/ui-common`. `muxscope` with no command prints its help; the hosts' chooser, history, and overview keys run `muxscope tui`, their navigation keys other `muxscope` commands.
+Rules for the chooser, `muxscope tui` (`apps/tui`, binary `muxscope-tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/choosers.rs`. `muxscope` with no command prints its help; the hosts' chooser, history, and overview keys run `muxscope tui`, their navigation keys other `muxscope` commands.
 
 ## Files
 
@@ -16,8 +16,7 @@ Rules for the chooser, `muxscope tui` (`apps/tui`, binary `muxscope-tui`), and t
 - `apps/tui/src/pages_ui.rs`: the overview (`w`, `--overview`): the home `nav` page (the dashboard's), other `nav` pages as tabs, through `ui_page` and `ui_call`; its cards open, message, answer, and hand the rest to the tree's flows.
 - `apps/tui/src/plugin_page.rs`: the generic [plugin page](plugin-ui.md) renderer: the kit's kinds, filter, search, and focus; nothing one plugin's.
 - `src/navigation.rs`: the CLI's navigation (`master-focus`, `agent-focus`, `last-agent`, `agents-layout`): the worker's `master_location`, `agent_location`, and `previous_agent` name the pane, and the command shows it; the worker's `open_project` opens a project header's session for the chooser.
-- `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser registration records (the worker reads them), Hyprland access (`desktop.rs`, and `hyprland.rs`, its request socket), runtime files, and the plugin feed shared by the chooser and presentation plugins.
-- `src/visibility.rs`: Master-key forwarding to a registered chooser over the shared visibility records; the chooser registers through `muxscope_ui_common::visibility::Chooser`.
+- `src/choosers.rs` and the chooser's `announce` (`event_loop.rs`): it says it shows (`chooser_shown`), on a connection of its own, and the Master key where it shows reaches it as `focus_master`, so its own binding decides what that does.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `apps/tui/src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).

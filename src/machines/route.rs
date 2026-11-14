@@ -107,7 +107,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "screen" | "plan_history_deletion" | "keep_agents" => {
             if !control.owner_caller() && needs_machine(control, args) {
                 bail!(
-                    "{name} is only available to the chooser and plugins supervised by this worker"
+                    "{name} is only available to the owner and plugins supervised by this worker"
                 );
             }
             match name {
@@ -1143,7 +1143,7 @@ fn delete_history(
     };
     if !control.owner_caller() {
         bail!(
-            "delete_history is only available to the chooser and plugins supervised by this worker"
+            "delete_history is only available to the owner and plugins supervised by this worker"
         );
     }
     let host: crate::deletion::Deletion =

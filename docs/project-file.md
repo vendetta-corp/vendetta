@@ -219,7 +219,7 @@ declares something.
   `paused` before their signal (cleared again if the signal is refused). The owner's
   deletion of the conversation sets `paused` and drops `session_id` and both keys.
   `close_agent` and a `send_message` of `/exit` or `/quit` (and `/q`, `/bye`) from
-  anyone but the owner's chooser and app, schedules included, `close_idle_agent`,
+  anyone but the owner and the apps, schedules included, `close_idle_agent`,
   a manager's `delete_agent`, and `rename_agent` refuse a declared agent. `resume_agent` of a
   declared conversation is the owner's alone: it clears the pause or failure and
   holds the start fence for that resume. A start writes back what it started only

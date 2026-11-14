@@ -14,8 +14,8 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
 
 - **Any client**: the agent tools and the [first table](#methods) of additional methods.
 - **Supervised plugins**: the exact processes the worker started.
-- **The owner's chooser**: one registered for the worker's tmux server, by pid and
-  start time, with no agent among its ancestors.
+- **The owner**: any process of yours with no agent among it and its ancestors, as
+  the chooser or a shell is.
 
 ## Wire format
 
@@ -78,6 +78,7 @@ connections always scan afresh.
 | `tailnet` | The plugin that exposes reported; reread `tailnet`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
 | `choosers` | A full chooser opened or closed; reread [`window_viewports`](#desktop). |
+| `focus_master {pid}` | Topic `choosers`: the chooser of process `pid` selects the Master, as the Master key pressed where it shows asks. |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
@@ -112,7 +113,7 @@ used viewport. Dictation uses it to pick its recipient on any host.
 Clients open agents and move desktop focus through the worker, never by asking a host
 or the desktop themselves. The worker shows panes through its hosts and moves focus
 through the plugin that serves `focus_window` (the shortcuts plugin, on Hyprland and
-macOS); without one, they fail with `focus_unavailable`. The owner's chooser, supervised
+macOS); without one, they fail with `focus_unavailable`. The owner, supervised
 plugins, and callers no agent runs may call `focus_agent` and `focus_window`; an agent is
 refused.
 
@@ -120,7 +121,9 @@ refused.
 |---|---|
 | `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a host's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every host by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `muxscope open` use it. |
 | `focus_window {pid}` | Brings forward the desktop window holding process `pid`: its own, or an ancestor's, the one focused most recently. `{}`. |
-| `window_viewports {pid}` | For the owner's chooser and supervised plugins: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
+| `chooser_shown {client?}` | Any client, on its own connection: a full chooser shows on the caller's terminal (its standard input, as the kernel says), `client` the viewport a popup started from, until the connection ends. Publishes `choosers`. |
+| `chooser_focus_master {viewport}` | Any client: the Master key in `viewport`. When a chooser shows in its active pane, still on that pane's terminal, publishes `focus_master` to it: `{forwarded: true}`; else `{forwarded: false}`, and the caller shows the Master itself. A terminal that routes the key itself is never forwarded. `muxscope master-focus` and the hosts' Master key call it. |
+| `window_viewports {pid}` | For the owner and supervised plugins: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
 | `master_location {project?}` | Where the Master agent's own pane is, in `project` (the caller's `[master] project`, else the worker's): `{location: {server, target}}`, never merely its project's selected terminal; refused while it is not running or runs in more than one pane. `muxscope master-focus` shows it. |
 | `agent_location {pane}` | Where the live agent in exactly `pane` (`%12`) is: `{location}`; a pane with no live agent is refused. `muxscope agent-focus` shows it. |
 | `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `muxscope last-agent` shows it. |
@@ -267,7 +270,7 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, proje
 
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
 `delete_agent`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
-through `send_message` from anyone but the chooser and supervised plugins; the owner's
+through `send_message` from anyone but the owner and supervised plugins; the owner's
 `close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
 
 ## Auto-delete
@@ -386,7 +389,7 @@ Supervised plugins only:
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
 
-Supervised plugins and the owner's chooser. They also see schedules that prompt the
+Supervised plugins and the owner. They also see schedules that prompt the
 Master in the schedule tools, which other callers neither list nor touch.
 
 | Method | Notes |
@@ -500,7 +503,7 @@ navigation to the returned host pane, with the exact IDs and its own tmux client
 
 | Method | Notes |
 |---|---|
-| `focus_machine_agent {id}` or `{process_key}` | For a machine agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the machine. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner's chooser, supervised plugins, and callers no agent runs; refused for an agent. Refused with `machine_stopped`, `machine_unreachable`, or `machine_unavailable`, and with an ordinary error for a host agent. `muxscope agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
+| `focus_machine_agent {id}` or `{process_key}` | For a machine agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the machine. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner, supervised plugins, and callers no agent runs; refused for an agent. Refused with `machine_stopped`, `machine_unreachable`, or `machine_unavailable`, and with an ordinary error for a host agent. `muxscope agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
 
 Several host clients may show the attach pane at once; they share the machine's
 selection, so the newest `focus_machine_agent` wins in all of them.
@@ -824,7 +827,7 @@ call registry.
 ## Services
 
 Methods a supervised plugin serves for the rest of Muxscope: the worker itself, other
-plugins, the owner's chooser, and agents call them through the worker. The worker checks
+plugins, the owner, and agents call them through the worker. The worker checks
 who may call each method from the kernel's peer, never a request field, and carries the
 call to the plugin. Types are `muxscope-protocol`'s `services` module.
 
@@ -857,7 +860,7 @@ plugin's (`service_taken`). Bounds:
 | methods per service | | 32 |
 
 `callers` lists who besides the worker may call, which always may: `plugin` (plugins
-the worker supervises), `owner` (the owner's chooser), `master` (the configured Master's
+the worker supervises), `owner` (any process of yours no agent runs), `master` (the configured Master's
 process or one under it), and `any` (any process of this user's, agents and the CLI
 included). An empty list is the worker's alone. A call's `caller` is the first of
 those, in that order, the peer is and the method allows: `{kind, plugin?}`, with
@@ -886,7 +889,7 @@ it calls them as itself.
 | Method | Result |
 |---|---|
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. |
-| `bound_topics {conversation_key, process_key}` | `{topics: [{account, owner, destination, platform, name}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan. A deletion plan asks every plugin that serves it and lists them all; the owner's chooser asks too (declare `callers: ["owner"]`), and the worker asks again before carrying the plan out. A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. Messaging serves both, from its checkpoints. |
+| `bound_topics {conversation_key, process_key}` | `{topics: [{account, owner, destination, platform, name}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan. A deletion plan asks every plugin that serves it and lists them all; the owner asks too (declare `callers: ["owner"]`), and the worker asks again before carrying the plan out. A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. Messaging serves both, from its checkpoints. |
 | `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
 | `focused_window {}` | `{pid}`, the focused desktop window's process, 0 with none. The shortcuts plugin serves it on Hyprland. |
 
@@ -933,7 +936,7 @@ an exited Master from its transcript, in the cwd that records, through `[master.
 never a new conversation. `guard: {service, method, args?}` names a method of a service
 the same plugin serves, which the scheduler calls (as `any`) before launching and again
 right before submitting: `{eligible: false}` ends the run `suppressed`, and an error fails
-it. Schedules with `master` are listed and changed only for the owner's chooser and
+it. Schedules with `master` are listed and changed only for the owner and
 supervised plugins.
 
 The scheduler starts each run's prompt with the line `[muxscope-schedule ID]` (when the

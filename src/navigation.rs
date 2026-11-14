@@ -3,7 +3,9 @@
 //! agent's, or a project header's session, and the command shows it here.
 use crate::host::{Hosts, Pane, TerminalRef};
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::rpc::desktop::{AgentLocation, MasterLocation, PreviousAgent};
+use muxscope_protocol::rpc::desktop::{
+    AgentLocation, ChooserFocusMaster, MasterLocation, PreviousAgent,
+};
 
 /// The worker, which finds agents; navigation only shows what it names.
 fn worker(name: &str) -> Result<muxscope_protocol::Client> {
@@ -13,8 +15,20 @@ fn worker(name: &str) -> Result<muxscope_protocol::Client> {
 
 /// Open the exact pane running the Master agent, never merely the project's
 /// selected terminal.
+/// The Master's pane, shown in `viewport`; a chooser showing there selects
+/// the Master itself instead.
 pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>, project: &str) -> Result<()> {
-    let found = worker("master-focus")?.request(&MasterLocation {
+    let worker = worker("master-focus")?;
+    if let Some(viewport) = viewport
+        && worker
+            .request(&ChooserFocusMaster {
+                viewport: viewport.to_owned(),
+            })?
+            .forwarded
+    {
+        return Ok(());
+    }
+    let found = worker.request(&MasterLocation {
         project: Some(project.to_owned()),
     })?;
     let target = found.location.context("The Master agent is not running")?;

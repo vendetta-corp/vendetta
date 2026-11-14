@@ -557,8 +557,8 @@ impl Control {
         self
     }
 
-    /// Let the owner's chooser use owner methods: deletions and the
-    /// Master's schedules, as the owner's own UI.
+    /// Let the owner use owner methods: deletions and the Master's
+    /// schedules, from a process no agent runs, as the chooser or a shell.
     pub(crate) fn owner(
         mut self,
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
@@ -694,7 +694,7 @@ impl Control {
         self.peer.unwrap_or_else(std::process::id)
     }
 
-    /// Supervised plugins and the owner's chooser.
+    /// Supervised plugins and the owner.
     fn is_owner(&self) -> bool {
         self.supervised.as_ref().is_some_and(|check| check())
             || self.owner.as_ref().is_some_and(|check| check())
@@ -703,7 +703,7 @@ impl Control {
     fn require_owner(&self, name: &str) -> Result<()> {
         ensure!(
             self.is_owner(),
-            "{name} is only available to the chooser and plugins supervised by this worker"
+            "{name} is only available to the owner and plugins supervised by this worker"
         );
         Ok(())
     }
@@ -1554,7 +1554,7 @@ impl Control {
     }
 
     /// Mutes or unmutes agents named by conversation or process key. The
-    /// owner's chooser and plugins, and callers no agent runs, may name any
+    /// owner and plugins, may name any
     /// agent; an agent only members of its own team. Refuses, changing
     /// nothing, a key no live agent or recorded conversation has.
     fn mute(&mut self, keys: &[String], muted: bool) -> Result<Value> {

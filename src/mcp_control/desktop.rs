@@ -3,12 +3,13 @@
 //! hosts show panes; the plugin serving `focus_window` moves desktop focus.
 
 use super::*;
+use crate::choosers::Record;
 use crate::host::{Hosts, Viewport};
 use muxscope_protocol::rpc::desktop::{
     AgentLocation, FocusAgent, FocusWindow, Location, OpenProject, PreviousAgent, ShownViewport,
     WindowViewports,
 };
-use muxscope_ui_common::{desktop::descendant, visibility::Record};
+use muxscope_ui_common::desktop::descendant;
 
 pub(super) const METHODS: &[Method] = &[
     ("focus_agent", focus_agent),
@@ -176,10 +177,7 @@ fn window_viewports(control: &mut Control, name: &str, arguments: Value) -> Resu
     let records = if inside.is_empty() {
         Vec::new()
     } else {
-        muxscope_ui_common::visibility::live_records(&muxscope_ui_common::runtime::runtime_file(
-            hosts.socket(),
-            "display.choosers",
-        )?)
+        crate::choosers::live()
     };
     let panes = if records.is_empty() {
         Vec::new()
