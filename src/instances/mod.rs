@@ -930,7 +930,7 @@ fn ran_once(ran: &HashSet<&str>, name: &str) -> Status {
 }
 
 fn pair_command(name: &str) -> Cmd {
-    Cmd::person(name, ["messaging", "app", "pair"])
+    Cmd::person(name, ["pair"])
 }
 
 /// The Tailscale plugin serving their endpoint, at its port and its own name.

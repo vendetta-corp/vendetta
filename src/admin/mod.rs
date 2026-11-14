@@ -717,15 +717,12 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
 
 /// A pairing code of this person's app, for the admin to hand over.
 pub fn pair_here() -> Result<Value> {
-    let program = std::env::current_exe()?
-        .parent()
-        .context("No install directory")?
-        .join("muxscope-messaging");
-    let mut argv: Vec<OsString> = vec![program.into()];
-    if let Some(config) = crate::master_start::config_path() {
-        argv.extend(["--config".into(), config.into()]);
-    }
-    argv.extend(["app".into(), "pair".into(), "--json".into()]);
+    let file = crate::master_start::config_path();
+    let config = crate::config::Config::load(file.map(Into::into))?;
+    let argv: Vec<OsString> = crate::plugins::pairing(&config, file, true)?
+        .into_iter()
+        .map(Into::into)
+        .collect();
     let said = jobs::run_now(&argv, QUICK)?;
     serde_json::from_str(said.trim()).context("The pairing code")
 }

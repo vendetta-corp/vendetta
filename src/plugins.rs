@@ -50,6 +50,9 @@ pub(crate) struct Manifest {
     /// It lends the admin's Claude login, skills, and MCP servers to machines
     /// (`proxy_targets`, `proxy_report`, `share_items_report`).
     pub proxies: bool,
+    /// It pairs app devices: its command with `app pair [--json]` prints a
+    /// one-time pairing code, worker or not. People's instances pair through it.
+    pub pairs: bool,
     /// It reads its `keys` table again itself when it changes: a change there
     /// alone does not restart it.
     pub live_keys: bool,
@@ -63,6 +66,7 @@ const NONE: Manifest = Manifest {
     delivers_alerts: false,
     exposes: false,
     proxies: false,
+    pairs: false,
     live_keys: false,
     commands_only: false,
 };
@@ -77,7 +81,13 @@ const KEYS: Manifest = Manifest {
 };
 
 const SHIPPED: [(&str, Manifest); 16] = [
-    (MESSAGING, NONE),
+    (
+        MESSAGING,
+        Manifest {
+            pairs: true,
+            ..NONE
+        },
+    ),
     ("hud-kitty", HOST_ONLY),
     ("dictation", HOST_ONLY),
     ("hud", HOST_ONLY),
@@ -145,6 +155,8 @@ pub struct Plugin {
     #[serde(default)]
     proxies: bool,
     #[serde(default)]
+    pairs: bool,
+    #[serde(default)]
     live_keys: bool,
     /// The `muxscope` commands it registers.
     #[serde(default)]
@@ -170,6 +182,7 @@ impl Plugin {
             delivers_alerts: self.delivers_alerts,
             exposes: self.exposes,
             proxies: self.proxies,
+            pairs: self.pairs,
             live_keys: self.live_keys,
             commands_only: false,
         })
@@ -229,6 +242,7 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
         delivers_alerts: false,
         exposes: false,
         proxies: false,
+        pairs: false,
         live_keys: false,
         commands: Vec::new(),
         settings: toml::Table::new(),
@@ -268,6 +282,24 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
         });
     }
     Ok(found)
+}
+
+/// What prints a one-time pairing code for a new app device: the enabled
+/// plugin that `pairs`, with the config file Muxscope was given, then `app
+/// pair`, and `--json` for `{code, qr, web_url, expires_ms}`.
+pub(crate) fn pairing(config: &Config, file: Option<&Path>, json: bool) -> Result<Vec<String>> {
+    let (name, plugin) = enabled_plugins(config)
+        .find(|(name, plugin)| plugin.manifest(name).pairs)
+        .context("No enabled plugin pairs app devices")?;
+    let mut argv = plugin.argv(name)?;
+    if let Some(file) = file {
+        argv.extend(["--config".to_owned(), file.display().to_string()]);
+    }
+    argv.extend(["app", "pair"].map(String::from));
+    if json {
+        argv.push("--json".to_owned());
+    }
+    Ok(argv)
 }
 
 pub fn validate(config: &Config) -> Result<()> {
@@ -330,8 +362,9 @@ pub fn validate(config: &Config) -> Result<()> {
                     || plugin.delivers_alerts
                     || plugin.exposes
                     || plugin.proxies
+                    || plugin.pairs
                     || plugin.live_keys),
-            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, and live_keys are Muxscope's own for the plugins it ships"
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, pairs, and live_keys are Muxscope's own for the plugins it ships"
         );
         // A person's Muxscope serves their apps and machines only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
@@ -350,6 +383,7 @@ pub fn validate(config: &Config) -> Result<()> {
     for (role, holders) in [
         ("exposes", holders(|manifest| manifest.exposes)),
         ("proxies", holders(|manifest| manifest.proxies)),
+        ("pairs", holders(|manifest| manifest.pairs)),
     ] {
         ensure!(
             holders.len() <= 1,
@@ -830,7 +864,10 @@ mod tests {
         assert!(config.plugins["ntfy"].manifest("ntfy").delivers_alerts);
         assert_eq!(
             config.plugins["messaging"].manifest("messaging"),
-            Manifest::default()
+            Manifest {
+                pairs: true,
+                ..Manifest::default()
+            }
         );
         assert!(load("[plugins.hud]\nhost_only = true\n").is_err());
         assert!(load("[plugins.ntfy]\ndelivers_alerts = true\n").is_err());
@@ -880,6 +917,26 @@ mod tests {
         assert!(config.plugins["tunnel"].manifest("tunnel").exposes);
         let config = load("[plugins.relay]\ncommand = ['relay']\nproxies = true\n").unwrap();
         assert!(config.plugins["relay"].manifest("relay").proxies);
+    }
+
+    #[test]
+    fn pairing_runs_the_plugin_that_pairs() {
+        let shipped = load("[plugins.messaging]\n").unwrap();
+        let argv = pairing(&shipped, Some(Path::new("/c.toml")), true).unwrap();
+        assert!(argv[0].ends_with("/muxscope-messaging"), "{argv:?}");
+        assert_eq!(argv[1..], ["--config", "/c.toml", "app", "pair", "--json"]);
+        let other = "[plugins.pairer]\ncommand = ['pairer', 'x']\npairs = true\n";
+        let Err(both) = load(&format!("{other}[plugins.messaging]\n")) else {
+            panic!("two plugins that pair were accepted");
+        };
+        assert!(format!("{both:#}").contains("both pairs"), "{both:#}");
+        let config = load(&format!("{other}[plugins.messaging]\nenabled = false\n")).unwrap();
+        assert_eq!(
+            pairing(&config, None, false).unwrap(),
+            ["pairer", "x", "app", "pair"]
+        );
+        assert!(pairing(&load("").unwrap(), None, true).is_err());
+        assert!(load("[plugins.messaging]\npairs = true\n").is_err());
     }
 
     fn supervised_config(directory: &Path, script: &str) -> Config {
