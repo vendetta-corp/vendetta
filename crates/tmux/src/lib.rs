@@ -1237,7 +1237,14 @@ mod tests {
         run(&["new-window", "-t", "work:1", "sleep 30"]);
         run(&["split-window", "-t", "work:1", "sleep 30"]);
         let owner = "v1-0123abcd-0123-4567-89ab-0123456789ab";
-        run(&["set-option", "-w", "-t", "work:0", managed::WINDOW_OPTION, owner]);
+        run(&[
+            "set-option",
+            "-w",
+            "-t",
+            "work:0",
+            managed::WINDOW_OPTION,
+            owner,
+        ]);
         let size = |target: &str| {
             tmux.call(&["display-message", "-p", "-t", target,
                 "#{pane_width}x#{pane_height} #{window_zoomed_flag} #{window_width}x#{window_height}"])
