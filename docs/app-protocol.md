@@ -885,8 +885,7 @@ line, its actions, or its flow, and its items (read-only on a person's devices).
 ### Plugin UI
 
 Buttons and pages plugins add ([Plugin UI](dev/plugin-ui.md) has the slots, node
-kinds, and how to draw them). `features.plugin_ui` is the layer's version (1); without
-it, show no slots. Nothing here is replayed after a reconnect: open pages again.
+kinds, and how to draw them). Nothing here is replayed after a reconnect: open pages again.
 
 - `ui {version, contributions}` follows each `snapshot` or `welcome`, and comes again
   on change: each contribution `{plugin, id, slot, label, icon?, badge?, home?, modes?,

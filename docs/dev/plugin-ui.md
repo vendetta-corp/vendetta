@@ -92,7 +92,7 @@ Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.
 
 ### Versions and unknown kinds
 
-`features.plugin_ui` is the layer's version (1); without it apps show no slots. An app
+The `ui` frame's `version` is the layer's (1). An app
 skips a node of an unknown kind or route, with its subtree; a skipped node marked
 `required` shows "Update the app to see this page" in place of the page. New kinds and
 fields are additions within a version.

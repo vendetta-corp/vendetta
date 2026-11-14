@@ -918,11 +918,9 @@ describe("plugin pages", () => {
     expect(store.uiPages.get("dashboard/overview")!.data!.nodes.a.text).toBe("one");
   });
 
-  it("shows contributions only while the server offers the layer, and a gone page as gone", () => {
+  it("shows the contributions it can follow, and a gone page as gone", () => {
     const { store, sent, receive } = connected();
     receive({ type: "ui", version: 1, contributions: [{ plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } }, { plugin: "x", id: "bad", slot: "nav", label: "Bad", on: { navigate: { nowhere: {} } } }] });
-    expect(store.uiContributions()).toEqual([]);
-    receive({ type: "snapshot", epoch: "e", seq: 1, groups: [], topics: [], messages: [], root_read: "0", queues: [], device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, plugin_ui: 1 } });
     expect(store.uiContributions().map((c) => c.id)).toEqual(["note"]);
     store.openUiPage("dashboard", "overview");
     receive({ type: "ui_page", plugin: "dashboard", page: "overview", gone: true });

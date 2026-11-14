@@ -408,12 +408,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     "type": "welcome", "epoch": "mock", "seq": .number(Double(seq)), "device": "mock-device",
                     "features": snapshot()["features"],
                 ])
-                if Self.uiOn { push(uiFrame()) }
+                push(uiFrame())
                 return
             }
             if frame["token"].string == MockServer.token {
                 push(snapshot())
-                if Self.uiOn { push(uiFrame()) }
+                push(uiFrame())
                 ringLater()
                 MockSharing.shared.scheduleLaunchEvents(self)
             } else {
@@ -423,7 +423,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             if PairingLink.normalize(frame["code"].string ?? "") == MockServer.code {
                 push(["type": "paired", "device": "mock-device", "token": .string(MockServer.token)])
                 push(snapshot())
-                if Self.uiOn { push(uiFrame()) }
+                push(uiFrame())
             } else {
                 push(["type": "error", "code": "pairing", "message": "Invalid pairing code"])
             }

@@ -45,8 +45,6 @@ export interface ChatState {
   jobs?: Job[];
   /** The providers layer's version (`features.providers`); without it the provider screens hide. */
   providersVersion?: number;
-  /** The plugin UI layer's version (`features.plugin_ui`); without it no slots or plugin pages show. */
-  pluginUiVersion?: number;
   /** The project the Master runs in: the lists show it as no project, as the Master's own row stands for it. */
   masterProject?: string;
   /** What this person can connect or is given, as the newest `providers` event or list said. */
@@ -89,7 +87,6 @@ interface Scalars {
   webPushKey?: string;
   admin: boolean;
   providersVersion: number;
-  pluginUiVersion: number;
   masterProject?: string | null;
 }
 
@@ -134,7 +131,6 @@ function project(state: ChatState, report: Report): ChatState {
     webPushKey: s.webPushKey ?? undefined,
     admin: s.admin,
     providersVersion: s.providersVersion > 0 ? s.providersVersion : undefined,
-    pluginUiVersion: s.pluginUiVersion > 0 ? s.pluginUiVersion : undefined,
     masterProject: s.masterProject ?? undefined,
   };
   const same =

@@ -4472,13 +4472,12 @@ public struct KitScalars {
     public var webPushKey: String?
     public var admin: Bool
     public var providersVersion: UInt32
-    public var pluginUiVersion: UInt32
     public var masterProject: String?
     public var awaitingCopies: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, providersVersion: UInt32, pluginUiVersion: UInt32, masterProject: String?, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, providersVersion: UInt32, masterProject: String?, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
@@ -4491,7 +4490,6 @@ public struct KitScalars {
         self.webPushKey = webPushKey
         self.admin = admin
         self.providersVersion = providersVersion
-        self.pluginUiVersion = pluginUiVersion
         self.masterProject = masterProject
         self.awaitingCopies = awaitingCopies
     }
@@ -4540,9 +4538,6 @@ extension KitScalars: Equatable, Hashable {
         if lhs.providersVersion != rhs.providersVersion {
             return false
         }
-        if lhs.pluginUiVersion != rhs.pluginUiVersion {
-            return false
-        }
         if lhs.masterProject != rhs.masterProject {
             return false
         }
@@ -4565,7 +4560,6 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(webPushKey)
         hasher.combine(admin)
         hasher.combine(providersVersion)
-        hasher.combine(pluginUiVersion)
         hasher.combine(masterProject)
         hasher.combine(awaitingCopies)
     }
@@ -4592,7 +4586,6 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
                 providersVersion: FfiConverterUInt32.read(from: &buf), 
-                pluginUiVersion: FfiConverterUInt32.read(from: &buf), 
                 masterProject: FfiConverterOptionString.read(from: &buf), 
                 awaitingCopies: FfiConverterUInt32.read(from: &buf)
         )
@@ -4611,7 +4604,6 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)
         FfiConverterUInt32.write(value.providersVersion, into: &buf)
-        FfiConverterUInt32.write(value.pluginUiVersion, into: &buf)
         FfiConverterOptionString.write(value.masterProject, into: &buf)
         FfiConverterUInt32.write(value.awaitingCopies, into: &buf)
     }

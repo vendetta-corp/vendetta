@@ -1064,11 +1064,6 @@ export interface Features {
 	 */
 	master_project?: string;
 	/**
-	 * The plugin UI layer's version (slots and plugin pages,
-	 * docs/dev/plugin-ui.md); absent from a server without it.
-	 */
-	plugin_ui?: number;
-	/**
 	 * The server takes the `live` frame and shows Live Activities through
 	 * APNs (`[plugins.messaging.app.apns]` set).
 	 */

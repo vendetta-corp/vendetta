@@ -7,10 +7,8 @@ import MuxscopeKit
 
 /// The dashboard plugin's Overview page and its nav entry, built from the
 /// mock's overview as `plugins/dashboard/src/page.rs` builds it from the
-/// worker's, and its patches as messaging sends them. `MUX_NO_PLUGIN_UI`
-/// leaves the layer out, so the app shows no slots.
+/// worker's, and its patches as messaging sends them.
 extension MockSocket {
-    nonisolated(unsafe) static var uiOn = ProcessInfo.processInfo.environment["MUX_NO_PLUGIN_UI"] == nil
     /// The page as each open one was last sent, by page id.
     nonisolated(unsafe) static var uiSent: [String: (rev: Double, nodes: [String: JSON])] = [:]
     nonisolated(unsafe) static var uiBadge: Int?
@@ -66,7 +64,7 @@ extension MockSocket {
     /// After an event: one reread for every event within half a second, as
     /// the plugin settles before it reads, never one per event.
     func refreshUiSoon() {
-        guard Self.uiOn, Self.uiOwner === self, !Self.uiPending else { return }
+        guard Self.uiOwner === self, !Self.uiPending else { return }
         Self.uiPending = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -77,7 +75,7 @@ extension MockSocket {
 
     /// Each open page's patch, and the nav entry when its badge moved.
     func refreshUi() {
-        guard Self.uiOn, Self.uiOwner === self else { return }
+        guard Self.uiOwner === self else { return }
         let overview = overview()
         if let sent = Self.uiSent["overview"] {
             let built = Self.dashboardPage(overview)

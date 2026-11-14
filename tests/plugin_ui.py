@@ -2,7 +2,7 @@
 """Plugin UI end to end: an owned worker running the real messaging and
 dashboard plugins, a scripted `notes` plugin, and a paired device.
 
-Checks: the device gets `features.plugin_ui` and the `ui` frame with the
+Checks: the device gets the `ui` frame with the
 dashboard's nav entry and the notes plugin's chat menu item; opening the
 Overview gives the page, and a fixture agent's card appears in Ready, linked
 to its chat, then moves to Needs you by patch, under the same key, when the
@@ -143,12 +143,11 @@ def main():
             device = Client(port)
             device.send({'type': 'pair', 'code': code, 'device_name': 'UI test'})
             device.until(lambda f: f['type'] == 'paired', 'paired')
-            snapshot = device.until(lambda f: f['type'] == 'snapshot', 'snapshot')
-            assert snapshot['features'].get('plugin_ui') == 1, snapshot['features']
+            device.until(lambda f: f['type'] == 'snapshot', 'snapshot')
             ui = device.until(lambda f: f['type'] == 'ui', 'the ui frame')
             slots = {(c['plugin'], c['slot']) for c in ui['contributions']}
             assert {('dashboard', 'nav'), ('notes', 'chat_menu')} <= slots, ui
-            print('PASS a device gets plugin_ui and both plugins\' contributions')
+            print('PASS a device gets both plugins\' contributions')
 
             # A fixture agent, idle, then asking.
             project = root / 'ui-project'

@@ -473,10 +473,6 @@ extension MockSocket {
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         })
         snapshot["seq"] = .number(Double(seq))
-        if MockSocket.uiOn, case .object(var features) = snapshot["features"] {
-            features["plugin_ui"] = 1
-            snapshot["features"] = .object(features)
-        }
         if MockProviders.on, case .object(var features) = snapshot["features"] {
             features["providers"] = 1
             snapshot["features"] = .object(features)
