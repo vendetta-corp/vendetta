@@ -99,7 +99,7 @@ final class AppModelTests: XCTestCase {
     func testConnectsAndLoadsTheTree() async throws {
         let model = model()
         model.start()
-        let online = await wait { model.isOnline }
+        let online = await wait { model.isOnline && model.synced }
         XCTAssertTrue(online)
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
@@ -492,7 +492,7 @@ final class AppModelTests: XCTestCase {
     func testARefusedVoiceNoteIsKeptUntilAcceptedAndSendsAgainAfterARelaunch() async throws {
         let first = model()
         first.start()
-        _ = await wait { first.isOnline }
+        _ = await wait { first.isOnline && first.synced }
         // Deploy waits on approval: the mock refuses its voice notes, as the router does.
         first.send(text: "", topic: "t-approval", attachments: [voiceNote()])
         let refused = await wait {
@@ -524,7 +524,7 @@ final class AppModelTests: XCTestCase {
         let kept = try XCTUnwrap(second.state.messages["t-approval"]?.last { $0.kind == .voice })
         XCTAssertEqual(kept.delivery, .rejected)
         second.start()
-        _ = await wait { second.isOnline }
+        _ = await wait { second.isOnline && second.synced }
         second.toast = nil
         second.resend(kept)
         let again = await wait {
@@ -549,7 +549,7 @@ final class AppModelTests: XCTestCase {
         let local = try XCTUnwrap(note.blobs.first?.id)
         XCTAssertNotNil(second.blobs.url(local), "its audio is kept until sent or discarded")
         second.start()
-        _ = await wait { second.isOnline }
+        _ = await wait { second.isOnline && second.synced }
         second.resend(note)
         let sent = await wait {
             second.state.messages["t-running"]?.contains { $0.kind == .voice && $0.from == .owner && $0.delivery == .accepted } == true
@@ -1997,7 +1997,7 @@ final class AppModelTests: XCTestCase {
     func testHistoryPersistsAcrossLaunches() async throws {
         let first = model()
         first.start()
-        _ = await wait { first.isOnline }
+        _ = await wait { first.isOnline && first.synced }
         first.flush()
         let second = model()
         XCTAssertEqual(second.state.messages["t-running"]?.count, first.state.messages["t-running"]?.count)

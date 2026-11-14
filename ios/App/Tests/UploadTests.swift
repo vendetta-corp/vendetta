@@ -247,7 +247,7 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(failed)
         let message = try XCTUnwrap(message(model, "dropped"))
         XCTAssertNil(model.uploadProgress[message.clientId ?? ""])
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.resend(message)
         let accepted = await wait { self.message(model, "dropped")?.delivery == .accepted }
         XCTAssertTrue(accepted)
