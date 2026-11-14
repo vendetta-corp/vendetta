@@ -3,8 +3,8 @@
 //! Muxscope reaches it by a [`Remote`]. A connection lost after a request was
 //! written is uncertain: the host may have acted, so nothing here retries.
 use crate::{
-    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen,
-    Session, TerminalRef, Viewport,
+    Backend, Input, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen, Session,
+    TerminalRef, Viewport,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use muxscope_protocol::Uncertain;
@@ -111,10 +111,6 @@ pub enum Request {
         viewport: Option<String>,
     },
     RecentPanes,
-    Press {
-        pane: String,
-        key: KeyPress,
-    },
     AttachCommand {
         location: TerminalRef,
     },
@@ -279,7 +275,6 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         } => json(backend.popup(&viewport, &title, &strs(&command))?),
         Request::NativeChooser { viewport } => json(backend.native_chooser(viewport.as_deref())?),
         Request::RecentPanes => json(backend.recent_panes()?),
-        Request::Press { pane, key } => json(backend.press(&pane, &key)?),
         Request::AttachCommand { location } => json(backend.attach_command(&location)?),
         Request::Placement { pid, start } => json(backend.placement(pid, &start)?),
         Request::Shortcut {
@@ -546,13 +541,6 @@ impl Backend for Remote {
 
     fn recent_panes(&self) -> Result<Vec<String>> {
         self.call(&Request::RecentPanes)
-    }
-
-    fn press(&self, pane: &str, key: &KeyPress) -> Result<()> {
-        self.call(&Request::Press {
-            pane: pane.to_owned(),
-            key: key.clone(),
-        })
     }
 
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>> {
