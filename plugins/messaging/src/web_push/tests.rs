@@ -222,6 +222,7 @@ fn device(id: &str, subscription: Subscription) -> crate::app_devices::Device {
         last_seen_ms: 0,
         push: None,
         web_push: Some(subscription),
+        live: None,
     }
 }
 

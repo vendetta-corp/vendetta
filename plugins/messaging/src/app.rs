@@ -280,6 +280,8 @@ pub(crate) struct State {
     /// `[master] kept`: the project kept for a Master that is off, whose
     /// chats devices never get; their conversations stay in the history.
     pub kept_master: String,
+    /// Agents' and plugins' Live Activities, as the router last listed them.
+    pub live: Vec<live::AgentLive>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -391,6 +393,7 @@ impl Hub {
                 reply_anchor: HashMap::new(),
                 has_master: true,
                 kept_master: String::new(),
+                live: Vec::new(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -2805,6 +2808,10 @@ fn styled(text: &StyledText) -> Value {
 impl Transport for App {
     fn platform(&self) -> &str {
         "app"
+    }
+
+    fn live_activities(&mut self, activities: &[(crate::router::LiveListed, Option<Destination>)]) {
+        self.set_live(activities);
     }
 
     /// Chats are ordered by their messages, and the app shows exited agents apart.
@@ -5246,6 +5253,8 @@ pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) ->
         }
     }
 }
+
+pub(crate) mod live;
 
 #[cfg(test)]
 mod tests;

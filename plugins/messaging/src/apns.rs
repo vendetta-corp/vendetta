@@ -74,7 +74,7 @@ pub(crate) fn valid_bundle(bundle: &str) -> bool {
 }
 
 /// The APNs topic for a device: its app's bundle identifier when configured.
-fn topic_for<'a>(
+pub(crate) fn topic_for<'a>(
     settings: &'a ApnsSettings,
     push: &crate::app_devices::PushToken,
 ) -> Option<&'a str> {
@@ -102,20 +102,32 @@ pub(crate) struct Notice {
     pub except: Vec<String>,
 }
 
+/// The provider token both push threads share: Apple refuses one that
+/// changes more often than every 20 minutes.
+pub(crate) type SharedSigner = Arc<std::sync::Mutex<Signer>>;
+
+pub(crate) fn signer() -> SharedSigner {
+    Arc::new(std::sync::Mutex::new(Signer {
+        key: None,
+        cached: None,
+    }))
+}
+
 pub(crate) fn start(
     settings: ApnsSettings,
     store: crate::app_devices::Store,
+    signer: SharedSigner,
     stop: Arc<AtomicBool>,
 ) -> Result<SyncSender<Notice>> {
     validate(&settings)?;
     let (sender, receiver) = sync_channel(64);
     thread::Builder::new()
         .name("app-push".into())
-        .spawn(move || worker(settings, store, stop, receiver))?;
+        .spawn(move || worker(settings, store, signer, stop, receiver))?;
     Ok(sender)
 }
 
-struct Signer {
+pub(crate) struct Signer {
     key: Option<EcdsaKeyPair>,
     cached: Option<(Instant, String)>,
 }
@@ -123,13 +135,10 @@ struct Signer {
 fn worker(
     settings: ApnsSettings,
     store: crate::app_devices::Store,
+    signer: SharedSigner,
     stop: Arc<AtomicBool>,
     receiver: Receiver<Notice>,
 ) {
-    let mut signer = Signer {
-        key: None,
-        cached: None,
-    };
     while !stop.load(Ordering::Acquire) {
         let notice = match receiver.recv_timeout(Duration::from_millis(500)) {
             Ok(notice) => notice,
@@ -148,7 +157,7 @@ fn worker(
         if targets.is_empty() {
             continue;
         }
-        let Ok(jwt) = signer.token(&settings, &stop) else {
+        let Ok(jwt) = signer.lock().unwrap().token(&settings, &stop) else {
             eprintln!("App push unavailable: the APNs provider key could not be loaded");
             continue;
         };
@@ -158,7 +167,15 @@ fn worker(
                 eprintln!("App push skipped: the device's app is not in apns.topics");
                 continue;
             };
-            match deliver(topic, &jwt, &push, &payload) {
+            match deliver(&Request {
+                topic,
+                jwt: &jwt,
+                token: &push.token,
+                sandbox: push.sandbox,
+                push_type: "alert",
+                priority: 10,
+                payload: &payload,
+            }) {
                 Ok(Delivery::Sent) => {}
                 Ok(Delivery::Unregistered) => {
                     let _ = store.update(|devices| {
@@ -172,7 +189,7 @@ fn worker(
                 }
                 Ok(Delivery::Rejected(status)) => {
                     if status == 403 {
-                        signer.cached = None;
+                        signer.lock().unwrap().forget();
                     }
                     eprintln!("App push rejected by APNs (HTTP {status})");
                 }
@@ -183,7 +200,12 @@ fn worker(
 }
 
 impl Signer {
-    fn token(&mut self, settings: &ApnsSettings, stop: &AtomicBool) -> Result<String> {
+    /// After APNs refuses the token: the next push signs a new one.
+    pub(crate) fn forget(&mut self) {
+        self.cached = None;
+    }
+
+    pub(crate) fn token(&mut self, settings: &ApnsSettings, stop: &AtomicBool) -> Result<String> {
         if let Some((at, token)) = &self.cached
             && at.elapsed() < TOKEN_LIFETIME
         {
@@ -277,7 +299,7 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
     json!({"aps": aps, "topic": notice.topic}).to_string()
 }
 
-enum Delivery {
+pub(crate) enum Delivery {
     Sent,
     Unregistered,
     Rejected(u16),
@@ -300,39 +322,72 @@ fn quoted(value: &str) -> String {
     out
 }
 
-fn deliver(
-    topic: &str,
-    jwt: &str,
-    push: &crate::app_devices::PushToken,
-    payload: &str,
-) -> Result<Delivery> {
+/// One push: the APNs topic, provider token, device or activity token, and
+/// what to send.
+pub(crate) struct Request<'a> {
+    pub topic: &'a str,
+    pub jwt: &'a str,
+    pub token: &'a str,
+    pub sandbox: bool,
+    /// `alert` or `liveactivity`.
+    pub push_type: &'a str,
+    /// 10 now, 5 when the device likes (a Live Activity's, not budgeted).
+    pub priority: u8,
+    pub payload: &'a str,
+}
+
+/// `MUXSCOPE_APNS_URL`, a loopback `http://` stand-in tests point pushes at
+/// over plain HTTP; nothing else is honoured.
+fn stand_in() -> Option<String> {
+    std::env::var("MUXSCOPE_APNS_URL")
+        .ok()
+        .filter(|url| url.starts_with("http://127.0.0.1:") && !url.contains(char::is_whitespace))
+}
+
+pub(crate) fn deliver(request: &Request) -> Result<Delivery> {
     ensure!(
-        crate::app_devices::valid_push_token(&push.token),
+        crate::app_devices::valid_push_token(request.token),
         "Invalid push token"
     );
-    let host = if push.sandbox {
-        "api.sandbox.push.apple.com"
-    } else {
-        "api.push.apple.com"
-    };
+    let stand_in = stand_in();
+    let base = stand_in.clone().unwrap_or_else(|| {
+        if request.sandbox {
+            "https://api.sandbox.push.apple.com".into()
+        } else {
+            "https://api.push.apple.com".into()
+        }
+    });
     let config = [
         format!(
             "url = {}",
-            quoted(&format!("https://{host}/3/device/{}", push.token))
+            quoted(&format!("{base}/3/device/{}", request.token))
         ),
         format!(
             "header = {}",
-            quoted(&format!("authorization: bearer {jwt}"))
+            quoted(&format!("authorization: bearer {}", request.jwt))
         ),
-        format!("header = {}", quoted(&format!("apns-topic: {topic}"))),
-        format!("header = {}", quoted("apns-push-type: alert")),
-        format!("header = {}", quoted("apns-priority: 10")),
-        format!("data-binary = {}", quoted(payload)),
+        format!(
+            "header = {}",
+            quoted(&format!("apns-topic: {}", request.topic))
+        ),
+        format!(
+            "header = {}",
+            quoted(&format!("apns-push-type: {}", request.push_type))
+        ),
+        format!(
+            "header = {}",
+            quoted(&format!("apns-priority: {}", request.priority))
+        ),
+        format!("data-binary = {}", quoted(request.payload)),
     ]
     .join("\n");
     let mut child = Command::new("curl")
         .args([
-            "--http2",
+            if stand_in.is_some() {
+                "--http1.1"
+            } else {
+                "--http2"
+            },
             "--silent",
             "--max-time",
             REQUEST_TIMEOUT,
