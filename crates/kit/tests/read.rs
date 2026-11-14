@@ -1,4 +1,4 @@
-//! Replays `fixtures/kit/read.json`: which chats Mark as Read covers.
+//! Replays `fixtures/kit/read.json`: which chats Mark as Read and Mark all as read cover.
 use muxscope_kit::models::AgentState;
 use muxscope_kit::tree::{self, TreeTopic};
 use serde_json::Value;
@@ -52,4 +52,9 @@ fn mark_as_read_covers_each_target_recursively() {
         .collect();
         assert_eq!(covered, strs(&case["covers"]), "{}", case["name"]);
     }
+    let all: Vec<&str> = tree::read_all(&topics, &groups)
+        .into_iter()
+        .map(|i| topics[i].id)
+        .collect();
+    assert_eq!(all, strs(&fixture["all"]["covers"]), "mark all as read");
 }

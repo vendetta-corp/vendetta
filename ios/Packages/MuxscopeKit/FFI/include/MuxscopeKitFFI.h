@@ -938,6 +938,11 @@ RustBuffer uniffi_muxscope_kit_fn_func_tree_live_and_ended(RustBuffer rows, Rust
 RustBuffer uniffi_muxscope_kit_fn_func_tree_matching(RustBuffer rows, RustBuffer titles, RustBuffer query, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_READ_ALL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_READ_ALL
+RustBuffer uniffi_muxscope_kit_fn_func_tree_read_all(RustBuffer topics, RustBuffer groups, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_READ_COVERS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_TREE_READ_COVERS
 RustBuffer uniffi_muxscope_kit_fn_func_tree_read_covers(RustBuffer topics, RustBuffer groups, RustBuffer chats, RustBuffer projects, RustCallStatus *_Nonnull out_status
@@ -2013,6 +2018,12 @@ uint16_t uniffi_muxscope_kit_checksum_func_tree_live_and_ended(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_MATCHING
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_MATCHING
 uint16_t uniffi_muxscope_kit_checksum_func_tree_matching(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_READ_ALL
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_READ_ALL
+uint16_t uniffi_muxscope_kit_checksum_func_tree_read_all(void
     
 );
 #endif

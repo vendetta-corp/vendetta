@@ -350,6 +350,31 @@ pub fn read_covers(
     covered
 }
 
+/// What Mark all as read covers, by index, each once: every chat there is,
+/// in the order home lists them with exited chats shown, the Master first and
+/// any chat home would not place last.
+pub fn read_all(topics: &[TreeTopic], groups: &[(&str, &str)]) -> Vec<usize> {
+    let shown = tree(
+        topics,
+        groups,
+        &Query {
+            filter: "",
+            exited: true,
+            starting: &[],
+            project: None,
+        },
+    );
+    let mut covered: Vec<usize> = Vec::with_capacity(topics.len());
+    let mut seen: HashSet<usize> = HashSet::new();
+    let rows = shown.sections.iter().flat_map(|s| &s.rows).map(|r| r.topic);
+    for index in shown.master.into_iter().chain(rows).chain(0..topics.len()) {
+        if seen.insert(index) {
+            covered.push(index);
+        }
+    }
+    covered
+}
+
 /// The blocks of rows: each top-level chat with everyone listed beneath it.
 pub fn blocks(rows: &[Row]) -> Vec<&[Row]> {
     let mut blocks = Vec::new();
