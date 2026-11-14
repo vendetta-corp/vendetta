@@ -7670,6 +7670,91 @@ public func pageWaitingText(delivery: String?, reason: String?) -> String  {
 })
 }
 /**
+ * An arrow's head in pixels: tip, two barbs, and where its line ends.
+ */
+public func photoEditArrowHead(from: KitPoint, to: KitPoint, width: Double) -> [KitPoint]  {
+    return try!  FfiConverterSequenceTypeKitPoint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_edit_arrow_head(
+        FfiConverterTypeKitPoint_lower(from),
+        FfiConverterTypeKitPoint_lower(to),
+        FfiConverterDouble.lower(width),$0
+    )
+})
+}
+public func photoEditColors() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_edit_colors($0
+    )
+})
+}
+public func photoEditCropClamped(crop: KitRect) -> KitRect  {
+    return try!  FfiConverterTypeKitRect_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_edit_crop_clamped(
+        FfiConverterTypeKitRect_lower(crop),$0
+    )
+})
+}
+/**
+ * Shapes (JSON) on the part a crop keeps, `aspect` width over height before it.
+ */
+public func photoEditCropped(shapes: String, crop: KitRect, aspect: Double) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_edit_cropped(
+        FfiConverterString.lower(shapes),
+        FfiConverterTypeKitRect_lower(crop),
+        FfiConverterDouble.lower(aspect),$0
+    )
+})
+}
+/**
+ * Shapes (JSON, `photo_edit::Shape`) after a quarter turn clockwise.
+ */
+public func photoEditRotated(shapes: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_edit_rotated(
+        FfiConverterString.lower(shapes),$0
+    )
+})
+}
+public func photoEditWidths() -> [Double]  {
+    return try!  FfiConverterSequenceDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_edit_widths($0
+    )
+})
+}
+/**
+ * `Photo N`, the name `@` gives the message's Nth attachment, a photo.
+ */
+public func photoName(number: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_name(
+        FfiConverterUInt32.lower(number),$0
+    )
+})
+}
+/**
+ * Of `photos`, the attachment numbers that are photos, those the text names.
+ */
+public func photoReferences(text: String, photos: [UInt32]) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_references(
+        FfiConverterString.lower(text),
+        FfiConverterSequenceUInt32.lower(photos),$0
+    )
+})
+}
+/**
+ * The text once attachment `removed` (from 1) left the message.
+ */
+public func photoRemoved(text: String, removed: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_photo_removed(
+        FfiConverterString.lower(text),
+        FfiConverterUInt32.lower(removed),$0
+    )
+})
+}
+/**
  * A project colour's name, as both apps show it.
  */
 public func projectColorName(color: UInt32) -> String  {
@@ -8564,6 +8649,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_page_waiting_text() != 39522) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_edit_arrow_head() != 1538) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_edit_colors() != 4955) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_edit_crop_clamped() != 3641) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_edit_cropped() != 8667) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_edit_rotated() != 16980) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_edit_widths() != 53513) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_name() != 37215) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_references() != 31851) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_photo_removed() != 17173) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_project_color_name() != 42475) {

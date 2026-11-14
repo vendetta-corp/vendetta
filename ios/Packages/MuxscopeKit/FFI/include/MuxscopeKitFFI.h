@@ -643,6 +643,53 @@ RustBuffer uniffi_muxscope_kit_fn_func_page_reply(RustBuffer replies, RustCallSt
 RustBuffer uniffi_muxscope_kit_fn_func_page_waiting_text(RustBuffer delivery, RustBuffer reason, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_ARROW_HEAD
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_ARROW_HEAD
+RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_arrow_head(RustBuffer from, RustBuffer to, double width, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_COLORS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_COLORS
+RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_colors(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_CROP_CLAMPED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_CROP_CLAMPED
+RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_crop_clamped(RustBuffer crop, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_CROPPED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_CROPPED
+RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_cropped(RustBuffer shapes, RustBuffer crop, double aspect, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_ROTATED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_ROTATED
+RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_rotated(RustBuffer shapes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_WIDTHS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_EDIT_WIDTHS
+RustBuffer uniffi_muxscope_kit_fn_func_photo_edit_widths(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_NAME
+RustBuffer uniffi_muxscope_kit_fn_func_photo_name(uint32_t number, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_REFERENCES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_REFERENCES
+RustBuffer uniffi_muxscope_kit_fn_func_photo_references(RustBuffer text, RustBuffer photos, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_REMOVED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PHOTO_REMOVED
+RustBuffer uniffi_muxscope_kit_fn_func_photo_removed(RustBuffer text, uint32_t removed, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROJECT_COLOR_NAME
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROJECT_COLOR_NAME
 RustBuffer uniffi_muxscope_kit_fn_func_project_color_name(uint32_t color, RustCallStatus *_Nonnull out_status
@@ -1664,6 +1711,60 @@ uint16_t uniffi_muxscope_kit_checksum_func_page_reply(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_WAITING_TEXT
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PAGE_WAITING_TEXT
 uint16_t uniffi_muxscope_kit_checksum_func_page_waiting_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_ARROW_HEAD
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_ARROW_HEAD
+uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_arrow_head(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_COLORS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_COLORS
+uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_colors(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_CROP_CLAMPED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_CROP_CLAMPED
+uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_crop_clamped(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_CROPPED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_CROPPED
+uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_cropped(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_ROTATED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_ROTATED
+uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_rotated(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_WIDTHS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_EDIT_WIDTHS
+uint16_t uniffi_muxscope_kit_checksum_func_photo_edit_widths(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_NAME
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_NAME
+uint16_t uniffi_muxscope_kit_checksum_func_photo_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_REFERENCES
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_REFERENCES
+uint16_t uniffi_muxscope_kit_checksum_func_photo_references(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_REMOVED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PHOTO_REMOVED
+uint16_t uniffi_muxscope_kit_checksum_func_photo_removed(void
     
 );
 #endif

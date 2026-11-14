@@ -314,7 +314,14 @@ mod tests {
         let photos: Vec<(&str, &str, &str, Vec<[u32; 2]>)> = links
             .iter()
             .filter(|link| link.kind == LinkKind::Photo)
-            .map(|link| (link.name.as_str(), link.id.as_str(), link.link.as_str(), link.at.clone()))
+            .map(|link| {
+                (
+                    link.name.as_str(),
+                    link.id.as_str(),
+                    link.link.as_str(),
+                    link.at.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             photos,
@@ -328,7 +335,8 @@ mod tests {
         let one = format!("Look @Photo 1{BLOCK}- @Photo 1: the photo attached to this message");
         assert_eq!(shown(&one).unwrap().1[0].at, vec![[5, 13]]);
         // `@Photo 1` inside `@Photo 10` is not it.
-        let ten = format!("@Photo 10{BLOCK}- @Photo 1: album member 1, a photo attached to this message");
+        let ten =
+            format!("@Photo 10{BLOCK}- @Photo 1: album member 1, a photo attached to this message");
         assert!(shown(&ten).unwrap().1.is_empty());
     }
 }
