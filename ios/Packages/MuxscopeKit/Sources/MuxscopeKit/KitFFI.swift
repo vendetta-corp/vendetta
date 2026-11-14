@@ -7677,13 +7677,6 @@ public func declaredLine(paused: Bool, failed: String?) -> String?  {
     )
 })
 }
-public func declaredReasonLabel(reason: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_declared_reason_label(
-        FfiConverterString.lower(reason),$0
-    )
-})
-}
 /**
  * What a declared agent runs with: its provider, model, effort, and whether it leads a team.
  */
@@ -7941,40 +7934,6 @@ public func markRectValid(rect: KitRect) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_mark_rect_valid(
         FfiConverterTypeKitRect_lower(rect),$0
-    )
-})
-}
-public func markSimplify(points: [KitPoint], max: UInt32, aspect: Double) -> [KitPoint]  {
-    return try!  FfiConverterSequenceTypeKitPoint.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_mark_simplify(
-        FfiConverterSequenceTypeKitPoint.lower(points),
-        FfiConverterUInt32.lower(max),
-        FfiConverterDouble.lower(aspect),$0
-    )
-})
-}
-public func markStrokeBounds(width: Double, points: [KitPoint], aspect: Double) -> KitRect  {
-    return try!  FfiConverterTypeKitRect_lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_mark_stroke_bounds(
-        FfiConverterDouble.lower(width),
-        FfiConverterSequenceTypeKitPoint.lower(points),
-        FfiConverterDouble.lower(aspect),$0
-    )
-})
-}
-public func markStrokePoints(points: [KitPoint], aspect: Double) -> [KitPoint]  {
-    return try!  FfiConverterSequenceTypeKitPoint.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_mark_stroke_points(
-        FfiConverterSequenceTypeKitPoint.lower(points),
-        FfiConverterDouble.lower(aspect),$0
-    )
-})
-}
-public func markStrokeValid(width: Double, points: [KitPoint]) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_mark_stroke_valid(
-        FfiConverterDouble.lower(width),
-        FfiConverterSequenceTypeKitPoint.lower(points),$0
     )
 })
 }
@@ -8990,9 +8949,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_declared_line() != 866) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_muxscope_kit_checksum_func_declared_reason_label() != 31774) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_muxscope_kit_checksum_func_declared_setup() != 35809) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9087,18 +9043,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_mark_rect_valid() != 46515) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_mark_simplify() != 59406) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_mark_stroke_bounds() != 49575) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_mark_stroke_points() != 33922) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_mark_stroke_valid() != 47695) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_mark_stroke_width() != 28684) {

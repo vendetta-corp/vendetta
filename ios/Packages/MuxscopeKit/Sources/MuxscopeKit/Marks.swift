@@ -465,15 +465,6 @@ public enum MarkFormat {
     }
 }
 
-public enum StrokeSimplifier {
-    /// Ramer–Douglas–Peucker with a growing tolerance until at most `max`
-    /// points remain, then even sampling. `aspect` (width over height) makes
-    /// distances square on the picture.
-    public static func simplify(_ points: [MarkPoint], max: Int, aspect: Double = 1) -> [MarkPoint] {
-        KitC.simplify(points, max: Swift.max(2, max), aspect: aspect)
-    }
-}
-
 /// A marked send as it went, kept on this device with its pictures and
 /// recordings until Muxscope reports the agent accepted it, so a rejected or
 /// failed one can be sent again whole.

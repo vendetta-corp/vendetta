@@ -72,27 +72,6 @@ pub unsafe extern "C" fn muxscope_kit_c_stroke_points(
     }
 }
 
-/// The points simplified to at most `max` into `out`, which has room for
-/// `capacity` (`max(count, 2)` is always enough); returns how many.
-///
-/// # Safety
-/// `points` holds `count` points, or `count` is 0; `out` has room for `capacity`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn muxscope_kit_c_simplify(
-    points: *const MarkPoint,
-    count: usize,
-    max: usize,
-    aspect: f64,
-    out: *mut MarkPoint,
-    capacity: usize,
-) -> usize {
-    // SAFETY: as the caller promises.
-    unsafe {
-        let found = marks::simplify(slice(points, count), max, aspect);
-        write(&found, out, capacity)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
