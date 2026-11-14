@@ -287,6 +287,8 @@ delivers_alerts = true    # it calls deliver_notifications: `muxscope notify tes
                           # while it is enabled and not running
 exposes = true            # a role, below
 proxies = true            # a role, below
+live_keys = true          # it reads its [plugins.NAME.keys] again itself when they change:
+                          # a change to them alone does not restart it
 ```
 
 ### Roles
