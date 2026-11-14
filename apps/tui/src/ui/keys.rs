@@ -487,7 +487,7 @@ pub(super) fn event(
                 } else if app.machine(entry.pid).is_some() {
                     app.delete_machine_conversation(&entry, hosts.socket());
                 } else {
-                    match planned(&app.server, Vec::new(), &app.panes, vec![entry]) {
+                    match planned(&app.server, Vec::new(), &app.panes, vec![entry], Vec::new()) {
                         Ok(deletion) => {
                             app.help_scroll = 0;
                             app.mode = Mode::Kill {
@@ -1561,10 +1561,8 @@ impl App {
             return;
         }
         if !targets.is_empty() || !entries.is_empty() {
-            match planned(&self.server, targets, &self.panes, entries) {
-                Ok(mut deletion) => {
-                    deletion.scoped_members = Deletion::scope_members(&scopes, &self.panes);
-                    deletion.scopes = scopes;
+            match planned(&self.server, targets, &self.panes, entries, scopes) {
+                Ok(deletion) => {
                     if let Err(error) = deletion.validate_members(&self.panes) {
                         self.error = error.to_string();
                         return;

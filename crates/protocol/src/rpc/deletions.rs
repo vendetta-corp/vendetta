@@ -53,21 +53,26 @@ impl<P: Serialize> Request for DeleteHistory<P> {
     type Reply = Value;
 }
 
-/// The topics and chats bound to each conversation, and where they live: what
-/// a deletion plan the owner confirms lists beside each one.
+/// The worker's plan for what the owner selected: the terminals to close,
+/// the conversations to delete with the topics and chats bound to each, and
+/// the selection's scopes, as the worker checks them again before deleting.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ConversationTopics {
+pub struct PlanSelection {
+    #[serde(default)]
+    pub targets: Vec<(crate::deletion::Kind, crate::pane::TerminalRef)>,
+    #[serde(default)]
     pub entries: Vec<crate::history::Entry>,
+    #[serde(default)]
+    pub scopes: Vec<crate::deletion::SelectionScope>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct BoundTopics {
-    /// One list per entry, in order.
-    pub topics: Vec<Vec<(crate::TopicRef, crate::deletion::Place)>>,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlannedSelection {
+    pub plan: crate::deletion::Deletion,
 }
 
-impl Request for ConversationTopics {
-    const METHOD: &'static str = "conversation_topics";
-    type Reply = BoundTopics;
+impl Request for PlanSelection {
+    const METHOD: &'static str = "plan_selection";
+    type Reply = PlannedSelection;
 }

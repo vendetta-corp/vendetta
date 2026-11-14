@@ -3,7 +3,7 @@
 use super::*;
 use crate::history::Recorded as _;
 use muxscope_protocol::rpc::deletions::{
-    BoundTopics, ConversationTopics, DeleteHistory, DeleteSelection, DeletionsTransition,
+    DeleteHistory, DeleteSelection, DeletionsTransition, PlanSelection, PlannedSelection,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -12,7 +12,7 @@ pub(super) const METHODS: &[Method] = &[
     ("deletions_recover_prepared", deletions_recover_prepared),
     ("delete_selection", delete_selection),
     ("plan_history_deletion", plan_history_deletion),
-    ("conversation_topics", conversation_topics),
+    ("plan_selection", plan_selection),
     ("delete_history", delete_history),
     ("auto_delete_plan", auto_delete_plan),
 ];
@@ -103,17 +103,23 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
     )
 }
 
-/// The topics and chats bound to each conversation, for the owner to see in
-/// a deletion plan before confirming it.
-fn conversation_topics(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+/// The plan for what the owner selected, for them to confirm: built from
+/// the worker's own state as `delete_selection` rebuilds it, so the plan
+/// lives in one place.
+fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: ConversationTopics = serde_json::from_value(arguments)?;
-    let topics = args
-        .entries
-        .iter()
-        .map(crate::lifecycle::bound)
-        .collect::<Result<Vec<_>>>()?;
-    Ok(serde_json::to_value(BoundTopics { topics })?)
+    let args: PlanSelection = serde_json::from_value(arguments)?;
+    let mut panes = control.host.panes()?;
+    crate::codex::Monitor::default().refresh(&mut panes);
+    let mut plan = crate::deletion::planned(
+        &control.host.server_key()?,
+        args.targets,
+        &panes,
+        args.entries,
+    )?;
+    plan.scoped_members = crate::deletion::Deletion::scope_members(&args.scopes, &panes);
+    plan.scopes = args.scopes;
+    Ok(serde_json::to_value(PlannedSelection { plan })?)
 }
 
 /// A confirmed history deletion: carried out only while the entry is
