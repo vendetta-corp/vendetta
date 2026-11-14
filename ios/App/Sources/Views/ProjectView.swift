@@ -370,7 +370,7 @@ struct ProjectView: View {
                     .font(Quiet.Fonts.rowSecondary.weight(.medium))
                     .foregroundStyle(tint)
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.8)
                 if count > 0 {
                     Text("\(count)")
                         .font(.caption2.weight(.semibold))
@@ -379,6 +379,7 @@ struct ProjectView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(Quiet.paper3, in: Capsule())
+                        .fixedSize()
                 }
             }
             .frame(minHeight: 36)
