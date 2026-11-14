@@ -67,6 +67,14 @@ test("removing a draft's last attachment forgets it", async ({ page }) => {
   await expect(tray(page)).toHaveCount(1);
   await page.getByRole("button", { name: "Remove a.png" }).click();
   await expect(tray(page)).toHaveCount(0);
+  // The removal is written to this device's storage before the page goes.
+  await expect.poll(() => page.evaluate(() => new Promise<number>((resolve) => {
+    const open = indexedDB.open("muxscope-drafts");
+    open.onsuccess = () => {
+      const count = open.result.transaction("attachments").objectStore("attachments").count();
+      count.onsuccess = () => (open.result.close(), resolve(count.result));
+    };
+  }))).toBe(0);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("main").getByLabel("Message", { exact: true })).toBeVisible();
