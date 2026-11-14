@@ -43,7 +43,7 @@ pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
 pub const MCP_START_FAILED: &str = "notifications/muxscope/start_failed";
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, config_path};
-pub use dictation::{Dictation, MAX_DICTATION_TEXT};
+pub use dictation::Dictation;
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
     conversation_key, key_provider, machine_identity, machine_key, machine_name, peer_identity,
@@ -73,7 +73,7 @@ pub use state::{
     private_state_directory, runtime_directory, state_directory, state_directory_of,
 };
 pub use titles::{claude_title, omp_title};
-pub use watchdog::{HUNG, Heartbeat, few_arenas};
+pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     read_frame_within, socket_path, socket_path_in, write_frame,
