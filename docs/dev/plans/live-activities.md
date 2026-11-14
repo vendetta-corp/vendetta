@@ -178,6 +178,22 @@ the new extension in the same IPA; no review step is involved for internal teste
 `ios/scripts/linux-check.sh` builds and links the widget extension too, and
 `project.yml` gets the target, embedded in the app like `MuxscopeShare`.
 
+## Files
+
+- `plugins/messaging/src/live_activity.rs` (and `app/live.rs`, what the status activity shows, from the chats): Live Activities through APNs, each device's tokens, coalescing, and the 8-hour restart; `live.rs` rereads the worker's `live` for the router. `MUXSCOPE_APNS_URL`, a loopback `http://` URL, points every APNs push at a stand-in for tests.
+- `ios/Widgets` and MuxscopeKit's `LiveActivity` library: the Live Activities
+  (`docs/dev/plans/live-activities.md`). The extension only draws: the server starts,
+  updates, and ends each `MuxscopeActivity` by push. `LiveContent` is the kit's
+  `live::Content` as the push's `content-state`, decoded with plain `Codable` (one-word
+  keys, millisecond integers, never `Date`); `LiveActivityTests` replays
+  `fixtures/kit/live.json`. The views live in the library so the app draws them too:
+  `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY=status|coach` shows them for isim.
+  The app reports its push-to-start token and each activity's key and update token in the
+  `live` frame (`App/Sources/Model/LiveActivities.swift`) once `features.live_activities`
+  says the server takes it. Its bundle ID is the app's plus `.widgets`, with no
+  capabilities; `scripts/sign-ipa.sh` signs it with `widget.mobileprovision` (an identity
+  secret's `widget_profile`) and leaves it out without one.
+
 ## Tests
 
 - Kit: `live.rs` bounds and validation, the size check, round trips; `fixtures/kit`
