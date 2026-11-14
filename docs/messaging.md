@@ -235,8 +235,8 @@ it**:
 To retire a Telegram one sooner, stop the worker, then:
 
 ```sh
-muxscope notify recovery list
-muxscope notify recovery retire --checkpoint BASENAME --revision REVISION \
+muxscope messaging recovery list
+muxscope messaging recovery retire --checkpoint BASENAME --revision REVISION \
   --operation OPERATION --without-replay
 ```
 

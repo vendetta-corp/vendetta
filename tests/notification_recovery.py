@@ -118,7 +118,7 @@ def assert_retired(before, after, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='muxscope-notification-recovery-') as temporary:
@@ -144,8 +144,7 @@ def main():
 
         def command(*arguments, success=True):
             result = subprocess.run(
-                [str(binary), '--config', str(config), '--socket', str(root / 'absent.sock'),
-                 'notify', 'recovery', *arguments],
+                [str(binary), '--config', str(config), 'recovery', *arguments],
                 env=env, cwd=root, stdin=subprocess.DEVNULL, capture_output=True,
                 text=True, timeout=20)
             assert (result.returncode == 0) == success, (
