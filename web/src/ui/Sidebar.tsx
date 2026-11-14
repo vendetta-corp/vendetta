@@ -5,7 +5,7 @@ import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Ey
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
-import type { ActionId } from "../kit/keymap";
+import type { ActionId, JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type HistoryEntry, arrange, historyMatches, shownEntry, withLaunches } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
@@ -701,9 +701,9 @@ function RowLegend() {
   return legend ? <HintChip keys={legend} className="key-hint--caption row-legend" /> : null;
 }
 
-function NavItem({ label, icon, count, current, onClick, keys, action }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; keys?: string; action?: ActionId }) {
+function NavItem({ label, icon, count, current, onClick, keys, action, jump }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; keys?: string; action?: ActionId; jump?: JumpFixed }) {
   return (
-    <button type="button" className="nav-item" aria-label={label} title={keys ? withKeys(label, keys) : undefined} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button type="button" className="nav-item" data-jump={jump} aria-label={label} title={keys ? withKeys(label, keys) : undefined} aria-current={current ? "page" : undefined} onClick={onClick}>
       {icon}
       <span>{label}</span>
       {action && <KeyHint action={action} className="nav-item__hint" />}
@@ -716,9 +716,9 @@ function NavItem({ label, icon, count, current, onClick, keys, action }: { label
 function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boolean; openTasks: number; onNewAgent: () => void; simple: boolean }) {
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
-  const settings = { label: "Settings", icon: <Settings size={20} />, onClick: () => store.show({ kind: "settings" }) };
+  const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void }[] = simple ? [chats, ...nav, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, settings] : [
     chats,
     ...nav,
     ...(personalHub
@@ -726,6 +726,7 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
           {
             label: "Tasks",
             icon: <ListChecks size={20} />,
+            jump: "tasks" as const,
             count: openTasks,
             onClick: () => {
               writeLocal("tasksCalendar", false);
@@ -734,14 +735,14 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
           },
         ]
       : []),
-    { label: "Schedules", icon: <Clock size={20} />, onClick: () => store.show({ kind: "schedules" }) },
+    { label: "Schedules", icon: <Clock size={20} />, jump: "schedules" as const, onClick: () => store.show({ kind: "schedules" }) },
     settings,
   ];
   return (
     <div className="dock">
       <nav className="dock__bar" aria-label="Screens">
         {items.map((item) => (
-          <button key={item.label} type="button" className="dock__item" aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
+          <button key={item.label} type="button" className="dock__item" data-jump={item.jump} aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
             {item.icon}
             {!!item.count && <span className="dock__count num" aria-hidden>{item.count}</span>}
           </button>
@@ -927,13 +928,14 @@ export function Sidebar() {
       {(!simple || nav.length > 0) && (
       <div className="sidebar__nav">
         {nav.map((c) => (
-          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} keys={c === home ? overviewKeys : undefined} action={c === home ? "overview" : undefined} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
+          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} keys={c === home ? overviewKeys : undefined} action={c === home ? "overview" : undefined} jump={c === home ? "overview" : undefined} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
         {!simple && personalHub && (
           <NavItem
             label="Tasks"
             keys={tasksKeys}
             action="tasks"
+            jump="tasks"
             icon={<ListChecks size={15} />}
             count={openTasks}
             current={route.kind === "tasks" && !route.project}
@@ -946,6 +948,7 @@ export function Sidebar() {
         {!simple && personalHub && (
           <NavItem
             label="Calendar"
+            jump="calendar"
             icon={<CalendarDays size={15} />}
             onClick={() => {
               writeLocal("tasksCalendar", true);
@@ -953,7 +956,7 @@ export function Sidebar() {
             }}
           />
         )}
-        {!simple && <NavItem label="Schedules" keys={schedulesKeys} action="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />}
+        {!simple && <NavItem label="Schedules" keys={schedulesKeys} action="schedules" jump="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />}
       </div>
       )}
       <div className="sidebar__search">

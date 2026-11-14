@@ -257,6 +257,7 @@ export const TopicRow = memo(function TopicRow({
       ) : (
         <a
           className="row__link"
+          data-jump={topic.master ? "master" : undefined}
           href={`#/topic/${encodeURIComponent(topic.id)}`}
           aria-current={selected ? "page" : undefined}
           onClick={

@@ -129,3 +129,51 @@
     min-width: 0;
   }
 }
+
+/* Jump mode: a key on everything it reaches, legible over whatever it sits on. */
+/* On a control, a badge on its corner, clear of its words; on a row or nav item, over its icon. */
+.jump-hint {
+  position: absolute;
+  left: -6px;
+  top: -7px;
+  z-index: 40;
+  padding: 0 4px;
+  min-width: 16px;
+  text-align: center;
+  background: var(--q-paper);
+  color: var(--q-ink);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--q-rule-2), 0 1px 3px rgb(0 0 0 / 0.18);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+:is(.row__link, .nav-item, .dock__item, .dock__action) > .jump-hint {
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.jump-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+.jump-layer > .jump-hint {
+  position: fixed;
+}
+.jump-hint.is-typed {
+  box-shadow: inset 0 0 0 1px var(--q-ink), 0 1px 3px rgb(0 0 0 / 0.18);
+}
+.jump-hint.is-out {
+  display: none;
+}
+.jump-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-md);
+  margin: 0;
+}
+.jump-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -434,39 +434,49 @@ export const JUMP_FIXED_NAMES: readonly [JumpFixed, string][] = [
   ["newAgent", "New agent"],
 ];
 
+/** The keys the open screen's own buttons take, so they never move a chat's letter. */
+export const JUMP_DIGITS = "1234567890";
+
+/** Labels for `count` targets from `alphabet`: single keys first, the last of them leading pairs once they run out. */
+function prefixFree(alphabet: readonly string[], seconds: string, count: number): string[] {
+  const prefixes = count <= alphabet.length ? 0 : Math.min(alphabet.length, Math.ceil((count - alphabet.length) / (seconds.length - 1)));
+  const singles = alphabet.slice(0, alphabet.length - prefixes);
+  return [...singles, ...alphabet.slice(alphabet.length - prefixes).flatMap((p) => [...seconds].map((l) => p + l))].slice(0, count);
+}
+
 /**
- * Each target's label in jump mode, in the order given: a fixed screen its own letter, the rest
- * the letters no fixed screen keeps, home row first. When they run out, the last free letters
- * become the first of two, so no label starts another; none for targets past even those.
+ * Each target's label in jump mode, in the order given: a fixed screen its own letter, the rest of
+ * the sidebar the letters no fixed screen keeps, home row first, and the open screen's buttons
+ * digits. When either runs out, its last keys become the first of two, so no label starts
+ * another; none for targets past even those.
  */
-export function jumpLabels(targets: readonly { fixed?: string }[]): (string | undefined)[] {
+export function jumpLabels(targets: readonly { fixed?: string; screen?: boolean }[]): (string | undefined)[] {
   const fixed: Record<string, string> = JUMP_FIXED;
   const reserved = new Set(Object.values(fixed));
   const free = [...JUMP_LETTERS].filter((l) => !reserved.has(l));
   const used = new Set<string>();
   const out: (string | undefined)[] = targets.map(() => undefined);
   const rest: number[] = [];
+  const screen: number[] = [];
   targets.forEach((t, i) => {
     const letter = t.fixed !== undefined && Object.hasOwn(fixed, t.fixed) ? fixed[t.fixed] : undefined;
-    if (letter === undefined) rest.push(i);
+    if (t.screen) screen.push(i);
+    else if (letter === undefined) rest.push(i);
     else if (!used.has(letter)) {
       used.add(letter);
       out[i] = letter;
     }
   });
-  // Fewest prefixes that fit them all: each one trades a single letter for 26 pairs.
-  const prefixes = rest.length <= free.length ? 0 : Math.min(free.length, Math.ceil((rest.length - free.length) / (JUMP_LETTERS.length - 1)));
-  const singles = free.slice(0, free.length - prefixes);
-  const labels = [...singles, ...free.slice(free.length - prefixes).flatMap((p) => [...JUMP_LETTERS].map((l) => p + l))];
-  rest.forEach((i, n) => (out[i] = labels[n]));
+  prefixFree(free, JUMP_LETTERS, rest.length).forEach((l, n) => (out[rest[n]] = l));
+  prefixFree([...JUMP_DIGITS], JUMP_DIGITS, screen.length).forEach((l, n) => (out[screen[n]] = l));
   return out;
 }
 
-/** The letter a key press types in jump mode: a letter with no modifier but Shift. */
+/** The key a key press types in jump mode: a letter or digit with no modifier but Shift. */
 export function jumpLetter(event: KeyPress): string | undefined {
   if (event.ctrlKey || event.altKey || event.metaKey) return undefined;
-  const letter = /^Key([A-Z])$/.exec(event.code);
-  return letter ? letter[1].toLowerCase() : undefined;
+  const key = /^(?:Key([A-Z])|Digit([0-9])|Numpad([0-9]))$/.exec(event.code);
+  return key ? (key[1] ?? key[2] ?? key[3]).toLowerCase() : undefined;
 }
 
 /** Whether this browser runs on a Mac, where Mod is ⌘. */
