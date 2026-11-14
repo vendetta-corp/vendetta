@@ -719,13 +719,11 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_contributions" => Ok(crate::plugin_ui::contributions()),
-                "ui_page" => (|| -> Result<Value> {
-                    crate::plugin_ui::read_page(
-                        params["plugin"].as_str().unwrap_or_default(),
-                        params["page"].as_str().unwrap_or_default(),
-                        params["since"].as_u64(),
-                    )
-                })(),
+                "ui_page" => crate::plugin_ui::read_page(
+                    params["plugin"].as_str().unwrap_or_default(),
+                    params["page"].as_str().unwrap_or_default(),
+                    params["since"].as_u64(),
+                ),
                 // Any caller of this user's, as provider calls: the apps act
                 // through messaging, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {

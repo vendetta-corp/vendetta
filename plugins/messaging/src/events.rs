@@ -166,6 +166,8 @@ impl Router {
                 | Event::Services
                 | Event::ServiceCall { .. }
                 | Event::ServiceCancelled { .. }
+                | Event::Ui { .. }
+                | Event::UiCall { .. }
                 | Event::Choosers => {}
             }
         }

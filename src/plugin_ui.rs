@@ -22,6 +22,8 @@ const MAX_PAGE: usize = 2 * 1024 * 1024;
 const MAX_KEY: usize = 200;
 const MAX_ARGS: usize = 4 * 1024;
 const MAX_LOG: usize = 64;
+/// Where an action's answer comes.
+pub type Answer = Receiver<Result<Value, String>>;
 /// How long an action waits for its plugin.
 pub const CALL_TIME: Duration = Duration::from_secs(10);
 const MODES: [&str; 2] = ["simple", "advanced"];
@@ -425,7 +427,7 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
 /// Starts an action: the node's published `on.action` and `args`, sent to
 /// its plugin with the caller's `context`. `item` picks one of a node's
 /// `actions`.
-pub fn begin(params: &Value) -> Result<(u64, String, Receiver<Result<Value, String>>)> {
+pub fn begin(params: &Value) -> Result<(u64, String, Answer)> {
     let plugin = params["plugin"]
         .as_str()
         .context("ui_call names a plugin")?;
@@ -498,7 +500,7 @@ pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Resul
 }
 
 /// Waits for an action's answer; past [`CALL_TIME`] it is dropped.
-pub fn wait(call: u64, answer: &Receiver<Result<Value, String>>) -> Result<Value> {
+pub fn wait(call: u64, answer: &Answer) -> Result<Value> {
     crate::plugin_calls::wait(
         answer,
         CALL_TIME,

@@ -110,6 +110,8 @@ struct Shared {
     admin: AtomicBool,
     /// `[master] project`, empty without a Master.
     master_project: String,
+    /// Plugin UI: contributions, and the pages devices have open.
+    ui: Mutex<ui::Ui>,
     stop: Arc<AtomicBool>,
 }
 
@@ -223,11 +225,14 @@ pub(crate) fn start(
         web_push_key,
         admin: AtomicBool::new(false),
         master_project: options.master_project.clone(),
+        ui: Mutex::new(ui::Ui::default()),
         stop,
     });
     // Unit tests' stand-in workers record every call; the watcher's would be among them.
     #[cfg(not(test))]
     sharing::watch(shared.clone())?;
+    #[cfg(not(test))]
+    ui::watch(shared.clone())?;
     watch_voice(shared.clone())?;
     watch_tasks(shared.clone())?;
     if options.teams {
@@ -862,6 +867,7 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
         state.open.remove(&id);
         state.direct.retain(|item| item.connection != id);
     }
+    ui::forget(shared, id);
     // Its calls still waiting are dropped unrun.
     shared
         .calls
@@ -949,6 +955,7 @@ fn session(
     };
     send(socket, &first)?;
     send_events(socket, &missed, cursor, &copies)?;
+    send(socket, &ui::frame(shared))?;
     let mut epoch = shared.hub.lock().epoch.clone();
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
@@ -1436,6 +1443,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     }
                 }
                 Ok(Some(reply))
+            }
+            "ui_open" => {
+                ui::open(shared, connection, value)?;
+                Ok(None)
+            }
+            "ui_close" => {
+                ui::close(shared, connection, value)?;
+                Ok(None)
+            }
+            "ui_action" => {
+                ui::action(shared, connection, value)?;
+                Ok(None)
             }
             "people" | "projects" | "shares" | "jobs" | "claude_login" | "providers" => {
                 let request = value["request"]
@@ -2508,7 +2527,10 @@ fn run_calls(shared: &Shared, connection: u64, call: Call) {
         // A connection that closed while its call waited has nobody to answer.
         if shared.hub.lock().is_open(connection) {
             let payload = call(shared);
-            shared.hub.lock().reply(connection, payload);
+            // A call that answered on its own, in order with what follows, returns null.
+            if !payload.is_null() {
+                shared.hub.lock().reply(connection, payload);
+            }
             shared.hub.changed.notify_all();
         }
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
@@ -3014,6 +3036,33 @@ fn peek(value: &Value) -> Vec<wire::OverviewMessage> {
         .collect()
 }
 
+/// One of the worker's overview agents as the app shows it: a clean title,
+/// its app state, and the chat `link_chats` found, if any.
+pub(crate) fn overview_agent(agent: &Value) -> wire::OverviewAgent {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let provider = text(&agent["provider"]);
+    wire::OverviewAgent {
+        id: text(&agent["id"]),
+        title: display_title(&agent["title"], &provider),
+        project: text(&agent["project"]),
+        provider,
+        state: app_state(&agent["state"]),
+        detail: text(&agent["detail"]),
+        updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
+        topic: agent["topic"].as_str().map(str::to_owned),
+        conversation_key: text(&agent["conversation_key"]),
+        kept: agent["kept"].as_bool().unwrap_or_default(),
+        ephemeral: agent["ephemeral"] == true,
+        deletes_ms: agent["deletes_ms"].as_i64(),
+        machine: crate::app_wire::machine_from_entry(agent),
+        declared: crate::app_wire::declared_from_entry(agent),
+        shared: None,
+        peek: peek(&agent["peek"]),
+        todo: None,
+        schedule: agent["schedule"].as_str().map(str::to_owned),
+    }
+}
+
 /// The worker's overview as the app shows it: clean titles, app states, and
 /// each agent's chat that `link_chats` found.
 fn overview(value: &Value) -> wire::Overview {
@@ -3023,32 +3072,7 @@ fn overview(value: &Value) -> wire::Overview {
     let millis = |value: &Value| value.as_i64();
     let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let agents = |key: &str| -> Vec<wire::OverviewAgent> {
-        items(&value[key])
-            .iter()
-            .map(|agent| {
-                let provider = text(&agent["provider"]);
-                wire::OverviewAgent {
-                    id: text(&agent["id"]),
-                    title: display_title(&agent["title"], &provider),
-                    project: text(&agent["project"]),
-                    provider,
-                    state: app_state(&agent["state"]),
-                    detail: text(&agent["detail"]),
-                    updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
-                    topic: agent["topic"].as_str().map(str::to_owned),
-                    conversation_key: text(&agent["conversation_key"]),
-                    kept: agent["kept"].as_bool().unwrap_or_default(),
-                    ephemeral: agent["ephemeral"] == true,
-                    deletes_ms: agent["deletes_ms"].as_i64(),
-                    machine: crate::app_wire::machine_from_entry(agent),
-                    declared: crate::app_wire::declared_from_entry(agent),
-                    shared: None,
-                    peek: peek(&agent["peek"]),
-                    todo: None,
-                    schedule: agent["schedule"].as_str().map(str::to_owned),
-                }
-            })
-            .collect()
+        items(&value[key]).iter().map(overview_agent).collect()
     };
     let schedule = |schedule: &Value| wire::OverviewSchedule {
         id: text(&schedule["id"]),
@@ -3348,3 +3372,4 @@ fn tasks(shared: &Shared) -> Value {
 mod sharing;
 #[cfg(test)]
 mod tests;
+mod ui;
