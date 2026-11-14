@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the unmodified iOS app on Linux against Apple's iOS SDK.
-#   scripts/linux-check.sh          MuxscopeKit, the app, its share extension, and MuxscopeTests
+#   scripts/linux-check.sh          MuxscopeKit, the app, its share and widget extensions, and MuxscopeTests
 #                                   for arm64-apple-ios, linked with the Rust kit into the app and
 #                                   its test bundle
 #   scripts/linux-check.sh --isim   also runs MuxscopeTests in isim
@@ -77,6 +77,16 @@ swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing -applicati
   -emit-module -emit-module-path "$out/ShareQueue.swiftmodule" \
   -c -o "$out/ShareQueue.o" "$pkg/Sources/ShareQueue/"*.swift || fail "ShareQueue"
 
+step "LiveActivity"
+swiftc -module-name LiveActivity -parse-as-library -wmo -enable-testing -application-extension \
+  -emit-module -emit-module-path "$out/LiveActivity.swiftmodule" \
+  -c -o "$out/LiveActivity.o" "$pkg/Sources/LiveActivity/"*.swift || fail "LiveActivity"
+
+step "MuxscopeWidgets (the Live Activities)"
+mapfile -t widgets < <(sources "$ios/Widgets")
+swiftc -module-name MuxscopeWidgets -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
+  -c -o "$out/MuxscopeWidgets.o" "${widgets[@]}" || fail "the widget extension"
+
 step "MuxscopeShare (the share extension)"
 mapfile -t appex < <(sources "$ios/Share")
 # Xcode refuses to archive an extension built without APPLICATION_EXTENSION_API_ONLY.
@@ -99,7 +109,8 @@ swiftc -module-name MuxscopeTests -parse-as-library -wmo -D DEBUG \
 
 step "link"
 if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/MuxscopeTests.o" ] \
-  && [ -e "$out/ShareQueue.o" ] && [ -e "$out/MuxscopeShare.o" ] && [ -n "$kit_lib" ]; then
+  && [ -e "$out/ShareQueue.o" ] && [ -e "$out/MuxscopeShare.o" ] && [ -e "$out/LiveActivity.o" ] \
+  && [ -e "$out/MuxscopeWidgets.o" ] && [ -n "$kit_lib" ]; then
   clang_rt=$(ls -d "$runtime"/clang/*/lib/darwin | head -1)/libclang_rt.ios.a
   link() {
     # Private frameworks the SDK's modules name are absent from its stubs: harmless.
@@ -109,10 +120,13 @@ if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/Muxscop
     return "${PIPESTATUS[0]}"
   }
   link -execute -dead_strip -o "$out/Muxscope" "$out/Muxscope.o" "$out/MuxscopeKit.o" "$out/ShareQueue.o" \
-    "$kit_lib/libmuxscope_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
+    "$out/LiveActivity.o" "$kit_lib/libmuxscope_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
   # An app extension starts in NSExtensionMain, as Xcode links it.
   link -execute -dead_strip -e _NSExtensionMain -o "$out/MuxscopeShare" "$out/MuxscopeShare.o" "$out/ShareQueue.o" \
     -framework Foundation -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the share extension"
+  # A widget extension's @main WidgetBundle is its entry point.
+  link -execute -dead_strip -o "$out/MuxscopeWidgets" "$out/MuxscopeWidgets.o" "$out/LiveActivity.o" \
+    -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the widget extension"
   link -bundle -bundle_loader "$out/Muxscope" -o "$out/MuxscopeTests" "$out/MuxscopeTests.o" \
     -F "$platform/Library/Frameworks" -framework XCTest -L "$platform/usr/lib" -lXCTestSwiftSupport \
     || fail "linking MuxscopeTests"
