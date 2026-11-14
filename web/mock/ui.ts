@@ -7,6 +7,7 @@ import { type J, sockets } from "./base";
 import { emitted, out } from "./engine";
 import { overview } from "./agents";
 import { topics } from "./world";
+import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -26,6 +27,7 @@ export function resetUi() {
   uiWorld.extra = undefined;
   uiActions.length = 0;
   held.clear();
+  resetDiff();
 }
 
 const keyOf = (a: J): string => a.conversation_key || a.id;
@@ -188,6 +190,7 @@ export function contributions(): J[] {
   return [
     ...(uiWorld.dashboard ? [{ plugin: "dashboard", id: "overview", slot: "nav", label: "Overview", icon: { symbol: "grid" }, home: true, modes: ["advanced"], order: 0, badge: o.attention.length, on: { page: "overview" } }] : []),
     { plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } },
+    ...diffContributions(),
   ];
 }
 
@@ -198,6 +201,8 @@ const held = new Map<string, { rev: number; title: string; root: string; nodes: 
 let lastContributions = "";
 
 function build(plugin: string, page: string) {
+  // The diff plugin builds its pages on request.
+  if (plugin === "diff") return diffPage(page);
   return plugin === "dashboard" && page === "overview" && uiWorld.dashboard ? dashboardPage(overview()) : undefined;
 }
 
@@ -250,6 +255,7 @@ export function worldChanged() {
   }, 100);
 }
 emitted.add(worldChanged);
+diffHooks.changed = worldChanged;
 
 /** Sent right after a snapshot or welcome. */
 export function sendUi(ws: any) {
@@ -272,6 +278,10 @@ export function handleUi(ws: any, frame: J): boolean {
       return true;
     case "ui_action": {
       uiActions.push({ plugin: frame.plugin, page: frame.page, node: frame.node, context: frame.context });
+      if (frame.plugin === "diff") {
+        out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...diffAction(frame) }));
+        return true;
+      }
       const known = frame.plugin === "notes" && frame.node === "note";
       if (known && typeof frame.context?.topic === "string" && !topics[frame.context.topic]) {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ok: false, message: "That chat is not yours" }));
@@ -288,6 +298,8 @@ export function handleUi(ws: any, frame: J): boolean {
 /** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
+  const diff = diffRoute(url);
+  if (diff) return diff;
   if (url.pathname !== "/ui") return undefined;
   const dashboard = url.searchParams.get("dashboard");
   if (dashboard) uiWorld.dashboard = dashboard !== "off";
