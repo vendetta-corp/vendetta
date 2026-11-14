@@ -103,6 +103,31 @@ export interface Mark {
 	suggest?: string;
 }
 
+/**
+ * The owner's note on a plugin page's node (docs/app-protocol.md, "Page
+ * marks"): a line or range of its `lines`, from 0, or the node itself.
+ */
+export interface PageMark {
+	number: number;
+	plugin: string;
+	page: string;
+	node: string;
+	line?: number;
+	end_line?: number;
+	note: string;
+}
+
+/** A page mark as a message shows it: what it is on, in the plugin's words. */
+export interface PageMarkShown {
+	number: number;
+	plugin: string;
+	page: string;
+	item: string;
+	/** The lines' labels, such as `new 42 to new 44`; absent for the node. */
+	where?: string;
+	note: string;
+}
+
 export interface QuestionOption {
 	number: number;
 	label: string;
@@ -371,6 +396,8 @@ export interface Message {
 	 * without `mark` for the message's own text.
 	 */
 	spoken?: Spoken[];
+	/** The owner's marks on lines of plugin pages, such as a diff. */
+	page_marks?: PageMarkShown[];
 }
 
 /**

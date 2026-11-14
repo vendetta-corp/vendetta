@@ -143,6 +143,8 @@ struct WebMessage<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     spoken: Option<&'a [wire::Spoken]>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    page_marks: Option<&'a [wire::PageMarkShown]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mentions: Option<&'a [crate::mentions::Link]>,
 }
 
@@ -208,6 +210,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         marks: m.marks.as_deref(),
         marked: m.marked.as_ref().map(|list| list.iter().collect()),
         spoken: m.spoken.as_deref(),
+        page_marks: m.page_marks.as_deref(),
         mentions: m.mentions.as_deref(),
     }
 }
