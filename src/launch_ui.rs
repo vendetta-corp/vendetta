@@ -5,7 +5,6 @@ use crate::{
     dialog,
     host::LaunchReceipt,
     keys::{Action, Keys},
-    session_profiles::Profile,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
@@ -13,7 +12,7 @@ use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 
 // Gemini and Aider remain discoverable, but have no shared launch policy.
-use crate::providers::LAUNCHABLE as PROVIDERS;
+use muxscope_protocol::{LAUNCHABLE as PROVIDERS, Profile};
 
 /// The longest request a new manager's brief carries, as the worker allows.
 const MAX_TASK: usize = 32 * 1024;
@@ -122,12 +121,9 @@ enum Input {
 /// provider's default, empty, is first. A typed model leaves the list where
 /// it starts.
 fn cycled_model(provider: Provider, current: &str, backwards: bool) -> String {
+    let models = crate::launch_options::models(provider);
     let mut choices = vec![""];
-    choices.extend(
-        crate::harnesses::models(provider)
-            .iter()
-            .map(String::as_str),
-    );
+    choices.extend(models.iter().map(String::as_str));
     let count = choices.len();
     let next = match choices.iter().position(|choice| *choice == current) {
         Some(index) => cycled(index, count, backwards),
@@ -146,7 +142,7 @@ fn cycled(index: usize, count: usize, backwards: bool) -> usize {
 fn effort_name(provider: Provider, effort: usize) -> Option<&'static str> {
     effort
         .checked_sub(1)
-        .and_then(|index| crate::harnesses::efforts(provider).get(index).copied())
+        .and_then(|index| crate::launch_options::efforts(provider).get(index).copied())
 }
 
 /// `effort`'s place among `provider`'s efforts, 1-based; 0 when it has none
@@ -154,7 +150,7 @@ fn effort_name(provider: Provider, effort: usize) -> Option<&'static str> {
 fn effort_index(provider: Provider, effort: Option<&str>) -> usize {
     effort
         .and_then(|effort| {
-            crate::harnesses::efforts(provider)
+            crate::launch_options::efforts(provider)
                 .iter()
                 .position(|known| *known == effort)
         })
@@ -325,7 +321,7 @@ impl Dialog {
     }
 
     fn efforts(&self) -> &'static [&'static str] {
-        crate::harnesses::efforts(PROVIDERS[self.provider])
+        crate::launch_options::efforts(PROVIDERS[self.provider])
     }
 
     /// Switches provider, keeping the efforts when the new one has them too.
@@ -692,13 +688,15 @@ impl Dialog {
             .checked_sub(1)
             .and_then(|index| self.profiles().nth(index))
             .map_or("Existing environment", |profile| profile.name.as_str());
-        let terminal_project =
-            format!("{} · new terminal window", crate::codex::project(&self.cwd));
+        let terminal_project = format!(
+            "{} · new terminal window",
+            muxscope_protocol::agent::project(&self.cwd)
+        );
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
             format!("{} · {}'s machine", shared.project, shared.by)
         });
         let effort = effort_name(PROVIDERS[self.provider], self.effort).unwrap_or("Default");
-        let fallback = crate::harnesses::team(PROVIDERS[self.provider]);
+        let fallback = crate::launch_options::team(PROVIDERS[self.provider]);
         let team_effort = effort_name(PROVIDERS[self.provider], self.team_effort)
             .map_or_else(|| team_default(fallback.effort.as_deref()), str::to_owned);
         let provider = dialog::provider_name(PROVIDERS[self.provider]);
@@ -946,7 +944,7 @@ impl TeamDialog {
             name,
             provider: PROVIDERS
                 .iter()
-                .position(|provider| *provider == crate::harnesses::default_provider())
+                .position(|provider| *provider == crate::launch_options::default_provider())
                 .unwrap_or(0),
             model: String::new(),
             effort: 0,
@@ -979,7 +977,7 @@ impl TeamDialog {
 
     fn inputs(&self) -> Vec<TeamInput> {
         let mut inputs = vec![TeamInput::Provider, TeamInput::Model];
-        if !crate::harnesses::efforts(self.provider()).is_empty() {
+        if !crate::launch_options::efforts(self.provider()).is_empty() {
             inputs.push(TeamInput::Effort);
         }
         inputs
@@ -1020,14 +1018,14 @@ impl TeamDialog {
 
     /// What a provider's agents run on, as a saved choice says.
     fn described(provider: Provider, choice: &serde_json::Value) -> String {
-        let fallback = crate::harnesses::team(provider);
+        let fallback = crate::launch_options::team(provider);
         let part = |name: &str, fallback: Option<&str>| {
             choice[name]
                 .as_str()
                 .map_or_else(|| team_default(fallback).to_lowercase(), str::to_owned)
         };
         let mut text = format!("model {}", part("model", fallback.model.as_deref()));
-        if !crate::harnesses::efforts(provider).is_empty() {
+        if !crate::launch_options::efforts(provider).is_empty() {
             text.push_str(&format!(
                 ", effort {}",
                 part("effort", fallback.effort.as_deref())
@@ -1126,7 +1124,7 @@ impl TeamDialog {
                         self.model = cycled_model(self.provider(), &self.model, backwards);
                     }
                     TeamInput::Effort => {
-                        let count = crate::harnesses::efforts(self.provider()).len() + 1;
+                        let count = crate::launch_options::efforts(self.provider()).len() + 1;
                         self.effort = cycled(self.effort, count, backwards);
                     }
                 }
@@ -1146,7 +1144,7 @@ impl TeamDialog {
 
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
         let provider = self.provider();
-        let fallback = crate::harnesses::team(provider);
+        let fallback = crate::launch_options::team(provider);
         let inputs = self.inputs();
         let loaded = self.choices.is_some();
         let editing = loaded && self.saving.is_none();

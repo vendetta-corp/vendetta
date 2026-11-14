@@ -1073,210 +1073,44 @@ pub(crate) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()
 
 // ------------------------------------------------------------- the status
 
-/// What the reconciler last saw of each project file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FileStatus {
-    pub folder: String,
-    pub project: String,
-    /// `untrusted`, `invalid`, `missing`, or `trusted`.
-    #[serde(deserialize_with = "file_state")]
-    pub state: Known,
-    /// Whether its folder is trusted. A file that does not check is
-    /// `untrusted` with an `error` in an untrusted folder, which nobody can
-    /// trust until it checks, and `invalid` in a trusted one, which the owner
-    /// can untrust; `missing` is always trusted.
-    pub trusted: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    /// The file's content hash, which trusting and approving take back.
-    pub hash: String,
-    pub agents: Vec<AgentStatus>,
-    pub schedules: Vec<ScheduleStatus>,
-    /// Agents and schedules added to a trusted file that wait for the
-    /// owner's approval.
-    pub pending: Vec<Pending>,
+pub(crate) use muxscope_protocol::project_file::{
+    AgentStatus, FileStatus, Pending, ScheduleStatus,
+};
+
+/// A file schedule as the owner decides on it.
+pub(crate) fn schedule_status(schedule: &crate::scheduling::Schedule) -> Option<ScheduleStatus> {
+    let source = schedule.source.as_ref()?;
+    Some(ScheduleStatus {
+        id: source.id.clone(),
+        cron: schedule.cron.clone(),
+        at: schedule.at.clone(),
+        timezone: schedule.timezone.clone(),
+        agent: source.agent.clone(),
+        provider: schedule.provider.clone(),
+        reuse: schedule.reuse,
+        cwd: source.agent.is_none().then(|| schedule.cwd.clone()),
+    })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Pending {
-    /// `agent` or `schedule`.
-    #[serde(deserialize_with = "item_kind")]
-    pub kind: Known,
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent: Option<AgentStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<ScheduleStatus>,
-}
-
-impl Pending {
-    pub(crate) fn agent(agent: AgentStatus) -> Self {
-        Self {
-            kind: "agent",
-            id: agent.id.clone(),
-            agent: Some(agent),
-            schedule: None,
-        }
+/// A declared agent as the listing shows it.
+pub(crate) fn agent_status(
+    agent: &Agent,
+    state: &'static str,
+    reason: Option<String>,
+    conversation_key: Option<String>,
+) -> AgentStatus {
+    AgentStatus {
+        id: agent.id.clone(),
+        name: agent.name.clone(),
+        state,
+        reason,
+        conversation_key,
+        manager: agent.managed_by.clone(),
+        provider: agent.provider.as_str().to_owned(),
+        model: agent.model.clone(),
+        effort: agent.effort.clone(),
+        manages: agent.manager,
     }
-
-    pub(crate) fn schedule(schedule: ScheduleStatus) -> Self {
-        Self {
-            kind: "schedule",
-            id: schedule.id.clone(),
-            agent: None,
-            schedule: Some(schedule),
-        }
-    }
-}
-
-/// A file schedule as the owner decides on it: when and what it starts, but
-/// not its prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ScheduleStatus {
-    /// Its id in the file.
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cron: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timezone: Option<String>,
-    /// The declared agent it prompts; else it starts `provider`, new each run
-    /// or reusing its first run's conversation, in `cwd`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    pub provider: String,
-    pub reuse: bool,
-    /// The folder it starts in, absolute: the file's `cwd` resolved inside
-    /// the project folder. Absent when it prompts a declared agent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-}
-
-impl ScheduleStatus {
-    pub(crate) fn of(schedule: &crate::scheduling::Schedule) -> Option<Self> {
-        let source = schedule.source.as_ref()?;
-        Some(Self {
-            id: source.id.clone(),
-            cron: schedule.cron.clone(),
-            at: schedule.at.clone(),
-            timezone: schedule.timezone.clone(),
-            agent: source.agent.clone(),
-            provider: schedule.provider.clone(),
-            reuse: schedule.reuse,
-            cwd: source.agent.is_none().then(|| schedule.cwd.clone()),
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AgentStatus {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`,
-    /// `awaiting_approval`, or `untrusted`.
-    #[serde(deserialize_with = "agent_state")]
-    pub state: Known,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
-    /// The id of its declared manager in the same file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub manager: Option<String>,
-    pub provider: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    /// It leads a team.
-    pub manages: bool,
-}
-
-impl AgentStatus {
-    pub(crate) fn of(
-        agent: &Agent,
-        state: &'static str,
-        reason: Option<String>,
-        conversation_key: Option<String>,
-    ) -> Self {
-        Self {
-            id: agent.id.clone(),
-            name: agent.name.clone(),
-            state,
-            reason,
-            conversation_key,
-            manager: agent.managed_by.clone(),
-            provider: agent.provider.as_str().to_owned(),
-            model: agent.model.clone(),
-            effort: agent.effort.clone(),
-            manages: agent.manager,
-        }
-    }
-}
-
-/// A value from a fixed set, which a client reads back as one of them.
-pub(crate) type Known = &'static str;
-
-/// One of `known`, as the listing names it: a client reads back exactly
-/// the values the worker writes, and refuses any other.
-fn one_of<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-    known: &[&'static str],
-) -> std::result::Result<&'static str, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    known
-        .iter()
-        .find(|known| **known == value)
-        .copied()
-        .ok_or_else(|| {
-            serde::de::Error::custom(format!("unknown {value:?}, expected one of {known:?}"))
-        })
-}
-
-fn file_state<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<&'static str, D::Error> {
-    one_of(
-        deserializer,
-        &["untrusted", "invalid", "missing", "trusted"],
-    )
-}
-
-fn agent_state<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<&'static str, D::Error> {
-    one_of(
-        deserializer,
-        &[
-            "running",
-            "starting",
-            "waiting",
-            "paused",
-            "failed",
-            "superseded",
-            "awaiting_approval",
-            "untrusted",
-        ],
-    )
-}
-
-fn item_kind<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<&'static str, D::Error> {
-    one_of(deserializer, &["agent", "schedule"])
-}
-
-/// A `project_files` reply, as a client reads it back.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Listing {
-    pub files: Vec<FileStatus>,
 }
 
 static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());

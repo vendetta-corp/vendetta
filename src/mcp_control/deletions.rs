@@ -1,7 +1,10 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
 use super::*;
-use muxscope_protocol::rpc::deletions::{DeleteHistory, DeleteSelection, DeletionsTransition};
+use crate::history::Recorded as _;
+use muxscope_protocol::rpc::deletions::{
+    BoundTopics, ConversationTopics, DeleteHistory, DeleteSelection, DeletionsTransition,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("deletions_list", deletions_list),
@@ -9,6 +12,7 @@ pub(super) const METHODS: &[Method] = &[
     ("deletions_recover_prepared", deletions_recover_prepared),
     ("delete_selection", delete_selection),
     ("plan_history_deletion", plan_history_deletion),
+    ("conversation_topics", conversation_topics),
     ("delete_history", delete_history),
     ("auto_delete_plan", auto_delete_plan),
 ];
@@ -66,7 +70,7 @@ fn deletions_recover_prepared(
 fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: DeleteSelection<crate::deletion::Deletion> = serde_json::from_value(arguments)?;
-    crate::deletion::Deletion::carry_out(&args.plan, &control.host, control.caller())?;
+    crate::deletion::carry_out(&args.plan, &control.host, control.caller())?;
     Ok(json!({}))
 }
 
@@ -81,7 +85,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         .context("Unknown history handle; call list_history first")?
         .clone();
     let entry = control.exited_history(&listed)?;
-    let plan = crate::deletion::Deletion::exited(&control.host.server_key()?, entry.clone())?;
+    let plan = crate::deletion::exited(&control.host.server_key()?, entry.clone())?;
     let topics: Vec<_> = plan.entries[0]
         .1
         .iter()
@@ -99,6 +103,19 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
     )
 }
 
+/// The topics and chats bound to each conversation, for the owner to see in
+/// a deletion plan before confirming it.
+fn conversation_topics(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: ConversationTopics = serde_json::from_value(arguments)?;
+    let topics = args
+        .entries
+        .iter()
+        .map(crate::lifecycle::bound)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(serde_json::to_value(BoundTopics { topics })?)
+}
+
 /// A confirmed history deletion: carried out only while the entry is
 /// still exited and its plan, topics and chats included, is unchanged.
 fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -109,12 +126,12 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         "A history deletion deletes one exited conversation"
     );
     let entry = control.exited_history(&args.plan.entries[0].0)?;
-    let fresh = crate::deletion::Deletion::exited(&control.host.server_key()?, entry)?;
+    let fresh = crate::deletion::exited(&control.host.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
         "This conversation or its chats changed; review the deletion again"
     );
-    crate::deletion::Deletion::carry_out(&fresh, &control.host, control.caller())?;
+    crate::deletion::carry_out(&fresh, &control.host, control.caller())?;
     Ok(json!({}))
 }
 

@@ -1,5 +1,6 @@
 //! Explicit local deletion authority. Ordinary process exits never write this journal.
 use crate::history::Entry;
+use crate::history::Recorded as _;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,32 +28,12 @@ pub(crate) fn directory() -> PathBuf {
 }
 
 pub(crate) fn conversation(entry: &Entry) -> String {
-    let key = crate::mcp_control::conversation_key(
-        &entry.boot,
-        &entry.provider,
-        entry.pid,
-        &entry.process_start,
-        &entry.session_id,
-    );
-    in_machine(entry, key)
+    entry.conversation()
 }
 
 /// The entry's process key; a machine's entry's, wrapped with its name.
 pub(crate) fn process(entry: &Entry) -> String {
-    let key = crate::mcp_control::process_key(
-        &entry.boot,
-        &entry.provider,
-        entry.pid,
-        &entry.process_start,
-    );
-    in_machine(entry, key)
-}
-
-fn in_machine(entry: &Entry, key: String) -> String {
-    match crate::machines::route::entry_machine(entry) {
-        Some(name) => muxscope_protocol::machine_key(name, &key).unwrap_or(key),
-        None => key,
-    }
+    entry.process()
 }
 
 fn private_directory(path: &Path) -> Result<File> {
@@ -220,14 +201,7 @@ pub(crate) fn recover_prepared(directory: &Path, request: &Request) -> Result<bo
     }
 }
 
-/// Where a bound topic lives and what it is called, for a confirmation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Place {
-    /// Where it lives, such as `telegram`, as the plugin that bound it says.
-    pub platform: String,
-    /// The topic's name without its status symbol.
-    pub name: String,
-}
+pub(crate) use muxscope_protocol::deletion::Place;
 
 /// What answers which chats are bound to a conversation and process.
 type Source<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<BoundTopic>>;

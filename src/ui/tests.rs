@@ -16,11 +16,11 @@ use super::*;
 fn team_fixture() -> App {
     let mut app = App::new(Config {
         view: View::All,
-        icons: crate::icons::Icons::Text,
+        icons: muxscope_ui_common::icons::Icons::Text,
         ..tree()
     });
-    app.icons = IconSet::detect(crate::icons::Icons::Text);
-    let agent = |pid: u32, title: &str| crate::codex::Agent {
+    app.icons = IconSet::detect(muxscope_ui_common::icons::Icons::Text);
+    let agent = |pid: u32, title: &str| muxscope_protocol::agent::Agent {
         provider: Provider::Omp,
         title: title.into(),
         pid,
@@ -461,10 +461,7 @@ fn history_tags_managers_and_names_every_members_manager() {
         entry.provider = "omp".into();
         entry.session_id = format!("s-{}", entry.pid);
     }
-    let (lead_key, member_key) = (
-        crate::lifecycle::conversation(&entries[0]),
-        crate::lifecycle::conversation(&entries[1]),
-    );
+    let (lead_key, member_key) = (entries[0].conversation(), entries[1].conversation());
     app.teams.managers.insert(lead_key.clone());
     app.teams.names.insert(lead_key.clone(), "Lead".into());
     app.teams.managed_by.insert(member_key, vec![lead_key]);
@@ -535,7 +532,7 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
     entry.title = "Fix A".into();
     entry.session_id = "s-201".into();
     app.update_history(vec![entry.clone()]);
-    app.teams.muted = HashSet::from([crate::lifecycle::conversation(&entry)]);
+    app.teams.muted = HashSet::from([entry.conversation()]);
     app.focus = Focus::History;
     let history = rendered(&mut app, 200, 50);
     let line = history
@@ -612,7 +609,7 @@ fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
     entry.session_id = "s-gone".into();
     entry.exited = true;
     app.update_history(vec![entry.clone()]);
-    let key = crate::lifecycle::conversation(&entry);
+    let key = entry.conversation();
     let now = chrono::Utc::now().timestamp_millis();
     app.teams
         .deletes
@@ -638,7 +635,7 @@ fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
     );
     assert_eq!(
         app.keep_targets(false),
-        Ok((vec![crate::lifecycle::conversation(&entry)], false))
+        Ok((vec![entry.conversation()], false))
     );
     app.focus = Focus::Tree;
     app.selected = 0;
@@ -668,7 +665,7 @@ fn ephemeral_conversations_show_the_hourglass_live_and_exited() {
     entry.session_id = "s-gone".into();
     entry.exited = true;
     app.update_history(vec![entry.clone()]);
-    let key = crate::lifecycle::conversation(&entry);
+    let key = entry.conversation();
     app.teams.ephemeral.insert(key.clone());
     app.teams
         .deletes
@@ -717,7 +714,7 @@ fn members_stay_in_place_when_their_manager_is_not_shown() {
     assert_eq!(labels, ["other", "0: Fix B *", "project"]);
     // Its folded tab shows another agent that is not its member.
     let mut app = team_fixture();
-    let stranger = crate::codex::Agent {
+    let stranger = muxscope_protocol::agent::Agent {
         pid: 203,
         title: "Stranger".into(),
         ..app.panes[0].agents[0].clone()
@@ -847,12 +844,12 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
         expand: Expand::Panes,
         ..tree()
     });
-    let agent = |pid: u32, session: &str, title: &str| crate::codex::Agent {
+    let agent = |pid: u32, session: &str, title: &str| muxscope_protocol::agent::Agent {
         provider: Provider::Claude,
         title: title.into(),
         pid,
         session_id: session.into(),
-        state: crate::codex::State::Idle,
+        state: muxscope_protocol::State::Idle,
         question_pending: false,
         detail: String::new(),
         updated_ms: 0,
@@ -875,7 +872,7 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
     assert_eq!(
         app.name_subject(),
         Some((
-            crate::names::key(Provider::Claude, 200, "s-0"),
+            crate::ui::live_key(Provider::Claude, 200, "s-0"),
             "Fix it".into()
         ))
     );
@@ -1125,18 +1122,20 @@ fn agents_are_found_by_the_state_the_legend_names() {
     });
     app.panes = panes();
     for (pane, state) in [(1, State::Unknown), (2, State::Input)] {
-        app.panes[pane].agents.push(crate::codex::Agent {
-            question_pending: false,
-            provider: Provider::Claude,
-            title: format!("agent {pane}"),
-            pid: 40 + pane as u32,
-            session_id: format!("s{pane}"),
-            state,
-            detail: String::new(),
-            updated_ms: 0,
-            source: "hook".into(),
-            cwd: String::new(),
-        });
+        app.panes[pane]
+            .agents
+            .push(muxscope_protocol::agent::Agent {
+                question_pending: false,
+                provider: Provider::Claude,
+                title: format!("agent {pane}"),
+                pid: 40 + pane as u32,
+                session_id: format!("s{pane}"),
+                state,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "hook".into(),
+                cwd: String::new(),
+            });
     }
     for (query, found, hidden) in [
         ("unknown", "agent 1", "agent 2"),
@@ -1163,18 +1162,20 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
         let mut app = App::new(tree());
         app.panes = panes();
         app.config.master.project = "project".into();
-        app.panes[agent].agents.push(crate::codex::Agent {
-            question_pending: false,
-            provider: Provider::Claude,
-            title: "Master".into(),
-            pid: 42,
-            session_id: "master".into(),
-            state: State::Input,
-            detail: String::new(),
-            updated_ms: 0,
-            source: "hook".into(),
-            cwd: String::new(),
-        });
+        app.panes[agent]
+            .agents
+            .push(muxscope_protocol::agent::Agent {
+                question_pending: false,
+                provider: Provider::Claude,
+                title: "Master".into(),
+                pid: 42,
+                session_id: "master".into(),
+                state: State::Input,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "hook".into(),
+                cwd: String::new(),
+            });
         app.rebuild();
         app.focus_master();
         let row = &app.rows[app.selected];
@@ -1272,7 +1273,7 @@ fn tracked_panes() -> Vec<Pane> {
     panes()
         .into_iter()
         .map(|mut pane| {
-            pane.agents.push(crate::codex::Agent {
+            pane.agents.push(muxscope_protocol::agent::Agent {
                 question_pending: false,
                 provider: Provider::Codex,
                 title: "Agent task".into(),
@@ -1294,7 +1295,7 @@ fn projects_fixture() -> App {
     let mut app = App::new(Config {
         view: View::All,
         sort: Sort::Name,
-        icons: crate::icons::Icons::Text,
+        icons: muxscope_ui_common::icons::Icons::Text,
         ..Config::default()
     });
     let mut panes = tracked_panes();
@@ -1330,7 +1331,7 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     let mut app = App::new(Config {
         view: View::All,
         sort: Sort::Name,
-        icons: crate::icons::Icons::Text,
+        icons: muxscope_ui_common::icons::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -1407,7 +1408,7 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     ))
     .unwrap();
     let web = app.teams.files[0].agents[2].clone();
-    app.teams.files[0].pending = vec![crate::project_file::Pending::agent(web)];
+    app.teams.files[0].pending = vec![muxscope_protocol::project_file::Pending::agent(web)];
     app.rebuild();
     assert!(app.rows.iter().all(|row| row.label != "Lead"));
     app.selected = row_of(&app, "Backend");
@@ -1435,7 +1436,7 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     let mut app = App::new(Config {
         view: View::All,
         sort: Sort::Name,
-        icons: crate::icons::Icons::Text,
+        icons: muxscope_ui_common::icons::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -2040,7 +2041,7 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     let agent = &pane.agents[0];
     assert_eq!(
         *key,
-        crate::names::key(agent.provider, agent.pid, &agent.session_id)
+        crate::ui::live_key(agent.provider, agent.pid, &agent.session_id)
     );
     assert_eq!(*input, agent.title);
     app.mode = Mode::Normal;
@@ -2054,8 +2055,8 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
 }
 
-fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
-    crate::history::Entry {
+fn activity(pane: &Pane, state: State, time: i64) -> muxscope_protocol::history::Entry {
+    muxscope_protocol::history::Entry {
         server: pane.server.clone(),
         boot: muxscope_ui_common::process::boot_id().into(),
         managed: pane.managed_project.is_some(),
@@ -2080,7 +2081,7 @@ fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
 }
 
 /// An exited conversation in `pane`'s project, of another process.
-fn gone(pane: &Pane) -> crate::history::Entry {
+fn gone(pane: &Pane) -> muxscope_protocol::history::Entry {
     let mut entry = archived(pane);
     entry.pid = 999;
     entry.session_id = "gone".into();
@@ -2088,7 +2089,7 @@ fn gone(pane: &Pane) -> crate::history::Entry {
     entry
 }
 
-fn archived(pane: &Pane) -> crate::history::Entry {
+fn archived(pane: &Pane) -> muxscope_protocol::history::Entry {
     let mut entry = activity(pane, State::Input, 10);
     entry.server = "/tmp/muxscope-test,100,1000".into();
     entry.tab = format!("{}: {}", pane.window_index, pane.window_name);
@@ -2131,13 +2132,13 @@ fn a_finished_deletion_says_what_it_did() {
         deletion_done(&deletion),
         "Closed 3 terminals and deleted 1 conversation"
     );
-    let topic = |thread: &str| -> crate::lifecycle::TopicRef {
+    let topic = |thread: &str| -> muxscope_protocol::TopicRef {
         serde_json::from_value(serde_json::json!(
             {"account": "a", "owner": "o", "destination": {"channel": "c", "thread": thread}}
         ))
         .unwrap()
     };
-    let place = |platform: &str| crate::lifecycle::Place {
+    let place = |platform: &str| muxscope_protocol::deletion::Place {
         platform: platform.into(),
         name: "project / Agent".into(),
     };
@@ -2646,7 +2647,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
         pane.id = format!("%{index}");
         pane.index = index as u32;
         pane.pid = 100 + index as u32;
-        pane.agents.push(crate::codex::Agent {
+        pane.agents.push(muxscope_protocol::agent::Agent {
             question_pending: false,
             provider,
             title: format!("{provider} task"),
@@ -3146,7 +3147,7 @@ fn jump_hints_skip_commands_and_stay_unique_on_tall_terminals() {
 fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
     let mut app = App::new(tree());
     app.panes = panes();
-    app.panes[0].agents.push(crate::codex::Agent {
+    app.panes[0].agents.push(muxscope_protocol::agent::Agent {
         question_pending: false,
         provider: Provider::Codex,
         title: "Build the dashboard".into(),
@@ -3181,18 +3182,20 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
         (1, 40, "codex", State::Input),
         (2, 50, "omp", State::Input),
     ] {
-        app.panes[pane].agents.push(crate::codex::Agent {
-            question_pending: false,
-            provider: Provider::parse(provider).unwrap(),
-            title: "Task".into(),
-            pid,
-            session_id: pid.to_string(),
-            state,
-            detail: String::new(),
-            updated_ms: 0,
-            source: "hook".into(),
-            cwd: String::new(),
-        });
+        app.panes[pane]
+            .agents
+            .push(muxscope_protocol::agent::Agent {
+                question_pending: false,
+                provider: Provider::parse(provider).unwrap(),
+                title: "Task".into(),
+                pid,
+                session_id: pid.to_string(),
+                state,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "hook".into(),
+                cwd: String::new(),
+            });
     }
     app.panes.reverse();
     app.rebuild();
@@ -3249,8 +3252,8 @@ fn expanded_tree_includes_every_session_window_and_pane() {
 fn finished_one_time_schedules_fold_under_a_browsable_group() {
     let mut app = App::new(tree());
     let record =
-        |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| crate::scheduling::Record {
-            schedule: crate::scheduling::Schedule {
+        |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| muxscope_schedule::Record {
+            schedule: muxscope_schedule::Schedule {
                 id: id.into(),
                 cron: cron.map(Into::into),
                 at: at.map(Into::into),
@@ -3436,7 +3439,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
     std::fs::create_dir_all(cwd.join(".git")).unwrap();
     let other = dir.path().join("elsewhere");
     std::fs::create_dir(&other).unwrap();
-    let agent = |pid, cwd: &std::path::Path, state| crate::codex::Agent {
+    let agent = |pid, cwd: &std::path::Path, state| muxscope_protocol::agent::Agent {
         provider: Provider::Claude,
         title: format!("Plain terminal {pid}"),
         pid,
@@ -3449,8 +3452,8 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
         cwd: cwd.to_string_lossy().into_owned(),
     };
     app.unplaced = vec![
-        Discovered::outside_tmux(agent(901, &cwd, State::Input)),
-        Discovered::outside_tmux(agent(902, &other, State::Running)),
+        agent(901, &cwd, State::Input),
+        agent(902, &other, State::Running),
     ];
     app.rebuild();
     let project = app
@@ -3494,10 +3497,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
     assert_eq!(app.rows[elsewhere].pane, None);
     assert_eq!(app.rows[elsewhere].agents, vec![1]);
     app.selected = child;
-    assert_eq!(
-        app.selected_hostless().map(|found| found.agent.pid),
-        Some(901)
-    );
+    assert_eq!(app.selected_hostless().map(|found| found.pid), Some(901));
     assert!(app.selected_pane().is_none());
     let screen = rendered(&mut app, 160, 30);
     assert!(screen.contains("Runs outside tmux"), "{screen}");
@@ -3574,7 +3574,8 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     app.panes = panes;
     app.teams = Teams::listed(&listed, &recorded);
     app.teams.machines = machines;
-    let mut entry: crate::history::Entry = serde_json::from_value(recorded[0].clone()).unwrap();
+    let mut entry: muxscope_protocol::history::Entry =
+        serde_json::from_value(recorded[0].clone()).unwrap();
     entry.exited = true;
     app.update_history(vec![entry]);
     app.rebuild();
@@ -3621,7 +3622,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     let screen = rendered(&mut app, 160, 30);
     assert!(screen.contains("shared by Georgi"), "{screen}");
     assert!(
-        process_label(app.unplaced[1].agent.pid, listed[1]["process_key"].as_str())
+        process_label(app.unplaced[1].pid, listed[1]["process_key"].as_str())
             .contains("georgi's machine project")
     );
 
@@ -3728,7 +3729,8 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     app.panes = panes;
     app.teams = Teams::listed(&listed, &recorded);
     app.teams.machines = machines;
-    let mut entry: crate::history::Entry = serde_json::from_value(recorded[0].clone()).unwrap();
+    let mut entry: muxscope_protocol::history::Entry =
+        serde_json::from_value(recorded[0].clone()).unwrap();
     entry.exited = true;
     app.update_history(vec![entry]);
     app.rebuild();
@@ -3837,7 +3839,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     // and is still the live agent, never an exited one.
     let mut live = app.history[0].clone();
     live.exited = false;
-    live.pid = app.unplaced[0].agent.pid;
+    live.pid = app.unplaced[0].pid;
     live.server = "muxscope-machine:project".into();
     let label = app.history_label(&live, false);
     assert!(
@@ -3852,7 +3854,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     assert!(!screen.contains("Runs outside tmux"), "{screen}");
     assert!(machine_typing(&app.config.keys).contains("not in machines yet"));
     assert_eq!(
-        process_label(app.unplaced[0].agent.pid, listed[0]["process_key"].as_str()),
+        process_label(app.unplaced[0].pid, listed[0]["process_key"].as_str()),
         "in machine project"
     );
     assert_eq!(process_label(4242, None), "PID 4242");
@@ -3885,9 +3887,8 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         &app.server,
         Vec::new(),
         &app.panes,
-        vec![app.history[0].clone()],
-    )
-    .unwrap();
+        vec![(app.history[0].clone(), Vec::new())],
+    );
     let refused = deletion_request(&deletion, None).unwrap_err().to_string();
     assert!(refused.contains("inside its machine"), "{refused}");
     // The worker's plan, as it answers plan_history_deletion for a machine's.

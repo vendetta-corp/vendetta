@@ -34,6 +34,21 @@ impl State {
     }
 }
 
+/// An agent the worker found in a pane, as panes carry it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Agent {
+    pub provider: Provider,
+    pub title: String,
+    pub pid: u32,
+    pub session_id: String,
+    pub state: State,
+    pub question_pending: bool,
+    pub detail: String,
+    pub updated_ms: i64,
+    pub source: String,
+    pub cwd: String,
+}
+
 /// Where a linked window shows an agent's pane. One entry per tmux session
 /// that contains the window.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,6 +284,18 @@ impl AgentInfo {
             self.sessions.clone()
         }
     }
+}
+
+/// The logical project of a directory: its git root's name, else its own.
+pub fn project(cwd: &str) -> String {
+    let path = std::path::Path::new(cwd);
+    path.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[cfg(test)]

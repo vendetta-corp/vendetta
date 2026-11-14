@@ -239,7 +239,7 @@ fn the_same_agent_each_time_saves_as_reuse_for_resumable_providers() {
     manager.fields[2] = "claude".into();
     assert!(manager.validate().is_ok());
     let (method, params) = tool(
-        Command::Update {
+        Command::Update(rpc::ScheduleConfig {
             id: "daily".into(),
             cron: Some("0 9 * * *".into()),
             at: None,
@@ -254,7 +254,7 @@ fn the_same_agent_each_time_saves_as_reuse_for_resumable_providers() {
             cwd: "/tmp".into(),
             tmux_session: "project".into(),
             prompt: "p".into(),
-        },
+        }),
         None,
     )
     .unwrap();

@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    pub(super) fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
+    pub(super) fn update_history(&mut self, mut entries: Vec<muxscope_protocol::history::Entry>) {
         let key = self.selected_history().map(|e| e.agent_key());
         entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
         let order: HashMap<_, _> = self
@@ -27,7 +27,11 @@ impl App {
         self.keep_visible();
     }
 
-    pub(super) fn history_label(&self, entry: &crate::history::Entry, compact: bool) -> String {
+    pub(super) fn history_label(
+        &self,
+        entry: &muxscope_protocol::history::Entry,
+        compact: bool,
+    ) -> String {
         let (place, name, tail) = self.history_parts(entry, compact);
         format!("{place}{name}{tail}")
     }
@@ -35,7 +39,7 @@ impl App {
     /// A history row's label as its place, its name, and what follows it.
     pub(super) fn history_parts(
         &self,
-        entry: &crate::history::Entry,
+        entry: &muxscope_protocol::history::Entry,
         compact: bool,
     ) -> (String, String, String) {
         if let Some(pane) = self.panes.iter().find(|p| entry.matches_pane(p)) {
@@ -58,13 +62,13 @@ impl App {
             (place, title.to_owned(), String::new())
         } else if let Some(found) = self.unplaced.iter().find(|found| {
             live_unplaced(entry)
-                && found.agent.pid == entry.pid
-                && found.agent.provider.as_str() == entry.provider
+                && found.pid == entry.pid
+                && found.provider.as_str() == entry.provider
         }) {
-            let title = if found.agent.title.is_empty() {
-                found.agent.provider.as_str()
+            let title = if found.title.is_empty() {
+                found.provider.as_str()
             } else {
-                &found.agent.title
+                &found.title
             };
             let place = if compact {
                 format!("{} ", entry.project)
@@ -438,11 +442,11 @@ impl App {
         let hostless_projects: Vec<_> = self
             .unplaced
             .iter()
-            .map(|found| self.unplaced_project(&found.agent))
+            .map(|found| self.unplaced_project(found))
             .collect();
         let mut hostless: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, found) in self.unplaced.iter().enumerate() {
-            let agent = &found.agent;
+            let agent = &found;
             let searchable = format!(
                 "{} {} {} {} {} {}",
                 hostless_projects[index],
@@ -526,7 +530,7 @@ impl App {
                                     .get(session)
                                     .into_iter()
                                     .flatten()
-                                    .map(|i| &self.unplaced[*i].agent),
+                                    .map(|i| &self.unplaced[*i]),
                             )
                             .map(|a| a.state.priority())
                             .min()
@@ -580,7 +584,7 @@ impl App {
                 let now = chrono::Utc::now();
                 let (past, current): (Vec<usize>, Vec<usize>) = indices
                     .iter()
-                    .partition(|i| crate::scheduling::finished(&self.schedules[**i], now));
+                    .partition(|i| muxscope_schedule::finished(&self.schedules[**i], now));
                 let schedule_row = |index: usize, parent: &str, kind: Kind| {
                     let record = &self.schedules[index];
                     Row {
@@ -620,7 +624,7 @@ impl App {
                 if moved_hostless.contains(&index) {
                     continue;
                 }
-                let agent = &self.unplaced[index].agent;
+                let agent = &self.unplaced[index];
                 let key = format!("hostless:{}:{}", agent.provider, agent.pid);
                 rows.push(Row {
                     key: key.clone(),
@@ -1041,7 +1045,7 @@ impl App {
             for &index in hostless.get(session).into_iter().flatten() {
                 if let Some(manager) = self
                     .teams
-                    .key(&self.unplaced[index].agent)
+                    .key(&self.unplaced[index])
                     .filter(|key| self.teams.managers.contains(*key))
                 {
                     anchors
@@ -1078,7 +1082,7 @@ impl App {
                     }
                 }
                 for &index in hostless.get(session).into_iter().flatten() {
-                    let agent = &self.unplaced[index].agent;
+                    let agent = &self.unplaced[index];
                     anchor(
                         self.teams.key(agent),
                         self.teams.agent_managers(agent),
@@ -1131,7 +1135,7 @@ impl App {
                 }
             }
             for &index in hostless.get(session).into_iter().flatten() {
-                let managers = self.teams.agent_managers(&self.unplaced[index].agent);
+                let managers = self.teams.agent_managers(&self.unplaced[index]);
                 let list = placed(managers, Anchor::Hostless(index));
                 if list.is_empty() {
                     continue;
@@ -1225,7 +1229,7 @@ impl App {
             beneath(Anchor::Pane(i), &key, &mut rows);
         }
         for &(index, copy) in hostless {
-            let agent = &self.unplaced[index].agent;
+            let agent = &self.unplaced[index];
             let key = copied(format!("hostless:{}:{}", agent.provider, agent.pid), copy);
             rows.push(Row {
                 key: key.clone(),

@@ -9,8 +9,8 @@ use crossterm::event::KeyEvent;
 pub(crate) struct ScreenContext<'a> {
     pub(crate) keys: &'a Keys,
     pub(crate) hub: &'a crate::tasks_ui::Hub,
-    pub(crate) schedules: &'a [crate::scheduling::Record],
-    pub(crate) runs: &'a [crate::scheduling::Run],
+    pub(crate) schedules: &'a [muxscope_schedule::Record],
+    pub(crate) runs: &'a [muxscope_schedule::Run],
     pub(crate) scheduler_running: bool,
 }
 

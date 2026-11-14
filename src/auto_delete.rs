@@ -751,8 +751,8 @@ pub(crate) fn pass(
             break;
         };
         let conversation = crate::lifecycle::conversation(&entry);
-        let result = crate::deletion::Deletion::exited(&server, entry).and_then(|plan| {
-            crate::deletion::Deletion::carry_out(&plan, control.hosts(), std::process::id())
+        let result = crate::deletion::exited(&server, entry).and_then(|plan| {
+            crate::deletion::carry_out(&plan, control.hosts(), std::process::id())
         });
         match result {
             Ok(()) => {

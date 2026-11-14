@@ -1,16 +1,20 @@
 //! Shared vocabulary between the Muxscope core and its plugins.
 
-mod agent;
+pub mod agent;
 mod client;
 mod config;
+pub mod deletion;
 mod dictation;
+pub mod history;
 mod host_tmux;
 mod keys;
 mod master;
 mod messages;
 mod pages;
+pub mod pane;
 mod photo;
 pub mod process;
+pub mod project_file;
 mod provider;
 mod questions;
 pub mod reference;
@@ -53,7 +57,7 @@ pub use messages::{
 };
 pub use pages::{linked_page, page_link, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
-pub use provider::Provider;
+pub use provider::{LAUNCHABLE, Provider};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
     QuestionOption, SizeLimit, valid_nonce,
@@ -68,7 +72,7 @@ pub use state::{
     launch_lock, lock_state_file, notifications_directory, open_state_file,
     private_state_directory, runtime_directory, state_directory, state_directory_of,
 };
-pub use titles::omp_title;
+pub use titles::{claude_title, omp_title};
 pub use watchdog::{HUNG, Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,

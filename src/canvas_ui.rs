@@ -5,12 +5,12 @@
 //! windows or whole frames; each drop goes back through `canvas_move`.
 use crate::{
     dialog::{self, BG, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
-    icons::{Icon, IconSet},
     overview_ui::{color, state},
     preview::{Preview, Scroll},
 };
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use muxscope_protocol::Provider;
+use muxscope_ui_common::icons::{Icon, IconSet};
 use ratatui::{
     buffer::Buffer,
     prelude::*,

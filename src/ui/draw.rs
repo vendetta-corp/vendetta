@@ -26,7 +26,7 @@ impl App {
         let now = chrono::Utc::now().timestamp_millis();
         // Each row's marks: machine, shares, muted, kept, ephemeral. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
-        let marks = |entry: &crate::history::Entry| {
+        let marks = |entry: &muxscope_protocol::history::Entry| {
             let conversation = self.conversation(entry);
             let mut marks = Vec::new();
             if let Some(machine) = self.machine(entry.pid) {
@@ -101,7 +101,7 @@ impl App {
             } else {
                 format!("{}d", seconds / 86400)
             };
-            let detail = if entry.activity() == crate::history::Activity::Approval {
+            let detail = if entry.activity() == muxscope_protocol::history::Activity::Approval {
                 entry
                     .detail
                     .strip_prefix("Permission: ")
@@ -611,7 +611,7 @@ impl App {
             .panes
             .iter()
             .flat_map(|p| &p.agents)
-            .chain(self.unplaced.iter().map(|found| &found.agent))
+            .chain(self.unplaced.iter())
             .filter(|a| unique.insert(a.pid))
             .collect();
         let total_sessions = self
@@ -1195,11 +1195,9 @@ impl App {
                 (Some(p), _, _) if !p.dead => {
                     clean(&crate::dialog::short_path(&p.cwd, room)).into()
                 }
-                (None, Kind::Window, Some(&index)) => clean(&crate::dialog::short_path(
-                    &self.unplaced[index].agent.cwd,
-                    room,
-                ))
-                .into(),
+                (None, Kind::Window, Some(&index)) => {
+                    clean(&crate::dialog::short_path(&self.unplaced[index].cwd, room)).into()
+                }
                 _ => "exited".into(),
             };
             if let Some(tasks) = tasks.clone() {
@@ -1386,7 +1384,7 @@ impl App {
             if state.is_some() {
                 let down = row
                     .hostless()
-                    .and_then(|index| self.machine(self.unplaced[index].agent.pid))
+                    .and_then(|index| self.machine(self.unplaced[index].pid))
                     .and_then(machine_state)
                     .is_some();
                 let color = match row.kind {
@@ -1661,7 +1659,7 @@ impl App {
             .flatten();
         if let (None, Some(found), Some(machine)) = (&selected, self.selected_hostless(), &machine)
         {
-            let agent = &found.agent;
+            let agent = &found;
             let state = match machine.state {
                 // The sharer's Muxscope, not the machine, is what does not answer.
                 _ if machine.shared.as_ref().is_some_and(|shared| {
@@ -1697,7 +1695,7 @@ impl App {
                 pieces[0],
             );
         } else if let (None, Some(found)) = (&selected, self.selected_hostless()) {
-            let agent = &found.agent;
+            let agent = &found;
             frame.render_widget(
                 Paragraph::new(clean(&format!(
                     "{}\n{}",
@@ -2116,7 +2114,7 @@ fn deletion_lines(
             .flat_map(|pane| pane.agents.iter())
             .find(|agent| agent.pid == entry.pid && !agent.title.is_empty());
         let title = clean(&live.map_or_else(|| entry.shown_title(), |agent| agent.title.clone()));
-        let conversation = crate::lifecycle::conversation(entry);
+        let conversation = entry.conversation();
         let mut spans = vec![Span::styled(
             format!("  {glyph} "),
             Style::default().fg(color),

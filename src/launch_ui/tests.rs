@@ -8,7 +8,7 @@ fn profiles_follow_provider_and_always_offer_inheritance() {
     };
     let claude = Profile {
         name: "claude-reader".into(),
-        provider: crate::session_profiles::Provider::Claude,
+        provider: muxscope_protocol::SessionProvider::Claude,
         ..Default::default()
     };
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![omp, claude]);
@@ -144,7 +144,7 @@ fn model_and_effort_follow_the_provider() {
     let profile = Profile {
         name: "fast".into(),
         model: Some("haiku".into()),
-        provider: crate::session_profiles::Provider::Claude,
+        provider: muxscope_protocol::SessionProvider::Claude,
         ..Default::default()
     };
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![profile]);
@@ -336,7 +336,7 @@ fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {
 fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     let mut dialog = TeamDialog::new("k-1".into(), "Lead".into());
     // The configured default provider first.
-    assert_eq!(dialog.provider(), crate::harnesses::default_provider());
+    assert_eq!(dialog.provider(), crate::launch_options::default_provider());
     assert_eq!(dialog.provider(), Provider::Claude);
     // Nothing changes or saves before the team is read.
     press_team(&mut dialog, KeyCode::Right);

@@ -52,3 +52,22 @@ impl<P: Serialize> Request for DeleteHistory<P> {
     const METHOD: &'static str = "delete_history";
     type Reply = Value;
 }
+
+/// The topics and chats bound to each conversation, and where they live: what
+/// a deletion plan the owner confirms lists beside each one.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationTopics {
+    pub entries: Vec<crate::history::Entry>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BoundTopics {
+    /// One list per entry, in order.
+    pub topics: Vec<Vec<(crate::TopicRef, crate::deletion::Place)>>,
+}
+
+impl Request for ConversationTopics {
+    const METHOD: &'static str = "conversation_topics";
+    type Reply = BoundTopics;
+}

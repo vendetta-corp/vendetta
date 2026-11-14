@@ -1,0 +1,193 @@
+//! Project files (`muxscope.toml`) as the worker lists them (`project_files`):
+//! each file's state, its declared agents and schedules, and what waits for
+//! the owner's approval.
+use serde::{Deserialize, Serialize};
+
+/// What the reconciler last saw of each project file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileStatus {
+    pub folder: String,
+    pub project: String,
+    /// `untrusted`, `invalid`, `missing`, or `trusted`.
+    #[serde(deserialize_with = "file_state")]
+    pub state: Known,
+    /// Whether its folder is trusted. A file that does not check is
+    /// `untrusted` with an `error` in an untrusted folder, which nobody can
+    /// trust until it checks, and `invalid` in a trusted one, which the owner
+    /// can untrust; `missing` is always trusted.
+    pub trusted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The file's content hash, which trusting and approving take back.
+    pub hash: String,
+    pub agents: Vec<AgentStatus>,
+    pub schedules: Vec<ScheduleStatus>,
+    /// Agents and schedules added to a trusted file that wait for the
+    /// owner's approval.
+    pub pending: Vec<Pending>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pending {
+    /// `agent` or `schedule`.
+    #[serde(deserialize_with = "item_kind")]
+    pub kind: Known,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<ScheduleStatus>,
+}
+
+impl Pending {
+    pub fn agent(agent: AgentStatus) -> Self {
+        Self {
+            kind: "agent",
+            id: agent.id.clone(),
+            agent: Some(agent),
+            schedule: None,
+        }
+    }
+
+    pub fn schedule(schedule: ScheduleStatus) -> Self {
+        Self {
+            kind: "schedule",
+            id: schedule.id.clone(),
+            agent: None,
+            schedule: Some(schedule),
+        }
+    }
+}
+
+/// A file schedule as the owner decides on it: when and what it starts, but
+/// not its prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleStatus {
+    /// Its id in the file.
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// The declared agent it prompts; else it starts `provider`, new each run
+    /// or reusing its first run's conversation, in `cwd`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    pub provider: String,
+    pub reuse: bool,
+    /// The folder it starts in, absolute: the file's `cwd` resolved inside
+    /// the project folder. Absent when it prompts a declared agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentStatus {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`,
+    /// `awaiting_approval`, or `untrusted`.
+    #[serde(deserialize_with = "agent_state")]
+    pub state: Known,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// The id of its declared manager in the same file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// It leads a team.
+    pub manages: bool,
+}
+
+/// A value from a fixed set, which a client reads back as one of them.
+pub type Known = &'static str;
+
+/// One of `known`, as the listing names it: a client reads back exactly
+/// the values the worker writes, and refuses any other.
+fn one_of<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    known: &[&'static str],
+) -> std::result::Result<&'static str, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    known
+        .iter()
+        .find(|known| **known == value)
+        .copied()
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!("unknown {value:?}, expected one of {known:?}"))
+        })
+}
+
+fn file_state<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<&'static str, D::Error> {
+    one_of(
+        deserializer,
+        &["untrusted", "invalid", "missing", "trusted"],
+    )
+}
+
+fn agent_state<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<&'static str, D::Error> {
+    one_of(
+        deserializer,
+        &[
+            "running",
+            "starting",
+            "waiting",
+            "paused",
+            "failed",
+            "superseded",
+            "awaiting_approval",
+            "untrusted",
+        ],
+    )
+}
+
+fn item_kind<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<&'static str, D::Error> {
+    one_of(deserializer, &["agent", "schedule"])
+}
+
+/// A `project_files` reply, as a client reads it back.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Listing {
+    pub files: Vec<FileStatus>,
+}
+
+impl AgentStatus {
+    pub fn shown_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+
+    pub fn provider_kind(&self) -> Option<crate::Provider> {
+        crate::Provider::parse(&self.provider)
+    }
+}
+
+impl FileStatus {
+    /// The agent's name as the file declares it, else its id.
+    pub fn name_of(&self, id: &str) -> String {
+        self.agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .map(|agent| agent.shown_name().to_owned())
+            .unwrap_or_else(|| id.to_owned())
+    }
+}

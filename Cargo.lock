@@ -2030,11 +2030,13 @@ dependencies = [
  "flate2",
  "futures-core",
  "libc",
+ "muxscope-app-wire",
  "muxscope-credentials",
  "muxscope-host",
  "muxscope-kit",
  "muxscope-media",
  "muxscope-protocol",
+ "muxscope-schedule",
  "muxscope-tmux",
  "muxscope-ui-common",
  "png",
@@ -2388,6 +2390,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "muxscope-schedule"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "muxscope-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

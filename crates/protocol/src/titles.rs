@@ -11,3 +11,20 @@ pub fn omp_title(terminal: &str) -> String {
         .trim();
     title.strip_prefix("> ").unwrap_or(title).trim().to_owned()
 }
+
+/// Claude Code's terminal title without the status glyph it leads with and
+/// cycles while working (✳ ✢ ✶ ✻ ✽ ·); the state icon already shows that.
+pub fn claude_title(terminal: &str) -> String {
+    let mut title = terminal.trim();
+    while let Some(rest) = title
+        .strip_prefix(|c: char| "✳✱✢✶✻✽·*".contains(c))
+        .and_then(|rest| rest.strip_prefix(' '))
+    {
+        title = rest.trim_start();
+    }
+    if title.is_empty() {
+        terminal.trim().to_owned()
+    } else {
+        title.to_owned()
+    }
+}

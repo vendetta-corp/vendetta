@@ -487,7 +487,7 @@ pub(super) fn event(
                 } else if app.machine(entry.pid).is_some() {
                     app.delete_machine_conversation(&entry, hosts.socket());
                 } else {
-                    match Deletion::new(&app.server, Vec::new(), &app.panes, vec![entry]) {
+                    match planned(&app.server, Vec::new(), &app.panes, vec![entry]) {
                         Ok(deletion) => {
                             app.help_scroll = 0;
                             app.mode = Mode::Kill {
@@ -614,7 +614,7 @@ pub(super) fn event(
         Some(Action::NewAgent) => {
             // Tagged agents get a new manager; it starts where the first one runs.
             let team = app.tagged_team_agents();
-            let in_terminal = launch_host.is_none() && crate::terminal::configured();
+            let in_terminal = launch_host.is_none() && crate::launch_options::terminal();
             if !team.is_empty() && in_terminal {
                 app.error = "A manager starts in its project's Agents tab, and this chooser starts agents in a new terminal window; open the chooser in tmux to start one.".into();
                 return Ok(Flow::Stay);
@@ -633,7 +633,7 @@ pub(super) fn event(
                     ),
                 },
             };
-            let provider = crate::harnesses::default_provider();
+            let provider = crate::launch_options::default_provider();
             // A collaborator's agent in a shared project starts in its sharer's machine.
             if team.is_empty()
                 && let Some((machine, _)) = app.selected_received()
@@ -1073,7 +1073,7 @@ impl App {
             let Some(current) = self.selected_history() else {
                 return;
             };
-            let project = |entry: &crate::history::Entry| {
+            let project = |entry: &muxscope_protocol::history::Entry| {
                 self.panes
                     .iter()
                     .find(|p| entry.matches_pane(p))
@@ -1160,7 +1160,7 @@ impl App {
         }
         let mut targets: Vec<StopTarget> = Vec::new();
         let machines = self.teams.machines.clone();
-        let mut add = |agent: &crate::codex::Agent, project: &str| {
+        let mut add = |agent: &muxscope_protocol::agent::Agent, project: &str| {
             if targets.iter().any(|t| t.pid == agent.pid) {
                 return;
             }
@@ -1169,7 +1169,7 @@ impl App {
                 .map(|machine| machine.process_key.clone());
             let start = match &process_key {
                 Some(_) => String::new(),
-                None => crate::codex::process_start(agent.pid),
+                None => muxscope_ui_common::process::process_start(agent.pid),
             };
             if start.is_empty() && process_key.is_none() {
                 return;
@@ -1190,7 +1190,7 @@ impl App {
                     .panes
                     .iter()
                     .flat_map(|pane| pane.agents.iter())
-                    .chain(self.unplaced.iter().map(|found| &found.agent))
+                    .chain(self.unplaced.iter())
                     .find(|agent| agent.pid == entry.pid);
                 if let Some(agent) = found {
                     add(agent, &entry.project);
@@ -1213,7 +1213,7 @@ impl App {
                     }
                 }
                 for &index in &row.agents {
-                    let agent = &self.unplaced[index].agent;
+                    let agent = &self.unplaced[index];
                     add(agent, &self.unplaced_project(agent));
                 }
             }
@@ -1505,22 +1505,18 @@ impl App {
             .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
             .map(|pane| (Kind::Pane, pane.location()))
             .collect::<Vec<_>>();
-        let mut entries = crate::history::live_entries(&self.panes, &[])
-            .into_iter()
-            .filter(|entry| {
-                self.panes
-                    .iter()
-                    .any(|pane| Deletion::contains(&targets, pane) && entry.matches_pane(pane))
-            })
-            .collect::<Vec<_>>();
-        for entry in &mut entries {
-            if let Some(saved) = self.history.iter().find(|saved| {
-                saved.agent_key() == entry.agent_key() && saved.session_id == entry.session_id
-            }) {
-                entry.title.clone_from(&saved.title);
-                entry.session_file.clone_from(&saved.session_file);
-            }
-        }
+        // The worker's live entries, as it will check them before deleting.
+        let mut entries =
+            self.history
+                .iter()
+                .filter(|entry| {
+                    !entry.exited
+                        && self.panes.iter().any(|pane| {
+                            Deletion::contains(&targets, pane) && entry.matches_pane(pane)
+                        })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
         for row in &chosen {
             if let Some(entry) = row.archive.and_then(|index| self.history.get(index))
                 && !entries
@@ -1564,7 +1560,7 @@ impl App {
             return;
         }
         if !targets.is_empty() || !entries.is_empty() {
-            match Deletion::new(&self.server, targets, &self.panes, entries) {
+            match planned(&self.server, targets, &self.panes, entries) {
                 Ok(mut deletion) => {
                     deletion.scoped_members = Deletion::scope_members(&scopes, &self.panes);
                     deletion.scopes = scopes;
@@ -1582,7 +1578,7 @@ impl App {
             }
         } else if chosen.iter().any(|row| {
             row.hostless()
-                .is_some_and(|index| self.machine(self.unplaced[index].agent.pid).is_some())
+                .is_some_and(|index| self.machine(self.unplaced[index].pid).is_some())
         }) {
             self.error = format!(
                 "A machine's agents have no terminal here to close; {} stops them.",
@@ -1644,7 +1640,7 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
                     .and_then(|agent| agent["id"].as_str().map(str::to_owned));
                 let Some(id) = id.filter(|_| {
                     target.process_key.is_some()
-                        || crate::codex::process_start(target.pid) == target.start
+                        || muxscope_ui_common::process::process_start(target.pid) == target.start
                 }) else {
                     skipped.push(name);
                     continue;

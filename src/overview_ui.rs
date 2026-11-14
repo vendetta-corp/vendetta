@@ -6,15 +6,15 @@
 use crate::host::TerminalRef;
 use crate::{
     canvas_ui::{self, Board, Canvas, Gesture, Move, Spot},
-    codex::State,
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
-    icons::{Icon, IconSet},
     keys::{Action, Keys},
     preview::Preview,
 };
 use chrono::{DateTime, Datelike, Local, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use muxscope_protocol::Provider;
+use muxscope_protocol::State;
+use muxscope_ui_common::icons::{Icon, IconSet};
 use muxscope_ui_common::team;
 use ratatui::{
     prelude::*,

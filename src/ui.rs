@@ -3,10 +3,8 @@
 use crate::{
     chooser_config::{Config, Expand, Focus, Sort, View},
     chooser_layout::Panel,
-    codex::{Discovered, State},
     graphics::{IconRenderer, LargeIcon},
     host::{Host, Hosts, KeyPress, Pane, Pin, TerminalRef, Typed},
-    icons::{Icon, IconSet},
     keys::Action,
     preview::{Preview, Scroll},
 };
@@ -45,7 +43,10 @@ pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 
-use crate::deletion::{Deletion, Kind, SelectionScope};
+use crate::project_file_ui::FileShown as _;
+use muxscope_protocol::deletion::{Deletion, Kind, SelectionScope};
+use muxscope_protocol::{State, agent::Agent};
+use muxscope_ui_common::icons::{Icon, IconSet};
 
 #[derive(Clone)]
 struct Row {
@@ -242,18 +243,18 @@ impl Teams {
     }
 
     /// A live agent's conversation.
-    fn key(&self, agent: &crate::codex::Agent) -> Option<&str> {
+    fn key(&self, agent: &muxscope_protocol::agent::Agent) -> Option<&str> {
         self.live
             .get(&(agent.provider, agent.pid))
             .map(String::as_str)
     }
 
     /// The managers of a live agent, oldest first; none in no team.
-    fn agent_managers(&self, agent: &crate::codex::Agent) -> &[String] {
+    fn agent_managers(&self, agent: &muxscope_protocol::agent::Agent) -> &[String] {
         self.key(agent).map_or(&[], |key| self.managers_of(key))
     }
 
-    fn manages(&self, agent: &crate::codex::Agent) -> bool {
+    fn manages(&self, agent: &muxscope_protocol::agent::Agent) -> bool {
         self.key(agent)
             .is_some_and(|key| self.managers.contains(key))
     }
@@ -400,12 +401,12 @@ fn machine_entries_exited<'a>(
 
 /// Whether a history entry is a live agent in no host pane: one outside tmux,
 /// or a machine's, whose `server` names its machine.
-fn live_unplaced(entry: &crate::history::Entry) -> bool {
+fn live_unplaced(entry: &muxscope_protocol::history::Entry) -> bool {
     !entry.exited && (entry.server.is_empty() || crate::machines_ui::is_handle(entry.pid))
 }
 
 fn archive_location(
-    entry: &crate::history::Entry,
+    entry: &muxscope_protocol::history::Entry,
     panes: &[Pane],
     server: &str,
 ) -> Option<(String, u32)> {
@@ -413,7 +414,8 @@ fn archive_location(
     if !entry.exited
         || crate::machines_ui::is_handle(entry.pid)
         || entry.project.is_empty()
-        || (!entry.server.is_empty() && !crate::history::same_server(&entry.server, server))
+        || (!entry.server.is_empty()
+            && !muxscope_protocol::pane::same_server(&entry.server, server))
     {
         return None;
     }
@@ -511,7 +513,7 @@ struct StopTarget {
 }
 
 /// How a confirmation names a planned topic: by its platform's word for it.
-fn topic_kind(deletion: &Deletion, topic: &crate::lifecycle::TopicRef) -> &'static str {
+fn topic_kind(deletion: &Deletion, topic: &muxscope_protocol::TopicRef) -> &'static str {
     match deletion.place(topic).map(|place| place.platform.as_str()) {
         Some("telegram") => "Telegram topic",
         Some("discord") => "Discord channel",
@@ -586,11 +588,11 @@ fn team_trail(teams: &Teams, key: &str) -> Option<Span<'static>> {
 struct App {
     panes: Vec<Pane>,
     /// Agents that no tmux pane holds.
-    unplaced: Vec<Discovered>,
+    unplaced: Vec<Agent>,
     /// Set once a desktop window was raised in place of a tmux target.
     close: bool,
-    schedules: Vec<crate::scheduling::Record>,
-    schedule_runs: Vec<crate::scheduling::Run>,
+    schedules: Vec<muxscope_schedule::Record>,
+    schedule_runs: Vec<muxscope_schedule::Run>,
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
     /// Stop results arrive here while agents shut down.
@@ -621,7 +623,7 @@ struct App {
     // The project the chooser was opened from keeps its header even without agents.
     origin_project: Option<String>,
     server: String,
-    history: Vec<crate::history::Entry>,
+    history: Vec<muxscope_protocol::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
     history_rows: Vec<usize>,
     history_selected: usize,
@@ -690,18 +692,18 @@ struct App {
 fn row_agents<'a>(
     row: &'a Row,
     panes: &'a [Pane],
-    unplaced: &'a [Discovered],
-) -> impl Iterator<Item = &'a crate::codex::Agent> + 'a {
+    unplaced: &'a [Agent],
+) -> impl Iterator<Item = &'a muxscope_protocol::agent::Agent> + 'a {
     row.members
         .iter()
         .flat_map(|i| panes[*i].agents.iter())
-        .chain(row.agents.iter().map(|i| &unplaced[*i].agent))
+        .chain(row.agents.iter().map(|i| &unplaced[*i]))
 }
 
 fn states<'a>(
     row: &'a Row,
     panes: &'a [Pane],
-    unplaced: &'a [Discovered],
+    unplaced: &'a [Agent],
 ) -> impl Iterator<Item = State> + 'a {
     row_agents(row, panes, unplaced).map(|a| a.state)
 }
@@ -808,7 +810,7 @@ fn share_spans<'a>(
 
 /// An agent's state icon, dimmed to its machine's state when that is down.
 fn state_span(
-    agent: &crate::codex::Agent,
+    agent: &muxscope_protocol::agent::Agent,
     icons: &IconSet,
     machines: &crate::machines_ui::Machines,
     count: &str,
@@ -825,7 +827,7 @@ fn state_span(
 fn summary(
     row: &Row,
     panes: &[Pane],
-    unplaced: &[Discovered],
+    unplaced: &[Agent],
     machines: &crate::machines_ui::Machines,
     icons: &IconSet,
     large: &[Option<LargeIcon>; 2],
@@ -833,12 +835,12 @@ fn summary(
     let machine_badge = row
         .agents
         .iter()
-        .any(|i| machines.contains_key(&unplaced[*i].agent.pid))
+        .any(|i| machines.contains_key(&unplaced[*i].pid))
         .then(|| Span::styled(format!("{} ", icons.get(Icon::Machine)), MACHINE));
     let shares = share_spans(
         row.agents
             .iter()
-            .filter_map(|i| machines.get(&unplaced[*i].agent.pid)),
+            .filter_map(|i| machines.get(&unplaced[*i].pid)),
         icons,
     );
     if row.kind == Kind::Session {
@@ -855,7 +857,7 @@ fn summary(
         spans.extend(
             row.agents
                 .iter()
-                .map(|i| state_span(&unplaced[*i].agent, icons, machines, "")),
+                .map(|i| state_span(&unplaced[*i], icons, machines, "")),
         );
         // The project runs agents in its machine.
         spans.extend(machine_badge);
@@ -912,7 +914,7 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-fn titles<'a>(agents: impl Iterator<Item = &'a crate::codex::Agent>) -> String {
+fn titles<'a>(agents: impl Iterator<Item = &'a muxscope_protocol::agent::Agent>) -> String {
     let mut seen = HashSet::new();
     agents
         .map(|a| a.title.as_str())
@@ -1024,13 +1026,13 @@ impl App {
             .join("/")
     }
 
-    fn selected_history(&self) -> Option<&crate::history::Entry> {
+    fn selected_history(&self) -> Option<&muxscope_protocol::history::Entry> {
         self.history_rows
             .get(self.history_selected)
             .map(|i| &self.history[*i])
     }
 
-    fn selected_entry(&self) -> Option<&crate::history::Entry> {
+    fn selected_entry(&self) -> Option<&muxscope_protocol::history::Entry> {
         if self.focus == Focus::History {
             self.selected_history()
         } else {
@@ -1041,7 +1043,7 @@ impl App {
         }
     }
 
-    fn remove_history(&mut self, entry: &crate::history::Entry) {
+    fn remove_history(&mut self, entry: &muxscope_protocol::history::Entry) {
         let key = entry.agent_key();
         self.deleted_history.insert(key.clone());
         self.history.retain(|entry| entry.agent_key() != key);
@@ -1062,14 +1064,14 @@ impl App {
             .members
             .iter()
             .flat_map(|&member| &self.panes[member].agents)
-            .chain(row.agents.iter().map(|&index| &self.unplaced[index].agent));
+            .chain(row.agents.iter().map(|&index| &self.unplaced[index]));
         let agent = agents.next()?;
         if agents.next().is_some() {
             return None;
         }
         let key = match self.machine(agent.pid) {
             Some(_) => self.teams.key(agent)?.to_owned(),
-            None => crate::names::key(agent.provider, agent.pid, &agent.session_id),
+            None => crate::ui::live_key(agent.provider, agent.pid, &agent.session_id),
         };
         Some((key, agent.title.clone()))
     }
@@ -1086,7 +1088,7 @@ impl App {
     ) -> impl Iterator<Item = &'a crate::machines_ui::MachineAgent> + 'a {
         row.agents
             .iter()
-            .filter_map(|&index| self.machine(self.unplaced[index].agent.pid))
+            .filter_map(|&index| self.machine(self.unplaced[index].pid))
             .chain(
                 self.teams.machines.values().filter(move |machine| {
                     row.kind == Kind::Session && machine.project == row.label
@@ -1095,10 +1097,10 @@ impl App {
     }
 
     /// A history entry's conversation key: a machine's as the worker lists it.
-    fn conversation(&self, entry: &crate::history::Entry) -> String {
+    fn conversation(&self, entry: &muxscope_protocol::history::Entry) -> String {
         match self.machine(entry.pid) {
             Some(machine) => machine.conversation_key.clone(),
-            None => crate::lifecycle::conversation(entry),
+            None => entry.conversation(),
         }
     }
 
@@ -1150,7 +1152,7 @@ impl App {
         let mut row = self.rows.get(self.selected)?;
         loop {
             if let Some(&index) = row.agents.first() {
-                let agent = &self.unplaced[index].agent;
+                let agent = &self.unplaced[index];
                 return Some((self.unplaced_project(agent), agent.cwd.clone()));
             }
             if let Some(pane) = row.pane.and_then(|index| self.panes.get(index)) {
@@ -1212,10 +1214,10 @@ impl App {
 
     /// The project an agent outside tmux is listed under: its git project, or
     /// a machine agent's host project, since its folder is the machine's clone.
-    fn unplaced_project(&self, agent: &crate::codex::Agent) -> String {
+    fn unplaced_project(&self, agent: &muxscope_protocol::agent::Agent) -> String {
         match self.machine(agent.pid) {
             Some(machine) => machine.project.clone(),
-            None => crate::codex::project(&agent.cwd),
+            None => muxscope_protocol::agent::project(&agent.cwd),
         }
     }
 
@@ -1230,7 +1232,7 @@ impl App {
         }
         if let Some(found) = self.selected_hostless() {
             return self
-                .machine(found.agent.pid)
+                .machine(found.pid)
                 .filter(|machine| machine.shared.is_some())
                 .map(|machine| (machine, true));
         }
@@ -1252,7 +1254,7 @@ impl App {
             .iter()
             .filter(|row| self.tags.contains(&row.key))
             .filter_map(|row| row.hostless())
-            .filter_map(|index| self.machine(self.unplaced[index].agent.pid))
+            .filter_map(|index| self.machine(self.unplaced[index].pid))
             .find(|machine| machine.shared.is_some())
     }
 
@@ -1303,11 +1305,11 @@ impl App {
     /// The selected live machine agent, in either view.
     fn selected_machine(&self) -> Option<&crate::machines_ui::MachineAgent> {
         self.selected_hostless()
-            .and_then(|found| self.machine(found.agent.pid))
+            .and_then(|found| self.machine(found.pid))
     }
 
     /// The selected agent that runs outside tmux, in either view.
-    fn selected_hostless(&self) -> Option<&Discovered> {
+    fn selected_hostless(&self) -> Option<&Agent> {
         match self.focus {
             Focus::Tree => {
                 let index = self.rows.get(self.selected).and_then(Row::hostless)?;
@@ -1318,7 +1320,7 @@ impl App {
                     .selected_history()
                     .filter(|entry| live_unplaced(entry))?;
                 self.unplaced.iter().find(|found| {
-                    found.agent.pid == entry.pid && found.agent.provider.as_str() == entry.provider
+                    found.pid == entry.pid && found.provider.as_str() == entry.provider
                 })
             }
         }
@@ -1363,7 +1365,7 @@ impl App {
                 .rows
                 .get(self.selected)
                 .and_then(Row::hostless)
-                .map(|index| self.unplaced[index].agent.pid),
+                .map(|index| self.unplaced[index].pid),
             Focus::History => self
                 .selected_history()
                 .filter(|entry| live_unplaced(entry))
@@ -1378,7 +1380,7 @@ impl App {
             return None;
         }
         if let Some(pid) = hostless {
-            match crate::desktop::focus_window(pid) {
+            match crate::ui::focus_window(pid) {
                 Ok(()) => self.close = true,
                 Err(error) => {
                     self.error = format!("This agent runs outside tmux. {error:#}");
@@ -1448,7 +1450,7 @@ impl App {
                 .cloned()
                 .or_else(|| {
                     let pane = self.panes.get(row.pane?)?;
-                    Some(crate::history::Entry {
+                    Some(muxscope_protocol::history::Entry {
                         project: row.label.clone(),
                         cwd: pane.cwd.clone(),
                         boot: muxscope_ui_common::process::boot_id().to_owned(),
@@ -1538,7 +1540,7 @@ impl App {
     fn overview_ended(
         &mut self,
         action: Action,
-        found: Option<crate::history::Entry>,
+        found: Option<muxscope_protocol::history::Entry>,
         socket: &std::path::Path,
     ) {
         if action != Action::Close {
@@ -1562,7 +1564,7 @@ impl App {
         if self.machine(found.pid).is_some() {
             return self.delete_machine_conversation(&found, socket);
         }
-        match Deletion::new(&self.server, Vec::new(), &self.panes, vec![found]) {
+        match planned(&self.server, Vec::new(), &self.panes, vec![found]) {
             Ok(deletion) => {
                 self.help_scroll = 0;
                 self.mode = Mode::Kill {
@@ -1578,7 +1580,7 @@ impl App {
     /// its entry in the machine, with the topics and chats bound to it here.
     fn delete_machine_conversation(
         &mut self,
-        entry: &crate::history::Entry,
+        entry: &muxscope_protocol::history::Entry,
         socket: &std::path::Path,
     ) {
         let Some(machine) = self.machine(entry.pid) else {
@@ -1638,7 +1640,7 @@ impl App {
             None => match self
                 .unplaced
                 .iter()
-                .position(|found| found.agent.pid == pid)
+                .position(|found| found.pid == pid)
                 .and_then(|index| self.rows.iter().position(|row| row.agents.contains(&index)))
             {
                 Some(row) => {
@@ -1844,7 +1846,7 @@ impl App {
             ));
             return;
         }
-        let mut seed = crate::scheduling::Schedule {
+        let mut seed = muxscope_schedule::Schedule {
             master: false,
             guard: None,
             source: None,
@@ -1852,9 +1854,9 @@ impl App {
             id: String::new(),
             cron: Some("0 9 * * *".into()),
             at: None,
-            timezone: crate::scheduling::local_zone(),
+            timezone: muxscope_schedule::local_zone(),
             enabled: true,
-            provider: crate::harnesses::default_provider().to_string(),
+            provider: crate::launch_options::default_provider().to_string(),
             session_id: None,
             session_file: None,
             reuse: false,
@@ -2144,7 +2146,7 @@ impl App {
     /// A live agent as team actions name it, once the worker has listed it.
     fn team_agent(
         &self,
-        agent: &crate::codex::Agent,
+        agent: &muxscope_protocol::agent::Agent,
         project: &str,
         cwd: &str,
     ) -> Option<TeamAgent> {
@@ -2166,7 +2168,7 @@ impl App {
     }
 
     /// A recorded conversation as team actions name it.
-    fn entry_agent(&self, entry: &crate::history::Entry) -> TeamAgent {
+    fn entry_agent(&self, entry: &muxscope_protocol::history::Entry) -> TeamAgent {
         let key = self.conversation(entry);
         let title = clean(&entry.shown_title());
         let provider = Provider::parse(&entry.provider);
@@ -2207,7 +2209,7 @@ impl App {
             );
         }
         for &index in &row.agents {
-            let agent = &self.unplaced[index].agent;
+            let agent = &self.unplaced[index];
             agents.extend(self.team_agent(agent, &self.unplaced_project(agent), &agent.cwd));
         }
         agents
@@ -2497,7 +2499,7 @@ impl App {
         if let Some(&index) = row.agents.first() {
             places.push(format!(
                 "{} / ",
-                self.unplaced_project(&self.unplaced[index].agent)
+                self.unplaced_project(&self.unplaced[index])
             ));
         }
         if row.archive.is_some()
@@ -2621,7 +2623,7 @@ impl App {
             })
     }
 
-    fn entry_kept(&self, entry: &crate::history::Entry) -> bool {
+    fn entry_kept(&self, entry: &muxscope_protocol::history::Entry) -> bool {
         self.teams.kept.contains(&self.conversation(entry))
     }
 
@@ -2638,12 +2640,12 @@ impl App {
             })
     }
 
-    fn entry_ephemeral(&self, entry: &crate::history::Entry) -> bool {
+    fn entry_ephemeral(&self, entry: &muxscope_protocol::history::Entry) -> bool {
         self.teams.ephemeral.contains(&self.conversation(entry))
     }
 
     /// When auto-delete deletes an exited conversation, as "deletes in 2d".
-    fn deletes_in(&self, entry: &crate::history::Entry) -> Option<String> {
+    fn deletes_in(&self, entry: &muxscope_protocol::history::Entry) -> Option<String> {
         if !entry.exited {
             return None;
         }
@@ -2711,16 +2713,17 @@ impl std::task::Wake for UiWake {
 
 /// Puts each agent the worker listed into the tmux panes that show it, and
 /// returns those outside every pane.
-fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Discovered> {
+fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Agent> {
     let mut unplaced = Vec::new();
     for value in listed {
-        let Ok(agent) = serde_json::from_value::<crate::codex::Agent>(value.clone()) else {
+        let Ok(agent) = serde_json::from_value::<muxscope_protocol::agent::Agent>(value.clone())
+        else {
             continue;
         };
         let pane = value["pane"].as_str().unwrap_or_default();
         // A machine agent is never a host pane's, whatever it says.
         if pane.is_empty() || crate::machines_ui::is_handle(agent.pid) {
-            unplaced.push(Discovered::listed(agent));
+            unplaced.push(agent);
             continue;
         }
         let server = value["server_key"].as_str().unwrap_or_default();
@@ -2734,6 +2737,77 @@ fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Discove
     unplaced
 }
 
+/// A live agent's conversation key, as `list_agents` reports it.
+pub(crate) fn live_key(
+    provider: muxscope_protocol::Provider,
+    pid: u32,
+    session_id: &str,
+) -> String {
+    let start = if session_id.is_empty() {
+        muxscope_ui_common::process::process_start(pid)
+    } else {
+        String::new()
+    };
+    muxscope_protocol::conversation_key(
+        muxscope_ui_common::process::boot_id(),
+        provider.as_str(),
+        pid,
+        &start,
+        session_id,
+    )
+}
+
+/// Brings forward the desktop window that holds process `pid`, through the
+/// worker, which asks whichever plugin serves the desktop.
+pub(crate) fn focus_window(pid: u32) -> Result<()> {
+    let worker = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "desktop")
+        .context("Bringing a window forward needs the worker")?;
+    worker.call_timeout(
+        muxscope_protocol::rpc::desktop::FOCUS_WINDOW,
+        serde_json::json!({ "pid": pid }),
+        Duration::from_secs(6),
+    )?;
+    Ok(())
+}
+
+/// A deletion plan for `targets` and `entries`, with the topics and chats the
+/// worker says are bound to each; none without a worker, which plans again
+/// before it deletes anything.
+fn planned(
+    server: &str,
+    targets: Vec<(Kind, TerminalRef)>,
+    panes: &[Pane],
+    entries: Vec<muxscope_protocol::history::Entry>,
+) -> Result<Deletion> {
+    let topics = if cfg!(test) {
+        // Unit tests never reach a worker.
+        vec![Vec::new(); entries.len()]
+    } else {
+        match muxscope_protocol::socket_path()
+            .and_then(|socket| muxscope_protocol::Client::connect(&socket, "chooser"))
+        {
+            Ok(worker) => {
+                worker
+                    .request(&muxscope_protocol::rpc::deletions::ConversationTopics {
+                        entries: entries.clone(),
+                    })?
+                    .topics
+            }
+            Err(_) => vec![Vec::new(); entries.len()],
+        }
+    };
+    anyhow::ensure!(
+        topics.len() == entries.len(),
+        "The worker listed topics for other conversations"
+    );
+    Ok(Deletion::new(
+        server,
+        targets,
+        panes,
+        entries.into_iter().zip(topics).collect(),
+    ))
+}
+
 /// Restores an exited conversation through the worker's `resume_agent`, which
 /// revalidates the exact entry and claims it once before launching.
 /// What deleting a machine conversation shows, and the plan that goes back:
@@ -2741,7 +2815,7 @@ fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Discove
 /// the machine's own plan with the host's topics and chats as a [`Deletion`].
 fn machine_deletion(
     planned: &serde_json::Value,
-    entry: &crate::history::Entry,
+    entry: &muxscope_protocol::history::Entry,
 ) -> Result<(Deletion, serde_json::Value)> {
     let mut deletion: Deletion = serde_json::from_value(planned["plan"]["host"].clone())
         .context("The worker's plan has no host part to confirm")?;
@@ -2756,10 +2830,14 @@ fn machine_deletion(
         .1
         .iter()
         .cloned()
-        .zip(places.iter().map(|place| crate::lifecycle::Place {
-            platform: place["platform"].as_str().unwrap_or_default().to_owned(),
-            name: place["name"].as_str().unwrap_or_default().to_owned(),
-        }))
+        .zip(
+            places
+                .iter()
+                .map(|place| muxscope_protocol::deletion::Place {
+                    platform: place["platform"].as_str().unwrap_or_default().to_owned(),
+                    name: place["name"].as_str().unwrap_or_default().to_owned(),
+                }),
+        )
         .collect();
     Ok((deletion, planned["plan"].clone()))
 }
@@ -2792,7 +2870,7 @@ fn deletion_request(
 fn restore(
     socket: &std::path::Path,
     server_key: &str,
-    entry: &crate::history::Entry,
+    entry: &muxscope_protocol::history::Entry,
 ) -> Result<TerminalRef> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
@@ -2805,7 +2883,10 @@ fn restore(
 /// Resumes a conversation another person shares, in their machine, through
 /// the worker, which forwards it to theirs. Nothing here shows it: it is
 /// listed once it starts.
-fn resume_shared(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<()> {
+fn resume_shared(
+    socket: &std::path::Path,
+    entry: &muxscope_protocol::history::Entry,
+) -> Result<()> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
     server.request(&ResumeAgent { id })?;
@@ -2813,7 +2894,10 @@ fn resume_shared(socket: &std::path::Path, entry: &crate::history::Entry) -> Res
 }
 
 /// The worker's id for a history entry on `server`'s connection.
-fn history_id(server: &crate::server::Server, entry: &crate::history::Entry) -> Result<String> {
+fn history_id(
+    server: &crate::server::Server,
+    entry: &muxscope_protocol::history::Entry,
+) -> Result<String> {
     let listed = server.call("list_history", serde_json::json!({}))?;
     let mut entries = listed["entries"].as_array().cloned().unwrap_or_default();
     // Machine conversations match by their handles, as the chooser lists them.
@@ -2821,10 +2905,12 @@ fn history_id(server: &crate::server::Server, entry: &crate::history::Entry) -> 
     entries
         .iter()
         .find(|value| {
-            serde_json::from_value::<crate::history::Entry>(serde_json::Value::clone(value))
-                .is_ok_and(|found| {
-                    found.agent_key() == entry.agent_key() && found.session_id == entry.session_id
-                })
+            serde_json::from_value::<muxscope_protocol::history::Entry>(serde_json::Value::clone(
+                value,
+            ))
+            .is_ok_and(|found| {
+                found.agent_key() == entry.agent_key() && found.session_id == entry.session_id
+            })
         })
         .and_then(|value| value["id"].as_str())
         .context("This conversation is no longer in the worker's history")

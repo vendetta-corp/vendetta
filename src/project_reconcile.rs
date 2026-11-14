@@ -5,7 +5,7 @@
 use crate::{
     host::Host,
     mcp_control::Control,
-    project_file::{self, AgentStatus, Checked, Declared, FileStatus, ScheduleStatus},
+    project_file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
 };
 use anyhow::{Context, Result};
 use muxscope_protocol::Provider;
@@ -1061,7 +1061,7 @@ impl Reconciler {
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
                     _ => ("waiting", run.and_then(|run| run.note.clone())),
                 };
-                let status = AgentStatus::of(
+                let status = agent_status(
                     declared,
                     state,
                     reason,
@@ -1089,7 +1089,7 @@ impl Reconciler {
                 let Some((recorded, _)) = old.recorded() else {
                     continue;
                 };
-                agents.push(AgentStatus::of(
+                agents.push(agent_status(
                     &recorded,
                     "superseded",
                     Some("no longer managed: its file changed or dropped it".into()),
@@ -1105,7 +1105,7 @@ impl Reconciler {
                 pending: {
                     if trusted && let Some(checked) = fresh {
                         pending.extend(checked.schedules.iter().filter_map(|schedule| {
-                            let shown = ScheduleStatus::of(schedule)?;
+                            let shown = schedule_status(schedule)?;
                             (!trust.approves(folder, "schedule", &shown.id))
                                 .then(|| project_file::Pending::schedule(shown))
                         }));
@@ -1119,7 +1119,7 @@ impl Reconciler {
                     .or(seen.synced.as_ref())
                     .into_iter()
                     .flatten()
-                    .filter_map(ScheduleStatus::of)
+                    .filter_map(schedule_status)
                     .collect(),
                 agents,
             });

@@ -63,6 +63,7 @@ fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Resu
     empty(&arguments)?;
     let mut options = crate::harnesses::options();
     options["master_start"] = json!(crate::master_start::startable());
+    options["terminal"] = json!(crate::terminal::configured());
     Ok(options)
 }
 

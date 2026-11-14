@@ -1,7 +1,7 @@
 //! Bounded lifecycle journals, deduplication, server identity, and observed fallback.
 
 use crate::{
-    codex::{Discovered, State, ranked_agents},
+    codex::{Discovered, ranked_agents},
     hooks::HookState,
     host::Pane,
 };
@@ -26,176 +26,19 @@ impl Drop for Lock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Activity {
-    Started,
-    Working,
-    Input,
-    Approval,
-    Completed,
-    Interrupted,
-    Stopped,
-    Error,
-    Detected,
+pub use muxscope_protocol::history::{Activity, Entry};
+
+/// What only the worker does with a recorded conversation: read its
+/// transcript, and whether its process is gone.
+pub(crate) trait Recorded {
+    fn recover_title(
+        &mut self,
+        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
+    ) -> bool;
+    fn process_exited(&self) -> bool;
 }
 
-impl Activity {
-    pub fn of(state: State, detail: &str) -> Self {
-        match state {
-            State::Running => Self::Working,
-            State::Approval => Self::Approval,
-            State::Input if detail.starts_with("Turn complete") => Self::Completed,
-            State::Input if detail.starts_with("Agent error") => Self::Error,
-            State::Input => Self::Input,
-            State::Idle if detail == "Session ended" => Self::Stopped,
-            State::Idle if detail == "Interrupted" => Self::Interrupted,
-            State::Idle => Self::Started,
-            State::Unknown => Self::Detected,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Working => "started working",
-            Self::Input => "asked for input",
-            Self::Approval => "asked for permission",
-            Self::Completed => "completed · ready for you",
-            Self::Interrupted => "interrupted",
-            Self::Stopped => "stopped",
-            Self::Error => "reported an error",
-            Self::Detected => "detected",
-        }
-    }
-    pub fn attention(self) -> bool {
-        matches!(
-            self,
-            Self::Input | Self::Approval | Self::Completed | Self::Error
-        )
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Entry {
-    /// The machine boot the process ran in.
-    pub boot: String,
-    /// The tmux server that showed it, empty outside tmux.
-    pub server: String,
-    /// Proven ownership of this observed process's native agent pane.
-    #[serde(default)]
-    pub managed: bool,
-    pub pane: String,
-    pub tmux_session: String,
-    pub provider: String,
-    pub pid: u32,
-    pub process_start: String,
-    pub session_id: String,
-    #[serde(default)]
-    pub cwd: String,
-    #[serde(default)]
-    pub session_file: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_profile_id: Option<String>,
-    #[serde(skip)]
-    pub exited: bool,
-    pub state: State,
-    #[serde(default)]
-    pub activity: Option<Activity>,
-    /// Absent from a stopped machine's entries, which the host keeps as metadata only.
-    #[serde(default)]
-    pub detail: String,
-    pub updated_ms: i64,
-    pub title: String,
-    pub project: String,
-    pub tab: String,
-}
-
-impl Entry {
-    /// The recorded title as shown: older Claude records kept the status
-    /// glyph Claude leads its terminal title with.
-    pub fn shown_title(&self) -> String {
-        if self.provider == "claude" {
-            crate::titles::claude(&self.title)
-        } else {
-            self.title.clone()
-        }
-    }
-
-    /// Process identity stays stable across linked sessions and conversation renames.
-    pub fn agent_key(&self) -> (String, String, u32, String) {
-        (
-            self.boot.clone(),
-            self.provider.clone(),
-            self.pid,
-            self.process_start.clone(),
-        )
-    }
-
-    pub fn matches_pane(&self, pane: &Pane) -> bool {
-        !self.exited
-            && !pane.dead
-            && pane.server == self.server
-            && pane.id == self.pane
-            && pane.session == self.tmux_session
-            && pane.agents.iter().any(|agent| {
-                agent.pid == self.pid
-                    && agent.provider == self.provider
-                    && (self.session_id.is_empty() || agent.session_id == self.session_id)
-            })
-    }
-    pub fn activity(&self) -> Activity {
-        self.activity
-            .unwrap_or_else(|| Activity::of(self.state, &self.detail))
-    }
-    fn same_process(&self, other: &Self) -> bool {
-        self.boot == other.boot
-            && self.provider == other.provider
-            && self.pid == other.pid
-            && self.process_start == other.process_start
-    }
-    fn same_agent(&self, other: &Self) -> bool {
-        self.same_process(other) && self.session_id == other.session_id
-    }
-    fn same_conversation(&self, other: &Self) -> bool {
-        self.provider == other.provider
-            && if !self.session_id.is_empty() && !other.session_id.is_empty() {
-                self.session_id == other.session_id
-            } else {
-                !self.session_file.is_empty() && self.session_file == other.session_file
-            }
-    }
-    fn fill_metadata(&mut self, saved: &Self) {
-        if !self.session_id.is_empty()
-            && !saved.session_id.is_empty()
-            && self.session_id != saved.session_id
-        {
-            return;
-        }
-        if self.same_process(saved)
-            && !self.process_start.is_empty()
-            && self.server == saved.server
-            && self.pane == saved.pane
-            && self.tmux_session == saved.tmux_session
-        {
-            self.managed |= saved.managed;
-        }
-        if self.session_profile_id.is_none() {
-            self.session_profile_id
-                .clone_from(&saved.session_profile_id);
-        }
-        for (field, value) in [
-            (&mut self.session_id, &saved.session_id),
-            (&mut self.title, &saved.title),
-            (&mut self.project, &saved.project),
-            (&mut self.tab, &saved.tab),
-            (&mut self.cwd, &saved.cwd),
-            (&mut self.session_file, &saved.session_file),
-        ] {
-            if field.is_empty() {
-                field.clone_from(value);
-            }
-        }
-    }
+impl Recorded for Entry {
     /// Fill the title, cwd, and transcript from the exact transcript. `false`
     /// for a Claude session with no transcript: Claude names a session before
     /// its first message but writes nothing until then, so a Claude opened
@@ -258,7 +101,7 @@ impl Entry {
     // A filtered or temporarily unreadable process is not an exited session.
     /// A machine's process is never looked for here: its machine said it
     /// exited, and checks again as it deletes.
-    pub fn process_exited(&self) -> bool {
+    fn process_exited(&self) -> bool {
         crate::machines::route::entry_machine(self).is_some()
             || self.boot != boot_id()
             || process_exited(self.pid, &self.process_start)
@@ -380,11 +223,6 @@ pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
 }
 
 use muxscope_ui_common::process::boot_id;
-
-/// Archives share a socket namespace, not the lifetime-specific tmux IDs in it.
-pub fn same_server(left: &str, right: &str) -> bool {
-    !left.is_empty() && server_namespace(left) == server_namespace(right)
-}
 
 pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")

@@ -1,5 +1,6 @@
 use super::*;
 use muxscope_protocol::Provider;
+use muxscope_protocol::{State, pane::same_server};
 
 #[test]
 fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {

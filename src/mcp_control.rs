@@ -558,7 +558,7 @@ impl Control {
     }
 
     pub(crate) fn carry_out_deletion(&self, plan: &crate::deletion::Deletion) -> Result<()> {
-        crate::deletion::Deletion::carry_out(plan, &self.host, self.caller())
+        crate::deletion::carry_out(plan, &self.host, self.caller())
     }
 
     /// Let plugin processes supervised by this worker use the plugin-only
@@ -1713,9 +1713,9 @@ impl Control {
                 _ => std::thread::sleep(Duration::from_millis(250)),
             }
         };
-        let plan = crate::deletion::Deletion::exited(&self.host.server_key()?, entry)?;
+        let plan = crate::deletion::exited(&self.host.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
-        crate::deletion::Deletion::carry_out(&plan, &self.host, self.caller())?;
+        crate::deletion::carry_out(&plan, &self.host, self.caller())?;
         Ok(Ok(topics))
     }
 
