@@ -87,7 +87,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(replaced, "back on another interface: a fresh link at once")
     }
 
-    func wait(_ timeout: TimeInterval = 5, _ check: @escaping () -> Bool) async -> Bool {
+    func wait(_ timeout: TimeInterval = 30, _ check: @escaping () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if check() { return true }

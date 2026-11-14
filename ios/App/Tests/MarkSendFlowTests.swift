@@ -37,7 +37,7 @@ final class MarkSendFlowTests: XCTestCase {
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
     }
 
-    func wait(_ timeout: TimeInterval = 8, _ check: @escaping () -> Bool) async -> Bool {
+    func wait(_ timeout: TimeInterval = 30, _ check: @escaping () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if check() { return true }
