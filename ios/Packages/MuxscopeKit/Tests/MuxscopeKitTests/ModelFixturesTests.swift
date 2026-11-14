@@ -37,15 +37,11 @@ final class ModelFixturesTests: XCTestCase {
         for w in corpus {
             guard let m = Message(json: w) else { cases.append(["wire": w, "message": .null]); continue }
             messages.append(m)
-            var rows: [String: JSON] = [:]
-            for st in AgentState.allCases { rows[st.rawValue] = .string(m.rowPreview(state: st)) }
             cases.append([
-                "wire": w, "message": view(m), "preview": .string(m.preview), "rowPreview": .object(rows),
-                "onlyThought": .bool(m.onlyThought), "latestLine": .string(m.latestLine), "isBlank": .bool(m.isBlank),
+                "wire": w, "message": view(m), "preview": .string(m.preview),
+                "latestLine": .string(m.latestLine), "isBlank": .bool(m.isBlank),
                 "imagesOnly": .bool(m.isImagesOnly), "inBetween": .bool(m.isInBetween), "final": .bool(m.isFinal),
-                "status": .bool(m.isStatus), "resendText": s(m.resendText), "offersSendAgain": .bool(m.offersSendAgain),
-                "mayBeSpoken": .bool(m.mayBeSpoken), "spokenText": .string(m.spokenText),
-                "liveAlert": s(m.liveAlert(at: now)?.rawValue), "isOwn": .bool(m.isOwn),
+                "liveAlert": s(m.liveAlert(at: now)?.rawValue),
                 "displayed": .array(m.displayed.map(view)),
                 "media": .array(m.media.map { .string($0.id) }),
                 "blobs": .array(m.blobs.map { bl in ["id": .string(bl.id), "aspect": bl.aspectRatio.map { .number($0) } ?? .null, "audioFile": .bool(bl.isAudioFile), "markable": .bool(bl.isMarkable), "gone": .bool(bl.isGone), "page": s(bl.pageName), "tracks": .array(bl.tracks.map { .string($0.id) })] }),
@@ -88,8 +84,14 @@ final class ModelFixturesTests: XCTestCase {
             remaining.append(["nowMs": n64(ms), "remaining": n(timer.remaining(at: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))), "elapsed": .number(timer.elapsed(at: Date(timeIntervalSince1970: TimeInterval(ms) / 1000), since: Date(timeIntervalSince1970: 1_700_000_000)))])
         }
         let out: JSON = ["messages": .array(cases), "lists": .array(lists), "topics": .array(topicCases), "clocks": .array(clocks), "timer": .array(remaining), "alerts": .array(AlertSound.allCases.map { ["sound": .string($0.rawValue), "label": .string($0.label), "file": .string($0.file)] })]
+        // What the engine reports of each message, the Rust kit's own replay checks.
+        let engine: Set<String> = ["rowPreview", "onlyThought", "status", "resendText", "offersSendAgain", "mayBeSpoken", "spokenText", "isOwn"]
         for key in ["messages", "lists", "topics", "clocks", "alerts"] {
-            let got = out[key].array ?? [], want = fixture[key].array ?? []
+            let got = out[key].array ?? []
+            let want = (fixture[key].array ?? []).map { item -> JSON in
+                guard key == "messages", case .object(let fields) = item else { return item }
+                return .object(fields.filter { !engine.contains($0.key) })
+            }
             XCTAssertEqual(got.count, want.count, key)
             for (index, (a, b)) in zip(got, want).enumerated() { XCTAssertEqual(a, b, "\(key) \(index)") }
         }

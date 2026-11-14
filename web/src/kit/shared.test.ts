@@ -8,14 +8,14 @@ import { blocks } from "./markdown";
 import * as kit from "./rust";
 import { type Mention, insertMention, mentionMatches, mentionRefs, queuedEdited, queuedShown, typingMention } from "./mentions";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
-import { speakable } from "./rust";
 import { parseRuns } from "./schedules";
-import { type Message, displayed, elapsedText, fromWire, kindOf, originLabel, parseToolLine, preview, rowPreview, rowsFrom, windowStart, withoutTools } from "./models";
+import { type Message, displayed, elapsedText, kindOf, originLabel, parseToolLine, rowsFrom, windowStart, withoutTools } from "./models";
 import type * as Wire from "./wire";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized } from "./cues";
 import { parseVtt, trackTitle } from "./vtt";
 import { arrange } from "./support";
+import { engineMessage, engineState } from "../test/messages";
 import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
@@ -35,12 +35,6 @@ describe("the shared kit's cases", () => {
     );
   });
 
-  it("reads replies aloud", () => {
-    const cases: { text: string; spoken: string }[] = fixture("speakable");
-    expect(cases.length).toBeGreaterThan(0);
-    for (const { text, spoken } of cases) expect(speakable(text), JSON.stringify(text)).toBe(spoken);
-  });
-
   it("leaves a response's text without its tool calls", () => {
     const cases: { text: string; without: string }[] = fixture("tool_calls");
     expect(cases.length).toBeGreaterThan(0);
@@ -51,10 +45,10 @@ describe("the shared kit's cases", () => {
     const cases: { wire: Wire.Message; preview: string; running: string; idle: string }[] = fixture("tool_previews");
     expect(cases.length).toBeGreaterThan(0);
     for (const { wire, preview: shown, running, idle } of cases) {
-      const message = fromWire(wire);
-      expect(preview(message), wire.id).toBe(shown);
-      expect(rowPreview(message, "running"), wire.id).toBe(running);
-      expect(rowPreview(message, "idle"), wire.id).toBe(idle);
+      const state = engineState([wire]);
+      expect(chat.preview(state, engineMessage(wire)), wire.id).toBe(shown);
+      expect(chat.rowPreview(state, wire.topic, "running"), wire.id).toBe(running);
+      expect(chat.rowPreview(state, wire.topic, "idle"), wire.id).toBe(idle);
     }
   });
 
@@ -250,7 +244,7 @@ describe("the shared kit's cases", () => {
 describe("a chat's window", () => {
   it("starts and counts rows as iOS does", () => {
     const { messages, windows, counts } = fixture("window");
-    const list = (messages as Wire.Message[]).map(fromWire);
+    const list = (messages as Wire.Message[]).map(engineMessage);
     const show = (thinking: boolean) => (m: Message) => displayed(m, thinking, true);
     for (const c of windows) expect(windowStart(list, c.rows, show(c.showThinking), c.folding), JSON.stringify(c)).toBe(c.start);
     for (const c of counts) expect(rowsFrom(list, c.from, show(c.showThinking), c.folding), JSON.stringify(c)).toBe(c.count);

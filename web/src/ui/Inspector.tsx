@@ -3,7 +3,7 @@
 import { AudioLines, Eye, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
-import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
+import { displayed, machineDown, stateLabel } from "../kit/models";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
@@ -97,7 +97,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const status = useMemo(() => {
     if (info?.state !== "running") return undefined;
     const expanded = (list ?? []).slice(-20).flatMap((m) => displayed(m));
-    return [...expanded].reverse().find(isStatus);
+    return [...expanded].reverse().find((m) => m.isStatus);
   }, [list, info?.state]);
   const plan = status?.plan;
   const mine = inspection && inspection.topic === topic ? inspection : undefined;

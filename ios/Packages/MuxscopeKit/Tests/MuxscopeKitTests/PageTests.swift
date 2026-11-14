@@ -131,7 +131,7 @@ final class PageTests: XCTestCase {
 
         let final = Message(id: "400", topic: "t1", from: .agent, ts: 4, text: "Logged **3x8**.", format: .markdown)
         state.upsert(final)
-        XCTAssertEqual(PageReply(state.replies(after: "200", in: "t1")), .reply(final))
+        XCTAssertEqual(PageReply(state.replies(after: "200", in: "t1")), .reply(state.find("t1", id: "400")!))
         XCTAssertEqual(state.replies(after: "200", in: "t1").map(\.id), ["300", "350", "400"])
         XCTAssertEqual(state.replies(after: "missing", in: "t1"), [])
     }

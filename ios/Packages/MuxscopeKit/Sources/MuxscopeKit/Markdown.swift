@@ -61,13 +61,6 @@ public enum ToolCalls {
         toolKind(name: name)
     }
 
-    /// The newest tool call in a text, without its line's mark: `Bash(cargo test)`.
-    public static func newest(in text: String) -> String? {
-        for line in text.split(whereSeparator: \.isNewline).reversed() {
-            if let (name, detail) = parse(String(line)) { return detail.map { "\(name)(\($0))" } ?? name }
-        }
-        return nil
-    }
 
     /// The text without its tool-call lines; empty when it held only those.
     public static func without(_ text: String) -> String {

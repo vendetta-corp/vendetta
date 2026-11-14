@@ -2,7 +2,7 @@
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, originTitle as kitOriginTitle, speakable, toolCallLine, toolKind, withoutToolCalls } from "./rust";
+import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind, withoutToolCalls } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom } from "./sharing";
 
@@ -243,15 +243,6 @@ export function parseToolLine(line: string): ToolCall | undefined {
   return parts.length > 1 ? { name: parts[0], detail: parts[1] } : { name: parts[0] };
 }
 
-/** The newest tool call in a text, as words without its line's mark. */
-function newestToolText(text: string): string {
-  for (const line of text.split(/\r?\n/).reverse()) {
-    const call = parseToolLine(line);
-    if (call) return toolText(call);
-  }
-  return "";
-}
-
 /** A chat's picture: an emoji, or an image blob `fetch` returns. */
 export type Avatar = { emoji: string } | { image: string };
 
@@ -384,7 +375,6 @@ export interface Message {
   refs?: Ref[];
   /** Who sent an owner-side message in the owner's place: never the owner's own, so no delivery or receipt. */
   origin?: Origin;
-  /** What it reads aloud: the prose of its text, or of each response. */
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
   /** A step that is the agent's thinking: shown apart, never read aloud or previewed. */
@@ -398,6 +388,19 @@ export interface Message {
   pageMarks?: Wire.PageMarkShown[];
   /** The agents and tasks an owner message names, as links: the kit takes the server's references block off its text. */
   mentions?: MentionLink[];
+  // What the kit works out of it, as the engine reports it.
+  /** Sent by the owner from this or another app, rather than in their place. */
+  isOwn?: boolean;
+  /** A send that failed or was refused offers Send again: never one the worker refused for a project machine. */
+  offersSendAgain?: boolean;
+  /** What sending a dropped prompt again sends: its text, or a voice note's transcript. */
+  resendText?: string;
+  /** The status and plan that remain of progress once its responses are shown. */
+  isStatus?: boolean;
+  /** It may have prose to read aloud; `spokenText` derives it. */
+  mayBeSpoken?: boolean;
+  /** A running turn's: `isStatus` and `mayBeSpoken` of each message `displayed` shows of it, in order. */
+  parts?: { isStatus: boolean; mayBeSpoken: boolean }[];
 }
 
 /** One question of an answer, as asked, with what was picked or typed. */
@@ -556,11 +559,6 @@ export function isImagesOnly(message: Message): boolean {
   );
 }
 
-/** The status and plan that remain of progress once its responses are shown. */
-export function isStatus(message: Message): boolean {
-  return message.format === "progress" && !message.text;
-}
-
 /** Whether a message's response is the agent's thinking. */
 export function isThinking(message: Message, index: number): boolean {
   return !!message.thinking?.includes(index);
@@ -612,10 +610,14 @@ export function displayed(message: Message, showThinking = true, showToolCalls =
         buttons: [],
         step: true,
         thought: thought || undefined,
+        isStatus: message.parts?.[index]?.isStatus,
+        mayBeSpoken: message.parts?.[index]?.mayBeSpoken,
+        parts: undefined,
       },
     ];
   });
-  shown.push({ ...message, text: "", responses: undefined, thinking: undefined });
+  const status = message.parts?.at(-1);
+  shown.push({ ...message, text: "", responses: undefined, thinking: undefined, isStatus: status?.isStatus, mayBeSpoken: status?.mayBeSpoken, parts: undefined });
   return shown;
 }
 
@@ -667,7 +669,7 @@ export function windowStart(list: readonly Message[], rows: number, show: (messa
   // Counting back from the newest: whether the row last counted is a run of in-between responses.
   let inRun = false;
   for (let i = list.length - 1; i >= 0; i--) {
-    const shown = show(list[i]).filter((m) => !isStatus(m));
+    const shown = show(list[i]).filter((m) => !m.isStatus);
     for (let j = shown.length - 1; j >= 0; j--) {
       const between = fold && isInBetween(shown[j]);
       if (!between || !inRun) counted++;
@@ -683,7 +685,7 @@ export function rowsFrom(list: readonly Message[], from: number, show: (message:
   let counted = 0;
   let inRun = false;
   for (let i = list.length - 1; i >= from; i--) {
-    const shown = show(list[i]).filter((m) => !isStatus(m));
+    const shown = show(list[i]).filter((m) => !m.isStatus);
     for (let j = shown.length - 1; j >= 0; j--) {
       const between = fold && isInBetween(shown[j]);
       if (!between || !inRun) counted++;
@@ -700,32 +702,7 @@ export function rowMessages(row: ChatRow): Message[] {
 
 /** The newest line a message says, as plain text: what a working agent is on. */
 export function latestLine(message: Message): string {
-  const text = message.responses?.length ? (said(message).at(-1) ?? "") : message.text;
-  // Quoted reasoning counts too, without its quote marks.
-  const lines = text.split(/\r?\n/).map((line) => line.replace(/^[> ]+/, ""));
-  const line = [...lines].reverse().find((line) => line) ?? "";
-  return line.replaceAll("**", "").replaceAll("`", "").trim();
-}
-
-/** The prose an agent's text reads aloud, if any, derived when it is read:
- *  of its text, or of each response of a running turn. */
-export function spoken(message: Message): string {
-  if (message.from !== "agent" || message.kind !== "text" || message.thought) return "";
-  const parts = message.format === "progress" ? said(message) : [message.text];
-  return parts.map(speakableOf).filter(Boolean).join(" ");
-}
-
-/** speakable's results by text, as each row asks on every render; the oldest go first past 2,000. */
-const speakables = new Map<string, string>();
-
-function speakableOf(text: string): string {
-  let value = speakables.get(text);
-  if (value === undefined) {
-    value = speakable(text);
-    if (speakables.size >= 2000) speakables.delete(speakables.keys().next().value as string);
-    speakables.set(text, value);
-  }
-  return value;
+  return kitLatestLine(message.responses?.at(-1) ?? message.text);
 }
 
 /**
@@ -750,62 +727,6 @@ export function groupingImages(messages: Message[]): Message[] {
     }
   }
   return grouped;
-}
-
-/** What sending a prompt the agent dropped again sends: its text, or a voice note's transcript, as text. */
-export function resendText(message: Message): string {
-  return (message.kind === "voice" ? message.transcript ?? "" : message.text).trim();
-}
-
-/** A one-line preview for lists and notifications. */
-export function preview(message: Message): string {
-  switch (message.kind) {
-    case "image":
-      return message.text ? `Photo: ${message.text}` : "Photo";
-    case "video":
-      return message.text ? `Video: ${message.text}` : "Video";
-    case "album":
-      return message.text || `${message.blobs.length} attachments`;
-    case "audio":
-      return message.blobs[0]?.fileName ?? "Audio";
-    case "speech":
-      return "Spoken reply";
-    case "voice":
-      return message.transcript ? `Voice: ${message.transcript}` : "Voice message";
-    case "document":
-      return message.blobs[0]?.fileName ?? "Document";
-    case "text": {
-      // Thinking is never a preview: a turn that has only thought says so.
-      if (onlyThought(message)) return "Thinking…";
-      // Nor are tool calls: they are for the chat, which may hide them.
-      const text = message.responses?.length
-        ? (said(message)
-            .map(withoutTools)
-            .filter((t) => t.trim())
-            .at(-1) ?? "")
-        : message.format === "progress"
-          ? withoutTools(message.text)
-          : message.text;
-      const line = text.split(/\r?\n/).find((l) => l.trim()) ?? "";
-      return line.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/, "").trim();
-    }
-  }
-}
-
-/** Whether a message, or a turn, has said nothing but its thinking. */
-export function onlyThought(message: Message): boolean {
-  return message.kind === "text" && (!!message.thought || (!!message.responses?.length && said(message).length === 0));
-}
-
-/**
- * What a chat's row says under its title: its newest message, else its state.
- * A turn that only thought reads "Thinking…" while the agent runs, and the
- * agent's state once it stopped without a word, as after an interrupt.
- */
-export function rowPreview(latest: Message | undefined, state: AgentState): string {
-  if (!latest || state === "starting" || (state !== "running" && onlyThought(latest))) return stateLabel[state];
-  // A turn that has only called tools says the newest call, without its mark.
-  return preview(latest) || newestToolText(latest.responses?.length ? (said(latest).at(-1) ?? "") : latest.text);
 }
 
 /** A text message without text, media, marks, or buttons. */

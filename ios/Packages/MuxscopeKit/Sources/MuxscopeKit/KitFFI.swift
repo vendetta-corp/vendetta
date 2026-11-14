@@ -596,6 +596,12 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func remove(topic: String?, ids: [String])  -> KitReport
     
     /**
+     * What a chat's row says under its title while its agent is in `state`;
+     * none while the chat holds no messages.
+     */
+    func rowPreview(topic: String?, state: String)  -> String?
+    
+    /**
      * One chat's messages, as saved.
      */
     func saveChat(key: String)  -> String
@@ -604,6 +610,12 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * Everything but the messages, as saved.
      */
     func saveMeta()  -> String
+    
+    /**
+     * The prose a message the chat shows reads aloud, by its ID or a
+     * running turn's response's `id~index`.
+     */
+    func spokenText(topic: String?, id: String, toolCalls: Bool)  -> String
     
     /**
      * Inserts or replaces messages an app made, as frames' messages are.
@@ -794,6 +806,19 @@ open func remove(topic: String?, ids: [String]) -> KitReport  {
 }
     
     /**
+     * What a chat's row says under its title while its agent is in `state`;
+     * none while the chat holds no messages.
+     */
+open func rowPreview(topic: String?, state: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_method_chatengine_row_preview(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+    
+    /**
      * One chat's messages, as saved.
      */
 open func saveChat(key: String) -> String  {
@@ -810,6 +835,20 @@ open func saveChat(key: String) -> String  {
 open func saveMeta() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_method_chatengine_save_meta(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
+     * The prose a message the chat shows reads aloud, by its ID or a
+     * running turn's response's `id~index`.
+     */
+open func spokenText(topic: String?, id: String, toolCalls: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_method_chatengine_spoken_text(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),
+        FfiConverterString.lower(id),
+        FfiConverterBool.lower(toolCalls),$0
     )
 })
 }
@@ -7952,6 +7991,17 @@ public func kitVersion() -> String  {
     )
 })
 }
+/**
+ * The newest line of a message's newest response, or else its text, as plain
+ * text: what a working agent is on.
+ */
+public func latestLine(text: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_latest_line(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
 public func loginSourceLine(unavailable: Bool, present: Bool?, expiresMs: Int64?, refreshedMs: Int64?, refresh: String?, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_login_source_line(
@@ -8687,13 +8737,6 @@ public func slashTyping(text: String) -> String?  {
     )
 })
 }
-public func speakable(markdown: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_speakable(
-        FfiConverterString.lower(markdown),$0
-    )
-})
-}
 public func subtitleAddedHint(text: String, cues: [KitCue]) -> KitHint?  {
     return try!  FfiConverterOptionTypeKitHint.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_subtitle_added_hint(
@@ -9236,6 +9279,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_kit_version() != 16941) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_latest_line() != 35205) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_login_source_line() != 32364) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9491,9 +9537,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_slash_typing() != 61979) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_muxscope_kit_checksum_func_speakable() != 24278) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_muxscope_kit_checksum_func_subtitle_added_hint() != 56698) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9674,10 +9717,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_method_chatengine_remove() != 43435) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_method_chatengine_row_preview() != 34539) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_method_chatengine_save_chat() != 59702) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_method_chatengine_save_meta() != 1151) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_method_chatengine_spoken_text() != 45158) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_method_chatengine_upsert() != 57817) {

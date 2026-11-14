@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, notifies, preview } from "../kit/models";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, notifies } from "../kit/models";
 import { type SchedulerStatus } from "../kit/schedules";
 import {
   type HistoryEntry,
@@ -1310,8 +1310,8 @@ export class AppStore {
    *  never reached the server and is replaced; a refused one stays as it was. */
   async resend(message: Message) {
     const retry = message.clientId ?? message.id;
-    // A machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
-    if (message.refusal || this.retrying.has(retry)) return;
+    // Only what the kit offers Send again on: a machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
+    if (!message.offersSendAgain || this.retrying.has(retry)) return;
     // A marked send goes again whole, with the pictures and recordings this browser kept.
     if (message.marks?.length && message.clientId) {
       await this.marks.resend(message);
@@ -1810,7 +1810,7 @@ export class AppStore {
     if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
     // A turn's in-between responses notify no one, as the server's pushes do not: only its end does.
     if (!notifies(message)) return;
-    const body = preview(message);
+    const body = chat.preview(this.state, message);
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
     const n = new Notification(title, { body: body || "New message", tag: `muxscope-${message.topic ?? "root"}` });
     n.onclick = () => {
@@ -2045,6 +2045,7 @@ export class AppStore {
       {
         sendVoice: (t, note) => this.sendVoice(t, note),
         agentState: (t) => (t ? this.state.topics[t]?.state : undefined),
+        spokenText: (message) => chat.spokenText(this.state, message),
         toast: (text, error) => this.showToast(text, error),
       },
       this.speaker,

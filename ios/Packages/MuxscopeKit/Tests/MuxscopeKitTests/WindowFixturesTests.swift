@@ -9,7 +9,14 @@ final class WindowFixturesTests: XCTestCase {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../fixtures/kit/window.json").standardized
         let fixture = try JSON.parse(String(contentsOf: url, encoding: .utf8))
-        let messages = (fixture["messages"].array ?? []).compactMap(Message.init(json:))
+        // As the engine reports them, with what the kit works out of each.
+        var state = ChatState()
+        _ = state.apply([
+            "type": "snapshot", "epoch": "e", "seq": 1, "device": "d", "groups": [], "topics": [], "root_read": "0", "queues": [],
+            "features": ["personal_hub": false, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900],
+            "messages": fixture["messages"],
+        ])
+        let messages = state.messages[ChatState.rootKey] ?? []
         XCTAssertEqual(messages.count, 64)
         let windows = fixture["windows"].array ?? []
         XCTAssertFalse(windows.isEmpty)

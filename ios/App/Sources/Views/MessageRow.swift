@@ -4,6 +4,7 @@ import UIKit
 
 struct MessageRow: View, Equatable {
     @Environment(AppModel.self) private var model
+    @Environment(\.hidesToolCalls) private var hidesToolCalls
     let message: Message
     /// The message this one replies to, when it is still in the chat.
     var target: Message?
@@ -110,7 +111,8 @@ struct MessageRow: View, Equatable {
             // The menu is built with the row, so it must not derive the spoken text.
             if message.mayBeSpoken {
                 Button {
-                    if !model.speaker.speak(message) { model.toast = .init(text: "Nothing to read aloud") }
+                    let text = model.state.spokenText(message, toolCalls: !hidesToolCalls)
+                    if !model.speaker.speak(message, text: text) { model.toast = .init(text: "Nothing to read aloud") }
                 } label: {
                     Label("Listen", systemImage: "speaker.wave.2")
                 }

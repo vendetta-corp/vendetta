@@ -83,10 +83,7 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(shown.map(\.text), ["First look", "Then a fix\n\nwith detail", ""])
         XCTAssertEqual(shown[0].format, .markdown)
         XCTAssertNil(shown[0].footer)
-        XCTAssertEqual(shown[1].spokenText, "Then a fix. with detail.")
         XCTAssertEqual(shown[2].footer?.text, "Todo")
-        XCTAssertTrue(shown[2].isStatus)
-        XCTAssertFalse(shown[0].isStatus)
         XCTAssertEqual(progress.preview, "Then a fix")
         var plain = progress
         plain.responses = nil
@@ -100,7 +97,7 @@ final class ParsingTests: XCTestCase {
         let live = Message(id: "5", topic: "t", from: .agent, ts: 0, text: "Reading", format: .progress)
         let messages = [
             Message(id: "1", topic: "t", from: .owner, ts: 0, text: "Fix it"),
-        ] + progress.displayed.filter { !$0.isStatus } + [
+        ] + progress.displayed.dropLast() + [
             Message(id: "3", topic: "t", from: .agent, ts: 0, text: "Fixed", format: .markdown),
             Message(id: "4", topic: "t", from: .agent, ts: 0, text: "Exited", format: .styled),
             live,

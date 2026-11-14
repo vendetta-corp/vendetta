@@ -146,6 +146,28 @@ struct WebMessage<'a> {
     page_marks: Option<&'a [wire::PageMarkShown]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mentions: Option<&'a [crate::mentions::Link]>,
+    // What the kit works out of it.
+    #[serde(skip_serializing_if = "skip")]
+    is_own: bool,
+    #[serde(skip_serializing_if = "skip")]
+    offers_send_again: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resend_text: Option<String>,
+    #[serde(skip_serializing_if = "skip")]
+    is_status: bool,
+    #[serde(skip_serializing_if = "skip")]
+    may_be_spoken: bool,
+    /// A running turn's: of each message `displayed` shows of it, whether
+    /// it is a status and whether it may be read aloud.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parts: Option<Vec<WebShown>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebShown {
+    is_status: bool,
+    may_be_spoken: bool,
 }
 
 /// The media marks name, as the wire has them.
@@ -212,6 +234,24 @@ fn message(m: &Message) -> WebMessage<'_> {
         spoken: m.spoken.as_deref(),
         page_marks: m.page_marks.as_deref(),
         mentions: m.mentions.as_deref(),
+        is_own: m.is_own(),
+        offers_send_again: m.offers_send_again(),
+        resend_text: m.resend_text(),
+        is_status: m.is_status(),
+        may_be_spoken: m.may_be_spoken(),
+        parts: m
+            .responses
+            .as_ref()
+            .is_some_and(|list| !list.is_empty())
+            .then(|| {
+                m.shown_facts()
+                    .into_iter()
+                    .map(|f| WebShown {
+                        is_status: f.is_status,
+                        may_be_spoken: f.may_be_spoken,
+                    })
+                    .collect()
+            }),
     }
 }
 
@@ -490,5 +530,25 @@ impl WebChatEngine {
     #[wasm_bindgen(js_name = loadChat)]
     pub fn load_chat(&mut self, key: &str, json: &str) -> bool {
         self.chat.load_chat(key, json)
+    }
+
+    /// What a chat's row says under its title while its agent is in `state`;
+    /// none while the chat holds no messages.
+    #[wasm_bindgen(js_name = rowPreview)]
+    pub fn row_preview(&self, topic: Option<String>, state: &str) -> Option<String> {
+        let state = crate::models::AgentState::parse(state);
+        self.chat.row_preview(topic.as_deref(), state)
+    }
+
+    /// A shown message's one-line preview, as a quote or a notification shows it.
+    pub fn preview(&self, topic: Option<String>, id: &str) -> Option<String> {
+        self.chat.shown(topic.as_deref(), id).map(|m| m.preview())
+    }
+
+    /// The prose a message the chat shows reads aloud, by its ID or a
+    /// running turn's response's `id~index`.
+    #[wasm_bindgen(js_name = spokenText)]
+    pub fn spoken_text(&self, topic: Option<String>, id: &str, tool_calls: bool) -> String {
+        self.chat.spoken_text(topic.as_deref(), id, tool_calls)
     }
 }

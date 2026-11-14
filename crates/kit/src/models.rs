@@ -471,21 +471,6 @@ impl Message {
         }
     }
 
-    /// The newest line it says, as plain text: what a working agent is on.
-    pub fn latest_line(&self) -> String {
-        let text = self
-            .responses
-            .as_ref()
-            .and_then(|list| list.last())
-            .unwrap_or(&self.text);
-        // Quoted reasoning counts too, without its quote marks.
-        let line = lines(text)
-            .map(|line| line.trim_start_matches(['>', ' ']))
-            .rfind(|line| !line.is_empty())
-            .unwrap_or("");
-        plain_line(line)
-    }
-
     /// A one-line preview for lists and notifications.
     pub fn preview(&self) -> String {
         let first_file = || self.blobs.first().and_then(|blob| blob.file_name.clone());
@@ -637,6 +622,32 @@ impl Message {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
+    /// Of each message `displayed` shows of it, in order, whether it is a
+    /// status and whether it may be read aloud, without making them.
+    pub fn shown_facts(&self) -> Vec<Shown> {
+        let Some(responses) = self.responses.as_ref().filter(|list| !list.is_empty()) else {
+            return vec![Shown {
+                is_status: self.is_status(),
+                may_be_spoken: self.may_be_spoken(),
+            }];
+        };
+        // Each response is Markdown; the status that follows has no text.
+        let speaks = self.from == Sender::Agent && self.kind == Kind::Text;
+        let mut shown: Vec<Shown> = responses
+            .iter()
+            .enumerate()
+            .map(|(index, text)| Shown {
+                is_status: false,
+                may_be_spoken: speaks && !self.thought(index) && !text.is_empty(),
+            })
+            .collect();
+        shown.push(Shown {
+            is_status: self.format == Format::Progress,
+            may_be_spoken: false,
+        });
+        shown
+    }
+
     /// How the chat shows it. Each response of a running turn becomes its
     /// own agent message, followed by the turn's status and plan.
     pub fn displayed(&self) -> Vec<Message> {
@@ -667,6 +678,24 @@ impl Message {
         shown.push(status);
         shown
     }
+}
+
+/// What the apps ask of each message `Message::displayed` shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub is_status: bool,
+    pub may_be_spoken: bool,
+}
+
+/// The newest line of a message's newest response or text, as plain text:
+/// what a working agent is on. Quoted reasoning counts too, without its
+/// quote marks.
+pub fn latest_line(text: &str) -> String {
+    let line = lines(text)
+        .map(|line| line.trim_start_matches(['>', ' ']))
+        .rfind(|line| !line.is_empty())
+        .unwrap_or("");
+    plain_line(line)
 }
 
 /// A decimal message ID's number; 0 for any other.

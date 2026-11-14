@@ -12,15 +12,6 @@ final class KitFixturesTests: XCTestCase {
         return try JSON.parse(String(contentsOf: url, encoding: .utf8))
     }
 
-    func testReadsAloud() throws {
-        let cases = try fixture("speakable").array ?? []
-        XCTAssertFalse(cases.isEmpty)
-        for item in cases {
-            let text = item["text"].string ?? ""
-            XCTAssertEqual(Speakable.text(text), item["spoken"].string, "for \(text.debugDescription)")
-        }
-    }
-
     func testLeavesResponsesWithoutTheirToolCalls() throws {
         let cases = try fixture("tool_calls").array ?? []
         XCTAssertFalse(cases.isEmpty)
@@ -64,8 +55,6 @@ final class KitFixturesTests: XCTestCase {
         for item in cases {
             let message = try XCTUnwrap(Message(json: item["wire"]))
             XCTAssertEqual(message.preview, item["preview"].string, message.id)
-            XCTAssertEqual(message.rowPreview(state: .running), item["running"].string, message.id)
-            XCTAssertEqual(message.rowPreview(state: .idle), item["idle"].string, message.id)
         }
     }
 

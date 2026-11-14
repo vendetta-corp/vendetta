@@ -18,14 +18,11 @@ final class OriginTests: XCTestCase {
         XCTAssertEqual(update.origin, WireOrigin(kind: .worker, name: "Team update", topic: nil, via: nil))
         XCTAssertNil(update.delivery)
         XCTAssertNil(update.receipt)
-        XCTAssertFalse(update.isOwn)
-        XCTAssertNil(update.resendText.flatMap { _ in update.receipt })
         let brief = try XCTUnwrap(Message(json: owner(["origin": ["kind": "agent", "name": "Release lead", "topic": "t-lead"]])))
         XCTAssertEqual(brief.origin, WireOrigin(kind: .agent, name: "Release lead", topic: "t-lead", via: nil))
         // The owner's own prompt is still tracked.
         let mine = try XCTUnwrap(Message(json: owner(["receipt": "waiting"])))
         XCTAssertNil(mine.origin)
-        XCTAssertTrue(mine.isOwn)
         XCTAssertEqual(mine.delivery, .queued)
         XCTAssertEqual(mine.receipt, .waiting)
         // An outcome on someone else's prompt is not the owner's either.

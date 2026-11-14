@@ -2,7 +2,7 @@
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, simpleMachine, simpleState, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, simpleMachine, simpleState, stateLabel, toolText } from "../kit/models";
 import { isResolvedMenu } from "../kit/question";
 import { type Launch } from "../kit/support";
 import { type TeamFold, count, isManager } from "../kit/teams";
@@ -150,7 +150,8 @@ export const TopicRow = memo(function TopicRow({
   const swipe = useSwipeActions(selecting ? {} : actions.swipes);
   // Simple mode: no teams, keeping, pins, or declared agents' marks.
   const simple = useApp((s) => s.simple);
-  const subtitle = needsAttention(topic.state) || draft ? undefined : rowPreview(latest, topic.state);
+  const preview = useApp((s) => chat.rowPreview(s.state, topic.id, topic.state));
+  const subtitle = needsAttention(topic.state) || draft ? undefined : (preview ?? stateLabel[topic.state]);
   // The second line is the state itself, not the agent's words: it takes the state's tone.
   const stateWords = (topic.state === "running" || topic.state === "idle") && subtitle === stateLabel[topic.state];
   const asking = useAsking(topic);

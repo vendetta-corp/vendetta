@@ -143,12 +143,12 @@ test("shows a resumed conversation starting in history and its chat before Muxsc
   await expect(entry.locator(".row__bottom .state-dot.is-starting")).toBeVisible();
   await page.getByRole("radio", { name: "Chats" }).click();
   const chatRow = row(page, "Product photos");
-  await expect(chatRow.locator(".row__subtitle")).toHaveText("Starting…");
+  // Its dot says it is starting; its line keeps the chat's newest message, as on iOS.
   await expect(chatRow.locator(".state-dot.is-starting")).toBeVisible();
+  await expect(chatRow.locator(".row__subtitle")).toHaveText("products.csv");
   await expect(page.locator(".toast")).toContainText("Resuming Product photos");
   // The agent comes up in the same chat.
   await expect(chatRow.locator(".state-dot.is-starting")).toHaveCount(0, { timeout: 10_000 });
-  await expect(chatRow.locator(".row__subtitle")).not.toHaveText("Starting…");
 });
 
 test("shows a conversation resumed from the overview as starting until it runs", async ({ page }) => {

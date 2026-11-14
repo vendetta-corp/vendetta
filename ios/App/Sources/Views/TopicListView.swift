@@ -2067,7 +2067,7 @@ struct TopicRow: View {
 
     func subtitle(_ latest: Message?) -> String {
         if state.needsAttention { return state.label }
-        return latest?.rowPreview(state: state) ?? state.label
+        return latest.flatMap { _ in model.state.rowPreview(topic.id, state: state) } ?? state.label
     }
 }
 

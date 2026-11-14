@@ -3,7 +3,7 @@
 // on iOS; this is the copy the views read, brought up to date from the
 // engine's report of what each call changed.
 import * as kit from "./rust";
-import { type Message, type ProjectGroup, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
+import { type AgentState, type Message, type ProjectGroup, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
 import type { Launch } from "./support";
 import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares } from "./sharing";
 import { type Provider, parseProviders } from "./providers";
@@ -569,6 +569,21 @@ export function totalUnread(state: ChatState): number {
 export function latest(state: ChatState, topic?: string): Message | undefined {
   const list = state.messages[key(topic)];
   return list?.[list.length - 1];
+}
+
+/** What a chat's row says under its title while its agent is in `agent`, from its newest message; none while it holds none. */
+export function rowPreview(state: ChatState, topic: string | undefined, agent: AgentState): string | undefined {
+  return engines.get(state)?.rowPreview(topic, agent);
+}
+
+/** A shown message's one-line preview, as a quote or a notification shows it. */
+export function preview(state: ChatState, message: Message): string {
+  return engines.get(state)?.preview(message.topic, message.id) ?? "";
+}
+
+/** The prose a message the chat shows reads aloud: a running turn's response without its tool lines while the chat hides them. */
+export function spokenText(state: ChatState, message: Message, toolCalls = true): string {
+  return engines.get(state)?.spokenText(message.topic, message.id, toolCalls) ?? "";
 }
 
 export function activity(state: ChatState, topic: Topic): number {
