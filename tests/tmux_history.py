@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         ENV["XDG_DATA_HOME"] = str(Path(temp) / "provider-data")
         worker_config = Path(temp) / "worker.toml"
         # Messaging with no chat platform: it only says which chats its checkpoints bind.
-        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n[plugins.messaging]\n")
+        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n[plugins.messaging]\n[plugins.dashboard]\n")
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, Path(temp) / "worker.log"))
         services = owned_worker.Control(ENV, "history-test")
         wait_for(lambda: any(service["name"] == "messaging"
@@ -245,11 +245,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: current().endswith(second), "history jump did not open its exact pane")
         print("PASS history focus, relative hints, previews, project navigation, needs-you filter, and exact pane jump")
 
-        open_history('[tui.keys]\npreview_enter = ["F4"]\n')
+        open_history()
         key("w")
-        wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen()
-                 and "● alpha" in screen(), "w did not open the overview's board and panel with the live agents")
-        # The selected window's agent takes the tree's keys, confirmed over the overview.
+        wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen(),
+                 "w did not open the dashboard's page with the live agents")
+        # The selected card's agent takes the tree's keys, confirmed over the overview.
         key("S")
         wait_for(lambda: "Stop this agent?" in screen(), "S did not confirm stopping the overview's agent")
         key("Escape")
@@ -260,20 +260,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Escape")
         wait_for(lambda: "Close 1 terminal" not in screen() and "Needs you" in screen(),
                  "Esc did not return from the close to the overview")
-        # Its window's terminal takes typing, pinned to its own pane.
-        key("F4")
-        wait_for(lambda: "· typing" in screen(), "the preview key did not type into the overview's agent")
-        text("echo overview-typed")
-        wait_for(lambda: any("overview-typed" in tmux("capture-pane", "-p", "-t", pane) for pane in (first, second)),
-                 "typing did not reach the agent's own pane")
-        key("C-u")
-        key("F4")
-        wait_for(lambda: "· typing" not in screen() and "Needs you" in screen(), "the preview key did not stop typing")
         key("Escape")
         wait_for(lambda: "Activity history" in screen() and "Needs you" not in screen(),
                  "Esc did not return from the overview to the chooser")
         key("q")
-        print("PASS the overview shows live agents on its board, stops, closes, and types into one, and returns with Esc")
+        print("PASS the overview shows the live agents on the dashboard's page, stops and closes one, and returns with Esc")
 
         open_history()
         key("g")
