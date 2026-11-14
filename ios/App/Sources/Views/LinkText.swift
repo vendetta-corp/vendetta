@@ -216,7 +216,12 @@ struct RichText: View {
             if let url = run.link {
                 attributes[.link] = url
                 attributes[.foregroundColor] = link
-                if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+                if Mention.photoNumber(url) != nil {
+                    // The message's own photo, a chip as in the composer.
+                    attributes[.backgroundColor] = link.withAlphaComponent(0.14)
+                } else if underline {
+                    attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                }
             }
             result.append(NSAttributedString(string: String(value[run.range].characters), attributes: attributes))
         }

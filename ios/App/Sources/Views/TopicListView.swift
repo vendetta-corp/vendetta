@@ -2007,6 +2007,8 @@ struct TopicRow: View {
                             .lineLimit(1)
                     } else if let draft = model.drafts[topic.id] {
                         DraftPreview(text: draft)
+                    } else if let attached = model.draftAttached[topic.id] {
+                        DraftPreview(text: attached == 1 ? "1 attachment" : "\(attached) attachments")
                     } else {
                         let words = subtitle(latest)
                         Text(words)

@@ -685,6 +685,10 @@ final class AppModel {
         endVoiceMode()
         speaker.stop()
         drafts = [:]
+        draftAttached = [:]
+        draftKept = [:]
+        draftStore.clearAll()
+        UserDefaults.standard.removeObject(forKey: Self.draftAttachedKey)
         collapsed = []
         markDrafts = [:]
         markSends = [:]
@@ -1402,6 +1406,41 @@ final class AppModel {
     private(set) var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: AppModel.draftsKey) as? [String: String] ?? [:]
 
     func draft(_ topic: String?) -> String { drafts[ChatState.key(topic)] ?? "" }
+
+    static let draftAttachedKey = "draftAttached"
+    /// How many attachments each chat's draft keeps on this device, for the chat list.
+    private(set) var draftAttached: [String: Int] =
+        UserDefaults.standard.dictionary(forKey: AppModel.draftAttachedKey) as? [String: Int] ?? [:]
+    @ObservationIgnored var draftStore = DraftAttachments.shared
+    /// What each chat's kept attachments were last, so an unchanged set is not written again.
+    @ObservationIgnored private var draftKept: [String: [String]] = [:]
+
+    /// The chat's unsent attachments, as the device kept them.
+    func draftAttachments(_ topic: String?) -> [OutgoingAttachment] {
+        let key = ChatState.key(topic)
+        guard draftAttached[key] != nil else { return [] }
+        let attachments = draftStore.load(key)
+        draftKept[key] = DraftAttachments.fingerprint(attachments)
+        if attachments.isEmpty { noteDraftAttached(0, key: key) }
+        return attachments
+    }
+
+    /// Keeps these as the chat's unsent attachments; none lets them go, as a send does.
+    func setDraftAttachments(_ attachments: [OutgoingAttachment], for topic: String?) {
+        let key = ChatState.key(topic)
+        let print = DraftAttachments.fingerprint(attachments)
+        guard draftKept[key] != print || (attachments.isEmpty && draftAttached[key] != nil) else { return }
+        draftKept[key] = print
+        draftStore.save(attachments, key: key)
+        noteDraftAttached(attachments.count, key: key)
+    }
+
+    private func noteDraftAttached(_ count: Int, key: String) {
+        let value = count == 0 ? nil : count
+        guard draftAttached[key] != value else { return }
+        draftAttached[key] = value
+        UserDefaults.standard.set(draftAttached, forKey: Self.draftAttachedKey)
+    }
 
     func setDraft(_ text: String, for topic: String?) {
         let key = ChatState.key(topic)

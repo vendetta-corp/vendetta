@@ -521,12 +521,19 @@ struct MessageContent: View {
     var toggle: (() -> Void)?
     /// A page one of its links names, open full screen.
     @State private var opening: PageRef?
+    /// The message's own photo an `@Photo N` chip opened.
+    @State private var viewingPhoto: GalleryStart?
     @Environment(\.openReference) private var openReference
 
     var body: some View {
         content
             .environment(\.openPageLink, pageLinks)
             .fullScreenCover(item: $opening) { PageViewer(page: $0, topic: message.topic) }
+            .fullScreenCover(item: $viewingPhoto) { start in
+                MediaViewer(
+                    items: message.blobs.filter(\.isMedia).map { MediaItem(blob: $0, message: message.id, topic: message.topic) },
+                    start: start.id)
+            }
     }
 
     /// Its links to the pages it carries open them in the app, as the server's
@@ -535,10 +542,18 @@ struct MessageContent: View {
     private var pageLinks: (@MainActor (URL) -> Bool)? {
         let pages = message.blobs.filter(\.isPage)
         let reference = openReference
-        guard !pages.isEmpty || reference != nil else { return nil }
+        let photos = message.mentions?.contains { $0.kind == .photo } == true ? message.blobs : []
+        guard !pages.isEmpty || reference != nil || !photos.isEmpty else { return nil }
         let open = $opening
+        let viewing = $viewingPhoto
         let refs = message.refs
         return { url in
+            if let number = Mention.photoNumber(url) {
+                // `@Photo N` is the message's Nth attachment.
+                guard photos.indices.contains(number - 1), photos[number - 1].isMedia else { return true }
+                viewing.wrappedValue = GalleryStart(id: photos[number - 1].id)
+                return true
+            }
             if let target = Reference(url), let reference {
                 reference(target, refs)
                 return true

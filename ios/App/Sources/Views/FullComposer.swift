@@ -189,6 +189,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     @State private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
     @State private var recordingSlide: CGFloat = 0
+    @State private var editing: EditingPhoto?
 
     private var canSend: Bool {
         // A video still preparing goes with the message, so it waits for it.
@@ -212,7 +213,10 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .accessibilityIdentifier("full-composer")
             if !attachments.isEmpty || model.preparing > 0 {
-                AttachmentTray(attachments: $attachments)
+                AttachmentTray(attachments: $attachments, edit: { editing = EditingPhoto(index: $0) }) { index in
+                    let rewritten = Mention.photoRemoved(text, removed: index + 1)
+                    if rewritten != text { text = rewritten }
+                }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             middle()
@@ -248,6 +252,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
         .animation(.quietMotion, value: recorder.active)
         .animation(.quietMotion, value: attachments.count)
         .onDisappear { _ = recorder.finish(cancel: true) }
+        .editsPhotos($attachments, editing: $editing)
     }
 }
 

@@ -23,6 +23,8 @@ struct Composer: View {
     /// Agents and tasks picked with @, referenced when the message goes.
     @State private var mentioned: [Mention] = []
     @State private var focused = false
+    /// The attached photo open in the editor.
+    @State private var editing: EditingPhoto?
     /// The agent's turn runs: Stop ends it, and Queue keeps what is typed for after it.
     var running = false
     /// The modes row shows above the field unless the working line carries it.
@@ -52,7 +54,7 @@ struct Composer: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !attachments.isEmpty || model.preparing > 0 {
-                AttachmentTray(attachments: $attachments)
+                AttachmentTray(attachments: $attachments, edit: { editing = EditingPhoto(index: $0) }, removed: removed)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             // Commands do not go as replies, so none are offered while replying.
@@ -64,10 +66,11 @@ struct Composer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let term = focused && !recorder.active ? Mention.typing(in: text) : nil {
-                MentionPicker(term: term) { mention in
+                MentionPicker(term: term, photos: photos) { mention in
                     Haptics.select()
                     text = mention.inserted(into: text)
-                    mentioned.append(mention)
+                    // Photos are named by their place, read again as the message goes.
+                    if mention.kind != .photo { mentioned.append(mention) }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !recorder.active && showsModes {
@@ -150,7 +153,12 @@ struct Composer: View {
             .environment(model)
         }
         .onChange(of: replyTo?.id) { _, id in if id != nil { focused = true } }
-        .onAppear { if text.isEmpty { text = model.draft(topic) } }
+        .onAppear {
+            if text.isEmpty { text = model.draft(topic) }
+            if attachments.isEmpty { attachments = model.draftAttachments(topic) }
+        }
+        .onChange(of: attachments) { _, attachments in model.setDraftAttachments(attachments, for: topic) }
+        .editsPhotos($attachments, editing: $editing)
         .onChange(of: text) { _, text in
             drafting?.cancel()
             drafting = Task {
@@ -251,10 +259,24 @@ struct Composer: View {
         }
     }
 
+    /// The attachments that are photos, by their number from 1 as `@Photo N`
+    /// names them, with their small copies.
+    private var photos: [(number: Int, preview: UIImage?)] {
+        attachments.enumerated().filter { $0.element.kind == .photo }.map { ($0.offset + 1, $0.element.preview) }
+    }
+
+    /// An attachment left: its `@Photo` references go, and later ones count one lower.
+    private func removed(_ index: Int) {
+        let rewritten = Mention.photoRemoved(text, removed: index + 1)
+        if rewritten != text { text = rewritten }
+    }
+
     private func send() {
+        let mentions = Mention.references(text, mentions: mentioned)
+        let pictures = Mention.photoReferences(text, photos: photos.map(\.number))
         model.send(
             text: text, topic: topic, replyTo: replyTo?.id, attachments: attachments,
-            mentions: Mention.references(text, mentions: mentioned))
+            mentions: .array((mentions.array ?? []) + (pictures.array ?? [])))
         text = ""
         mentioned = []
         attachments = []
@@ -271,18 +293,46 @@ struct Composer: View {
 struct MentionPicker: View {
     @Environment(AppModel.self) private var model
     var term: String
+    /// The message's photos, listed first.
+    var photos: [(number: Int, preview: UIImage?)] = []
     var pick: (Mention) -> Void
 
     var body: some View {
+        let pictures = photos.filter { Mention.photo($0.number).matches(term) }
         let matches = Array(model.mentions().filter { $0.matches(term) }.prefix(30))
         Group {
-            if matches.isEmpty {
+            if matches.isEmpty && pictures.isEmpty {
                 Text(term.isEmpty ? "No agents or tasks to mention" : "Nothing matches “\(term)”")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(pictures, id: \.number) { photo in
+                            let mention = Mention.photo(photo.number)
+                            Button { pick(mention) } label: {
+                                HStack(spacing: 10) {
+                                    Group {
+                                        if let preview = photo.preview {
+                                            Image(uiImage: preview).resizable().scaledToFill()
+                                        } else {
+                                            Image(systemName: "photo").foregroundStyle(.tint)
+                                        }
+                                    }
+                                    .frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    Text(mention.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(mention.name)
+                            .accessibilityHint("Names this attached photo for the agent")
+                            .accessibilityIdentifier("mention-photo-\(photo.number)")
+                        }
                         ForEach(matches, id: \.kindAndId) { mention in
                             Button { pick(mention) } label: {
                                 HStack(spacing: 10) {
@@ -320,6 +370,44 @@ struct MentionPicker: View {
 
 extension Mention {
     var kindAndId: String { "\(kind.rawValue):\(id)" }
+}
+
+/// An attached photo open in the editor, by its place among the attachments.
+struct EditingPhoto: Identifiable {
+    var index: Int
+    var id: Int { index }
+}
+
+extension View {
+    /// Opens the attached photo `editing` names in the photo editor; Done puts
+    /// the edited photo in its place, so `@Photo` references to it stay.
+    func editsPhotos(_ attachments: Binding<[OutgoingAttachment]>, editing: Binding<EditingPhoto?>) -> some View {
+        modifier(PhotoEditing(attachments: attachments, editing: editing))
+    }
+}
+
+private struct PhotoEditing: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var attachments: [OutgoingAttachment]
+    @Binding var editing: EditingPhoto?
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: $editing) { editing in
+            if attachments.indices.contains(editing.index), let image = UIImage(data: attachments[editing.index].data) {
+                PhotoEditor(image: image) { edited in replace(editing.index, with: edited) }
+                    .environment(model)
+            }
+        }
+    }
+
+    private func replace(_ index: Int, with image: UIImage) {
+        guard attachments.indices.contains(index), attachments[index].kind == .photo else { return }
+        do {
+            attachments[index] = try PhotoPreparation.jpeg(from: image)
+        } catch {
+            model.toast = .init(text: error.localizedDescription, isError: true)
+        }
+    }
 }
 
 /// The slash commands the chat's agent runs, as their name is typed after a
@@ -405,6 +493,10 @@ struct CommandPicker: View {
 struct AttachmentTray: View {
     @Environment(AppModel.self) private var model
     @Binding var attachments: [OutgoingAttachment]
+    /// A tap on a photo: opens it to edit.
+    var edit: ((Int) -> Void)? = nil
+    /// After an attachment was removed, at its index.
+    var removed: ((Int) -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -415,9 +507,21 @@ struct AttachmentTray: View {
                             .frame(width: 64, height: 64)
                             .background(Quiet.paper3)
                             .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                guard attachment.kind == .photo, let edit else { return }
+                                Haptics.select()
+                                edit(index)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(attachment.kind == .photo ? "Photo \(index + 1)" : attachment.fileName ?? "Attachment")
+                            .accessibilityHint(attachment.kind == .photo && edit != nil ? "Opens it to draw on, crop, or turn" : "")
+                            .accessibilityAddTraits(attachment.kind == .photo && edit != nil ? .isButton : [])
+                            .accessibilityIdentifier("attachment-\(index)")
                         Button {
                             Staging.remove(attachments[index].file)
                             attachments.remove(at: index)
+                            removed?(index)
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 11, weight: .semibold))
@@ -1036,6 +1140,7 @@ struct ComposerField: UIViewRepresentable {
         view.setContentHuggingPriority(fills ? .defaultLow : .defaultHigh, for: .vertical)
         view.pasted = { context.coordinator.parent.pasted($0) }
         view.setMarkdown(text)
+        view.markPhotoReferences()
         context.coordinator.markdown = text
         view.editor = editor
         editor?.view = view
@@ -1047,6 +1152,7 @@ struct ComposerField: UIViewRepresentable {
         if context.coordinator.markdown != text {
             context.coordinator.markdown = text
             view.setMarkdown(text)
+            view.markPhotoReferences()
         }
         if view.editor !== editor {
             view.editor = editor
@@ -1094,6 +1200,7 @@ struct ComposerField: UIViewRepresentable {
         func textViewDidChange(_ view: UITextView) {
             guard let view = view as? PastingTextView else { return }
             view.updatePlaceholder()
+            view.markPhotoReferences()
             let markdown = view.markdown
             self.markdown = markdown
             if parent.text != markdown { parent.text = markdown }
@@ -1102,7 +1209,15 @@ struct ComposerField: UIViewRepresentable {
         }
 
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            (view as? PastingTextView)?.handleBlockEdit(range, replacement: text) ?? true
+            guard let view = view as? PastingTextView else { return true }
+            // A delete that cuts into an `@Photo N` takes all of it, as a chip goes.
+            if text.isEmpty, let chip = view.photoReference(touching: range), chip != range {
+                view.textStorage.replaceCharacters(in: chip, with: "")
+                view.selectedRange = NSRange(location: chip.location, length: 0)
+                view.finishEdit(NSRange(location: chip.location, length: 0))
+                return false
+            }
+            return view.handleBlockEdit(range, replacement: text)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
@@ -1343,5 +1458,57 @@ struct PastedItems {
         }
         if let url = item[UTType.url.identifier] as? URL { return url.absoluteString }
         return nil
+    }
+}
+
+extension NSAttributedString.Key {
+    /// An `@Photo N` drawn as a chip in the composer.
+    static let photoChip = NSAttributedString.Key("muxscope.photoChip")
+}
+
+extension PastingTextView {
+    static let photoReference = try! NSRegularExpression(pattern: "@Photo [0-9]+")
+
+    /// Draws each `@Photo N` as a chip, and what was one and no longer is as text again.
+    func markPhotoReferences() {
+        let storage = textStorage
+        let whole = NSRange(location: 0, length: storage.length)
+        let found = Self.photoReference.matches(in: storage.string, range: whole).map(\.range)
+        var stale: [NSRange] = []
+        storage.enumerateAttribute(.photoChip, in: whole) { value, range, _ in
+            if value != nil, !found.contains(range) { stale.append(range) }
+        }
+        let fresh = found.filter { range in
+            var effective = NSRange()
+            return storage.attribute(.photoChip, at: range.location, effectiveRange: &effective) == nil || effective != range
+        }
+        guard !stale.isEmpty || !fresh.isEmpty else { return }
+        let selection = selectedRange
+        storage.beginEditing()
+        for range in stale {
+            storage.removeAttribute(.photoChip, range: range)
+            StyledText.restyle(storage, in: range, font: baseFont)
+        }
+        for range in fresh {
+            storage.addAttributes([
+                .photoChip: true,
+                .backgroundColor: UIColor(Color.app).withAlphaComponent(0.14),
+                .foregroundColor: UIColor(Color.app),
+            ], range: range)
+        }
+        storage.endEditing()
+        selectedRange = selection
+        // What is typed after a chip is plain text.
+        if typingAttributes[.photoChip] != nil {
+            typingAttributes = StyledText.typingAttributes(storage, at: selection.location, font: baseFont)
+        }
+    }
+
+    /// The `@Photo N` a delete of `range` cuts into, if any.
+    func photoReference(touching range: NSRange) -> NSRange? {
+        let whole = NSRange(location: 0, length: textStorage.length)
+        return Self.photoReference.matches(in: textStorage.string, range: whole).map(\.range).first { chip in
+            NSIntersectionRange(chip, range).length > 0
+        }
     }
 }
