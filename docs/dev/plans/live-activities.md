@@ -3,7 +3,8 @@
 Agent status, and agents' own content, on the iPhone's lock screen and in the Dynamic
 Island. Web and Telegram get nothing this round.
 
-Status: plan. Items marked **Decide** wait for the owner; the rest is settled here.
+Status: decided (owner, 2026-11-14): D1–D6 all (a). Apple's facts below checked against its
+ActivityKit and APNs documentation.
 
 ## Two kinds of activity
 
@@ -77,9 +78,9 @@ Muted agents count only while they need the owner.
   app is in the foreground it starts locally instead and sends its token.
 - **8 hours**: at 7h45m of a running activity, messaging ends it and push-starts a new
   one with the same content.
-- **Budget**: content is coalesced: at most one push per 20 s, priority 5 (not
-  budgeted against high priority). Priority 10, sent at once, only when something
-  newly needs the owner (a question or approval opens, the top agent changes to one
+- **Budget**: content is coalesced: at most one push per 20 s, priority 5, which Apple
+  does not count toward the budget. Priority 10 (counted; past the budget iOS throttles),
+  sent at once, only when something newly needs the owner (a question or approval opens, the top agent changes to one
   that asks). `NSSupportsLiveActivitiesFrequentUpdates` in the app's Info.plist raises
   the budget. Every push sets `stale-date` 30 minutes out, so a lost update shows as
   stale rather than wrong. Pushes that would not change the content are not sent.
@@ -105,9 +106,14 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
 - APNs: `apns-push-type: liveactivity`, `apns-topic: <bundle>.push-type.liveactivity`,
   `apns-priority` 5 or 10, the existing token JWT (the APNs key `9UL66394J9` already
   covers it). Payload `aps {timestamp, event: start|update|end, content-state,
-  stale-date, dismissal-date?, relevance-score, attributes-type, attributes, alert}`;
-  `alert` is required on start and only lights the screen when something needs the
-  owner. `410`/`BadDeviceToken` drops that token, as now.
+  stale-date, dismissal-date?, relevance-score, attributes-type, attributes, alert,
+  input-push-token}`, times in seconds since 1970. Start needs `event`, `alert`,
+  `attributes-type`, and `attributes`; `input-push-token: 1` makes iOS 18+ hand the
+  new activity's update token to the app (before 18 it always does). `sound` sits
+  inside `alert`, given only when something needs the owner. `content-state` must
+  decode with plain `Codable`, so the widget's `ContentState` is a hand-written
+  Foundation struct with integer millisecond times (never `Date`), checked against the
+  kit's fixtures. Payloads stay under APNs's 4 KB. `410`/`BadDeviceToken` drops that token, as now.
 - Device tokens and sending stay in the one `app-push` thread, its loop watched like
   today; every request keeps curl's 15 s limit.
 - Tests reach a loopback mock: `deliver` takes its base URL from the settings struct,
@@ -117,15 +123,17 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
 ### Update path
 
 **Decide** D3. A push-started activity's own update token is created on the phone, and
-iOS wakes the app briefly to hand it over. The app sends it over its connection; with the
+iOS wakes the app with background runtime (no documented length) to hand it over. The app sends it over its connection; with the
 phone off the tailnet at that moment, the server can't update or end that activity until
 the app next connects (stale-date and the 8 h limit bound the damage).
 
 - **Per-activity tokens** (recommended for this round): iOS 17.2+, no portal change.
 - **Broadcast channels** (iOS 18+): messaging creates one APNs channel per device and
   kind, start pushes name it, updates go to the channel, so no token has to come back.
-  Needs the Broadcast capability on both app App IDs (developer portal; invalidates their
-  profiles, which `profiles.py` recreates) and APNs's channel management API. Worth it
+  Needs the Broadcast capability on both app App IDs, which Apple enables only on
+  developer.apple.com (not Xcode, no API it documents; invalidates their profiles,
+  which `profiles.py` recreates), and APNs's channel management API. Broadcasts can't
+  start an activity: push-to-start still goes to the device's token. Worth it
   only if tokens prove unreliable on the owner's phone.
 
 ## iOS
