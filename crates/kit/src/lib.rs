@@ -19,6 +19,7 @@ pub mod mentions;
 pub mod models;
 pub mod names;
 pub mod pages;
+pub mod photo_edit;
 pub mod providers;
 pub mod schedules;
 pub mod sharing;

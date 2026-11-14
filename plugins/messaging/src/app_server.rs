@@ -1089,8 +1089,10 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .to_owned();
                 let outcome = (|| -> Result<String> {
                     let attachments = attachments(shared, device, &value["attachments"])?;
-                    let kinds: Vec<AttachmentKind> =
-                        attachments.iter().map(|attachment| attachment.kind).collect();
+                    let kinds: Vec<AttachmentKind> = attachments
+                        .iter()
+                        .map(|attachment| attachment.kind)
+                        .collect();
                     shared.hub.submit(OwnerInput {
                         client_id: client_id.clone(),
                         topic: topic_arg(value)?,

@@ -1,13 +1,13 @@
 import Foundation
 
-/// An agent or task the owner can name with @ in a message. The message keeps
-/// the readable `@Name`; the server adds a references block telling the agent
-/// how to find each one the text still names.
+/// An agent, task, or attached photo the owner can name with @ in a message.
+/// The message keeps the readable `@Name`; the server adds a references block
+/// telling the agent how to find each one the text still names.
 public struct Mention: Equatable, Sendable, Identifiable {
-    public enum Kind: String, Codable, Sendable { case agent, task }
+    public enum Kind: String, Codable, Sendable { case agent, task, photo }
 
     public var kind: Kind
-    /// The chat topic or task ID.
+    /// The chat topic, task ID, or photo's number among the attachments.
     public var id: String
     public var name: String
     /// A short qualifier for the picker: project and provider, or due date.
@@ -27,6 +27,32 @@ public struct Mention: Equatable, Sendable, Identifiable {
 
     public static func task(_ task: PersonalTask) -> Mention {
         Mention(kind: .task, id: task.id, name: task.title, detail: task.project ?? "Personal")
+    }
+
+    /// The message's Nth attachment (from 1), a photo: `@Photo N`, as the
+    /// agent is told it, album member N.
+    public static func photo(_ number: Int) -> Mention {
+        Mention(kind: .photo, id: String(number), name: photoName(number: UInt32(number)), detail: "Attached")
+    }
+
+    /// The photos a message about to go names, for the server's references
+    /// block: of `photos`, its attachments' numbers (from 1) that are photos.
+    public static func photoReferences(_ text: String, photos: [Int]) -> JSON {
+        let named = MuxscopeKit.photoReferences(text: text, photos: photos.map { UInt32($0) })
+        return .array(named.map { ["kind": "photo", "id": .string(String($0))] })
+    }
+
+    /// The text once attachment `removed` (from 1) left the message: its
+    /// references go, and later photos' count one lower.
+    public static func photoRemoved(_ text: String, removed: Int) -> String {
+        MuxscopeKit.photoRemoved(text: text, removed: UInt32(removed))
+    }
+
+    /// The photo number a reference names, as `Photo 2` or a `muxscope://photo/2` link.
+    public static func photoNumber(_ link: URL) -> Int? {
+        guard link.scheme == "muxscope", link.host == "photo", let number = Int(link.lastPathComponent), number > 0
+        else { return nil }
+        return number
     }
 
     public func matches(_ term: String) -> Bool {

@@ -1213,3 +1213,75 @@ pub fn tree_arrange(json: &str) -> String {
     )
     .to_string()
 }
+
+// MARK: Photo references and edits
+
+#[wasm_bindgen(js_name = photoName)]
+pub fn photo_name(number: u32) -> String {
+    mentions::photo_name(number)
+}
+
+/// Of `photos`, the attachment numbers that are photos, those the text names.
+#[wasm_bindgen(js_name = photoReferences)]
+pub fn photo_references(text: &str, photos: Vec<u32>) -> Vec<u32> {
+    mentions::photo_references(text, &photos)
+}
+
+#[wasm_bindgen(js_name = photoRemoved)]
+pub fn photo_removed(text: &str, removed: u32) -> String {
+    mentions::photo_removed(text, removed)
+}
+
+/// Shapes (JSON) after a quarter turn clockwise.
+#[wasm_bindgen(js_name = photoEditRotated)]
+pub fn photo_edit_rotated(shapes: &str) -> String {
+    crate::photo_edit::to_json(&crate::photo_edit::rotated(&crate::photo_edit::from_json(
+        shapes,
+    )))
+}
+
+/// Shapes (JSON) on the part a crop `[x, y, w, h]` keeps.
+#[wasm_bindgen(js_name = photoEditCropped)]
+pub fn photo_edit_cropped(shapes: &str, crop: &[f64], aspect: f64) -> String {
+    let shapes = crate::photo_edit::from_json(shapes);
+    crate::photo_edit::to_json(&crate::photo_edit::cropped(
+        &shapes,
+        mark_rect(crop),
+        aspect,
+    ))
+}
+
+/// A crop `[x, y, w, h]` inside the picture, as `[x, y, w, h]`.
+#[wasm_bindgen(js_name = photoEditCropClamped)]
+pub fn photo_edit_crop_clamped(crop: &[f64]) -> Vec<f64> {
+    let r = crate::photo_edit::crop_clamped(mark_rect(crop));
+    vec![r.x, r.y, r.w, r.h]
+}
+
+/// An arrow's head in pixels as `[tipX, tipY, leftX, leftY, rightX, rightY, baseX, baseY]`.
+#[wasm_bindgen(js_name = photoEditArrowHead)]
+pub fn photo_edit_arrow_head(
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+    width: f64,
+) -> Vec<f64> {
+    crate::photo_edit::arrow_head([from_x, from_y], [to_x, to_y], width)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+#[wasm_bindgen(js_name = photoEditColors)]
+pub fn photo_edit_colors() -> Vec<String> {
+    crate::photo_edit::COLORS
+        .iter()
+        .map(|c| (*c).to_owned())
+        .collect()
+}
+
+#[wasm_bindgen(js_name = photoEditWidths)]
+pub fn photo_edit_widths() -> Vec<f64> {
+    crate::photo_edit::WIDTHS.to_vec()
+}

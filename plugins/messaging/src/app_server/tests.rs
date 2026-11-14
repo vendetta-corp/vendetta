@@ -1920,7 +1920,13 @@ fn photo_mentions_name_the_album_member_the_agent_gets() {
     );
     // The kit shows each as the message's own photo.
     let (_, links) = muxscope_kit::mentions::shown(message["text"].as_str().unwrap()).unwrap();
-    assert_eq!(links.iter().map(|link| link.link.as_str()).collect::<Vec<_>>(), ["muxscope://photo/1", "muxscope://photo/3"]);
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| link.link.as_str())
+            .collect::<Vec<_>>(),
+        ["muxscope://photo/1", "muxscope://photo/3"]
+    );
     write(
         &mut socket,
         json!({"type":"send","client_id":"b","topic":topic,"text":"Look at @Photo 1",

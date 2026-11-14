@@ -1575,3 +1575,69 @@ pub fn tree_simple_shown(states: Vec<String>, expanded: bool, limit: u32) -> Vec
         .collect();
     crate::tree::simple_shown(&states, expanded, limit as usize)
 }
+
+// MARK: Photo references and edits
+
+/// `Photo N`, the name `@` gives the message's Nth attachment, a photo.
+#[uniffi::export]
+pub fn photo_name(number: u32) -> String {
+    mentions::photo_name(number)
+}
+
+/// Of `photos`, the attachment numbers that are photos, those the text names.
+#[uniffi::export]
+pub fn photo_references(text: String, photos: Vec<u32>) -> Vec<u32> {
+    mentions::photo_references(&text, &photos)
+}
+
+/// The text once attachment `removed` (from 1) left the message.
+#[uniffi::export]
+pub fn photo_removed(text: String, removed: u32) -> String {
+    mentions::photo_removed(&text, removed)
+}
+
+/// Shapes (JSON, `photo_edit::Shape`) after a quarter turn clockwise.
+#[uniffi::export]
+pub fn photo_edit_rotated(shapes: String) -> String {
+    crate::photo_edit::to_json(&crate::photo_edit::rotated(&crate::photo_edit::from_json(
+        &shapes,
+    )))
+}
+
+/// Shapes (JSON) on the part a crop keeps, `aspect` width over height before it.
+#[uniffi::export]
+pub fn photo_edit_cropped(shapes: String, crop: KitRect, aspect: f64) -> String {
+    let shapes = crate::photo_edit::from_json(&shapes);
+    crate::photo_edit::to_json(&crate::photo_edit::cropped(
+        &shapes,
+        mark_rect(crop),
+        aspect,
+    ))
+}
+
+#[uniffi::export]
+pub fn photo_edit_crop_clamped(crop: KitRect) -> KitRect {
+    kit_rect(crate::photo_edit::crop_clamped(mark_rect(crop)))
+}
+
+/// An arrow's head in pixels: tip, two barbs, and where its line ends.
+#[uniffi::export]
+pub fn photo_edit_arrow_head(from: KitPoint, to: KitPoint, width: f64) -> Vec<KitPoint> {
+    crate::photo_edit::arrow_head([from.x, from.y], [to.x, to.y], width)
+        .into_iter()
+        .map(|[x, y]| KitPoint { x, y })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn photo_edit_colors() -> Vec<String> {
+    crate::photo_edit::COLORS
+        .iter()
+        .map(|c| (*c).to_owned())
+        .collect()
+}
+
+#[uniffi::export]
+pub fn photo_edit_widths() -> Vec<f64> {
+    crate::photo_edit::WIDTHS.to_vec()
+}
