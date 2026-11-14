@@ -284,6 +284,12 @@ def scenario(fixture):
     check('image_unavailable' in refused.stderr, refused.stderr)
     refused = fixture.muxscope('person', 'nobody', 'notify', 'status', ok=False)
     check('not a person Muxscope added' in refused.stderr, refused.stderr)
+    # Her pairing code comes from the plugin serving her apps, run as her; her
+    # plugins' commands register in her own Muxscope.
+    paired = json.loads(fixture.muxscope('person', 'ana', 'pair', '--json').stdout)
+    check(paired['qr'].startswith('muxscope://pair?'), paired)
+    devices = json.loads(fixture.muxscope('person', 'ana', 'messaging', 'app', 'devices').stdout)
+    check(isinstance(devices, (list, dict)), devices)
 
     # A finished add only shows a new pairing code.
     fixture.run('add', 'ana', '--no-pair', *HOST)
