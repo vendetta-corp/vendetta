@@ -282,6 +282,8 @@ pub(crate) struct State {
     pub kept_master: String,
     /// Agents' and plugins' Live Activities, as the router last listed them.
     pub live: Vec<live::AgentLive>,
+    /// The Overview's live lanes, as the router last read them.
+    pub lanes: Option<live::Lanes>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -394,6 +396,7 @@ impl Hub {
                 has_master: true,
                 kept_master: String::new(),
                 live: Vec::new(),
+                lanes: None,
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -2812,6 +2815,10 @@ impl Transport for App {
 
     fn live_activities(&mut self, activities: &[(crate::router::LiveListed, Option<Destination>)]) {
         self.set_live(activities);
+    }
+
+    fn live_status(&mut self, source: &crate::router::StatusSource) {
+        self.set_lanes(source);
     }
 
     /// Chats are ordered by their messages, and the app shows exited agents apart.

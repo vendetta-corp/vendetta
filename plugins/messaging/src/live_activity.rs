@@ -429,7 +429,12 @@ fn run(
         let now = crate::app_devices::now_ms();
         let wanted = {
             let state = hub.lock();
-            let mut wanted = vec![status_wanted(state.live_status(settings.preview))];
+            // Until the router has read the overview, nothing is planned:
+            // a status activity already showing is neither changed nor ended.
+            let Some(status) = state.live_status(settings.preview) else {
+                continue;
+            };
+            let mut wanted = vec![status_wanted(status)];
             wanted.extend(state.live.iter().map(|agent| Wanted {
                 id: agent.id.clone(),
                 content: agent.content.clone(),
