@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmUnpair = false
     @State private var notifications: UNAuthorizationStatus = .notDetermined
+    @State private var liveSystem = LiveActivities.system
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(ChatView.foldKey) private var foldResponses = false
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
@@ -132,6 +133,24 @@ struct SettingsView: View {
             .accessibilityIdentifier("alert-sounds")
             .quietSettingsRow()
             note("An agent's alert, such as the start of your next set, plays aloud while the app is open, even with the ring switch on silent.")
+            Toggle(isOn: Binding(get: { model.liveStatusOn }, set: { model.setLiveStatus($0) })) {
+                SettingsLabel("Live Activities", symbol: "platter.filled.bottom.iphone", color: .blue)
+            }
+            .accessibilityIdentifier("live-activities")
+            .quietSettingsRow()
+            if liveSystem.enabled {
+                RuledRow("Frequent Updates", liveSystem.frequent ? "On" : "Off", divider: false)
+                    .quietSettingsRow()
+            } else {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                } label: {
+                    SettingsLabel("Allow in iOS Settings", symbol: "exclamationmark.triangle", color: .orange)
+                }
+                .accessibilityIdentifier("live-activities-settings")
+                .quietSettingsRow()
+            }
+            note(liveNote)
 
             SectionLabel(title: "This app").quietSettingsRow(separator: false)
             RuledRow("Version", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—", mono: true, divider: false)
@@ -149,6 +168,10 @@ struct SettingsView: View {
         .background(Quiet.paper)
         .navigationTitle("Settings")
         .task { await refresh() }
+        // Back from iOS Settings, where Live Activities may have been allowed.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await refresh() }
+        }
         .confirmationDialog("Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpair() }
         }
@@ -202,6 +225,38 @@ struct SettingsView: View {
 
     func refresh() async {
         notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        liveSystem = LiveActivities.system
+        #if DEBUG
+            // isim has no ActivityKit: `MUX_LIVE` (`registered`, `off`) stands in for iOS and the server.
+            if MuxscopeApp.testing, let live = ProcessInfo.processInfo.environment["MUX_LIVE"] {
+                liveSystem = (live != "off", live != "off")
+                model.debugLiveRegistered()
+            }
+        #endif
+    }
+
+    /// Where Live Activities stand on this device, in one line.
+    private var liveNote: LocalizedStringKey {
+        if !liveSystem.enabled {
+            return "iOS has Live Activities off for Muxscope. Allow them to see your agents on the Lock Screen and in the Dynamic Island."
+        }
+        if !model.liveStatusOn {
+            return "Status off: only agents' own activities show, such as a training's rest timer."
+        }
+        if model.link != .online {
+            return "Not registered yet: this iPhone registers when it connects to Muxscope."
+        }
+        if !model.liveSupported {
+            return "Muxscope on your computer can't show Live Activities: it needs APNs set up."
+        }
+        switch model.liveRegistration {
+        case .some((start: true, _)):
+            return "Registered with Muxscope. Your agents' status stays on the Lock Screen and in the Dynamic Island, and starts again by itself."
+        case .some((start: false, _)):
+            return "Registered with Muxscope. Until iOS gives this iPhone a start token, the status starts each time you open the app."
+        case .none:
+            return "Not registered yet: this iPhone registers when it connects to Muxscope."
+        }
     }
 
     @ViewBuilder
