@@ -2737,6 +2737,17 @@ fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Agent> 
     unplaced
 }
 
+/// Text as a search compares it: without case or diacritics, as the apps do.
+pub(crate) trait Folded {
+    fn folded(&self) -> String;
+}
+
+impl Folded for str {
+    fn folded(&self) -> String {
+        muxscope_kit::fold::fold(self)
+    }
+}
+
 /// A live agent's conversation key, as `list_agents` reports it.
 pub(crate) fn live_key(
     provider: muxscope_protocol::Provider,

@@ -1502,7 +1502,7 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
         "State    Trusted",
         "Lead (lead) · Claude Code · opus · ⚑ manages a team",
         "Backend (backend) · Codex · in Lead's team, muted",
-        "nightly · Every day at 03:00, Europe/Athens (0 3 * * *)",
+        "nightly · Daily at 03:00, Europe/Athens (0 3 * * *)",
         "prompts Lead",
         "A untrust project file, after confirming.",
         "Edit the file in its repository",
@@ -4124,4 +4124,11 @@ fn render_handles_small_and_wide_terminals() {
             .collect::<String>();
         assert_eq!(text.contains("Preview"), w >= 120);
     }
+}
+
+#[test]
+fn search_ignores_case_and_diacritics_as_the_apps_do() {
+    use crate::ui::Folded;
+    assert!("Café Déjà Vu".folded().contains(&"cafe DEJA".folded()));
+    assert!(!"Cafe".folded().contains(&"tea".folded()));
 }

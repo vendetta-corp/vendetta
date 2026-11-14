@@ -217,7 +217,7 @@ def main():
             text = screen()
             for shown in [f'Folder   {folder}', 'State    Waiting for trust',
                           'Lead (lead) · omp · ⚑ manages a team', 'waiting for the file',
-                          'nightly · Every day at 03:00, Europe/Athens (0 3 * * *)', 'prompts Lead',
+                          'nightly · Daily at 03:00, Europe/Athens (0 3 * * *)', 'prompts Lead',
                           'A trust project file', 'Esc close']:
                 assert shown in text, (shown, text)
             show('file info')

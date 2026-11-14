@@ -27,6 +27,7 @@ toml.workspace = true
 tui-term.workspace = true
 muxscope-app-wire = { path = "../../crates/app-wire" }
 muxscope-host = { path = "../../crates/host" }
+muxscope-kit = { path = "../../crates/kit" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-schedule = { path = "../../crates/schedule" }
 muxscope-ui-common = { path = "../../crates/ui-common" }

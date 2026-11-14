@@ -183,15 +183,27 @@ fn typed<R: muxscope_protocol::rpc::Request>(request: R) -> anyhow::Result<(&'st
     Ok((R::METHOD, request.params()?))
 }
 
-/// A run status in words; a sent prompt is not the agent finishing the work.
-fn run_label(status: &str) -> (&str, Color) {
+/// A run status in words, as the apps word it, and its colour; a sent prompt
+/// is not the agent finishing the work.
+fn run_label(status: &str) -> (String, Color) {
+    let color = match status {
+        "succeeded" | "submitted" => GREEN,
+        "failed" => RED,
+        "uncertain" => YELLOW,
+        "suppressed" | "" => MUTED,
+        _ => FG,
+    };
     match status {
-        "succeeded" | "submitted" => ("Prompt sent", GREEN),
-        "suppressed" => ("Skipped", MUTED),
-        "failed" => ("Failed", RED),
-        "uncertain" => ("Outcome unknown", YELLOW),
-        "" => ("Unknown", MUTED),
-        other => (other, FG),
+        "" => ("Unknown".into(), color),
+        status => (muxscope_kit::schedules::run_label(status), color),
+    }
+}
+
+/// A five-field cron in words, as the apps word it; an uncommon one as cron.
+pub(crate) fn cron_words(cron: &str) -> String {
+    match muxscope_kit::files::cron_words(cron) {
+        words if words == "On cron" => format!("cron {cron}"),
+        words => words,
     }
 }
 
@@ -224,7 +236,7 @@ fn timing(schedule: &Schedule) -> String {
         };
     }
     let cron = schedule.cron.as_deref().unwrap_or("invalid timing");
-    let words = muxscope_schedule::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+    let words = cron_words(cron);
     format!(
         "{words} ({})",
         schedule.timezone.as_deref().unwrap_or("UTC")
@@ -984,7 +996,7 @@ impl Manager {
         if record.recovery_needed {
             let last = record.last_outcome.as_ref().map(|outcome| {
                 (
-                    run_label(&outcome.status).0.to_owned(),
+                    run_label(&outcome.status).0,
                     DateTime::from_timestamp_millis(outcome.at_ms).map(when),
                 )
             });
@@ -1108,7 +1120,7 @@ impl Manager {
             None => record
                 .last_outcome
                 .as_ref()
-                .map(|o| run_label(&o.status).0.to_owned())
+                .map(|o| run_label(&o.status).0)
                 .unwrap_or_default(),
         };
         let statuses: Vec<String> = list.iter().map(|(_, r)| status(r)).collect();
@@ -1289,8 +1301,7 @@ impl Manager {
                     match scheduling::next_run(&draft, Utc::now()) {
                         Some(next) => Ok(format!(
                             "{} ({}) · next {}",
-                            muxscope_schedule::describe_cron(&cron)
-                                .unwrap_or_else(|| format!("cron {cron}")),
+                            cron_words(&cron),
                             zone.as_deref().unwrap_or("UTC"),
                             when(next)
                         )),
