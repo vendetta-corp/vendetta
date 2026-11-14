@@ -525,3 +525,34 @@
 .recording.is-cancelling .recording__cancel {
   color: var(--color-accent-2);
 }
+
+/* The message's own photo, named `@Photo N`: a chip in the field and in the sent message, in the accent as iOS draws it. */
+.photo-ref {
+  display: inline;
+  padding: 0 4px;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: color-mix(in oklch, var(--color-accent) 14%, transparent);
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+button.photo-ref {
+  cursor: pointer;
+}
+button.photo-ref:hover {
+  background: color-mix(in oklch, var(--color-accent) 24%, transparent);
+}
+.mention__thumb {
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-tag);
+  object-fit: cover;
+  background: var(--color-paper-3);
+}

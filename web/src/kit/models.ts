@@ -388,10 +388,10 @@ export interface Styled {
 /** An `@Name` an owner message names: the link it opens and where the shown text has it, in UTF-16 offsets. */
 export interface MentionLink {
   name: string;
-  kind: "agent" | "task";
-  /** The agent's conversation key, or the task's ID. */
+  kind: "agent" | "task" | "photo";
+  /** The agent's conversation key, the task's ID, or the photo's place among the message's attachments. */
   id: string;
-  /** `muxscope://conversation/HASH` for an agent's chat, `muxscope://task/ID` for a task. */
+  /** `muxscope://conversation/HASH` for an agent's chat, `muxscope://task/ID` for a task, `muxscope://photo/N` for the message's own photo. */
   link: string;
   at: [number, number][];
 }

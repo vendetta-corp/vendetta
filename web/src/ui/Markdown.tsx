@@ -3,6 +3,7 @@
 import { Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
+import { photoLink } from "../kit/mentions";
 import { type MentionLink, type ToolKind, kindOf } from "../kit/models";
 import { parseReference, webLink } from "../kit/references";
 import { appLink, store, useApp } from "../model/store";
@@ -141,6 +142,14 @@ function Anchor({ href, children, onLink }: { href: string; children: ReactNode;
       >
         {children}
       </a>
+    );
+  }
+  if (photoLink(href)) {
+    // The message's own photo, `@Photo N`: a chip, as in the composer, that opens it.
+    return (
+      <button type="button" className="photo-ref" onClick={(event) => onLink?.(href, event)}>
+        {children}
+      </button>
     );
   }
   const own = appLink(href);

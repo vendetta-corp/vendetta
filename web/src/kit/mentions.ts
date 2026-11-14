@@ -5,8 +5,8 @@ import * as kit from "./rust";
 import type { PersonalTask } from "./tasks";
 
 export interface Mention {
-  kind: "agent" | "task";
-  /** The chat topic or task ID. */
+  kind: "agent" | "task" | "photo";
+  /** The chat topic, the task ID, or a photo's place among the message's attachments, from 1. */
   id: string;
   name: string;
   /** Short qualifiers for the picker: project and provider, or the project. */
@@ -54,4 +54,39 @@ export function queuedShown(text: string): string {
 /** The text to send for an edit of a queued message's shown text: the edit with the references block's lines for the names it still has. */
 export function queuedEdited(queued: string, edited: string): string {
   return kit.mentionEdited(queued, edited);
+}
+
+// MARK: Photo references
+
+/** What the message's Nth attachment, a photo, is named: `Photo N`. */
+export function photoName(number: number): string {
+  return kit.photoName(number);
+}
+
+/** The places, from 1, of the attachments that are photos. */
+export function photoNumbers(attachments: readonly { kind: string }[]): number[] {
+  return attachments.flatMap((a, i) => (a.kind === "photo" ? [i + 1] : []));
+}
+
+/** A photo of the message about to go, for the @ picker. */
+export function photoMention(number: number): Mention {
+  return { kind: "photo", id: String(number), name: photoName(number), details: [] };
+}
+
+/** The message's own photos its text names with `@Photo N`, for the server's references block. */
+export function photoRefs(text: string, attachments: readonly { kind: string }[]): MentionRef[] {
+  const photos = photoNumbers(attachments);
+  if (!photos.length) return [];
+  return [...kit.photoReferences(text, Uint32Array.from(photos))].map((n) => ({ kind: "photo", id: String(n) }));
+}
+
+/** The text once the attachment at `removed` (from 1) is gone: its `@Photo` references dropped, later ones renumbered. */
+export function photoRemoved(text: string, removed: number): string {
+  return kit.photoRemoved(text, removed);
+}
+
+/** The photo number a `muxscope://photo/N` link names. */
+export function photoLink(href: string): number | undefined {
+  const match = /^muxscope:\/\/photo\/([1-9]\d*)$/.exec(href);
+  return match ? Number(match[1]) : undefined;
 }

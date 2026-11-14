@@ -16,6 +16,8 @@ export interface RichFieldHandle {
   /** Replaces the `count` characters before the caret with `text`, as typing would. */
   replaceBefore(count: number, text: string): void;
   format(format: Format): void;
+  /** Draws the content again from its Markdown, keeping the selection, as a just-typed `@Photo N` becomes a chip. */
+  redraw(): void;
   /** The formats the selection is in, for a format bar. */
   active(): Set<Format>;
 }
@@ -195,6 +197,9 @@ export function RichField({
       document.execCommand("insertText", false, text);
     },
     format,
+    redraw() {
+      rewrite((edit) => edit);
+    },
     active() {
       const root = el.current;
       const range = root && selectionIn(root);

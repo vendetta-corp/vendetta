@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { displayName, key as chatKey } from "../kit/chatState";
-import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
+import { type Mention, insertMention, mentionMatches, mentionRefs, photoMention, photoNumbers, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder, type VoiceNote } from "../model/recorder";
@@ -74,13 +74,19 @@ export function attachAll(current: Outgoing[], added: Outgoing[]): Outgoing[] {
   return [...current, ...kept].slice(0, MAX_ATTACHMENTS);
 }
 
-export function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; onRemove: (index: number) => void }) {
+/** Object URLs for the attachments' photos, by place; "" for the rest. */
+function usePhotoUrls(attachments: Outgoing[]): string[] {
   const [urls, setUrls] = useState<string[]>([]);
   useEffect(() => {
     const made = attachments.map((a) => (a.kind === "photo" ? URL.createObjectURL(a.data) : ""));
     setUrls(made);
     return () => made.forEach((u) => u && URL.revokeObjectURL(u));
   }, [attachments]);
+  return urls;
+}
+
+export function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; onRemove: (index: number) => void }) {
+  const urls = usePhotoUrls(attachments);
   return (
     <div className="tray" aria-label="Attachments">
       {attachments.map((a, i) => (
@@ -220,8 +226,8 @@ export function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { r
   );
 }
 
-/** Agents and tasks matching the @ word being typed. */
-function MentionPicker({ term, active, setActive, pick }: { term: string; active: number; setActive: (i: number) => void; pick: (m: Mention) => void }) {
+/** The message's own photos, then agents and tasks, matching the @ word being typed. */
+function MentionPicker({ term, attachments, active, setActive, pick }: { term: string; attachments: Outgoing[]; active: number; setActive: (i: number) => void; pick: (m: Mention) => void }) {
   useApp((s) => s.state);
   useApp((s) => s.history);
   useApp((s) => s.tasks);
@@ -231,7 +237,8 @@ function MentionPicker({ term, active, setActive, pick }: { term: string; active
     if (!store.history) store.refreshHistory();
     if (!store.tasks && !store.tasksLoading && personalHub) store.refreshTasks();
   }, [personalHub]);
-  const matches = mentionMatchesFor(term);
+  const matches = mentionMatchesFor(term, attachments);
+  const urls = usePhotoUrls(attachments);
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
     list.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
@@ -259,7 +266,13 @@ function MentionPicker({ term, active, setActive, pick }: { term: string; active
           onPointerEnter={() => setActive(i)}
           onClick={() => pick(m)}
         >
-          {m.kind === "agent" ? <CircleUser size={16} className="mention__icon" aria-hidden /> : <ListChecks size={16} className="mention__icon" aria-hidden />}
+          {m.kind === "photo" ? (
+            urls[Number(m.id) - 1] ? <img src={urls[Number(m.id) - 1]} alt="" className="mention__thumb" /> : <span className="mention__thumb" aria-hidden />
+          ) : m.kind === "agent" ? (
+            <CircleUser size={16} className="mention__icon" aria-hidden />
+          ) : (
+            <ListChecks size={16} className="mention__icon" aria-hidden />
+          )}
           <span className="mention__name">{m.name}</span>
           {m.details.map((d) => (
             <span key={d} className="mention__detail">
@@ -278,8 +291,10 @@ function current(mentioned: Mention[]): Mention[] {
   return mentioned.map((m) => fresh.find((f) => f.kind === m.kind && f.id === m.id && f.name === m.name) ?? m);
 }
 
-function mentionMatchesFor(term: string): Mention[] {
-  return store.mentions().filter((m) => mentionMatches(m, term)).slice(0, 30);
+/** The message's photos first, by their place among its attachments, then agents and tasks. */
+function mentionMatchesFor(term: string, attachments: Outgoing[]): Mention[] {
+  const photos = photoNumbers(attachments).map(photoMention);
+  return [...photos, ...store.mentions()].filter((m) => mentionMatches(m, term)).slice(0, 30 + photos.length);
 }
 
 /** How long a recording may go on, once a minute or less is left: it is sent when this runs out. */
@@ -461,7 +476,9 @@ export function Composer({
     let same = 0;
     while (same < before.length && same < head.length && before[same] === head[same]) same++;
     field.current?.replaceBefore(before.length - same, head.slice(same));
-    setMentioned((m) => [...m, mention]);
+    // A photo shows as a chip; its reference comes from the text when it goes.
+    if (mention.kind === "photo") field.current?.redraw();
+    else setMentioned((m) => [...m, mention]);
   };
 
   // The agent's slash commands while a command name is typed; not in replies, which refuse them.
@@ -593,7 +610,7 @@ export function Composer({
 
   const send = () => {
     if (!canSend) return;
-    store.send(text, topic, replyTo?.id, attachments, mentionRefs(text, current(mentioned)));
+    store.send(text, topic, replyTo?.id, attachments, [...mentionRefs(text, current(mentioned)), ...photoRefs(text, attachments)]);
     setText("");
     setExpanded(false);
     setMentioned([]);
@@ -641,9 +658,18 @@ export function Composer({
           <Button variant="ghost" size="sm" label="Cancel reply" icon={<X size={15} />} onClick={() => setReplyTo(undefined)} />
         </div>
       )}
-      {term !== undefined && <MentionPicker term={term} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
+      {term !== undefined && <MentionPicker term={term} attachments={attachments} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
       {showsCommands && <CommandPicker matches={commandMatches} loading={!chatCommands || chatCommands.loading} active={highlighted} pick={pickCommand} />}
-      {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={(i) => setAttachments((a) => a.filter((_, j) => j !== i))} />}
+      {attachments.length > 0 && (
+        <AttachmentTray
+          attachments={attachments}
+          onRemove={(i) => {
+            setAttachments((a) => a.filter((_, j) => j !== i));
+            // What the text names as `@Photo N` follows: the removed one goes, later ones move down.
+            setText((t) => photoRemoved(t, i + 1));
+          }}
+        />
+      )}
       {/* Voice mode, a chip above the field, leaving the field its width; while a turn runs it is on the working line. */}
       {!running && !simple && !recording && voiceOn && (
         <div className="modes composer__modes">
@@ -702,7 +728,7 @@ export function Composer({
                   }
                 }
                 if (term !== undefined) {
-                  const count = mentionMatchesFor(term).length;
+                  const count = mentionMatchesFor(term, attachments).length;
                   if (event.key === "Escape") {
                     event.preventDefault();
                     setDismissed(text);
@@ -715,7 +741,7 @@ export function Composer({
                   }
                   if (count && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing))) {
                     event.preventDefault();
-                    pickMention(mentionMatchesFor(term)[Math.min(activeMention, count - 1)]);
+                    pickMention(mentionMatchesFor(term, attachments)[Math.min(activeMention, count - 1)]);
                     return;
                   }
                 }
