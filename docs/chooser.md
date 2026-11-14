@@ -77,7 +77,8 @@ is named with its project. A member of several managers is listed beneath each, 
 filtered out, or exited), it stays where it runs.
 
 Wherever a member is not beneath a manager (history, the overview, the
-HUD, confirmations, or its own tab), `↳` and its managers' names follow its name. A
+HUD, confirmations, or its own tab), `↳` and its managers' names follow its name: the
+first two, then how many more, as `↳ Lead, Docs +1`, as in the apps. A
 long name shortens first; both tags stay. A manager the chooser does not list gives
 no `↳`.
 

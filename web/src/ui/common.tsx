@@ -7,7 +7,7 @@ import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
-import { clip, isManager, memberTags, teamSize } from "../kit/teams";
+import { isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
 import { PROVIDER_LOGOS } from "./providerLogos";
 import { type ReceivedShare, groupTitle } from "../kit/sharing";
@@ -188,11 +188,6 @@ export function ManagerTag({ className, title = "Manager: it has a team", color 
 /** How long a member's reference names its manager; shorter when it names two. */
 const MEMBER_REFERENCE = 18;
 const MEMBER_REFERENCE_OF_TWO = 14;
-/** How many managers a member's reference names before "+N". */
-const MEMBER_NAMED = 2;
-
-/** "A", "A and B", "A, B and C". */
-const spokenList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** Where the last press went down, before a touch screen moves it onto something it can press. */
 let pressedAt: { x: number; y: number } | undefined;
@@ -215,10 +210,8 @@ function onDrawnTag(tag: HTMLElement, point: { x: number; y: number }): boolean 
 export function MemberTag({ tags, also = false, opens = false, member, className, color }: { tags: [string, string][]; also?: boolean; opens?: boolean; member?: string; className?: string; color?: number }) {
   const menu = useMenu();
   const names = tags.map(([, name]) => name);
-  const says = `${also ? "Also managed by" : "Managed by"} ${spokenList(names)}`;
+  const says = memberSpoken(names, also);
   const limit = tags.length > 1 ? MEMBER_REFERENCE_OF_TWO : MEMBER_REFERENCE;
-  const shown = tags.slice(0, MEMBER_NAMED);
-  const more = tags.length - shown.length;
   // One manager's chat at a tap; several from a short list of their names. Inside a row's link, never the row's.
   const open = (event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
     // A press beside the drawn tag, or one a touch screen moved onto it, is the row's.
@@ -241,9 +234,7 @@ export function MemberTag({ tags, also = false, opens = false, member, className
     <>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
       <span className="team-tag__names" aria-hidden>
-        {also && "also "}
-        {shown.map(([, name]) => clip(name, limit)).join(", ")}
-        {more > 0 && ` +${more}`}
+        {memberNames(names, also, limit)}
       </span>
       <span className="visually-hidden">{says}</span>
     </>
