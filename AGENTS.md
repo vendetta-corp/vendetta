@@ -11,7 +11,7 @@ messaging is explicitly configured.
 
 - `src/`: the `muxscope` binary: worker, scheduler, chooser, and CLI. Each file starts with a `//!` line saying what it holds.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something).
-- `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`. `docs/plugins.md` says how to write one.
+- `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `muxscope` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the messaging plugin's app transport.
 - `docs/`: user docs; `docs/dev/`: area rules for flat `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
@@ -35,6 +35,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | agents: discovery, providers, launch, control, CLI, teams, mutes, auto-delete, schedules, webhooks | `docs/dev/agents.md` |
 | people, instances, sharing, machines, providers, `plugins/github` | `docs/dev/people.md` |
 | worker, control socket, plugin supervision, services, `crates/protocol`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
+| plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugin_ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md` |
 
 ## Behavior every change preserves
 

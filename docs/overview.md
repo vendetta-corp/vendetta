@@ -86,3 +86,6 @@ On the web, ←/→ move between lanes and ↑/↓ between cards, Enter opens th
 chat, `/` searches, 1–3 pick an option of a question in focus, and a/d approve or
 deny. On an iPhone the lanes are pages: swipe between them, or tap their
 names; Coming up, at the end of Needs you, lists the next runs and today's tasks.
+
+The Overview comes from the `dashboard` plugin (`[plugins.dashboard]`, in the example
+config). With it off, the web client opens on the chat list and shows no Overview.

@@ -837,6 +837,27 @@ state: {status, account?, detail?, flow?}, actions, offers, items?, confirm_off?
 Settings → **Connections** (Simple and Advanced) lists every provider: icon, name, status
 line, its actions, or its flow, and its items (read-only on a person's devices).
 
+### Plugin UI
+
+Buttons and pages plugins add ([Plugin UI](dev/plugin-ui.md) has the slots, node
+kinds, and how to draw them). `features.plugin_ui` is the layer's version (1); without
+it, show no slots. Nothing here is replayed after a reconnect: open pages again.
+
+- `ui {version, contributions}` follows each `snapshot` or `welcome`, and comes again
+  on change: each contribution `{plugin, id, slot, label, icon?, badge?, home?, modes?,
+  order?, when?, on}`.
+- `ui_open {request, plugin, page}` replies `ui_page {request, plugin, page, rev, title,
+  root, nodes}`, or `{request, plugin, page, gone: true}`; then `ui_patch {plugin, page,
+  rev, set, root?, title?}` while it is open, each `rev` one past the last (`set` maps a
+  key to its new node, or `null` when it goes). Anything else is a gap: open it again. A
+  page that goes sends `ui_page {plugin, page, gone: true}`. `ui_close {plugin, page}`
+  ends its patches.
+- `agent` nodes carry an `OverviewAgent`, its `topic` and `todo` filled in here.
+- `ui_action {request, plugin, page?, node, item?, context?}` replies `ui_action_result
+  {request, ok, notice?, on?, message?}`. `context` is `{topic}` from a chat's menu, a
+  chat of this person's; the plugin gets its conversation too. Show `notice`, follow
+  `on` (a `page` or a `navigate`).
+
 ### Claude login
 
 `claude_login {request}` (admin devices; `admin_only` elsewhere) replies `claude_login_result {request, ok,
@@ -1020,8 +1041,9 @@ person's agent; show the `message` where Delete was chosen. Typing `/delete` in 
 still asks there; apps never send it. Auto-delete removes a conversation the same way,
 with the same `topic_deleted` event.
 
-`overview` (the core's `overview`) replies with the dashboard every client
-shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
+`overview` (the core's `overview`) replies with what the overview holds (the web client
+reads it for project colours; the Overview itself is the dashboard plugin's
+[page](#plugin-ui)): `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
 `{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?,peek?,todo?,schedule?}`,
 `kept`, `ephemeral`, and `deletes_ms` as on a chat, `peek` a live agent's newest prompts, replies, and in-between text, oldest first,
 as `{owner,response,text,ts_ms}` with `text` one plain paragraph, `todo` `{done,total}` a live

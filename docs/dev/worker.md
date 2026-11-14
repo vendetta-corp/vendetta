@@ -12,6 +12,8 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
 - `crates/credentials`: command/env token sources.
+- `src/plugin_ui.rs`: plugin UI (docs/dev/plugin-ui.md): contributions and pages plugins publish, checked and bounded, each page's patches by revision (`muxscope-kit`'s `ui` diffs), and actions to the publishing plugin with its own arguments; `src/plugin_calls.rs` is the call registry it shares with providers' calls.
+- `plugins/dashboard`: the `muxscope-dashboard` plugin: the apps' Overview page from `overview` and `teams` (`page.rs`).
 - `src/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
   and the worker, plugins, the chooser, and agents call (`service_call` → `service_take`/`service_reply`), who may
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
@@ -54,6 +56,10 @@ Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned wo
 plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
 service, `python3 tests/hub_poll.py`, which checks quiet passes leave the hub unread while a scheduled
 reminder still runs on its second, and `cargo test -p muxscope-personal-hub` for its reminders' reconciliation.
+
+Plugin UI or dashboard plugin changes also run `python3 tests/plugin_ui.py`, which has an owned
+worker run the real messaging and dashboard plugins and a scripted one, and a paired device follow a
+fixture agent's card between lanes by patch, run a chat menu action, and see a plugin's end close its page.
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on
