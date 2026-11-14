@@ -97,8 +97,7 @@ test("searches titles, messages, and exited conversations", async ({ page }) => 
 
 test("searches inside a chat and steps between matches", async ({ page }) => {
   await open(page, "#/topic/t4");
-  await page.locator(".chat__scroll").click();
-  await page.keyboard.press("/");
+  await page.getByRole("main").getByRole("button", { name: "Search in chat" }).click();
   await page.getByRole("textbox", { name: "Search in chat" }).fill("checkout");
   await expect(page.locator(".find__count")).toHaveText(/of \d+/);
   await expect(page.locator(".bubble.is-found")).toHaveCount(1);

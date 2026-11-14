@@ -200,9 +200,7 @@ test("offers no voice while Muxscope has no transcription", async ({ page }) => 
   await expect(page.getByRole("menuitem", { name: "Send voice note" })).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: "Voice mode" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  // Alt+M says why instead.
-  await page.keyboard.press("Alt+m");
-  await expect(page.locator(".toast")).toHaveText("Voice is off: Muxscope has no transcription set up.");
+  await expect(page.locator(".sidebar__head").getByRole("button", { name: "Talk to Master" })).toHaveCount(0);
   // Typing still sends.
   await page.getByLabel("Message", { exact: true }).fill("Typed instead");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
