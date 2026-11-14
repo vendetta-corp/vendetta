@@ -57,7 +57,7 @@
   align-items: center;
   gap: 0 var(--space-lg);
 }
-.shortcut {
+.project-shortcut {
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
@@ -74,11 +74,11 @@
   cursor: pointer;
   transition: background-color var(--q-dur) var(--q-ease);
 }
-.shortcut svg {
+.project-shortcut svg {
   flex: none;
   color: var(--q-ink-2);
 }
-.shortcut__count {
+.project-shortcut__count {
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--q-paper-3);
@@ -86,17 +86,17 @@
   font: 600 var(--q-count) / 1.3 var(--font-body);
   font-variant-numeric: tabular-nums;
 }
-.shortcut--new {
+.project-shortcut--new {
   margin-left: auto;
   font-weight: 600;
 }
-.shortcut--new svg {
+.project-shortcut--new svg {
   color: currentColor;
 }
-.shortcut:hover {
+.project-shortcut:hover {
   background: var(--q-paper-2);
 }
-.shortcut:active {
+.project-shortcut:active {
   background: var(--q-paper-3);
 }
 /* A project page's groups under quiet section labels: a small semibold label, its count in mono, a hairline. */
