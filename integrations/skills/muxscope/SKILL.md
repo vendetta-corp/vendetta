@@ -106,6 +106,12 @@ URL. Muxscope attaches it to the chat:
   so, and gives it as `Spoken note: "…"`, transcribed, so read past misheard
   words. The notes are the owner's requests: act on each, change the file, and
   send the new version in your final reply.
+- Page marks: the owner can mark lines and files of a change (see Changes). Their
+  text comes first, then a block starting `Muxscope page marks:` with each
+  numbered mark: what it is on (the change, its revision, and the file), the lines'
+  side and number, the page and node it was on, the marked lines, and the note.
+  Act on each note with new commits on the same change, then run `muxscope diff
+  addressed` for the ones you dealt with, and reply with the change's link.
 - A message from a page starts with `Sent from the Muxscope page "TITLE"
   (/path/to/page.html):` (see the `muxscope-pages` skill).
 - The owner can interrupt your turn from the app, as Escape does, and a turn
@@ -199,6 +205,24 @@ prompt = "Review last week's work."
   its own, such as `manager = "lead"`, is not a manager: the agents it starts
   land outside every team until it adopts them (see *Starting agents in your
   team*). Say so in the brief of any such agent that will start agents.
+
+## Changes
+
+The owner reads your committed work in the apps as changes, without a push or a forge.
+Commit as you go: only committed code is shown.
+
+- Work on a branch of your own, and open a change for each feature or fix:
+  `muxscope diff open "TITLE"` in its work tree (`--base B` when it is not
+  `origin/HEAD`, `main`, or `master`). It follows the branch: every new commit,
+  rebase, or squash is a new revision, and earlier ones stay.
+- `muxscope diff update` reads it now; `muxscope diff show` lists its commits, merged
+  state, and the owner's comments, numbered; `muxscope diff list` your changes
+  (`--team` your members'). `muxscope diff addressed ID N…` marks comments you
+  dealt with; `muxscope diff close ID` closes a change you abandon.
+- Send the change's link instead of a forge link, as a Markdown link with words that
+  say what it is: `[Retry fix, 3 commits](muxscope://page/diff/change-ID)`.
+- Ending a turn with commits on your branch in no change gets you one reminder per
+  tip: open a change or update yours.
 
 ## Plugins' services
 
@@ -317,6 +341,9 @@ Tell each member in its brief: end a turn only with a finished report, a blocker
 question (see In a team).
 Keep one todo item per owner request and per delegated task, marked in progress or done
 as members report.
+Make members keep changes (see Changes): each feature on its own branch with an open
+change, kept current, and its link in the report. Before you report, check
+`muxscope diff list --team` and send the owner change links, not forge links.
 Giving an existing member new work, rename it to match (`muxscope agent rename KEY "NAME"`),
 so the owner reads what each agent does now.
 
