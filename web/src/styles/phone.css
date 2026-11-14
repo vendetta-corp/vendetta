@@ -6,6 +6,18 @@
 
 /* Safari zooms the page into a field whose text is under 16px when it takes the caret. */
 @media (pointer: coarse) {
+  /* The working line: its words and a little room, the 44 pixels a finger needs; Voice a bare icon that size. */
+  .working__line,
+  .working__toggle {
+    min-height: 44px;
+  }
+  .working .modes .btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
   input:not([type="checkbox"]):not([type="range"]):not([type="radio"]),
   select,
   textarea {
