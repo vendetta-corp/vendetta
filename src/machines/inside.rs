@@ -1,6 +1,6 @@
 //! What a machine's own worker does that the host's never does: it loads the
 //! images and pages its agents name, so the host never opens a path of the
-//! machine's. Messaging's rules and bounds apply unchanged.
+//! machine's. The bounds are a local agent's.
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
@@ -11,7 +11,7 @@ use std::{collections::HashSet, path::Path};
 const MAX_TOTAL: usize = 16 * 1024 * 1024;
 /// The most a reply may attach.
 const MAX_IMAGES: usize = 10;
-/// The most a page may weigh, as messaging's own.
+/// The most a page may weigh, as a local agent's.
 const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Whether this worker runs in a machine.
@@ -26,7 +26,7 @@ fn encoded(image: &muxscope_media::Image) -> MessageImage {
     }
 }
 
-/// The images a reply names, loaded as messaging would: at most ten after
+/// The images a reply names, loaded as a local agent's are: at most ten after
 /// its native ones, 8 MiB each and 16 MiB together, each validated.
 pub fn load_references(
     references: &[String],
@@ -85,7 +85,7 @@ const PHOTO_LIFETIME: std::time::Duration = std::time::Duration::from_secs(24 * 
 const MAX_PHOTOS: usize = 256;
 
 /// A prompt delivering images to a provider with no native image input, as
-/// messaging does for a local agent: each image a private file in this
+/// a local agent gets them: each image a private file in this
 /// machine, kept 24 hours, named in the prompt.
 pub fn photo_prompt(images: &[muxscope_media::Image], text: &str) -> Result<String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};

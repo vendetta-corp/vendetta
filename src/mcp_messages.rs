@@ -1766,7 +1766,7 @@ fn scan(
 const CALL_LOOKBACK_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Whether a tool result answers a call that read one of the owner's own
-/// uploads, which messaging keeps beside its state as `messaging-*.media`.
+/// uploads, which a plugin keeps beside its checkpoint as a `*.media` folder.
 /// The call is found by ID in a bounded window before the result; one that
 /// cannot be found counts as not an upload.
 fn reads_owner_upload(

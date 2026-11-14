@@ -3766,7 +3766,7 @@ fn final_inline_image_only_advances_once_and_private_images_are_never_resolved()
 fn images_read_back_from_owner_uploads_are_recognized_by_their_call() {
     let dir = crate::test_support::tempdir().unwrap();
     let notifications = dir.path().join("notifications");
-    let media = notifications.join("messaging-app-native-owner.media");
+    let media = notifications.join("chats-owner.media");
     fs::create_dir_all(&media).unwrap();
     let upload = media.join("image-1.jpg");
     let other = dir.path().join("chart.png");

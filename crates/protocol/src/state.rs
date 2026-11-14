@@ -57,7 +57,7 @@ fn state_root(state: Option<OsString>, home: Option<OsString>) -> PathBuf {
         .join("muxscope")
 }
 
-/// Where the notification worker, messaging checkpoints, and deletion
+/// Where the notification worker, plugins' checkpoints, and deletion
 /// requests live.
 pub fn notifications_directory() -> PathBuf {
     state_directory().join("notifications")

@@ -2728,7 +2728,7 @@ impl Control {
             return Ok(json!({"id":id,"submitted":false,"rejected":true}));
         }
         // In a machine, a provider with no native images gets them as files
-        // here, as messaging gives a local agent: the host has no path in it.
+        // written here, as a local agent gets them: the host has no path in it.
         if crate::machines::inside::inside() && !agent.provider.has_native_images() {
             let prompt = crate::machines::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
@@ -2761,7 +2761,7 @@ impl Control {
             "Tmux server changed during session discovery"
         );
         // Match a newly opened chooser's history, grouping each project at its
-        // highest-ranked agent. Terminal activity alone misses messaging use.
+        // highest-ranked agent. Terminal activity alone misses use from chats and the apps.
         let mut ranks = HashMap::new();
         for (rank, entry) in history::refresh(&panes, &self.unplaced, usize::MAX)
             .into_iter()

@@ -501,7 +501,7 @@ mod tests {
         let confirmed = topics_from(&entry, &source).unwrap();
         assert_eq!(confirmed.len(), 1);
         prepare_from(&directory, &[(entry.clone(), confirmed)], &source).unwrap();
-        // The messaging plugin reads it as the authority to delete the machine conversation's chat.
+        // A plugin with chats reads it as the authority to delete the machine conversation's chat.
         let listed = list(&directory).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].process_key, process(&entry));
