@@ -90,7 +90,7 @@ impl Backend for Tmux {
     fn input(&self, pin: &Pin, what: &Input) -> Result<()> {
         let target = input::Target::new(pin)?;
         match what {
-            Input::Key(key) => target.key(self, key.to_event().context("Unknown key")?),
+            Input::Key(key) => target.key(self, key),
             Input::Paste(text) => target.paste(self, text),
             Input::Submit(text) => target.submit(self, text),
         }
@@ -209,10 +209,7 @@ impl Backend for Tmux {
 
     fn press(&self, pane: &str, key: &KeyPress) -> Result<()> {
         ensure!(exact_id(pane, '%'), "Invalid pane");
-        let keys = key
-            .to_event()
-            .and_then(input::encode)
-            .context("Unknown key")?;
+        let keys = input::encode(key).context("Unknown key")?;
         let mut args = vec!["send-keys", "-t", pane];
         args.extend(keys.split_whitespace());
         self.call(&args)?;
