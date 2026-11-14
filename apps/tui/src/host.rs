@@ -26,6 +26,43 @@ pub(crate) fn hosts(socket: PathBuf) -> Hosts {
     )
 }
 
+/// A terminal's key event as any host types it; `None` for a key no
+/// terminal can be sent.
+pub(crate) fn key_press(event: crossterm::event::KeyEvent) -> Option<KeyPress> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let modifiers = event.modifiers;
+    if modifiers.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
+        return None;
+    }
+    let key = match event.code {
+        KeyCode::Char(character) => character.to_string(),
+        KeyCode::Enter => "enter".into(),
+        KeyCode::Backspace => "backspace".into(),
+        KeyCode::Left => "left".into(),
+        KeyCode::Right => "right".into(),
+        KeyCode::Up => "up".into(),
+        KeyCode::Down => "down".into(),
+        KeyCode::Home => "home".into(),
+        KeyCode::End => "end".into(),
+        KeyCode::PageUp => "page_up".into(),
+        KeyCode::PageDown => "page_down".into(),
+        KeyCode::Tab => "tab".into(),
+        KeyCode::BackTab => "backtab".into(),
+        KeyCode::Delete => "delete".into(),
+        KeyCode::Insert => "insert".into(),
+        KeyCode::F(number) => format!("f{number}"),
+        KeyCode::Esc => "escape".into(),
+        KeyCode::Null => "null".into(),
+        _ => return None,
+    };
+    Some(KeyPress {
+        key,
+        ctrl: modifiers.contains(KeyModifiers::CONTROL),
+        alt: modifiers.contains(KeyModifiers::ALT),
+        shift: modifiers.contains(KeyModifiers::SHIFT),
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -68,5 +105,25 @@ pub(crate) mod tests {
                 agents: vec![],
             })
             .collect()
+    }
+
+    #[test]
+    fn a_terminals_keys_name_what_the_hosts_type() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let press = |code, modifiers| key_press(KeyEvent::new(code, modifiers)).unwrap();
+        assert_eq!(
+            press(KeyCode::Char('a'), KeyModifiers::CONTROL),
+            KeyPress::ctrl('a')
+        );
+        assert_eq!(press(KeyCode::Char('界'), KeyModifiers::NONE).key, "界");
+        let left = press(KeyCode::Left, KeyModifiers::ALT | KeyModifiers::CONTROL);
+        assert_eq!(
+            (left.key.as_str(), left.ctrl, left.alt, left.shift),
+            ("left", true, true, false)
+        );
+        assert_eq!(press(KeyCode::F(12), KeyModifiers::NONE).key, "f12");
+        assert!(press(KeyCode::BackTab, KeyModifiers::SHIFT).shift);
+        assert!(key_press(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::SUPER)).is_none());
+        assert!(key_press(KeyEvent::new(KeyCode::CapsLock, KeyModifiers::NONE)).is_none());
     }
 }

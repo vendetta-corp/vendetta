@@ -643,7 +643,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         app.interaction = None;
                         continue;
                     }
-                    Event::Key(key) => match KeyPress::from_event(*key) {
+                    Event::Key(key) => match crate::host::key_press(*key) {
                         Some(key) => hosts.type_into(target, &Typed::Key(key)),
                         None => Ok(()),
                     },

@@ -1,7 +1,7 @@
 //! Typed input pinned to one pane's exact process.
 use crate::{TerminalRef, Tmux};
-use anyhow::{Result, ensure};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use anyhow::{Context, Result, ensure};
+use muxscope_host::KeyPress;
 use muxscope_protocol::process::process_start;
 use std::{
     io::Write,
@@ -70,11 +70,9 @@ impl Target {
         Ok(())
     }
 
-    pub fn key(&self, tmux: &Tmux, key: KeyEvent) -> Result<()> {
-        if let Some(keys) = encode(key) {
-            self.guarded(tmux, &format!("send-keys -t {} {keys}", self.pane))?;
-        }
-        Ok(())
+    pub fn key(&self, tmux: &Tmux, key: &KeyPress) -> Result<()> {
+        let keys = encode(key).context("Unknown key")?;
+        self.guarded(tmux, &format!("send-keys -t {} {keys}", self.pane))
     }
 
     pub fn paste(&self, tmux: &Tmux, text: &str) -> Result<()> {
@@ -166,20 +164,18 @@ impl Target {
     }
 }
 
-pub(crate) fn encode(key: KeyEvent) -> Option<String> {
-    let mut modifiers = key.modifiers;
-    if modifiers.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
-        return None;
-    }
-    if let KeyCode::Char(mut ch) = key.code {
-        if modifiers.contains(KeyModifiers::SHIFT) {
+/// A key's `send-keys` arguments; `None` for a name that names no key.
+pub(crate) fn encode(key: &KeyPress) -> Option<String> {
+    let mut characters = key.key.chars();
+    if let (Some(mut ch), None) = (characters.next(), characters.next()) {
+        if key.shift {
             ch = ch.to_ascii_uppercase();
         }
         let mut bytes = vec![];
-        if modifiers.contains(KeyModifiers::ALT) {
+        if key.alt {
             bytes.push(0x1b);
         }
-        if modifiers.contains(KeyModifiers::CONTROL) {
+        if key.ctrl {
             let ch = ch.to_ascii_uppercase();
             bytes.push(match ch {
                 ' ' | '2' => 0,
@@ -206,46 +202,37 @@ pub(crate) fn encode(key: KeyEvent) -> Option<String> {
                 .join(" ")
         ));
     }
-    let name = match key.code {
-        KeyCode::Enter => "Enter".into(),
-        KeyCode::Backspace => "BSpace".into(),
-        KeyCode::Left => "Left".into(),
-        KeyCode::Right => "Right".into(),
-        KeyCode::Up => "Up".into(),
-        KeyCode::Down => "Down".into(),
-        KeyCode::Home => "Home".into(),
-        KeyCode::End => "End".into(),
-        KeyCode::PageUp => "PPage".into(),
-        KeyCode::PageDown => "NPage".into(),
-        KeyCode::Tab => "Tab".into(),
-        KeyCode::BackTab => {
-            modifiers.remove(KeyModifiers::SHIFT);
+    let mut shift = key.shift;
+    let name = match key.key.as_str() {
+        "enter" => "Enter".into(),
+        "backspace" => "BSpace".into(),
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "page_up" => "PPage".into(),
+        "page_down" => "NPage".into(),
+        "tab" => "Tab".into(),
+        "backtab" => {
+            shift = false;
             "BTab".into()
         }
-        KeyCode::Delete => "DC".into(),
-        KeyCode::Insert => "IC".into(),
-        KeyCode::F(n) => format!("F{n}"),
-        KeyCode::Esc => "Escape".into(),
-        KeyCode::Null => return Some("-H 00".into()),
-        _ => return None,
+        "delete" => "DC".into(),
+        "insert" => "IC".into(),
+        "escape" => "Escape".into(),
+        "null" => return Some("-H 00".into()),
+        name => {
+            let number: u8 = name.strip_prefix('f')?.parse().ok()?;
+            format!("F{number}")
+        }
     };
     Some(format!(
         "{}{}{}{name}",
-        if modifiers.contains(KeyModifiers::CONTROL) {
-            "C-"
-        } else {
-            ""
-        },
-        if modifiers.contains(KeyModifiers::ALT) {
-            "M-"
-        } else {
-            ""
-        },
-        if modifiers.contains(KeyModifiers::SHIFT) {
-            "S-"
-        } else {
-            ""
-        }
+        if key.ctrl { "C-" } else { "" },
+        if key.alt { "M-" } else { "" },
+        if shift { "S-" } else { "" }
     ))
 }
 
@@ -254,12 +241,24 @@ mod tests {
     use super::*;
     #[test]
     fn encodes_literal_input_and_keeps_terminal_key_semantics() {
-        let key = |code, mods| encode(KeyEvent::new(code, mods)).unwrap();
-        assert_eq!(key(KeyCode::Char(';'), KeyModifiers::NONE), "-H 3b");
-        assert_eq!(key(KeyCode::Char('界'), KeyModifiers::NONE), "-H e7 95 8c");
-        assert_eq!(key(KeyCode::Char('c'), KeyModifiers::CONTROL), "-H 03");
-        assert_eq!(key(KeyCode::Char('q'), KeyModifiers::ALT), "-H 1b 71");
-        assert_eq!(key(KeyCode::Enter, KeyModifiers::SHIFT), "S-Enter");
-        assert_eq!(key(KeyCode::Left, KeyModifiers::CONTROL), "C-Left");
+        let key = |name: &str, ctrl, alt, shift| {
+            encode(&KeyPress {
+                key: name.into(),
+                ctrl,
+                alt,
+                shift,
+            })
+        };
+        assert_eq!(key(";", false, false, false).unwrap(), "-H 3b");
+        assert_eq!(key("界", false, false, false).unwrap(), "-H e7 95 8c");
+        assert_eq!(key("c", true, false, false).unwrap(), "-H 03");
+        assert_eq!(key("q", false, true, false).unwrap(), "-H 1b 71");
+        assert_eq!(key("a", false, false, true).unwrap(), "-H 41");
+        assert_eq!(key("enter", false, false, true).unwrap(), "S-Enter");
+        assert_eq!(key("left", true, false, false).unwrap(), "C-Left");
+        assert_eq!(key("backtab", false, false, true).unwrap(), "BTab");
+        assert_eq!(key("f12", false, false, false).unwrap(), "F12");
+        assert_eq!(key("null", false, false, false).unwrap(), "-H 00");
+        assert_eq!(key("hyper", false, false, false), None);
     }
 }

@@ -7,7 +7,6 @@ use crate::{
     mcp_messages,
 };
 use anyhow::{Context, Result, bail, ensure};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
 use muxscope_protocol::rpc::Id;
 use serde::Serialize;

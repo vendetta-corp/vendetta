@@ -4,7 +4,7 @@ use crate::{
     chooser_layout::Panel,
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
-    host::{Hosts, KeyPress, Pane, Pin, TerminalRef, Typed},
+    host::{Hosts, Pane, Pin, TerminalRef, Typed},
     keys::Action,
     preview::{Preview, Scroll},
 };

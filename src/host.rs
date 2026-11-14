@@ -12,7 +12,6 @@ use crate::{
     master_start::{Guard, Receipt},
 };
 use anyhow::Result;
-use crossterm::event::KeyEvent;
 use muxscope_host::{Backend, client};
 use muxscope_protocol::Provider;
 use std::{
@@ -32,7 +31,7 @@ pub(crate) type Pane = muxscope_host::Pane<Agent>;
 /// process still owns the pane before anything is typed.
 pub(crate) trait Input {
     fn submit(&self, text: &str) -> Result<()>;
-    fn key(&self, key: KeyEvent) -> Result<()>;
+    fn key(&self, key: KeyPress) -> Result<()>;
 }
 
 /// The hosts of `socket`, or of the tmux server this process runs in.
@@ -315,11 +314,8 @@ impl Input for PinnedPane {
             .type_into(&self.pin, &Typed::Submit(text.to_owned()))
     }
 
-    fn key(&self, key: KeyEvent) -> Result<()> {
-        if let Some(key) = KeyPress::from_event(key) {
-            self.hosts.type_into(&self.pin, &Typed::Key(key))?;
-        }
-        Ok(())
+    fn key(&self, key: KeyPress) -> Result<()> {
+        self.hosts.type_into(&self.pin, &Typed::Key(key))
     }
 }
 

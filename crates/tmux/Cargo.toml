@@ -8,7 +8,6 @@ license = "AGPL-3.0-only"
 [dependencies]
 libc.workspace = true
 anyhow.workspace = true
-crossterm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 muxscope-host = { path = "../host" }
