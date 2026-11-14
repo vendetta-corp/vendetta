@@ -15,6 +15,7 @@ mod fold_tables;
 mod json;
 pub mod markdown;
 pub mod marks;
+pub mod live;
 pub mod mentions;
 pub mod models;
 pub mod names;
