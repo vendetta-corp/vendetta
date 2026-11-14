@@ -13,7 +13,6 @@ struct PeopleView: View {
     @State private var newName = ""
     @State private var removal: PersonRemoval?
     @State private var machine: MachineFor?
-    @State private var updateJob: String?
 
     struct PairingFor: Identifiable {
         var name: String

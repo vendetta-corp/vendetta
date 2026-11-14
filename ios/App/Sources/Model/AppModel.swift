@@ -306,7 +306,6 @@ final class AppModel {
     var history: [HistoryEntry] = []
     var historyError: String?
     var overview: Overview?
-    var overviewError: String?
     /// Needs-you cards answered in place, by card key, until the page moves
     /// them on or the answer turns out not taken.
     var answered: [String: DashboardAnswer] = [:]

@@ -35,13 +35,10 @@ extension AppModel {
         case .done(let value):
             if let parsed = Overview.parse(value) {
                 if parsed != overview { withAnimation(.dashboardMove) { overview = parsed } }
-                overviewError = nil
                 settleAnswers()
-            } else {
-                overviewError = "The server sent an overview this app cannot read"
             }
-        case .failed(let message), .uncertain(let message):
-            overviewError = message
+        case .failed, .uncertain:
+            break
         }
     }
 

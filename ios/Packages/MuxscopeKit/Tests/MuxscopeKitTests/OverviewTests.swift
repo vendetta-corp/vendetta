@@ -18,13 +18,10 @@ final class OverviewTests: XCTestCase {
         ]
     }
 
-    func testParsesTheServersOverviewAndSumsItUp() throws {
+    func testParsesTheServersOverview() throws {
         XCTAssertNil(Overview.parse(["attention": []]))
         let full = try XCTUnwrap(Overview.parse(overview(attention: [agent("question"), agent("approval")], running: [])))
         XCTAssertEqual(full.wire.attention[1].state, .approval)
-        XCTAssertEqual(full.headline, "2 agents need you")
-        XCTAssertEqual(Overview.parse(overview(attention: [], running: [agent("running")]))?.headline, "Agents at work")
-        XCTAssertEqual(Overview.parse(overview(attention: [], running: []))?.headline, "All quiet")
         XCTAssertNil(full.wire.attention[0].peek)
         let working: JSON = [
             "id": "w", "title": "W", "provider": "codex", "project": "p", "state": "running", "detail": "",

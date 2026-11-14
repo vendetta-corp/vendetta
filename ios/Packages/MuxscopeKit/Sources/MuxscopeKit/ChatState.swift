@@ -166,7 +166,6 @@ public struct SearchHit: Equatable, Sendable, Identifiable {
 /// its own takes a copy of the engine first, so copies stay values.
 public struct ChatState: Codable, Equatable, Sendable {
     public static let rootKey = ""
-    public static let maxMessages = 1500
 
     public var epoch = ""
     public var seq: UInt64 = 0

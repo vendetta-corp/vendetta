@@ -1234,28 +1234,6 @@ extension ChatAction {
         case .delete: "trash"
         }
     }
-
-    /// A chat's menu as UIKit shows it: the same sections, items, and guards
-    /// as `ChatActions`, each choice handed to `choose`.
-    @MainActor
-    static func uiMenu(
-        for topic: Topic, title: String, interrupt: Bool, pinned: Bool, interrupting: Bool, open: Bool = false,
-        voice: Bool = true, unread: Bool = false, choose: @escaping (ChatAction) -> Void
-    ) -> UIMenu {
-        UIMenu(
-            title: title,
-            children: menu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice, unread: unread).map { section in
-                UIMenu(
-                    options: .displayInline,
-                    children: section.map { action in
-                        var attributes: UIMenuElement.Attributes = action.destructive ? [.destructive] : []
-                        if !enabled(action, topic: topic, interrupting: interrupting) { attributes.insert(.disabled) }
-                        return UIAction(title: action.title(for: topic, under: nil, in: [:]), image: UIImage(systemName: action.symbol), attributes: attributes) { _ in
-                            choose(action)
-                        }
-                    })
-            })
-    }
 }
 
 /// A chat's actions wherever it is listed: swipe left to delete, stop, pin, or
@@ -2547,50 +2525,9 @@ struct PendingAgentRow: View {
     }
 }
 
-struct StateBadge: View {
-    var state: AgentState
-    var icon: String?
-    var size: CGFloat = 34
-
-    var body: some View {
-        ZStack {
-            Circle().fill(state.color.opacity(0.16))
-            if state == .starting && icon == nil {
-                Spinner(color: state.color, lineWidth: max(2, size * 0.06)).padding(size * 0.28)
-            } else {
-                Image(systemName: icon ?? state.symbol)
-                    .font(.system(size: size * 0.45, weight: .semibold))
-                    .foregroundStyle(state.color)
-                    .symbolEffect(.pulse, options: .repeating, isActive: state == .running || state == .approval)
-            }
-            if icon != nil {
-                Circle()
-                    .fill(state.color)
-                    .frame(width: size * 0.3, height: size * 0.3)
-                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
-                    .offset(x: size * 0.36, y: size * 0.36)
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityLabel(state.label)
-    }
-}
-
 extension AgentState {
     /// The web client's and the terminal chooser's colour for the state (`Quiet.tone`).
     @MainActor var color: Color { tone }
-
-    var symbol: String {
-        switch self {
-        case .running: return "bolt.fill"
-        case .idle: return "checkmark"
-        case .question: return "questionmark"
-        case .approval: return "hand.raised.fill"
-        case .starting: return "hourglass"
-        case .unknown: return "circle.dotted"
-        case .exited: return "stop.fill"
-        }
-    }
 }
 
 /// What the home screen's message search runs for.
