@@ -53,6 +53,9 @@ for key in sorted(secrets):
     if identity.get("share_profile"):
         with open(os.path.join(d, "share.mobileprovision"), "wb") as f:
             f.write(base64.b64decode(identity["share_profile"]))
+    if identity.get("widget_profile"):
+        with open(os.path.join(d, "widget.mobileprovision"), "wb") as f:
+            f.write(base64.b64decode(identity["widget_profile"]))
     if identity.get("display_name"):
         with open(os.path.join(d, "display_name"), "w") as f:
             f.write(identity["display_name"])
@@ -98,6 +101,9 @@ for file, data in (("adhoc.p12", base64.b64decode(identity["p12"])),
 if identity.get("share_profile"):
     with open(os.path.join(d, "share.mobileprovision"), "wb") as f:
         f.write(base64.b64decode(identity["share_profile"]))
+if identity.get("widget_profile"):
+    with open(os.path.join(d, "widget.mobileprovision"), "wb") as f:
+        f.write(base64.b64decode(identity["widget_profile"]))
 with open(os.path.join(d, "env"), "w") as f:
     f.write(f"ASC_KEY_ID={key['key_id']}\nASC_ISSUER_ID={key['issuer_id']}\n")
 EOF
