@@ -84,7 +84,8 @@ def main():
         for name in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE', 'NO_COLOR'):
             env.pop(name, None)
         worker_config = config_home / 'muxscope/config.toml'
-        worker_config.write_text(owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "omp"\n')
+        worker_config.write_text(owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "omp"\n'
+                                 '[plugins.dashboard]\n')
 
         def tmux(*args):
             return subprocess.check_output(['tmux', '-S', socket, *args], env=env, text=True,
@@ -177,13 +178,13 @@ def main():
             show('projects view, untrusted file')
             print('PASS an untrusted file marks its project and the preview says why')
 
-            # The overview lists the file among what needs the owner, and
-            # Enter there shows its info.
+            # The dashboard's page lists the file among what needs the owner,
+            # and Enter on its notice shows its info.
             key('w')
-            wait_for(lambda: 'Project files' in screen() and 'shop · muxscope.toml' in screen(),
+            wait_for(lambda: 'muxscope.toml waits for you to trust its folder' in screen(),
                      'the overview did not list the project file')
             show('overview, a file waiting for trust')
-            key('g')
+            key('Home')
             key('Enter')
             wait_for(lambda: "shop's muxscope.toml" in screen() and 'Folder' in screen(),
                      'Enter in the overview did not show the file')

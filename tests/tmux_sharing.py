@@ -14,7 +14,7 @@ Checks: the received project's own row with the sharer; the agent's mark and
 preview header; its screen through the link; refusals of what the sharer keeps,
 each a sentence, with nothing sent; a refusal from the sharer shown as its
 sentence, then a resume and a new agent sent to the sharer; the
-sender label on a prompt in the overview; a stopped machine; and the sharer's
+sender label on a prompt in the overview's card; a stopped machine; and the sharer's
 Muxscope going away. Nothing of the user's is touched.
 
 Usage: tests/tmux_sharing.py [--binary target/release/muxscope] [--keep]
@@ -226,7 +226,7 @@ def main():
     (scratch / 'state').chmod(0o700)
     tmux_socket = runtime_dir / 'tmux.sock'
     config = scratch / 'config.toml'
-    config.write_text(owned_worker.tmux_table(tmux_socket))
+    config.write_text(owned_worker.tmux_table(tmux_socket) + '[plugins.dashboard]\n')
     chooser_config = scratch / 'chooser.toml'
     chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     people = People(scratch, binary, env, config)
@@ -399,9 +399,9 @@ def main():
             press('w')
             shown(lambda s: 'Carol: Buy milk too' in s and 'Muxscope: from' not in s,
                   'the overview to label the prompt with its sender')
-            shown(lambda s: 'groceries ⇄ Georgi' in s and 'Shopping list' in s,
-                  'the board to show the shared project as its own frame')
-            print('PASS the overview names who sent a prompt; the board frames the shared project apart')
+            shown(lambda s: 'groceries' in s and 'Shopping list' in s,
+                  "the dashboard's card to name the shared agent and its project")
+            print("PASS the overview names who sent a prompt on the shared agent's card")
             close_chooser()
 
             # A stopped machine, then the sharer gone.
