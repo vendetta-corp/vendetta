@@ -95,8 +95,8 @@ Each agent is a chat with its live state and replies as they stream. You get que
 cards, voice notes, the agent's photos, videos, and audio files (mark places and moments on them
 with notes the agent gets, typed or spoken, and suggest changes to a video's narration and
 on-screen text tracks), read-aloud, a queue for after the agent's turn, your tasks, and your schedules. A prompt the agent got anywhere else shows there too. Agents can
-answer with interactive pages that open inside the chat, and sound alerts and timers on
-your devices.
+answer with interactive pages that open inside the chat, sound alerts and timers on
+your devices, and show what they are doing on the iPhone's lock screen as Live Activities.
 
 ![The web client: a transcript of a running agent with its working line and the chat list](docs/images/web-chat.png)
 
