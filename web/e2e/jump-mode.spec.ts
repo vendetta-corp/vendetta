@@ -16,7 +16,7 @@ test.describe("on a computer", () => {
     await page.keyboard.press("Alt+g");
     await expect(chipOn(page, '.nav-item[data-jump="calendar"]')).toHaveText("C");
     await expect(chipOn(page, '.nav-item[data-jump="tasks"]')).toHaveText("T");
-    await expect(chipOn(page, '.sidebar__views [role="radio"]:text("History")')).toHaveText("H");
+    await expect(page.locator(".history-hint.jump-hint")).toHaveText("H");
     await expect(chipOn(page, '.row__link[data-jump="master"]')).toHaveText("M");
     // Nothing was typed into the box.
     await expect(page.locator(".chat .composer__field")).toHaveText("");
@@ -135,7 +135,14 @@ test.describe("on a computer", () => {
     await page.keyboard.press("Alt+g");
     await expect(reset).toHaveAttribute("data-jump-label", /^[0-9]{1,2}$/);
     const key = (await reset.getAttribute("data-jump-label"))!;
-    await expect(page.locator(`.jump-layer .jump-hint[data-jump="${key}"]`)).toBeVisible();
+    const chip = page.locator(`.jump-layer .jump-hint[data-jump="${key}"]`);
+    await expect(chip).toBeVisible();
+    // Where a hint would go on a button: a caption beneath it, centred.
+    await expect(async () => {
+      const [c, b] = [(await chip.boundingBox())!, (await reset.boundingBox())!];
+      expect(Math.abs(c.x + c.width / 2 - (b.x + b.width / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs(c.y - (b.y + b.height - 3))).toBeLessThanOrEqual(1);
+    }).toPass({ timeout: 3000 });
     for (const k of key) await page.keyboard.press(k);
     await expect(page.getByRole("region", { name: "Shortcuts" }).locator('[data-action="leader"]')).toContainText("Press the keys");
     await page.keyboard.press("Escape");
