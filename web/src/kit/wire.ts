@@ -1036,6 +1036,11 @@ export interface Features {
 	 * Master's own row stands for it. Absent without a Master.
 	 */
 	master_project?: string;
+	/**
+	 * The plugin UI layer's version (slots and plugin pages,
+	 * docs/dev/plugin-ui.md); absent from a server without it.
+	 */
+	plugin_ui?: number;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */

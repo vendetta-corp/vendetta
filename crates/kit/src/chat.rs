@@ -38,6 +38,8 @@ pub struct Features {
     pub providers_version: u32,
     /// The project the Master runs in, which the lists show as no project.
     pub master_project: Option<String>,
+    /// The plugin UI layer's version; 0 when the server has none.
+    pub plugin_ui_version: u32,
 }
 
 impl Features {
@@ -53,6 +55,7 @@ impl Features {
         self.admin = features.admin;
         self.providers_version = features.providers.unwrap_or(0);
         self.master_project = features.master_project;
+        self.plugin_ui_version = features.plugin_ui.unwrap_or(0);
     }
 }
 
@@ -1203,6 +1206,7 @@ impl Chat {
         state.format = FORMAT;
         state.features.admin = false;
         state.features.providers_version = 0;
+        state.features.plugin_ui_version = 0;
         for topic in state.topics.values_mut() {
             topic.tools.clear();
             topic.reload_pending = false;
