@@ -70,6 +70,10 @@ pub struct PlanSelection {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlannedSelection {
     pub plan: crate::deletion::Deletion,
+    /// Where each of the plan's topics and chats lives and its name, for
+    /// showing it; the plan alone goes back.
+    #[serde(default)]
+    pub places: Vec<(crate::TopicRef, crate::deletion::Place)>,
 }
 
 impl Request for PlanSelection {
