@@ -12,6 +12,8 @@ const blobIndex = createStore("muxscope-blob-index", "index");
 /** What only this browser has: uploads not yet sent and voice notes kept until Muxscope accepts them. Never bounded. */
 const outboxStore = createStore("muxscope-outbox", "blobs");
 const narrationStore = createStore("muxscope-narration", "audio");
+/** Each chat's unsent attachments, by chat, as its draft keeps them: only on this device. */
+const draftStore = createStore("muxscope-drafts", "attachments");
 
 export interface StoredCredentials {
   server: string;
@@ -87,6 +89,49 @@ export const keptVoice = {
       // The audio is still in the blob store; only its bound is lost.
     }
   },
+};
+
+/** An attachment of a chat's draft, as this device keeps it: its bytes and what they are. */
+export interface DraftAttachment {
+  kind: "photo" | "voice" | "document" | "video";
+  mime: string;
+  data: Blob;
+  fileName?: string;
+  duration?: number;
+}
+
+const isDraftAttachment = (a: unknown): a is DraftAttachment => {
+  const d = a as DraftAttachment | null;
+  return !!d && typeof d.kind === "string" && typeof d.mime === "string" && d.data instanceof Blob;
+};
+
+/** What a draft's attachments are, for the chat list: "Photo", "3 photos", "Video", "2 files". */
+export function draftAttachmentsLabel(kinds: DraftAttachment["kind"][]): string | undefined {
+  if (!kinds.length) return undefined;
+  const one = kinds.every((k) => k === kinds[0]) ? kinds[0] : undefined;
+  const [single, plural] = one === "photo" ? ["Photo", "photos"] : one === "video" ? ["Video", "videos"] : one === "voice" ? ["Voice note", "voice notes"] : one === "document" ? ["File", "files"] : ["Attachment", "attachments"];
+  return kinds.length === 1 ? single : `${kinds.length} ${plural}`;
+}
+
+/** Each chat's draft attachments, never sent anywhere until the message is. */
+export const draftAttachments = {
+  async load(chat: string): Promise<DraftAttachment[]> {
+    try {
+      const saved: unknown = await get(chat, draftStore);
+      return Array.isArray(saved) ? saved.filter(isDraftAttachment) : [];
+    } catch {
+      return [];
+    }
+  },
+  async save(chat: string, list: DraftAttachment[]) {
+    try {
+      if (list.length) await set(chat, list.map(({ kind, mime, data, fileName, duration }) => ({ kind, mime, data, fileName, duration })), draftStore);
+      else await del(chat, draftStore);
+    } catch {
+      // Storage refused: the draft keeps its attachments for this visit only.
+    }
+  },
+  clear: () => clear(draftStore).catch(() => {}),
 };
 
 /** How much downloaded attachment data this browser keeps, least recently used going first. */
