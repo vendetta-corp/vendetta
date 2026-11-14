@@ -351,7 +351,7 @@ note = "CI runs the app's tests and builds an unsigned IPA."
 
 [[test]]
 run = "ios/scripts/linux-check.sh"
-paths = ["ios/App/**", "ios/Share/**", "ios/Packages/**", "ios/Muxscope.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
+paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Muxscope.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
 note = "Exits 2 when they are missing. `--isim` also runs MuxscopeTests in isim."
 
