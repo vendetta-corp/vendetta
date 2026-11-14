@@ -167,6 +167,32 @@ export interface PlanPhase {
 	items: PlanItem[];
 }
 
+/** How the owner's answer to a permission dialog ended. */
+export type ApprovalDecision = "allowed" | "denied" | "closed";
+
+/**
+ * A provider's permission dialog, on the message holding its Allow and
+ * Deny buttons: the call it asks about, and how it ended.
+ */
+export interface Approval {
+	/** The tool, as the provider names it: `Bash`, `Edit`. */
+	tool: string;
+	/** What the call is for, in the agent's words. */
+	title?: string;
+	/** The command, URL, pattern, or other argument it acts on. */
+	code?: string;
+	/** The file an edit, write, or read touches. */
+	path?: string;
+	/** The text an edit replaces. */
+	old?: string;
+	/** An edit's replacement, or what a write puts in the file. */
+	new?: string;
+	/** Why the provider asks. */
+	reason?: string;
+	/** Absent while the dialog is open. */
+	decision?: ApprovalDecision;
+}
+
 /** The agent's todo list during a turn. */
 export interface Plan {
 	title: string;
@@ -271,6 +297,8 @@ export interface Message {
 	question?: Question;
 	/** The answer the agent took, on its receipt. */
 	answered?: Answered;
+	/** A permission dialog, on the message holding its buttons. */
+	approval?: Approval;
 	/** The agent waits for a typed reply to this message. */
 	reply_prompt?: boolean;
 	reply_to?: string;

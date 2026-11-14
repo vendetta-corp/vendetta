@@ -864,6 +864,16 @@ pub(crate) trait Transport: Send {
         message: &Rendered,
     ) -> Result<()>;
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
+    /// Takes a permission dialog's buttons away and shows how it ended where
+    /// they were.
+    fn settle_approval(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        _decision: app_wire::ApprovalDecision,
+    ) -> Result<()> {
+        self.clear_keyboard(destination, message_id)
+    }
     fn download(&mut self, photo: &RemotePhoto) -> Result<muxscope_media::Image>;
     /// Return original bytes only; metadata is untrusted and errors must be sanitized.
     fn download_document(&mut self, _document: &RemoteDocument) -> Result<Vec<u8>> {

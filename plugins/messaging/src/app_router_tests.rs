@@ -364,13 +364,62 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         .expect("an approval menu");
     assert!(menu["text"].as_str().unwrap().contains("Bash: rm -f /tmp/scratch/archive.zip"));
     let buttons = &menu["buttons"][0];
-    assert_eq!(buttons[0]["text"], "Allow");
+    assert_eq!(buttons[0]["text"], "Allow once");
     assert!(buttons[0].get("role").is_none());
     assert_eq!(buttons[1]["text"], "Deny");
     assert_eq!(buttons[1]["role"], "cancel");
+    assert_eq!(
+        menu["approval"],
+        json!({"tool": "Bash", "code": "rm -f /tmp/scratch/archive.zip"})
+    );
     assert!(!messages.iter().any(|message| message["text"]
         .as_str()
         .is_some_and(|text| text.contains("approve only in its provider terminal"))));
+}
+
+#[test]
+fn an_edit_approval_is_a_card_that_says_how_it_ended_in_place() {
+    for (label, decision) in [("Allow once", "allowed"), ("Deny", "denied")] {
+        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["state"] = json!("approval");
+            harness.approval = Some(json!({"id": "a".repeat(32), "tool": "Edit",
+                "input": {"file_path": "/src/a.rs", "old_string": "let a = 1;", "new_string": "let a = 2;"},
+                "full": {"old_string": "let a = 1;\nlet b = 1;", "new_string": "let a = 2;\nlet b = 1;"},
+                "reason": "Edits need approval"}));
+        }
+        router.tick().unwrap();
+        let card = app_messages(&hub)
+            .into_iter()
+            .find(|message| message.get("approval").is_some())
+            .expect("an approval card");
+        assert_eq!(
+            card["approval"],
+            json!({"tool": "Edit", "path": "/src/a.rs",
+                   "old": "let a = 1;\nlet b = 1;", "new": "let a = 2;\nlet b = 1;",
+                   "reason": "Edits need approval"})
+        );
+        assert!(app_press(&hub, &topic, label));
+        router.tick().unwrap();
+        let messages = app_messages(&hub);
+        let settled = messages
+            .iter()
+            .find(|message| message["id"] == card["id"])
+            .unwrap();
+        assert_eq!(settled["approval"]["decision"], decision, "{settled}");
+        assert!(settled.get("buttons").is_none());
+        assert_eq!(settled["approval"]["path"], "/src/a.rs");
+        // No sentence repeats what the card says.
+        assert!(
+            !messages.iter().any(|message| message["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("You "))),
+            "{messages:?}"
+        );
+    }
 }
 
 #[test]

@@ -1151,6 +1151,8 @@ struct Harness {
     approval: Option<Value>,
     /// The answer's receipt; else accepted for the open dialog.
     approval_receipt: Option<Value>,
+    /// How each settled permission dialog ended, by its message.
+    settled: Vec<(String, crate::app_wire::ApprovalDecision)>,
     /// The chats the transport was last told of.
     chats: Option<Vec<crate::Chat>>,
     /// A mute reaches listings only when the test says so.
@@ -1512,6 +1514,15 @@ impl Transport for FakeTransport {
             }
             None => Ok(()),
         }
+    }
+    fn settle_approval(
+        &mut self,
+        destination: &Destination,
+        id: &str,
+        decision: crate::app_wire::ApprovalDecision,
+    ) -> Result<()> {
+        self.0.lock().settled.push((id.into(), decision));
+        self.clear_keyboard(destination, id)
     }
     fn clear_keyboard(&mut self, destination: &Destination, id: &str) -> Result<()> {
         let mut harness = self.0.lock();
@@ -9420,6 +9431,7 @@ fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
     harness.agents[0]["state"] = json!("approval");
     harness.approval = Some(json!({"id": id, "tool": "Bash",
             "input": {"command": "rm -f /tmp/scratch/archive.zip", "description": "Remove the archive"},
+            "full": {"command": "rm -f /tmp/scratch/archive.zip\nls /tmp/scratch"},
             "reason": "rm can delete files"}));
 }
 
@@ -9440,6 +9452,13 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
                 && text.contains("rm can delete files"),
             "{menu}"
         );
+        // The card carries the call whole, beside its text.
+        assert_eq!(
+            menu["approval"],
+            json!({"tool": "Bash", "title": "Remove the archive",
+                   "code": "rm -f /tmp/scratch/archive.zip\nls /tmp/scratch",
+                   "reason": "rm can delete files"})
+        );
         // The buttons replace the notice that sent the owner to the terminal.
         assert!(!harness.lock().sent.iter().any(|sent| {
             sent["text"]
@@ -9450,7 +9469,7 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
         router.tick().unwrap();
         assert_eq!(harness.lock().tracked.len(), 1);
         let destination = router.state.topics[0].destination.clone().unwrap();
-        let data = button(&harness, if allow { "Allow" } else { "Deny" });
+        let data = button(&harness, if allow { "Allow once" } else { "Deny" });
         click(&harness, 1, destination.clone(), &data);
         router.tick().unwrap();
         let calls = approval_calls(&harness);
@@ -9460,14 +9479,20 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
         assert!(router.state.topics[0].approval.is_none());
         let menus = harness.lock().tracked.clone();
         assert_eq!(harness.lock().cleared_keyboards, menus);
-        assert!(harness.lock().sent.iter().any(|sent| {
-            sent["text"].as_str().is_some_and(|text| {
-                text.starts_with(if allow {
-                    "You allowed it"
-                } else {
-                    "You declined it"
-                })
-            })
+        // The card says how it ended; no notice repeats it.
+        let decision = if allow {
+            crate::app_wire::ApprovalDecision::Allowed
+        } else {
+            crate::app_wire::ApprovalDecision::Denied
+        };
+        assert_eq!(
+            harness.lock().settled,
+            vec![(menus[0].1.clone(), decision)]
+        );
+        assert!(!harness.lock().sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("You "))
         }));
         // The same press again sends nothing.
         click(&harness, 2, destination, &data);
@@ -9495,6 +9520,13 @@ fn approval_buttons_go_when_the_dialog_closes_or_changes_and_a_refused_answer_sa
     harness.lock().agents[0]["state"] = json!("running");
     router.tick().unwrap();
     assert_eq!(harness.lock().cleared_keyboards.len(), 2);
+    assert!(
+        harness
+            .lock()
+            .settled
+            .iter()
+            .all(|(_, decision)| *decision == crate::app_wire::ApprovalDecision::Closed)
+    );
     assert!(router.state.topics[0].approval.is_none());
     assert!(approval_calls(&harness).is_empty());
     // A press the agent refuses sends nothing else and says so.
@@ -9503,7 +9535,7 @@ fn approval_buttons_go_when_the_dialog_closes_or_changes_and_a_refused_answer_sa
     harness.lock().approval_receipt =
         Some(json!({"id": "live-a", "answered": false, "rejected": true}));
     let destination = router.state.topics[0].destination.clone().unwrap();
-    click(&harness, 1, destination, &button(&harness, "Allow"));
+    click(&harness, 1, destination, &button(&harness, "Allow once"));
     router.tick().unwrap();
     assert_eq!(approval_calls(&harness).len(), 1);
     assert!(

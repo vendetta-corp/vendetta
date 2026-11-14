@@ -491,16 +491,23 @@ struct OpenApproval {
     #[serde(default)]
     input: BTreeMap<String, String>,
     #[serde(default)]
+    full: BTreeMap<String, String>,
+    #[serde(default)]
     reason: Option<String>,
 }
 
 impl OpenApproval {
-    /// The call, as the owner reads it before deciding.
-    fn text(&self) -> String {
-        let shown = ["command", "file_path", "url", "path", "pattern", "query"]
+    /// The argument the call's line names: its command, file, or other input.
+    fn shown(&self) -> Option<&String> {
+        ["command", "file_path", "url", "path", "pattern", "query"]
             .iter()
             .find_map(|key| self.input.get(*key))
-            .or_else(|| self.input.values().next());
+            .or_else(|| self.input.values().next())
+    }
+
+    /// The call, as the owner reads it before deciding.
+    fn text(&self) -> String {
+        let shown = self.shown();
         let mut text = format!("Approval needed\n\n{}", self.tool);
         if let Some(shown) = shown {
             text.push_str(&format!(": {shown}"));
@@ -516,6 +523,48 @@ impl OpenApproval {
             text.push_str(&format!("\n\n{reason}"));
         }
         text
+    }
+
+    /// The call as the app's card shows it: what it is for, the command or
+    /// other argument whole, the file, and an edit's text and replacement.
+    fn card(&self) -> crate::app_wire::Approval {
+        let text = |key: &str| {
+            self.full
+                .get(key)
+                .or_else(|| self.input.get(key))
+                .filter(|text| !text.trim().is_empty())
+                .cloned()
+        };
+        let path = ["file_path", "notebook_path", "path"]
+            .iter()
+            .find_map(|key| text(key));
+        let code = text("command").or_else(|| {
+            ["url", "pattern", "query", "prompt"]
+                .iter()
+                .find_map(|key| text(key))
+                .or_else(|| {
+                    // Another tool's one argument, unless the file says it all.
+                    let shown = self.shown()?;
+                    (Some(shown) != path.as_ref()
+                        && Some(shown) != self.input.get("description"))
+                    .then(|| shown.clone())
+                })
+        });
+        let title = self
+            .input
+            .get("description")
+            .filter(|description| Some(*description) != code.as_ref())
+            .cloned();
+        crate::app_wire::Approval {
+            tool: self.tool.clone(),
+            title,
+            code,
+            path,
+            old: text("old_string"),
+            new: text("new_string").or_else(|| text("content")),
+            reason: self.reason.clone().filter(|reason| !reason.is_empty()),
+            decision: None,
+        }
     }
 }
 
