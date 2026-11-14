@@ -100,10 +100,9 @@ test("#14 #15 a running chat: Send sends, Queue keeps one message for after the 
   await expect(page.getByRole("button", { name: /Queue on/ })).toHaveCount(0);
   const field = row.locator(".composer__field");
   await field.fill("later, please");
-  // One button: Send, held for Queue and Stop.
+  // Queue beside Send; Stop comes back once the box is empty.
   await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
-  await hold(page, row.getByRole("button", { name: "Send" }));
-  await page.getByRole("menuitem", { name: "Queue for after this turn" }).tap();
+  await row.getByRole("button", { name: "Queue for after this turn" }).tap();
   await expect(field).toHaveText("");
   await expect(page.locator(".working__queue")).toContainText("1 queued");
   // Send while it runs sends at once, as before.
