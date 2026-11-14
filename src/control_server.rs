@@ -637,6 +637,7 @@ fn serve(
     let mut proxy_reported = false;
     let mut shares_reported = false;
     let mut declared_providers = false;
+    let mut published_ui = false;
     let mut declared_services = false;
     let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
@@ -683,6 +684,76 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "providers" => Ok(crate::connections::list()),
+                "ui_set_contributions" => (|| -> Result<Value> {
+                    let plugin = supervision
+                        .plugin(peer_pid)
+                        .context("ui_set_contributions is only available to supervised plugins")?;
+                    published_ui = true;
+                    if crate::plugin_ui::set_contributions(
+                        connection,
+                        &plugin,
+                        &params["contributions"],
+                    )? {
+                        hub.lock().unwrap().publish(&Event::Ui { plugin });
+                    }
+                    Ok(json!({}))
+                })(),
+                "ui_set_page" => (|| -> Result<Value> {
+                    let plugin = supervision
+                        .plugin(peer_pid)
+                        .context("ui_set_page is only available to supervised plugins")?;
+                    published_ui = true;
+                    if crate::plugin_ui::set_page(connection, &plugin, &params)? {
+                        hub.lock().unwrap().publish(&Event::Ui { plugin });
+                    }
+                    Ok(json!({}))
+                })(),
+                "ui_remove_page" => (|| -> Result<Value> {
+                    let plugin = supervision
+                        .plugin(peer_pid)
+                        .context("ui_remove_page is only available to supervised plugins")?;
+                    let page = params["page"].as_str().unwrap_or_default();
+                    if crate::plugin_ui::remove_page(connection, &plugin, page) {
+                        hub.lock().unwrap().publish(&Event::Ui { plugin });
+                    }
+                    Ok(json!({}))
+                })(),
+                "ui_contributions" => Ok(crate::plugin_ui::contributions()),
+                "ui_page" => (|| -> Result<Value> {
+                    crate::plugin_ui::read_page(
+                        params["plugin"].as_str().unwrap_or_default(),
+                        params["page"].as_str().unwrap_or_default(),
+                        params["since"].as_u64(),
+                    )
+                })(),
+                // Any caller of this user's, as provider calls: the apps act
+                // through messaging, which checks the device's context.
+                "ui_call" => (|| -> Result<Value> {
+                    let (call, plugin, answer) = crate::plugin_ui::begin(&params)?;
+                    hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
+                    crate::plugin_ui::wait(call, &answer)
+                })(),
+                "ui_take" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("ui_take is only available to supervised plugins")?;
+                    crate::plugin_ui::take(connection, params["call"].as_u64().unwrap_or(0))
+                })(),
+                "ui_reply" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("ui_reply is only available to supervised plugins")?;
+                    let result = match params["error"].as_str() {
+                        Some(error) => Err(error.chars().take(400).collect()),
+                        None => Ok(params["result"].clone()),
+                    };
+                    crate::plugin_ui::reply(
+                        connection,
+                        params["call"].as_u64().unwrap_or(0),
+                        result,
+                    )?;
+                    Ok(json!({}))
+                })(),
                 "provider_inherits" => Ok(crate::connections::inherits()),
                 "capabilities" => Ok(crate::capabilities::status()),
                 "set_services" => (|| -> Result<Value> {
@@ -1025,6 +1096,9 @@ fn serve(
     hub.shown.holders.remove(&connection);
     if chooser {
         hub.publish(&Event::Choosers);
+    }
+    if published_ui && let Some(plugin) = crate::plugin_ui::forget(connection) {
+        hub.publish(&Event::Ui { plugin });
     }
     if declared_services && crate::services::forget(connection) {
         hub.publish(&Event::Services);

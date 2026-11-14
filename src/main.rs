@@ -53,6 +53,8 @@ mod overview;
 mod overview_ui;
 mod pages;
 mod person;
+mod plugin_calls;
+mod plugin_ui;
 mod plugins;
 mod preview;
 mod project_file;

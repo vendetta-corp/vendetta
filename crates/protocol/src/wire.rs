@@ -95,6 +95,12 @@ pub enum Event {
     /// A call waits for the plugin that owns `provider`, which reads it with
     /// `provider_take` and answers with `provider_reply`.
     ProviderCall { call: u64, provider: String },
+    /// A plugin's contributions or pages changed; reread `ui_contributions`
+    /// and each open `ui_page` of `plugin`.
+    Ui { plugin: String },
+    /// An action waits for `plugin`, which reads it with `ui_take` and
+    /// answers with `ui_reply`.
+    UiCall { call: u64, plugin: String },
     /// The services plugins serve changed; reread `services`.
     Services,
     /// A call waits for the plugin that serves `service`, which reads it with
@@ -138,6 +144,8 @@ impl Event {
             Self::Tailnet => Topic::Tailnet,
             Self::Providers => Topic::Providers,
             Self::ProviderCall { .. } => Topic::ProviderCalls,
+            Self::Ui { .. } => Topic::Ui,
+            Self::UiCall { .. } => Topic::UiCalls,
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
@@ -173,6 +181,8 @@ pub enum Topic {
     Tailnet,
     Providers,
     ProviderCalls,
+    Ui,
+    UiCalls,
     Services,
     ServiceCalls,
     Notes,

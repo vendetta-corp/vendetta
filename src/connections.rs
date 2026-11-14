@@ -7,15 +7,13 @@
 //! worker also does the git plumbing for providers that serve a git host:
 //! their folders, the includes, and each machine's mounted folder.
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use crate::plugin_calls::Calls;
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{
-        Mutex, OnceLock,
-        mpsc::{self, Receiver, SyncSender},
-    },
+    sync::{Mutex, OnceLock, mpsc::Receiver},
     time::Duration,
 };
 
@@ -180,29 +178,23 @@ pub fn validate(provider: &Value, origin: &str) -> Result<Value> {
     Ok(Value::Object(out))
 }
 
-/// A call waiting for its plugin.
-struct Call {
-    owner: u64,
-    provider: String,
-    action: String,
-    args: Value,
-    taken: bool,
-    reply: SyncSender<Result<Value, String>>,
-}
-
-#[derive(Default)]
 struct Registry {
     /// Each plugin connection's providers, with its plugin name.
     plugins: BTreeMap<u64, (String, Vec<Value>)>,
     /// Each plugin connection's settings people's copies of it take, by name.
     inherits: BTreeMap<u64, (String, Map<String, Value>)>,
-    calls: HashMap<u64, Call>,
-    next: u64,
+    calls: Calls,
 }
 
 fn registry() -> &'static Mutex<Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
-    REGISTRY.get_or_init(Mutex::default)
+    REGISTRY.get_or_init(|| {
+        Mutex::new(Registry {
+            plugins: BTreeMap::new(),
+            inherits: BTreeMap::new(),
+            calls: Calls::new("provider"),
+        })
+    })
 }
 
 /// The settings a provider says each person's copy of its plugin takes from
@@ -316,16 +308,9 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
 /// A plugin's connection ended: its providers go, and its calls fail.
 pub fn forget(connection: u64) -> bool {
     let mut registry = registry().lock().unwrap();
-    registry.calls.retain(|_, call| {
-        if call.owner == connection {
-            let _ = call
-                .reply
-                .try_send(Err("provider_gone: its plugin stopped".into()));
-            false
-        } else {
-            true
-        }
-    });
+    registry
+        .calls
+        .forget(connection, "provider_gone: its plugin stopped");
     registry.inherits.remove(&connection);
     registry.plugins.remove(&connection).is_some()
 }
@@ -405,73 +390,37 @@ pub fn begin(
             format!("provider_unknown: no provider {provider}")
         }
     })?;
-    ensure!(
-        !registry
-            .calls
-            .values()
-            .any(|call| call.provider == provider && call.action == action),
-        "provider_busy: {provider} is already doing {action}"
-    );
-    registry.next += 1;
-    let id = registry.next;
-    let (reply, answer) = mpsc::sync_channel(1);
-    registry.calls.insert(
-        id,
-        Call {
-            owner,
-            provider: provider.to_owned(),
-            action: action.to_owned(),
-            args: if args.is_null() { json!({}) } else { args },
-            taken: false,
-            reply,
-        },
-    );
-    Ok((id, answer))
-}
-
-/// A call no answer came for in time: dropped, never resent.
-pub fn abandon(call: u64) {
-    registry().lock().unwrap().calls.remove(&call);
+    let args = if args.is_null() { json!({}) } else { args };
+    registry.calls.begin(
+        owner,
+        format!("{provider}\n{action}"),
+        json!({"provider": provider, "action": action, "args": args}),
+        &format!("{provider} is already doing {action}"),
+    )
 }
 
 /// The owning plugin reads a call announced to it.
 pub fn take(connection: u64, call: u64) -> Result<Value> {
-    let mut registry = registry().lock().unwrap();
-    let entry = registry
-        .calls
-        .get_mut(&call)
-        .filter(|entry| entry.owner == connection)
-        .context("provider_call_unknown: no such call for this plugin")?;
-    ensure!(!entry.taken, "provider_call_taken: already read");
-    entry.taken = true;
-    Ok(
-        json!({"call": call, "provider": entry.provider, "action": entry.action, "args": entry.args}),
-    )
+    registry().lock().unwrap().calls.take(connection, call)
 }
 
 /// The owning plugin answers a call it read.
 pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Result<()> {
-    let mut registry = registry().lock().unwrap();
-    let owned = registry
+    registry()
+        .lock()
+        .unwrap()
         .calls
-        .get(&call)
-        .is_some_and(|entry| entry.owner == connection && entry.taken);
-    ensure!(owned, "provider_call_unknown: no such call for this plugin");
-    let entry = registry.calls.remove(&call).expect("checked");
-    let _ = entry.reply.try_send(result);
-    Ok(())
+        .reply(connection, call, result)
 }
 
 /// Waits for a call's answer within `time`; past it the call is abandoned.
 pub fn wait(call: u64, answer: &Receiver<Result<Value, String>>, time: Duration) -> Result<Value> {
-    match answer.recv_timeout(time) {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(anyhow!(error)),
-        Err(_) => {
-            abandon(call);
-            bail!("provider_timeout: the provider did not answer in time; nothing was resent")
-        }
-    }
+    crate::plugin_calls::wait(
+        answer,
+        time,
+        || registry().lock().unwrap().calls.abandon(call),
+        "provider_timeout: the provider did not answer in time; nothing was resent",
+    )
 }
 
 /// This user's machines, by name, with their folders.
