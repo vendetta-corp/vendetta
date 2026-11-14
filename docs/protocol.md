@@ -75,7 +75,6 @@ connections always scan afresh.
 | `proxy` | The [proxy](#claude-proxy)'s targets changed; the plugin that proxies rereads `proxy_targets`. |
 | `claude_login` | The Claude proxy reported; reread `claude_login`. |
 | `expose` | What is [exposed](#tailscale) changed; the plugin that exposes rereads `expose_targets`. |
-| `tailnet` | The plugin that exposes reported; reread `tailnet`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
 | `choosers` | A full chooser opened or closed; reread [`window_viewports`](#desktop). |
 | `focus_master {pid}` | Topic `choosers`: the chooser of process `pid` selects the Master, as the Master key pressed where it shows asks. |
@@ -1083,8 +1082,8 @@ config; the endpoint's plugin asks for it with `app_address`.
 | Method | Callers | Result |
 |---|---|---|
 | `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
-| `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `instance add` and `remove` call it, then wait on `tailnet`. `{}`. |
-| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. Publishes `tailnet`. |
+| `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `instance add` and `remove` call it, then poll `tailnet`. `{}`. |
+| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `muxscope page link` and `instance add` read it. |
 | `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
 

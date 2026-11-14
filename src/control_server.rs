@@ -1052,11 +1052,8 @@ fn serve(
                 })(),
                 "expose_report" => (|| -> Result<Value> {
                     expose_role(supervision, peer_pid, "expose_report")?;
-                    let changed = crate::tailnet::report(params)?;
+                    crate::tailnet::report(params)?;
                     tailnet_reported = true;
-                    if changed {
-                        hub.lock().unwrap().publish(&Event::Tailnet);
-                    }
                     Ok(json!({}))
                 })(),
                 // Addresses and states only.
@@ -1156,8 +1153,8 @@ fn serve(
     if shares_reported && crate::shared_tools::forget() {
         hub.publish(&Event::People);
     }
-    if tailnet_reported && crate::tailnet::forget() {
-        hub.publish(&Event::Tailnet);
+    if tailnet_reported {
+        crate::tailnet::forget();
     }
     hub.shown.holders.remove(&connection);
     if crate::choosers::hide(connection) {
