@@ -154,14 +154,16 @@ struct PhotoEditor: View {
     }
 
     private var paletteBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 6) {
             ForEach(PhotoEdit.colors, id: \.self) { hex in
                 Button { color = hex } label: {
+                    // The chosen one ringed apart from its fill, so white shows it too.
                     Circle()
                         .fill(Color(uiColor: PhotoRender.color(hex)))
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(.white.opacity(hex == color ? 1 : 0.25), lineWidth: hex == color ? 2 : 1))
-                        .padding(4)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+                        .frame(width: 20, height: 20)
+                        .frame(width: 28, height: 28)
+                        .overlay(Circle().strokeBorder(.white.opacity(hex == color ? 1 : 0), lineWidth: 2))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -174,7 +176,7 @@ struct PhotoEditor: View {
                     Circle()
                         .fill(.white)
                         .frame(width: 4 + value * 400, height: 4 + value * 400)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 30, height: 30)
                         .background(value == width ? Color.white.opacity(0.18) : .clear, in: Circle())
                 }
                 .buttonStyle(.plain)
