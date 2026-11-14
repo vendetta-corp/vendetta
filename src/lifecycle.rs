@@ -257,9 +257,9 @@ fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
 /// How long a plugin has to say what it bound.
 const BOUND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Asks each service that serves `bound_topics`: in the worker, as the
-/// worker; elsewhere (the owner's chooser), through the worker. A service
-/// that fails fails the plan, so no chat is left out unseen.
+/// Asks each service that serves `bound_topics`, as the worker, which alone
+/// plans deletions. A service that fails fails the plan, so no chat is left
+/// out unseen.
 fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
     let args = serde_json::json!({"conversation_key": conversation, "process_key": process});
     let serving = |listed: &serde_json::Value| -> Vec<(String, String)> {
@@ -287,48 +287,25 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
             .with_context(|| format!("{service} answered bound_topics with an unknown shape"))
     };
     let mut topics = Vec::new();
-    // In the worker, its own registry has them.
-    let local = serving(&crate::services::list());
-    if !local.is_empty() {
-        binders_running(&local)?;
-        for (service, _) in local {
-            let answer = crate::services::call_as_worker(
-                &service,
-                BOUND_TOPICS,
-                args.clone(),
-                None,
-                Some(BOUND_DEADLINE),
-                &std::sync::atomic::AtomicBool::new(false),
-            )
-            .with_context(|| format!("Ask {service} which chats are bound"))?;
-            topics.extend(parse(&service, answer)?);
-        }
+    let serving = serving(&crate::services::list());
+    if serving.is_empty() && cfg!(test) {
+        // Unit tests have no plugins, and keep out of the state folder.
         return Ok(topics);
     }
-    if cfg!(test) {
-        // Unit tests never reach a worker.
-        return Ok(topics);
-    }
-    // Without a worker there is no plugin to ask: nothing it bound is deleted,
-    // and the worker plans again before carrying a deletion out.
-    let Ok(client) = muxscope_protocol::socket_path()
-        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "deletion"))
-    else {
-        return Ok(topics);
-    };
-    let listed = serving(&client.call("services", serde_json::json!({}))?);
-    binders_running(&listed)?;
-    for (service, _) in listed {
-        let answer = client
-            .call_timeout(
-                "service_call",
-                serde_json::json!({"service": service, "method": BOUND_TOPICS, "args": args}),
-                BOUND_DEADLINE + std::time::Duration::from_secs(1),
-            )
-            .with_context(|| format!("Ask {service} which chats are bound"))?;
+    // A binder that is enabled but not serving now stops the plan.
+    binders_running(&serving)?;
+    for (service, _) in serving {
+        let answer = crate::services::call_as_worker(
+            &service,
+            BOUND_TOPICS,
+            args.clone(),
+            None,
+            Some(BOUND_DEADLINE),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .with_context(|| format!("Ask {service} which chats are bound"))?;
         topics.extend(parse(&service, answer)?);
     }
-    client.close();
     Ok(topics)
 }
 
