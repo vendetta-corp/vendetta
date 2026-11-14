@@ -1089,13 +1089,15 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .to_owned();
                 let outcome = (|| -> Result<String> {
                     let attachments = attachments(shared, device, &value["attachments"])?;
+                    let kinds: Vec<AttachmentKind> =
+                        attachments.iter().map(|attachment| attachment.kind).collect();
                     shared.hub.submit(OwnerInput {
                         client_id: client_id.clone(),
                         topic: topic_arg(value)?,
                         text: value["text"]
                             .as_str()
                             .filter(|text| !text.trim().is_empty())
-                            .map(|text| with_references(shared, text, &value["mentions"]))
+                            .map(|text| with_references(shared, text, &value["mentions"], &kinds))
                             .transpose()?,
                         reply_to: value["reply_to"].as_str().map(str::to_owned),
                         attachments,
@@ -1392,7 +1394,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .context("Invalid queued message")?;
                 let text = value["text"]
                     .as_str()
-                    .map(|text| with_references(shared, text, &value["mentions"]))
+                    .map(|text| with_references(shared, text, &value["mentions"], &[]))
                     .transpose()?;
                 let added = shared.hub.lock().edit_queue(
                     topic,
@@ -2809,9 +2811,17 @@ fn link_chats_of(
 }
 
 /// The message as sent: the owner's text, then a references block telling the
-/// agent how to find each agent chat or hub task the text names with `@`.
-/// Mentions are `{kind: "agent", id: chat}` or `{kind: "task", id}`.
-fn with_references(shared: &Shared, text: &str, mentions: &Value) -> Result<String> {
+/// agent how to find each agent chat or hub task the text names with `@`, and
+/// which of the message's own photos each `@Photo N` is.
+/// Mentions are `{kind: "agent", id: chat}`, `{kind: "task", id}`, or
+/// `{kind: "photo", id: "N"}`: the Nth of `attachments`, from 1, which the
+/// agent gets as album member N when there are several.
+fn with_references(
+    shared: &Shared,
+    text: &str,
+    mentions: &Value,
+    attachments: &[AttachmentKind],
+) -> Result<String> {
     let mentions = mentions.as_array().map(Vec::as_slice).unwrap_or_default();
     if mentions.is_empty() {
         return Ok(text.to_owned());
@@ -2877,10 +2887,23 @@ fn with_references(shared: &Shared, text: &str, mentions: &Value) -> Result<Stri
                     reference,
                 )
             }
+            Some("photo") => {
+                let number: usize = id.parse().context("Invalid mention")?;
+                ensure!(
+                    number >= 1 && attachments.get(number - 1) == Some(&AttachmentKind::Photo),
+                    "A mentioned photo is not attached"
+                );
+                let reference = if attachments.len() > 1 {
+                    format!("album member {number}, a photo attached to this message")
+                } else {
+                    "the photo attached to this message".to_owned()
+                };
+                (format!("Photo {number}"), reference)
+            }
             _ => bail!("Invalid mention"),
         };
         let line = format!("- @{name}: {reference}");
-        if !name.is_empty() && text.contains(&format!("@{name}")) && !lines.contains(&line) {
+        if !name.is_empty() && names(text, &name) && !lines.contains(&line) {
             lines.push(line);
         }
     }
@@ -2888,6 +2911,15 @@ fn with_references(shared: &Shared, text: &str, mentions: &Value) -> Result<Stri
         text.to_owned()
     } else {
         format!("{text}\n\nMuxscope references:\n{}", lines.join("\n"))
+    })
+}
+
+/// Whether the text names `@name` whole: `@Photo 1` is not in `@Photo 10`.
+fn names(text: &str, name: &str) -> bool {
+    let word = format!("@{name}");
+    text.match_indices(&word).any(|(at, _)| {
+        !(word.ends_with(|c: char| c.is_ascii_digit())
+            && text[at + word.len()..].starts_with(|c: char| c.is_ascii_digit()))
     })
 }
 
