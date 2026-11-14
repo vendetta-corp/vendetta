@@ -14,7 +14,7 @@ Rules for the chooser: `src/ui.rs`, the `*_ui.rs` screens, `src/chooser_layout.r
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
 - `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.
 - `src/canvas.rs` and `src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
-- `src/navigation.rs`: chooser and CLI navigation that needs agents: the Master, an agent's exact pane, the previous agent, and project headers.
+- `src/navigation.rs`: the CLI's navigation (`master-focus`, `agent-focus`, `last-agent`, `agents-layout`): the worker's `master_location`, `agent_location`, and `previous_agent` name the pane, and the command shows it; the worker's `open_project` opens a project header's session for the chooser.
 - `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser registration records (the worker reads them), Hyprland access (`desktop.rs`, and `hyprland.rs`, its request socket), runtime files, and the plugin feed shared by the chooser and presentation plugins.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.

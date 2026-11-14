@@ -1,30 +1,69 @@
-//! The chooser's and CLI's tmux navigation that needs agents: the Master,
-//! an agent's exact pane, the previously focused agent, and project headers.
-use crate::host::{Host, Hosts, Pane, TerminalRef};
+//! Navigation that needs agents, for the CLI and the keys the hosts bind:
+//! the worker names the Master's pane, an agent's, the previously focused
+//! agent's, or a project header's session, and the command shows it here.
+use crate::host::{Hosts, Pane, TerminalRef};
 use anyhow::{Context, Result, ensure};
+use muxscope_protocol::rpc::desktop::{AgentLocation, MasterLocation, PreviousAgent};
+
+/// The worker, which finds agents; navigation only shows what it names.
+fn worker(name: &str) -> Result<muxscope_protocol::Client> {
+    muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, name)
+        .context("Opening an agent needs the worker; start it with `muxscope notify start`")
+}
 
 /// Open the exact pane running the Master agent, never merely the project's
 /// selected terminal.
 pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>, project: &str) -> Result<()> {
-    let mut panes = hosts.panes()?;
-    crate::codex::Monitor::default().refresh(&mut panes);
-    let target = master_target(&panes, project)?;
+    let found = worker("master-focus")?.request(&MasterLocation {
+        project: Some(project.to_owned()),
+    })?;
+    let target = found.location.context("The Master agent is not running")?;
     hosts.show(viewport, &target)
 }
 
 /// Open the live agent in exactly `pane`; a pane without one is refused.
 pub(crate) fn focus_agent(hosts: &Hosts, viewport: Option<&str>, pane: &str) -> Result<()> {
+    let found = worker("agent-focus")?.request(&AgentLocation {
+        pane: pane.to_owned(),
+    })?;
+    let target = found
+        .location
+        .with_context(|| format!("No live agent runs in pane {pane}"))?;
+    hosts.show(viewport, &target)
+}
+
+/// The Master's pane among `panes`; a linked pane prefers its membership in
+/// the project session.
+pub(crate) fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
+    let candidates: Vec<_> = panes
+        .iter()
+        .filter(|pane| !pane.dead && pane.project() == project && !pane.agents.is_empty())
+        .collect();
+    let first = candidates
+        .iter()
+        .find(|pane| pane.session_name == project)
+        .or_else(|| candidates.first())
+        .with_context(|| format!("The Master agent is not running in project {project:?}"))?;
+    ensure!(
+        candidates
+            .iter()
+            .all(|pane| pane.server == first.server && pane.id == first.id),
+        "Master project {project:?} has multiple agent terminals"
+    );
+    Ok(first.location())
+}
+
+/// The live agent's pane `pane` among `panes`.
+pub(crate) fn agent_target(panes: &[Pane], pane: &str) -> Result<TerminalRef> {
     ensure!(
         pane.starts_with('%') && pane.len() > 1,
         "Name a pane by its ID, such as %12"
     );
-    let mut panes = hosts.panes()?;
-    crate::codex::Monitor::default().refresh(&mut panes);
-    let target = panes
+    panes
         .iter()
         .find(|candidate| !candidate.dead && candidate.id == pane && !candidate.agents.is_empty())
-        .with_context(|| format!("No live agent runs in pane {pane}"))?;
-    hosts.show(viewport, &target.location())
+        .map(Pane::location)
+        .with_context(|| format!("No live agent runs in pane {pane}"))
 }
 
 /// Open a machine's agent: the worker opens or finds the host pane attached
@@ -41,7 +80,7 @@ pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &s
         .as_str()
         .context("The worker named no attach pane")?;
     let target = hosts
-        .panes()?
+        .panes::<()>()?
         .into_iter()
         .find(|candidate| !candidate.dead && candidate.id == pane)
         .with_context(|| format!("The attach pane {pane} is gone"))?;
@@ -51,22 +90,10 @@ pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &s
 /// Open the most recently focused live agent other than the viewport's pane.
 pub(crate) fn focus_previous_agent(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
     let viewport = hosts.current_viewport(viewport)?;
-    let shown = viewport
-        .as_deref()
-        .and_then(|viewport| hosts.innermost(viewport));
-    let current = shown
-        .as_ref()
-        .map(|viewport| viewport.pane.clone())
-        .unwrap_or_default();
-    // The history of the host the owner looks through comes first; hosts keep
-    // their own, and only each one's order is known.
-    let kind = shown
-        .as_ref()
-        .and_then(|viewport| muxscope_host::server_kind(&viewport.id));
-    let recent = hosts.recent_panes(kind).join(" ");
-    let mut panes = hosts.panes()?;
-    crate::codex::Monitor::default().refresh(&mut panes);
-    match previous_agent(&panes, &recent, &current) {
+    let found = worker("last-agent")?.request(&PreviousAgent {
+        viewport: viewport.clone(),
+    })?;
+    match found.location {
         Some(target) => hosts.show(viewport.as_deref(), &target),
         None => Ok(()),
     }
@@ -74,7 +101,7 @@ pub(crate) fn focus_previous_agent(hosts: &Hosts, viewport: Option<&str>) -> Res
 
 /// The most recently focused other live agent, else the first other agent in
 /// HUD order; `None` when no other agent is running.
-fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Option<TerminalRef> {
+pub(crate) fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Option<TerminalRef> {
     recent
         .split_whitespace()
         .filter(|id| *id != current)
@@ -137,26 +164,6 @@ fn agents_layout<A>(
         .find(|pane| pane.session == agents.session && pane.window == agents.window && pane.active)
         .unwrap_or(agents);
     Ok((focused.location(), false))
-}
-
-/// A linked pane prefers its membership in the project session.
-fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
-    let candidates: Vec<_> = panes
-        .iter()
-        .filter(|pane| !pane.dead && pane.project() == project && !pane.agents.is_empty())
-        .collect();
-    let first = candidates
-        .iter()
-        .find(|pane| pane.session_name == project)
-        .or_else(|| candidates.first())
-        .with_context(|| format!("The Master agent is not running in project {project:?}"))?;
-    ensure!(
-        candidates
-            .iter()
-            .all(|pane| pane.server == first.server && pane.id == first.id),
-        "Master project {project:?} has multiple agent terminals"
-    );
-    Ok(first.location())
 }
 
 /// The session of an archived conversation's project: the existing one, or

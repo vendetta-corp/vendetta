@@ -91,3 +91,65 @@ pub struct ShownViewport {
 pub const FOCUS_WINDOW: &str = "focus_window";
 /// `focused_window {}`: `{pid}`, the focused window's process, 0 with none.
 pub const FOCUSED_WINDOW: &str = "focused_window";
+
+/// Where the Master agent's own pane is: never merely its project's selected
+/// terminal. `project` names the Master's project as the caller's config
+/// does; else the worker's. Refused while the Master is not running.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterLocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+impl Request for MasterLocation {
+    const METHOD: &'static str = "master_location";
+    type Reply = Location;
+}
+
+/// Where the live agent in exactly `pane` is; a pane without one is refused.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentLocation {
+    pub pane: String,
+}
+
+impl Request for AgentLocation {
+    const METHOD: &'static str = "agent_location";
+    type Reply = Location;
+}
+
+/// The most recently focused live agent other than the one `viewport` shows,
+/// else the first other in the HUD's order; none when no other runs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviousAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<String>,
+}
+
+impl Request for PreviousAgent {
+    const METHOD: &'static str = "previous_agent";
+    type Reply = Location;
+}
+
+/// A project's session for its header in the chooser: the existing one, or a
+/// new ordinary shell session in the directory `entry` recorded. It never
+/// resumes a conversation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenProject {
+    pub entry: crate::history::Entry,
+}
+
+impl Request for OpenProject {
+    const METHOD: &'static str = "open_project";
+    type Reply = Location;
+}
+
+/// A pane or session a navigation shows, for the caller to show it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Location {
+    #[serde(default)]
+    pub location: Option<crate::pane::TerminalRef>,
+}
