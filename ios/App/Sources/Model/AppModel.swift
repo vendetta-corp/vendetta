@@ -467,8 +467,13 @@ final class AppModel {
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
     /// The Live Activities this phone shows, reported to the server.
     @ObservationIgnored private let liveActivities = LiveActivities()
-    /// `features.live_activities`, from this connection's snapshot.
-    @ObservationIgnored private var liveSupported = false
+    /// `features.live_activities`, from this connection's snapshot, welcome, or features event.
+    private(set) var liveSupported = false
+    /// What the server holds for this device after its last `live` frame:
+    /// whether it has a push-to-start token, and the status switch.
+    private(set) var liveRegistration: (start: Bool, status: Bool)?
+    /// Settings' switch for the status activity, mirrored to the server.
+    private(set) var liveStatusOn = UserDefaults.standard.object(forKey: LiveActivities.statusKey) as? Bool ?? true
     @ObservationIgnored private(set) var foreground = true
     /// When the app last left the foreground.
     @ObservationIgnored private var backgrounded: Date?
@@ -790,9 +795,16 @@ final class AppModel {
         // A restarted Muxscope forgot every media URL it granted.
         if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
-        // Each connection's snapshot says whether the server takes the `live` frame.
-        if let snapshot = events.last(where: { $0["type"] == "snapshot" }) {
-            liveSupported = snapshot["features"]["live_activities"].bool == true
+        if let registered = events.last(where: { $0["type"] == "live_registered" }) {
+            liveRegistration = (registered["start"].bool == true, registered["status"].bool != false)
+        }
+        // A snapshot, a resumed connection's welcome, and a features event each
+        // say whether the server takes the `live` frame.
+        if let latest = events.last(where: { ["snapshot", "welcome", "features"].contains($0["type"].string ?? "") }) {
+            let supported = latest["features"]["live_activities"].bool == true
+            let turnedOn = supported && !liveSupported
+            liveSupported = supported
+            if turnedOn { ensureLiveStatus() }
             sendLiveActivities()
         }
         if !launches.isEmpty && (!changes.topics.isEmpty || changes.groups) { arriveLaunches() }
@@ -1555,6 +1567,7 @@ final class AppModel {
             let away = backgrounded.map { Date().timeIntervalSince($0) } ?? 0
             backgrounded = nil
             takeShares()
+            ensureLiveStatus()
             if away > 5, let session {
                 Task { await session.reconnect() }
             } else {
@@ -1771,6 +1784,29 @@ final class AppModel {
     /// The `live` frame, once the server says it takes it (`features.live_activities`).
     private func sendLiveActivities() {
         if isOnline, liveSupported, !MuxscopeApp.testing { send(liveActivities.frame) }
+    }
+
+    #if DEBUG
+        /// The mock's stand-in for a server that registered this device.
+        func debugLiveRegistered() {
+            liveSupported = true
+            liveRegistration = (true, liveStatusOn)
+        }
+    #endif
+
+    /// Settings' switch: off ends the status activity here and has the
+    /// server stop starting it for this device.
+    func setLiveStatus(_ on: Bool) {
+        liveStatusOn = on
+        liveActivities.setStatus(on)
+        if on { ensureLiveStatus() }
+    }
+
+    /// In the foreground, the status activity always shows: started here when
+    /// none runs, with what the app holds, until the server updates it.
+    private func ensureLiveStatus() {
+        guard foreground, liveSupported, !MuxscopeApp.testing else { return }
+        liveActivities.ensureStatus(LiveActivities.status(chat.topics.values.map { $0 }))
     }
 
     func open(topic: String?) {
