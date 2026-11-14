@@ -72,7 +72,7 @@ pub struct KitTimer {
     pub state: String,
 }
 
-/// A message as the app holds it; `plan`, `question`, `answered`, `refs`,
+/// A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
 /// `origin`, `marks`, `spoken`, and `mentions` as their JSON.
 #[derive(uniffi::Record)]
 pub struct KitMessage {
@@ -104,6 +104,7 @@ pub struct KitMessage {
     pub plan: Option<String>,
     pub question: Option<String>,
     pub answered: Option<String>,
+    pub approval: Option<String>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
     pub alert: Option<String>,
@@ -122,7 +123,7 @@ pub struct KitMessage {
 /// Messages packed for the app to read in one pass: each field in the order
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
-/// count (u32) and items; `plan`, `question`, `answered`, `refs`, `origin`,
+/// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
 /// `marks`, `spoken`, and `mentions` as their JSON. MuxscopeKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
@@ -231,6 +232,7 @@ impl Pack {
         self.json(m.plan.as_ref());
         self.json(m.question.as_ref());
         self.json(m.answered.as_ref());
+        self.json(m.approval.as_ref());
         self.opt(m.links.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
         self.opt(m.same.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
         self.ostr(m.alert.as_ref().map(name).as_deref());
@@ -839,6 +841,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         plan: parsed(&m.plan),
         question: parsed(&m.question),
         answered: parsed(&m.answered),
+        approval: parsed(&m.approval),
         alert: m.alert.as_deref().and_then(named),
         timer: m.timer.and_then(|t| {
             Some(wire::Timer {

@@ -4,6 +4,7 @@
 //! cases in `fixtures/kit`; `wasm.rs` and `ffi.rs` only expose it. Where the
 //! apps differed, the kit does what iOS did.
 
+pub mod approval;
 pub mod chat;
 pub mod clock;
 pub mod colors;

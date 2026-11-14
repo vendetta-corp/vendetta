@@ -91,6 +91,19 @@ fn server_fixtures_leave_the_state_ios_left() {
                 }
             }
         }
+        if let Some(chats) = fixture.get("approvals").and_then(Value::as_object) {
+            for (k, ids) in chats {
+                for (id, expected) in ids.as_object().unwrap() {
+                    let message =
+                        chat.find(Some(k).filter(|k| !k.is_empty()).map(String::as_str), id);
+                    assert_eq!(
+                        json!(message.and_then(|m| m.approval.clone())),
+                        *expected,
+                        "{name} {k}/{id}"
+                    );
+                }
+            }
+        }
         if let Some(chats) = fixture.get("progress").and_then(Value::as_object) {
             for (k, ids) in chats {
                 for (id, expected) in ids.as_object().unwrap() {

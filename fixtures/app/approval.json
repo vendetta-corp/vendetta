@@ -1,0 +1,257 @@
+{
+  "approvals": {
+    "t1": {
+      "301": {
+        "code": "rg -n 'call\\(' src |\n  sort",
+        "decision": "allowed",
+        "reason": "This requires explicit approval.",
+        "title": "List the call sites",
+        "tool": "Bash"
+      },
+      "302": {
+        "decision": "closed",
+        "new": "let a = 2;",
+        "old": "let a = 1;",
+        "path": "/src/a.rs",
+        "tool": "Edit"
+      },
+      "303": {
+        "code": "rg -n 'call\\(' src |\n  sort",
+        "reason": "This requires explicit approval.",
+        "title": "List the call sites",
+        "tool": "Bash"
+      }
+    }
+  },
+  "description": "Approvals in a row: one answered in place by an edit, one closed by `buttons_cleared`, one open; `approvals` holds the card each must end with.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "from": "agent",
+          "history": false,
+          "id": "301",
+          "text": "Approval needed"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "302",
+          "text": "Approval needed"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "303",
+          "text": "Approval needed"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "approval",
+        "title": "Survey"
+      }
+    ],
+    "unread": {
+      "t1": 3
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 10,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "reload_pending": false,
+          "state": "running",
+          "title": "Survey"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "seq": 11,
+      "topic": {
+        "created_ms": 1700000000000,
+        "ephemeral": false,
+        "group": "g1",
+        "id": "t1",
+        "kept": false,
+        "manager": false,
+        "master": false,
+        "muted": false,
+        "read": "0",
+        "reload_pending": false,
+        "state": "approval",
+        "title": "Survey"
+      },
+      "type": "topic"
+    },
+    {
+      "message": {
+        "approval": {
+          "code": "rg -n 'call\\(' src |\n  sort",
+          "reason": "This requires explicit approval.",
+          "title": "List the call sites",
+          "tool": "Bash"
+        },
+        "buttons": [
+          [
+            {
+              "data": "a:301:allow",
+              "text": "Allow once"
+            },
+            {
+              "data": "a:301:deny",
+              "role": "cancel",
+              "text": "Deny"
+            }
+          ]
+        ],
+        "format": "plain",
+        "from": "agent",
+        "id": "301",
+        "kind": "text",
+        "same": [
+          "ebfbae487f330b1e"
+        ],
+        "text": "Approval needed",
+        "topic": "t1",
+        "ts": 1700000000301
+      },
+      "seq": 12,
+      "type": "message"
+    },
+    {
+      "message": {
+        "approval": {
+          "code": "rg -n 'call\\(' src |\n  sort",
+          "decision": "allowed",
+          "reason": "This requires explicit approval.",
+          "title": "List the call sites",
+          "tool": "Bash"
+        },
+        "format": "plain",
+        "from": "agent",
+        "id": "301",
+        "kind": "text",
+        "rev": 2,
+        "same": [
+          "ebfbae487f330b1e"
+        ],
+        "text": "Approval needed",
+        "topic": "t1",
+        "ts": 1700000000301
+      },
+      "seq": 13,
+      "type": "edit"
+    },
+    {
+      "message": {
+        "approval": {
+          "new": "let a = 2;",
+          "old": "let a = 1;",
+          "path": "/src/a.rs",
+          "tool": "Edit"
+        },
+        "buttons": [
+          [
+            {
+              "data": "a:302:allow",
+              "text": "Allow once"
+            },
+            {
+              "data": "a:302:deny",
+              "role": "cancel",
+              "text": "Deny"
+            }
+          ]
+        ],
+        "format": "plain",
+        "from": "agent",
+        "id": "302",
+        "kind": "text",
+        "same": [
+          "ebfbae487f330b1e"
+        ],
+        "text": "Approval needed",
+        "topic": "t1",
+        "ts": 1700000000302
+      },
+      "seq": 14,
+      "type": "message"
+    },
+    {
+      "id": "302",
+      "seq": 15,
+      "topic": "t1",
+      "type": "buttons_cleared"
+    },
+    {
+      "message": {
+        "approval": {
+          "code": "rg -n 'call\\(' src |\n  sort",
+          "reason": "This requires explicit approval.",
+          "title": "List the call sites",
+          "tool": "Bash"
+        },
+        "buttons": [
+          [
+            {
+              "data": "a:303:allow",
+              "text": "Allow once"
+            },
+            {
+              "data": "a:303:deny",
+              "role": "cancel",
+              "text": "Deny"
+            }
+          ]
+        ],
+        "format": "plain",
+        "from": "agent",
+        "id": "303",
+        "kind": "text",
+        "same": [
+          "ebfbae487f330b1e"
+        ],
+        "text": "Approval needed",
+        "topic": "t1",
+        "ts": 1700000000303
+      },
+      "seq": 16,
+      "type": "message"
+    }
+  ]
+}

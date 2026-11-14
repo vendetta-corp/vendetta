@@ -416,6 +416,8 @@ export interface Message {
   question?: Wire.Question;
   /** On the receipt of an answer the agent took: each question with what was picked or typed. */
   answered?: Answered;
+  /** A permission dialog, on the message holding its buttons: the call it asks about, and how it ended. */
+  approval?: Wire.Approval;
   /** Resolved question menus shown as one, with the reply prompts and the owner's replies between them, in order. */
   questionRun?: Message[];
   /** How the question of a resolved menu ended, as the messages after it tell. */
@@ -525,6 +527,7 @@ export function fromWire(message: Wire.Message): Message {
     plan: message.plan,
     question: message.question,
     ...(answered ? { answered } : {}),
+    ...(message.approval ? { approval: message.approval } : {}),
     buttons: message.buttons ?? [],
     replyPrompt: message.reply_prompt ?? false,
     replyTo: message.reply_to,

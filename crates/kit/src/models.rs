@@ -253,6 +253,9 @@ pub struct Message {
     pub plan: Option<wire::Plan>,
     pub question: Option<wire::Question>,
     pub answered: Option<wire::Answered>,
+    /// A permission dialog, on the message holding its buttons.
+    #[serde(default)]
+    pub approval: Option<wire::Approval>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
     /// One response of a running turn, as `displayed` shows it.
@@ -334,6 +337,7 @@ impl Message {
             plan: message.plan,
             question: message.question,
             answered: message.answered,
+            approval: message.approval,
             links: some_vec(message.links),
             same: some_vec(message.same),
             step: false,

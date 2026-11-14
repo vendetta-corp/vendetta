@@ -821,6 +821,16 @@ final class FixtureTests: XCTestCase {
                     }
                 }
             }
+            // Chosen messages' approval card, as the chat engine hands it over.
+            if case .object(let chats) = fixture["approvals"] {
+                for (chat, ids) in chats {
+                    guard case .object(let ids) = ids else { continue }
+                    for (id, expected) in ids {
+                        let card = try JSONDecoder().decode(WireApproval.self, from: Data(expected.serialized().utf8))
+                        XCTAssertEqual(state.find(chat, id: id)?.approval, card, "\(name) \(chat)/\(id) approval")
+                    }
+                }
+            }
             if case .object(let chats) = fixture["progress"] {
                 for (chat, ids) in chats {
                     guard case .object(let ids) = ids else { continue }

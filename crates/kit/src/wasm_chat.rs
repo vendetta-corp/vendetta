@@ -91,6 +91,8 @@ struct WebMessage<'a> {
     question: Option<&'a wire::Question>,
     #[serde(skip_serializing_if = "Option::is_none")]
     answered: Option<&'a wire::Answered>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval: Option<&'a wire::Approval>,
     buttons: Vec<Vec<WebChoice<'a>>>,
     reply_prompt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -163,6 +165,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         plan: m.plan.as_ref(),
         question: m.question.as_ref(),
         answered: m.answered.as_ref(),
+        approval: m.approval.as_ref(),
         buttons: m
             .buttons
             .iter()

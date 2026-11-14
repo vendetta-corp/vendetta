@@ -881,6 +881,204 @@ public func FfiConverterTypeChatEngine_lower(_ value: ChatEngine) -> UnsafeMutab
 
 
 
+public struct ApprovalCard {
+    /**
+     * For the tool's icon.
+     */
+    public var kind: ToolKind
+    public var tool: String
+    /**
+     * The card's headline: what the call is for, else its file's name, else
+     * the tool.
+     */
+    public var title: String
+    /**
+     * The command or other argument, whole.
+     */
+    public var code: String?
+    /**
+     * Its first lines, when it has more than a folded card shows.
+     */
+    public var codeFolded: String?
+    /**
+     * The file it touches.
+     */
+    public var path: String?
+    /**
+     * An edit's lines; a write's are all put in.
+     */
+    public var diff: [DiffLine]
+    /**
+     * How many of `diff` show before the card is opened; all when it is short.
+     */
+    public var diffFolded: UInt32
+    public var reason: String?
+    /**
+     * While the dialog is open, the owner can answer it.
+     */
+    public var `open`: Bool
+    /**
+     * How it ended, as the folded line says: `Allowed · runs once`, `Denied`, `Closed`.
+     */
+    public var outcome: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * For the tool's icon.
+         */kind: ToolKind, tool: String, 
+        /**
+         * The card's headline: what the call is for, else its file's name, else
+         * the tool.
+         */title: String, 
+        /**
+         * The command or other argument, whole.
+         */code: String?, 
+        /**
+         * Its first lines, when it has more than a folded card shows.
+         */codeFolded: String?, 
+        /**
+         * The file it touches.
+         */path: String?, 
+        /**
+         * An edit's lines; a write's are all put in.
+         */diff: [DiffLine], 
+        /**
+         * How many of `diff` show before the card is opened; all when it is short.
+         */diffFolded: UInt32, reason: String?, 
+        /**
+         * While the dialog is open, the owner can answer it.
+         */`open`: Bool, 
+        /**
+         * How it ended, as the folded line says: `Allowed · runs once`, `Denied`, `Closed`.
+         */outcome: String?) {
+        self.kind = kind
+        self.tool = tool
+        self.title = title
+        self.code = code
+        self.codeFolded = codeFolded
+        self.path = path
+        self.diff = diff
+        self.diffFolded = diffFolded
+        self.reason = reason
+        self.`open` = `open`
+        self.outcome = outcome
+    }
+}
+
+#if compiler(>=6)
+extension ApprovalCard: Sendable {}
+#endif
+
+
+extension ApprovalCard: Equatable, Hashable {
+    public static func ==(lhs: ApprovalCard, rhs: ApprovalCard) -> Bool {
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.tool != rhs.tool {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.code != rhs.code {
+            return false
+        }
+        if lhs.codeFolded != rhs.codeFolded {
+            return false
+        }
+        if lhs.path != rhs.path {
+            return false
+        }
+        if lhs.diff != rhs.diff {
+            return false
+        }
+        if lhs.diffFolded != rhs.diffFolded {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        if lhs.`open` != rhs.`open` {
+            return false
+        }
+        if lhs.outcome != rhs.outcome {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(tool)
+        hasher.combine(title)
+        hasher.combine(code)
+        hasher.combine(codeFolded)
+        hasher.combine(path)
+        hasher.combine(diff)
+        hasher.combine(diffFolded)
+        hasher.combine(reason)
+        hasher.combine(`open`)
+        hasher.combine(outcome)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ApprovalCard {
+        return
+            try ApprovalCard(
+                kind: FfiConverterTypeToolKind.read(from: &buf), 
+                tool: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                code: FfiConverterOptionString.read(from: &buf), 
+                codeFolded: FfiConverterOptionString.read(from: &buf), 
+                path: FfiConverterOptionString.read(from: &buf), 
+                diff: FfiConverterSequenceTypeDiffLine.read(from: &buf), 
+                diffFolded: FfiConverterUInt32.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                open: FfiConverterBool.read(from: &buf), 
+                outcome: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ApprovalCard, into buf: inout [UInt8]) {
+        FfiConverterTypeToolKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.code, into: &buf)
+        FfiConverterOptionString.write(value.codeFolded, into: &buf)
+        FfiConverterOptionString.write(value.path, into: &buf)
+        FfiConverterSequenceTypeDiffLine.write(value.diff, into: &buf)
+        FfiConverterUInt32.write(value.diffFolded, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterBool.write(value.`open`, into: &buf)
+        FfiConverterOptionString.write(value.outcome, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeApprovalCard_lift(_ buf: RustBuffer) throws -> ApprovalCard {
+    return try FfiConverterTypeApprovalCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeApprovalCard_lower(_ value: ApprovalCard) -> RustBuffer {
+    return FfiConverterTypeApprovalCard.lower(value)
+}
+
+
 /**
  * One list item: `•`, `3.`, or empty for a checkbox.
  */
@@ -967,6 +1165,79 @@ public func FfiConverterTypeBlockItem_lift(_ buf: RustBuffer) throws -> BlockIte
 #endif
 public func FfiConverterTypeBlockItem_lower(_ value: BlockItem) -> RustBuffer {
     return FfiConverterTypeBlockItem.lower(value)
+}
+
+
+/**
+ * One line of an edit: taken out (`-`), put in (`+`), or kept around them (` `).
+ */
+public struct DiffLine {
+    public var sign: String
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sign: String, text: String) {
+        self.sign = sign
+        self.text = text
+    }
+}
+
+#if compiler(>=6)
+extension DiffLine: Sendable {}
+#endif
+
+
+extension DiffLine: Equatable, Hashable {
+    public static func ==(lhs: DiffLine, rhs: DiffLine) -> Bool {
+        if lhs.sign != rhs.sign {
+            return false
+        }
+        if lhs.text != rhs.text {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sign)
+        hasher.combine(text)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDiffLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DiffLine {
+        return
+            try DiffLine(
+                sign: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DiffLine, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.sign, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiffLine_lift(_ buf: RustBuffer) throws -> DiffLine {
+    return try FfiConverterTypeDiffLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiffLine_lower(_ value: DiffLine) -> RustBuffer {
+    return FfiConverterTypeDiffLine.lower(value)
 }
 
 
@@ -2800,7 +3071,7 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 
 
 /**
- * A message as the app holds it; `plan`, `question`, `answered`, `refs`,
+ * A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
  * `origin`, `marks`, `spoken`, and `mentions` as their JSON.
  */
 public struct KitMessage {
@@ -2832,6 +3103,7 @@ public struct KitMessage {
     public var plan: String?
     public var question: String?
     public var answered: String?
+    public var approval: String?
     public var links: [String]?
     public var same: [String]?
     public var alert: String?
@@ -2848,7 +3120,7 @@ public struct KitMessage {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, mentions: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, mentions: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -2877,6 +3149,7 @@ public struct KitMessage {
         self.plan = plan
         self.question = question
         self.answered = answered
+        self.approval = approval
         self.links = links
         self.same = same
         self.alert = alert
@@ -2984,6 +3257,9 @@ extension KitMessage: Equatable, Hashable {
         if lhs.answered != rhs.answered {
             return false
         }
+        if lhs.approval != rhs.approval {
+            return false
+        }
         if lhs.links != rhs.links {
             return false
         }
@@ -3055,6 +3331,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(plan)
         hasher.combine(question)
         hasher.combine(answered)
+        hasher.combine(approval)
         hasher.combine(links)
         hasher.combine(same)
         hasher.combine(alert)
@@ -3108,6 +3385,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 plan: FfiConverterOptionString.read(from: &buf), 
                 question: FfiConverterOptionString.read(from: &buf), 
                 answered: FfiConverterOptionString.read(from: &buf), 
+                approval: FfiConverterOptionString.read(from: &buf), 
                 links: FfiConverterOptionSequenceString.read(from: &buf), 
                 same: FfiConverterOptionSequenceString.read(from: &buf), 
                 alert: FfiConverterOptionString.read(from: &buf), 
@@ -3153,6 +3431,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.plan, into: &buf)
         FfiConverterOptionString.write(value.question, into: &buf)
         FfiConverterOptionString.write(value.answered, into: &buf)
+        FfiConverterOptionString.write(value.approval, into: &buf)
         FfiConverterOptionSequenceString.write(value.links, into: &buf)
         FfiConverterOptionSequenceString.write(value.same, into: &buf)
         FfiConverterOptionString.write(value.alert, into: &buf)
@@ -5710,6 +5989,103 @@ extension Block: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * Where a message sits in a run of approvals.
+ */
+
+public enum GroupPlace {
+    
+    /**
+     * Not an approval.
+     */
+    case none
+    case alone
+    case first
+    case middle
+    case last
+}
+
+
+#if compiler(>=6)
+extension GroupPlace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupPlace: FfiConverterRustBuffer {
+    typealias SwiftType = GroupPlace
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupPlace {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .none
+        
+        case 2: return .alone
+        
+        case 3: return .first
+        
+        case 4: return .middle
+        
+        case 5: return .last
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: GroupPlace, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .none:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .alone:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .first:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .middle:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .last:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupPlace_lift(_ buf: RustBuffer) throws -> GroupPlace {
+    return try FfiConverterTypeGroupPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupPlace_lower(_ value: GroupPlace) -> RustBuffer {
+    return FfiConverterTypeGroupPlace.lower(value)
+}
+
+
+extension GroupPlace: Equatable, Hashable {}
+
+
+
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * What a tool call does, for the icon the apps draw beside it.
  */
 
@@ -5982,6 +6358,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeApprovalCard: FfiConverterRustBuffer {
+    typealias SwiftType = ApprovalCard?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeApprovalCard.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeApprovalCard.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -6444,6 +6844,31 @@ fileprivate struct FfiConverterSequenceTypeBlockItem: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeBlockItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDiffLine: FfiConverterRustBuffer {
+    typealias SwiftType = [DiffLine]
+
+    public static func write(_ value: [DiffLine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDiffLine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DiffLine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DiffLine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDiffLine.read(from: &buf))
         }
         return seq
     }
@@ -7102,6 +7527,31 @@ fileprivate struct FfiConverterSequenceTypeBlock: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeGroupPlace: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupPlace]
+
+    public static func write(_ value: [GroupPlace], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGroupPlace.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GroupPlace] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GroupPlace]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGroupPlace.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceOptionString: FfiConverterRustBuffer {
     typealias SwiftType = [String?]
 
@@ -7172,6 +7622,26 @@ fileprivate struct FfiConverterSequenceSequenceTypeKitChoice: FfiConverterRustBu
         }
         return seq
     }
+}
+/**
+ * A permission dialog's card, from its wire JSON; none when it is not one.
+ */
+public func approvalCard(approval: String) -> ApprovalCard?  {
+    return try!  FfiConverterOptionTypeApprovalCard.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_approval_card(
+        FfiConverterString.lower(approval),$0
+    )
+})
+}
+/**
+ * Where each message sits among the approvals next to it.
+ */
+public func approvalGroupPlaces(approvals: [Bool]) -> [GroupPlace]  {
+    return try!  FfiConverterSequenceTypeGroupPlace.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_approval_group_places(
+        FfiConverterSequenceBool.lower(approvals),$0
+    )
+})
 }
 public func cronWords(cron: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -8485,6 +8955,12 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_muxscope_kit_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_approval_card() != 42360) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_approval_group_places() != 15540) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_cron_words() != 51029) {
         return InitializationResult.apiChecksumMismatch
