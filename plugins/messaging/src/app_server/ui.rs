@@ -83,6 +83,14 @@ fn shown(shared: &Shared, page: &Page) -> Page {
     let hub = shared.hub.lock();
     let mut shown = page.clone();
     for node in shown.nodes.values_mut() {
+        // A node naming a conversation's chat (`chat_key`) gets its topic.
+        if let Some(key) = node["chat_key"].as_str() {
+            let topic = chats
+                .get(key)
+                .filter(|thread| hub.topic(thread).is_some_and(|topic| !hub.hidden(topic)))
+                .cloned();
+            node["chat"] = json!(topic);
+        }
         if node["kind"] != "agent" || !node["agent"].is_object() {
             continue;
         }

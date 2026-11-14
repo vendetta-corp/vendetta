@@ -41,6 +41,7 @@ fn app_messages(hub: &crate::app::Hub) -> Vec<Value> {
 
 fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
+        page_marks: None,
         client_id: format!("client-{text}"),
         topic: Some(topic.into()),
         text: Some(text.into()),
@@ -458,6 +459,7 @@ fn app_voice_notes_show_their_transcription() {
         .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
         .unwrap();
     hub.submit(crate::app::OwnerInput {
+        page_marks: None,
         client_id: "voice".into(),
         topic: Some(topic),
         text: None,
@@ -523,6 +525,7 @@ fn app_photos_reach_native_image_providers() {
         writer.write_image_data(&[255, 0, 0, 255]).unwrap();
     }
     hub.submit(crate::app::OwnerInput {
+        page_marks: None,
         client_id: "photo".into(),
         topic: Some(topic),
         text: Some("what is this?".into()),
@@ -612,6 +615,7 @@ fn app_uploaded_videos_and_large_documents_reach_the_agent_as_private_files() {
     }
     let id = hub
         .submit(crate::app::OwnerInput {
+            page_marks: None,
             client_id: "files".into(),
             topic: Some(topic.clone()),
             text: Some("look at these".into()),
@@ -691,6 +695,7 @@ fn app_root_commands_reply_in_the_root_chat() {
     router.tick().unwrap();
     for text in ["/help extra", "/help", "/agents", "hello master"] {
         hub.submit(crate::app::OwnerInput {
+            page_marks: None,
             client_id: text.into(),
             topic: None,
             text: Some(text.into()),
@@ -1373,6 +1378,7 @@ fn an_agent_stopped_from_the_app_exits_its_chat_quietly_and_a_prompt_resumes_it(
 
 fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
+        page_marks: None,
         client_id: format!("reply-{text}"),
         topic: Some(topic.into()),
         text: Some(text.into()),
@@ -1477,6 +1483,7 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
     for target in ["999".to_owned(), format!("{original}~0"), format!("{original}~x"), "~".to_owned()] {
         let error = hub
             .submit(crate::app::OwnerInput {
+                page_marks: None,
                 client_id: target.clone(),
                 topic: Some(topic.clone()),
                 text: Some("Did you see this?".into()),
@@ -1529,6 +1536,7 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     let blob = crate::app::current_page_blob(&pages, "2026-10-29-arms").unwrap();
     let id = hub
         .submit(crate::app::OwnerInput {
+            page_marks: None,
             client_id: "page-1".into(),
             topic: Some(topic.clone()),
             text: Some("EZ curl 32.5x12, 32.5x11".into()),
@@ -1850,6 +1858,7 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     };
     let send = |marks: Vec<crate::app_wire::Mark>, pictures: Vec<crate::app::Attachment>| {
         hub.submit(crate::app::OwnerInput {
+            page_marks: None,
             client_id: "marked".into(),
             topic: Some(topic.clone()),
             text: Some("Fix these".into()),
@@ -1982,6 +1991,7 @@ fn app_albums_go_without_waiting_for_more_members() {
         video: None,
     };
     hub.submit(crate::app::OwnerInput {
+        page_marks: None,
         client_id: "album".into(),
         topic: Some(topic),
         text: Some("compare these".into()),
@@ -2248,6 +2258,7 @@ fn send_spoken(
     attachments: Vec<crate::app::Attachment>,
 ) -> Result<String> {
     spoken.hub.submit(crate::app::OwnerInput {
+        page_marks: None,
         client_id: "spoken".into(),
         topic: Some(spoken.topic.clone()),
         text: text.map(str::to_owned),
@@ -2930,6 +2941,7 @@ fn a_photo_refused_for_a_question_shows_its_card() {
     }
     let photo = |client: &str| {
         hub.submit(crate::app::OwnerInput {
+            page_marks: None,
             client_id: client.into(),
             topic: Some(topic.clone()),
             text: None,
@@ -2979,4 +2991,71 @@ fn a_question_one_step_saw_first_is_still_shown_by_its_chat() {
     inbox.push(muxscope_protocol::Event::Agents);
     router.tick().unwrap();
     assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+}
+
+#[test]
+fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let page: muxscope_kit::ui::Page = serde_json::from_value(json!({"root": "f", "nodes": {
+        "f": {"kind": "diff_file", "mark": {"item": "change c-1 r1 · a.rs"}}}}))
+    .unwrap();
+    let marks = [crate::app_wire::PageMark {
+        number: 1,
+        plugin: "diff".into(),
+        page: "change-c1-r1".into(),
+        node: "f".into(),
+        line: None,
+        end_line: None,
+        note: "Split this".into(),
+    }];
+    let resolved = crate::page_marks::resolve(&marks, |_, _| Ok(page.clone())).unwrap();
+    let refused = hub.submit(crate::app::OwnerInput {
+        page_marks: Some(resolved.clone()),
+        client_id: "paged-reply".into(),
+        topic: Some(topic.clone()),
+        text: Some("Look".into()),
+        reply_to: Some("1".into()),
+        page: None,
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    });
+    assert!(refused.unwrap_err().to_string().contains("text alone"));
+    hub.submit(crate::app::OwnerInput {
+        page_marks: Some(resolved.clone()),
+        client_id: "paged".into(),
+        topic: Some(topic),
+        text: Some("Look".into()),
+        reply_to: None,
+        page: None,
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    })
+    .unwrap();
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let calls = harness.lock().calls.clone();
+    let send = calls
+        .iter()
+        .find(|(name, _)| name == "send_message")
+        .expect("the prompt went");
+    let text = send.1["text"].as_str().unwrap();
+    assert!(text.starts_with("Look\n\nMuxscope page marks: "), "{text}");
+    assert!(text.ends_with("- Note: \"Split this\""), "{text}");
+    let messages = app_messages(&hub);
+    let owner = messages
+        .iter()
+        .find(|message| message["client_id"] == "paged")
+        .unwrap();
+    assert_eq!(owner["text"], "Look");
+    assert_eq!(owner["page_marks"][0]["item"], "change c-1 r1 · a.rs");
+    assert_eq!(owner["page_marks"][0]["note"], "Split this");
+    assert!(
+        owner["same"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(crate::page_marks::key(&resolved.block)))
+    );
 }

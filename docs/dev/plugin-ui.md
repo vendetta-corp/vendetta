@@ -89,8 +89,8 @@ and `required: true`.
 - **Marks on page nodes.** A node with `mark {item, labels?}` can be marked by the owner, as
   photos and videos are: a line or range of a node's `lines` (`labels` words each line,
   such as `new 42` or `old 17`), or the node itself without a line. Drafts stay on the
-  device until sent, as an ordinary `send` to the page's `chat` (a topic; the root node
-  of a page with marks names it) with `page_marks` ([the app protocol](../app-protocol.md#page-marks)).
+  device until sent, as an ordinary `send` to the page's `chat`: the root node names
+  the conversation as `chat_key`, and messaging adds `chat`, its topic, on the way with `page_marks` ([the app protocol](../app-protocol.md#page-marks)).
   Messaging checks each against the page and writes the agent's block from the node
   alone (`item`, the labels, the lines' text): it never reads what the page is about.
 
