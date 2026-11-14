@@ -255,3 +255,39 @@ test.describe("Escape from the message box, with real timing", () => {
     await leftWithCaret(page);
   });
 });
+
+test("what is not a list's item keeps its letter between Chats and History", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const header = () =>
+    page.locator(".sidebar :is(.sidebar__actions button, .sidebar__nav .nav-item, .sidebar__views [role='radio'])[data-jump-label]").evaluateAll((els) =>
+      Object.fromEntries(
+        els.map((el) => {
+          const bare = el.cloneNode(true) as HTMLElement;
+          for (const chip of bare.querySelectorAll("kbd")) chip.remove();
+          return [el.getAttribute("aria-label") || bare.textContent!.trim() || bare.querySelector("[aria-label]")?.getAttribute("aria-label"), (el as HTMLElement).dataset.jumpLabel!];
+        }),
+      ),
+    );
+  await page.keyboard.press("Alt+g");
+  await expect(page.locator(".jump-hint").first()).toBeVisible();
+  const chats = await header();
+  await page.keyboard.press("Escape");
+  await page.getByRole("radio", { name: "History" }).click();
+  await page.keyboard.press("Alt+g");
+  await expect(page.locator(".jump-hint").first()).toBeVisible();
+  const history = await header();
+  await page.keyboard.press("Escape");
+  expect(Object.keys(chats).length).toBeGreaterThan(8);
+  // The layouts show on the Chats tab alone; everything both show has one letter, the same.
+  for (const [name, label] of Object.entries(history)) {
+    expect(label, name).toHaveLength(1);
+    if (name in chats) expect(label, name).toBe(chats[name]);
+  }
+  expect(chats["Mark all as read"]).toBe("a");
+  expect(chats["New agent"]).toBe("n");
+  expect(chats["Chats"]).toBe("l");
+  expect(history["History"]).toBe("h");
+  expect(chats["Tree"]).toBe("u");
+  expect(chats["Projects"]).toBe("p");
+  for (const label of Object.values(chats)) expect(label, JSON.stringify(chats)).toHaveLength(1);
+});
