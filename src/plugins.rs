@@ -50,6 +50,9 @@ pub(crate) struct Manifest {
     /// It lends the admin's Claude login, skills, and MCP servers to machines
     /// (`proxy_targets`, `proxy_report`, `share_items_report`).
     pub proxies: bool,
+    /// It reads its `keys` table again itself when it changes: a change there
+    /// alone does not restart it.
+    pub live_keys: bool,
 }
 
 const NONE: Manifest = Manifest {
@@ -57,10 +60,16 @@ const NONE: Manifest = Manifest {
     delivers_alerts: false,
     exposes: false,
     proxies: false,
+    live_keys: false,
 };
 const HOST_ONLY: Manifest = Manifest {
     host_only: true,
     ..NONE
+};
+/// A host or desktop plugin that binds its `keys` table live.
+const KEYS: Manifest = Manifest {
+    live_keys: true,
+    ..HOST_ONLY
 };
 
 const SHIPPED: [(&str, Manifest); 15] = [
@@ -68,9 +77,9 @@ const SHIPPED: [(&str, Manifest); 15] = [
     ("hud-kitty", HOST_ONLY),
     ("dictation", HOST_ONLY),
     ("hud", HOST_ONLY),
-    ("host-kitty", HOST_ONLY),
-    (muxscope_protocol::HOST_TMUX, HOST_ONLY),
-    ("shortcuts", HOST_ONLY),
+    ("host-kitty", KEYS),
+    (muxscope_protocol::HOST_TMUX, KEYS),
+    ("shortcuts", KEYS),
     ("webhooks", HOST_ONLY),
     (
         "claude-proxy",
@@ -124,6 +133,8 @@ pub struct Plugin {
     exposes: bool,
     #[serde(default)]
     proxies: bool,
+    #[serde(default)]
+    live_keys: bool,
     #[serde(flatten)]
     settings: toml::Table,
 }
@@ -145,6 +156,7 @@ impl Plugin {
             delivers_alerts: self.delivers_alerts,
             exposes: self.exposes,
             proxies: self.proxies,
+            live_keys: self.live_keys,
         })
     }
 
@@ -210,8 +222,9 @@ pub fn validate(config: &Config) -> Result<()> {
                 || !(plugin.host_only
                     || plugin.delivers_alerts
                     || plugin.exposes
-                    || plugin.proxies),
-            "plugins.{name}: host_only, delivers_alerts, exposes, and proxies are Muxscope's own for the plugins it ships"
+                    || plugin.proxies
+                    || plugin.live_keys),
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, and live_keys are Muxscope's own for the plugins it ships"
         );
         // A person's Muxscope serves their apps and machines only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
@@ -303,7 +316,7 @@ impl Supervisor {
             retiring: Vec::new(),
         };
         for (name, plugin) in enabled_plugins(config) {
-            supervisor.add(name, plugin, table(raw, name))?;
+            supervisor.add(name, plugin, table(raw, name, plugin.manifest(name)))?;
         }
         Ok(supervisor)
     }
@@ -381,7 +394,7 @@ impl Supervisor {
                 changes.stopped.push(name);
                 continue;
             };
-            let table = table(raw, &name);
+            let table = table(raw, &name, plugin.manifest(&name));
             if shared || self.plugins[index].table != table {
                 match self.launch(&name, plugin) {
                     Ok(launch) => {
@@ -400,7 +413,7 @@ impl Supervisor {
             if self.plugins.iter().any(|entry| &entry.name == name) {
                 continue;
             }
-            match self.add(name, plugin, table(raw, name)) {
+            match self.add(name, plugin, table(raw, name, plugin.manifest(name))) {
                 Ok(()) => changes.started.push(name.clone()),
                 Err(error) => errors.push(format!("plugins.{name}: {error:#}")),
             }
@@ -448,9 +461,16 @@ impl Supervisor {
     }
 }
 
-/// The `[plugins.NAME]` table in `raw`, as written.
-fn table(raw: &toml::Table, name: &str) -> Option<toml::Value> {
-    raw.get("plugins")?.get(name).cloned()
+/// The `[plugins.NAME]` table in `raw` as a change to it restarts the plugin:
+/// as written, less its `keys` for a plugin that reads them again itself.
+fn table(raw: &toml::Table, name: &str, manifest: Manifest) -> Option<toml::Value> {
+    let mut table = raw.get("plugins")?.get(name).cloned()?;
+    if manifest.live_keys
+        && let Some(table) = table.as_table_mut()
+    {
+        table.remove("keys");
+    }
+    Some(table)
 }
 
 impl Drop for Supervisor {
@@ -643,6 +663,37 @@ mod tests {
             config.plugins["other"].argv("other").unwrap(),
             ["other-plugin", "--flag"]
         );
+    }
+
+    #[test]
+    fn a_keys_change_alone_restarts_no_plugin_that_reads_its_keys_itself() {
+        let raw = |key: &str| -> toml::Table {
+            toml::from_str(&format!(
+                "[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.host-tmux.keys]\nchooser = '{key}'\n\
+                 [plugins.pager]\ncommand = ['pager']\n[plugins.pager.keys]\nchooser = '{key}'\n"
+            ))
+            .unwrap()
+        };
+        let (before, after) = (raw("alt+s"), raw("alt+x"));
+        let host = shipped_manifest(muxscope_protocol::HOST_TMUX).unwrap();
+        assert!(host.live_keys && shipped_manifest("shortcuts").unwrap().live_keys);
+        assert_eq!(
+            table(&before, muxscope_protocol::HOST_TMUX, host),
+            table(&after, muxscope_protocol::HOST_TMUX, host)
+        );
+        // Anything else in its table still restarts it; another plugin's keys are its settings.
+        let moved: toml::Table =
+            toml::from_str("[plugins.host-tmux]\nsocket = '/tmp/y.sock'\n").unwrap();
+        assert_ne!(
+            table(&before, muxscope_protocol::HOST_TMUX, host),
+            table(&moved, muxscope_protocol::HOST_TMUX, host)
+        );
+        assert_ne!(
+            table(&before, "pager", Manifest::default()),
+            table(&after, "pager", Manifest::default())
+        );
+        assert!(load("[plugins.shortcuts]\nlive_keys = true\n").is_err());
+        load("[plugins.pager]\ncommand = ['pager']\nlive_keys = true\n").unwrap();
     }
 
     #[test]

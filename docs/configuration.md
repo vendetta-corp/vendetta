@@ -7,7 +7,8 @@ lists the settings. Use `--config PATH`, before any subcommand, for another file
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state directories.
 
 The worker applies the file about a second after you save it. A plugin turned on or
-off starts or stops; a plugin whose table changed restarts, and a change to `[master]`
+off starts or stops; a plugin whose table changed restarts, except for a change to the
+`keys` of a host or `[plugins.shortcuts]`, which they bind again themselves, and a change to `[master]`
 or `icons` restarts every plugin. Everything else applies without a restart, except a
 new `[plugins.host-tmux] socket` or `[person]`: the worker then restarts itself and
 says so in its log. A file with an error changes nothing: the worker keeps the last
