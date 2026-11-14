@@ -589,6 +589,55 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
 }
 
 #[test]
+fn live_activities_belong_to_their_caller_and_publish_live() {
+    let (_directory, server) = server();
+    let display = Client::connect(server.path(), "messaging").unwrap();
+    display.subscribe(&[Topic::Live]).unwrap();
+    let agent = Client::connect(server.path(), "live").unwrap();
+    let event = || display.next_event(Duration::from_secs(5)).unwrap();
+    for bad in [
+        json!({}),
+        json!({"content": {"title": ""}}),
+        json!({"update": {"subtitle": "x"}}),
+        json!({"content": {"title": "x"}, "update": {"subtitle": "x"}}),
+        json!({"content": {"title": "x", "html": "<b>"}}),
+    ] {
+        let error = agent.call("live_set", bad.clone()).unwrap_err();
+        assert!(!muxscope_protocol::uncertain(&error), "{bad}");
+    }
+    let shown = agent
+        .call(
+            "live_set",
+            json!({"content": {"title": "Squats", "progress": {"value": 3, "total": 5}}}),
+        )
+        .unwrap();
+    assert_eq!(
+        (&shown["id"], &shown["state"]),
+        (&json!("root"), &json!("active"))
+    );
+    assert_eq!(event(), Some(Event::Live));
+    let updated = agent
+        .call(
+            "live_set",
+            json!({"update": {"subtitle": "Set 4 of 5", "clear": ["progress"]}}),
+        )
+        .unwrap();
+    assert_eq!(
+        updated["content"],
+        json!({"title": "Squats", "subtitle": "Set 4 of 5"})
+    );
+    assert_eq!(event(), Some(Event::Live));
+    agent
+        .call("live_end", json!({"dismiss_after_ms": 60_000}))
+        .unwrap();
+    assert_eq!(event(), Some(Event::Live));
+    let listed = display.call("live", json!({})).unwrap();
+    assert_eq!(listed["activities"][0]["state"], "ended");
+    assert!(listed["activities"][0]["dismiss_ms"].is_i64());
+    assert!(agent.call("live_end", json!({})).is_err());
+}
+
+#[test]
 fn notifications_reach_the_hud_newest_first_and_bounded() {
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();

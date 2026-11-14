@@ -16,7 +16,12 @@ fn contents_pass_or_fail_as_listed() {
     for case in fixture["valid"].as_array().unwrap() {
         let content: Content = serde_json::from_value(case["content"].clone()).unwrap();
         live::validate(&content, now).unwrap_or_else(|error| panic!("{}: {error}", case["name"]));
-        assert_eq!(serde_json::to_value(&content).unwrap(), case["content"], "{}", case["name"]);
+        assert_eq!(
+            serde_json::to_value(&content).unwrap(),
+            case["content"],
+            "{}",
+            case["name"]
+        );
     }
     for case in fixture["invalid"].as_array().unwrap() {
         let refused = serde_json::from_value::<Content>(case["content"].clone())
@@ -31,7 +36,10 @@ fn updates_merge_as_listed() {
     for case in fixture()["merges"].as_array().unwrap() {
         let base: Content = serde_json::from_value(case["base"].clone()).unwrap();
         let update: Update = serde_json::from_value(case["update"].clone()).unwrap();
-        assert_eq!(serde_json::to_value(live::merge(&base, &update)).unwrap(), case["result"]);
+        assert_eq!(
+            serde_json::to_value(live::merge(&base, &update)).unwrap(),
+            case["result"]
+        );
     }
 }
 
@@ -48,5 +56,9 @@ fn content_keys_are_single_words() {
             _ => {}
         }
     }
-    fixture()["valid"].as_array().unwrap().iter().for_each(|case| walk(&case["content"]));
+    fixture()["valid"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .for_each(|case| walk(&case["content"]));
 }

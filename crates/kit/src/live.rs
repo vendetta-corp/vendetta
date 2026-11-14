@@ -160,7 +160,8 @@ pub fn validate(content: &Content, now_ms: i64) -> Result<(), String> {
     if let Some(timer) = content.timer {
         match (timer.ends, timer.starts) {
             (Some(ends), None) if ends <= now_ms + MAX_TIMER_MS => {}
-            (None, Some(starts)) if starts >= now_ms - MAX_TIMER_MS && starts <= now_ms + 60_000 => {}
+            (None, Some(starts))
+                if starts >= now_ms - MAX_TIMER_MS && starts <= now_ms + 60_000 => {}
             _ => {
                 return Err(
                     "A live activity's timer either ends or starts, within 8 hours of now".into(),

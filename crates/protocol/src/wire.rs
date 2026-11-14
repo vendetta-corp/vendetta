@@ -58,6 +58,8 @@ pub enum Event {
     Notifications,
     /// An agent's alert came due; read the fired alerts through `alerts`.
     Alerts,
+    /// An agent's or plugin's Live Activity started, changed, or ended; reread `live`.
+    Live,
     /// A canvas window was moved or the canvas tidied.
     Canvas,
     /// A team changed: a manager, or who it manages; reread `teams`.
@@ -129,6 +131,7 @@ impl Event {
             Self::Dictation => Topic::Dictation,
             Self::Notifications => Topic::Notifications,
             Self::Alerts => Topic::Alerts,
+            Self::Live => Topic::Live,
             Self::Canvas => Topic::Canvas,
             Self::Teams => Topic::Teams,
             Self::Actions => Topic::Actions,
@@ -166,6 +169,7 @@ pub enum Topic {
     Dictation,
     Notifications,
     Alerts,
+    Live,
     Canvas,
     Teams,
     Actions,
