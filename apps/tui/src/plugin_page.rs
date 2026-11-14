@@ -1397,15 +1397,17 @@ impl View {
             drawn.iter().any(|(key, _)| key == focus)
                 || lanes.iter().any(|(_, cards)| cards.contains(focus))
         }) else {
-            // The first card drawn, or the first node.
-            self.focus = drawn
-                .iter()
-                .find(|(key, _)| {
+            // The first card drawn, else the first notice, else the first node.
+            let first = |kind: &str| {
+                drawn.iter().find(|(key, _)| {
                     self.page
                         .nodes
                         .get(key)
-                        .is_some_and(|node| node["kind"] == "agent")
+                        .is_some_and(|node| node["kind"] == kind)
                 })
+            };
+            self.focus = first("agent")
+                .or_else(|| first("notice"))
                 .or_else(|| drawn.first())
                 .map(|(key, _)| key.clone());
             return;
