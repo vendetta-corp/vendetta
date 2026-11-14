@@ -333,3 +333,15 @@ fn times_are_worded_as_the_chooser_words_them() {
     );
     assert_eq!(when(ms, true, now), "today");
 }
+
+#[test]
+fn with_no_cards_the_first_key_selects_a_notice_before_a_button() {
+    let mut page = dashboard();
+    for lane in ["lane:needs", "lane:working"] {
+        page.nodes.get_mut(lane).unwrap()["children"] = json!([]);
+    }
+    let mut view = View::new(page, Filter::default());
+    screen(&view, 140, 30);
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("notice:a"));
+}
