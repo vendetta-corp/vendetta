@@ -165,6 +165,8 @@ def main():
         agent = wait(lambda: state('approval'), lambda: f'The dialog did not read as an approval: {claude()}')
         read = rpc.call('read_agent_approval', {'id': agent['id']})['approval']
         assert read and read['tool'] == 'Bash' and read['input']['command'] == DECLINE_CALL['command'], read
+        # The command whole, for the app's approval card.
+        assert read['full'] == {'command': DECLINE_CALL['command']}, read
         # Only a plugin the worker supervises answers; an agent's client is refused.
         refused = rpc.call('answer_agent_approval', {'id': agent['id'], 'approval_id': read['id'], 'allow': True},
                            error=True)

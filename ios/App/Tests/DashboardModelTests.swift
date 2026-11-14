@@ -91,6 +91,9 @@ extension AppModelTests {
     }
 
     func testADeniedDialogGoesToReady() async throws {
+        // Deploy's dialog closed in its terminal: none of its approvals answers here.
+        MockSocket.approvalDecisions["deploy"] = "closed"
+        defer { MockSocket.approvalDecisions["deploy"] = nil }
         let model = try await dashboardModel()
         let wire = try XCTUnwrap(model.overview?.wire)
         let waiting = try XCTUnwrap(wire.attention.first { $0.cardKey == "conv-t-x1" })

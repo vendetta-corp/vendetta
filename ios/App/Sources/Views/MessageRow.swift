@@ -16,6 +16,8 @@ struct MessageRow: View, Equatable {
     var toggle: (() -> Void)? = nil
     /// A resolved question menu's thread: the pages of its question, shown as one.
     var thread: QuestionThread? = nil
+    /// Where a permission dialog sits among the approvals next to it.
+    var place: GroupPlace = .none
 
     /// The owner's own message; one sent in their place shows as its sender's card.
     var owner: Bool { message.isOwn }
@@ -25,7 +27,7 @@ struct MessageRow: View, Equatable {
     nonisolated static func == (lhs: MessageRow, rhs: MessageRow) -> Bool {
         lhs.message == rhs.message && lhs.target == rhs.target && lhs.latest == rhs.latest
             && lhs.running == rhs.running && lhs.lastInRun == rhs.lastInRun
-            && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread
+            && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread && lhs.place == rhs.place
     }
 
     /// Question menus render as their own card, without a text bubble.
@@ -57,10 +59,12 @@ struct MessageRow: View, Equatable {
                     AnsweredCard(answered: answered, thread: thread)
                 } else if message.isResolvedQuestion {
                     ResolvedQuestionView(thread: thread ?? QuestionThread(menus: [message], ending: .resolved))
+                } else if let card = Approvals.card(message) {
+                    ApprovalCardView(card: card, message: message, place: place == .none ? .alone : place)
                 } else if !cardOnly {
                     bubble
                 }
-                if !message.buttons.isEmpty {
+                if !message.buttons.isEmpty && message.approval == nil {
                     if let card = QuestionCard(message: message) {
                         QuestionCardView(card: card, message: message)
                     } else {

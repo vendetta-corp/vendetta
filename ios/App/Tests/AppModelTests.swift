@@ -671,6 +671,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(menus(model).last.flatMap(QuestionCard.init(message:))?.step, 2)
     }
 
+    /// Deploy's permission dialogs arrive as cards in one run; Allow once
+    /// sends that dialog's own button, and the card says in place how it
+    /// ended, with no sentence after it.
+    func testAnApprovalIsACardAnsweredInPlace() async throws {
+        defer { MockSocket.approvalDecisions["deploy"] = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let chat = model.state.messages["t-approval"] ?? []
+        let approvals = chat.filter { $0.approval != nil }
+        XCTAssertEqual(approvals.count, 4)
+        XCTAssertEqual(Approvals.places(approvals), [.first, .middle, .middle, .last])
+        let settled = try XCTUnwrap(Approvals.card(approvals[0]))
+        XCTAssertEqual(settled.outcome, "Allowed · runs once")
+        XCTAssertEqual(settled.title, "List all call/request sites and topics")
+        XCTAssertNotNil(settled.codeFolded)
+        let edit = try XCTUnwrap(Approvals.card(approvals[2]))
+        XCTAssertEqual(edit.kind, .edit)
+        XCTAssertEqual(edit.diff.map(\.sign), [" ", "-", "+", " "])
+        let open = try XCTUnwrap(approvals.last)
+        XCTAssertEqual(Approvals.card(open)?.open, true)
+        let allow = try XCTUnwrap(open.buttons.flatMap { $0 }.first { $0.text == "Allow once" })
+        let count = chat.count
+        model.press(allow, on: open)
+        let answered = await wait { model.state.find("t-approval", id: open.id)?.approval?.decision == .allowed }
+        XCTAssertTrue(answered)
+        let now = try XCTUnwrap(model.state.find("t-approval", id: open.id))
+        XCTAssertTrue(now.buttons.isEmpty)
+        XCTAssertEqual(Approvals.card(now)?.outcome, "Allowed · runs once")
+        XCTAssertEqual(model.state.messages["t-approval"]?.count, count)
+    }
+
     /// The question's menus in Refactor's chat, oldest first.
     func menus(_ model: AppModel) -> [Message] {
         (model.state.messages["t-question"] ?? []).filter { $0.format == .question }

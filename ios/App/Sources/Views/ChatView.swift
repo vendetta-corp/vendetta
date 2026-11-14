@@ -261,6 +261,10 @@ struct ChatView: View {
                             .padding(.top, 80)
                     }
                     let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    // Approvals in a row share one panel.
+                    let places = Approvals.places(rows.map { row in
+                        if case .message(let message) = row { message.approval != nil } else { false }
+                    })
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         let start = row.messages[0]
                         if index == 0 || !Calendar.current.isDate(rows[index - 1].messages.last!.date, inSameDayAs: start.date) {
@@ -272,7 +276,7 @@ struct ChatView: View {
                             let last = index == rows.count - 1 || !Self.sameRun(row, rows[index + 1])
                             messageRow(
                                 message, first: first, last: last, latest: message.id == messages.last?.id,
-                                byId: byId, found: found, proxy: proxy, thread: threads[message.id])
+                                byId: byId, found: found, proxy: proxy, thread: threads[message.id], place: places[index])
                         case .responses(let run):
                             let active = index == working
                             if unfolded.contains(row.id) {
@@ -392,7 +396,11 @@ struct ChatView: View {
                             done: { finding = nil })
                     }
                     ConnectionBanner()
-                    if let info, info.state == .approval { ApprovalBanner(kicker: runsIn(info)) }
+                    if let info, info.state == .approval {
+                        ApprovalBanner(
+                            kicker: runsIn(info),
+                            answerable: messages.contains { $0.approval != nil && $0.approval?.decision == nil && !$0.buttons.isEmpty })
+                    }
                     if let topic, let pins = info?.pins, !pins.isEmpty {
                         PinnedPagesBar(
                             pins: pins, expanded: pinsOpen && pins.count > 1,
@@ -649,13 +657,13 @@ struct ChatView: View {
 
     func messageRow(
         _ message: Message, first: Bool, last: Bool, latest: Bool, byId: [String: Message], found: [String],
-        proxy: ScrollViewProxy, thread: QuestionThread? = nil
+        proxy: ScrollViewProxy, thread: QuestionThread? = nil, place: GroupPlace = .none
     ) -> some View {
         MessageRow(
             message: message, target: message.replyTo.flatMap { byId[$0] },
             latest: latest, running: info?.state == .running,
             lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
-            toggle: { toggleCollapsed(message.id, proxy) }, thread: thread
+            toggle: { toggleCollapsed(message.id, proxy) }, thread: thread, place: place
         )
         .equatable()
         .padding(.top, first ? 8 : 0)
@@ -1291,6 +1299,8 @@ struct JumpButton: View {
 struct ApprovalBanner: View {
     /// Where the agent runs, as `project · provider`, when known.
     var kicker: [String?] = []
+    /// The chat's approval card answers the dialog.
+    var answerable = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1302,7 +1312,9 @@ struct ApprovalBanner: View {
                     .lineLimit(1)
             }
             Text("Approval required").font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
-            Text("Review it in the agent's terminal. The app never approves provider dialogs.")
+            Text(answerable
+                ? "Answer it below, or in the agent's terminal."
+                : "Review it in the agent's terminal. The app never approves provider dialogs.")
                 .font(.footnote)
                 .foregroundStyle(Quiet.muted)
                 .fixedSize(horizontal: false, vertical: true)
