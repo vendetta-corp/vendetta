@@ -7,18 +7,42 @@ import { open, row } from "./helpers";
 const SHOTS = process.env.HINT_SHOTS;
 const hint = (scope: ReturnType<Page["locator"]>) => scope.locator(".key-hint");
 
-/** Enters jump mode, and pairs each sidebar hint's letter with the label jump mode gave its control. */
-async function hintsAgainstJump(page: Page) {
+type Box = { x: number; y: number; width: number; height: number };
+const chipsOf = (page: Page, selector: string) =>
+  page.locator(selector).evaluateAll((els) =>
+    els.map((el) => ({ key: (el as HTMLElement).dataset.jumpFor!, text: el.textContent!.trim().toLowerCase(), jump: (el as HTMLElement).dataset.jump, box: el.getBoundingClientRect().toJSON() as Box })),
+  );
+
+/**
+ * Enters jump mode, and pairs each sidebar hint chip, as it showed before, with the label jump
+ * mode put on the same thing: its letter, and where it sits.
+ */
+async function hintsAgainstJump(page: Page, before?: Awaited<ReturnType<typeof chipsOf>>) {
+  // Once the sidebar is still: counts that come in late move the hints beside them.
+  if (!before) {
+    let last = "";
+    await expect(async () => {
+      before = await chipsOf(page, ".sidebar .key-hint--jump[data-jump-for]");
+      const now = JSON.stringify(before);
+      const same = now === last;
+      last = now;
+      await page.waitForTimeout(150);
+      expect(same).toBe(true);
+    }).toPass({ timeout: 5000 });
+  }
   await page.keyboard.press("Alt+g");
   await expect(page.locator(".jump-hint").first()).toBeVisible();
-  return page.locator(".sidebar .key-hint--jump:not(.jump-hint)").evaluateAll((els) =>
-    els.map((el) => {
-      // History's caption sits under the tabs, beside Chats: its owner is the History tab.
-      const history = el.classList.contains("history-hint") ? [...document.querySelectorAll<HTMLElement>('.sidebar__views [role="radio"]')].find((r) => r.textContent?.trim() === "History") : undefined;
-      const owner = history ?? el.closest(".row")?.querySelector<HTMLElement>(".row__link") ?? el.closest(".hinted")?.querySelector<HTMLElement>("button") ?? el.closest<HTMLElement>("button");
-      return { hint: el.textContent!.trim().toLowerCase(), jump: owner?.dataset.jumpLabel, what: owner?.getAttribute("aria-label") ?? owner?.querySelector(".row__title")?.textContent };
-    }),
-  );
+  const during = await chipsOf(page, ".sidebar .jump-hint[data-jump-for]");
+  return before!.map((b) => ({ ...b, during: during.find((d) => d.key === b.key) }));
+}
+
+/** Each label has its hint's letter, in its hint's place, the same size. */
+function samePlaces(pairs: Awaited<ReturnType<typeof hintsAgainstJump>>) {
+  for (const p of pairs) {
+    expect(p.during, p.key).toBeDefined();
+    expect(p.during!.jump, p.key).toBe(p.text);
+    for (const side of ["x", "y", "width", "height"] as const) expect(Math.abs(p.during!.box[side] - p.box[side]), `${p.key} ${side}`).toBeLessThanOrEqual(0.5);
+  }
 }
 
 test.describe("on a computer", () => {
@@ -47,10 +71,10 @@ test.describe("on a computer", () => {
       await page.emulateMedia({ colorScheme: "dark" });
     }
 
-    // Every letter a hint shows is the one jump mode puts on the same thing.
+    // Every letter a hint shows is the one jump mode puts on the same thing, in the same place.
     const pairs = await hintsAgainstJump(page);
     expect(pairs.length).toBeGreaterThan(8);
-    for (const p of pairs) expect(p.jump, p.what ?? "").toBe(p.hint);
+    samePlaces(pairs);
     // While jump mode is on, only its labels show.
     await expect(page.locator(".sidebar .key-hint--jump:not(.jump-hint)").first()).toBeHidden();
     await page.keyboard.press("Escape");
@@ -79,20 +103,28 @@ test.describe("on a computer", () => {
     await page.getByRole("button", { name: "Hide muxscope's agents" }).click();
     await expect(row(page, "Release notes")).toHaveCount(0);
     await expect(hint(row(page, "Training coach").first())).not.toHaveText(training);
-    for (const p of await hintsAgainstJump(page)) expect(p.jump, p.what ?? "").toBe(p.hint);
+    // The rows below slide up into the room: read where hints sit once they have.
+    await page.waitForTimeout(600);
+    samePlaces(await hintsAgainstJump(page));
     await page.keyboard.press("Escape");
   });
 
-  test("Settings turns the hints off, and back on; jump mode works either way", async ({ page }) => {
+  test("Settings turns the hints off, and back on; jump mode works either way, its labels where the hints were", async ({ page }) => {
     await open(page, "#/settings");
     await expect(page.locator(".sidebar .key-hint:visible").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    const hinted = await chipsOf(page, ".sidebar .key-hint--jump[data-jump-for]");
     const toggle = page.getByRole("region", { name: "Shortcuts" }).getByRole("switch", { name: "Show shortcut hints" });
     await expect(toggle).toBeChecked();
     await toggle.click();
     await expect(page.locator(".key-hint")).toHaveCount(0);
-    await page.keyboard.press("Alt+g");
+    await page.waitForTimeout(300);
+    const pairs = await hintsAgainstJump(page, hinted);
+    expect(pairs.length).toBeGreaterThan(8);
+    samePlaces(pairs);
     await expect(page.locator('.nav-item[data-jump="calendar"] .jump-hint')).toHaveText("C");
     await page.keyboard.press("Escape");
+    await expect(page.locator(".key-hint")).toHaveCount(0);
     await page.reload();
     await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(".key-hint")).toHaveCount(0);

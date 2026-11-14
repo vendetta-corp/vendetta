@@ -957,8 +957,15 @@ a.team-tag--member:hover {
 .row__hint + .row__time {
   margin-left: 0;
 }
-/* History's letter sits under its own half of the tabs. */
-.hinted--views .history-hint {
+/* Each tab's and layout's letter sits under its own half. */
+:is(.hinted--views, .hinted--layout) :is(.chats-hint, .tree-hint) {
+  left: 25%;
+  transform: translateX(-50%);
+}
+:is(.hinted--views, .hinted--layout) :is(.history-hint, .projects-hint) {
   left: 75%;
   transform: translateX(-50%);
+}
+.hinted--layout .key-hint--caption {
+  top: calc(100% + 1px);
 }

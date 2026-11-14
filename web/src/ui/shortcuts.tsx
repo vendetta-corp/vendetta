@@ -1,6 +1,7 @@
 // Keyboard shortcuts: the keys every screen listens for, the chat switcher, the cheat sheet, and their Settings panel.
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import * as chat from "../kit/chatState";
 import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, jumpLabels, jumpLetter, label, match, navLetters, refusal, resolve, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
@@ -78,9 +79,9 @@ export function useHint(id: ActionId): string | undefined {
 }
 
 /** The chip itself: decorative, as the control's name already says what it does. */
-export function HintChip({ keys, className }: { keys: string; className?: string }) {
+export function HintChip({ keys, className, jumpFor }: { keys: string; className?: string; jumpFor?: string }) {
   return (
-    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys}>
+    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys} data-jump-for={jumpFor}>
       {keys}
     </kbd>
   );
@@ -99,7 +100,7 @@ export function Hinted({ jump, children, className }: { jump: string; children: 
 /** The letter jump mode gives what `jump` names, as a hint chip, where hints show. */
 export function JumpHint({ jump, className }: { jump: string | undefined; className?: string }) {
   const letter = useJumpHint(jump);
-  return letter ? <HintChip keys={letter} className={cx("key-hint--jump", className)} /> : null;
+  return letter ? <HintChip keys={letter} className={cx("key-hint--jump", className)} jumpFor={jump} /> : null;
 }
 
 /** Chats in the list's order, members beneath their managers unless their team is folded. */
@@ -232,6 +233,8 @@ export function focusComposerSoon(opened = false) {
 /** A thing jump mode labels: its element, and what choosing it does when that is not a click. */
 interface JumpTarget {
   el: HTMLElement;
+  /** Its label is its hint chip, lit up where it sits, rather than one made for jump mode. */
+  onHint?: boolean;
   fixed?: JumpFixed;
   /** A plugin nav entry's own letter, kept across lists, tabs, and screens. */
   letter?: string;
@@ -360,10 +363,20 @@ function jumpTargets(withScreen = true): JumpTarget[] {
   return out;
 }
 
+/** What a line in a list is: its chip goes at the line's end, as a nav item's hint does. */
+const LINE = ".row__link, .nav-item, .dock__item, .project__toggle, .see-all";
+
+/** The hint chip that shows a target's letter, where hints show or jump mode is on. */
+function hintChipOf(t: JumpTarget): HTMLElement | null {
+  const key = jumpKey(t);
+  return key ? document.querySelector<HTMLElement>(`.key-hint--jump[data-jump-for="${CSS.escape(key)}"]`) : null;
+}
+
 /**
- * Puts a chip with its label on each target: inside a sidebar target, so the labels on rows
- * scrolled away scroll in with them; over the open screen's controls, on a layer of its own, so
- * no container that clips its overflow cuts them.
+ * Labels each target where its hint chip sits: the chip itself, lit up, so a letter never moves
+ * between hints and jump mode. What has no chip gets one by the same rules: at the end of a line in
+ * a list, as a caption beneath a button. The open screen's go on a layer of their own, so no
+ * container that clips its overflow cuts them.
  */
 function labelTargets(targets: JumpTarget[]) {
   const labels = jumpLabels(targets);
@@ -371,14 +384,23 @@ function labelTargets(targets: JumpTarget[]) {
   targets.forEach((t, i) => {
     t.label = labels[i];
     if (!t.label) return;
+    // Which label is whose, for a test to read.
+    t.el.dataset.jumpLabel = t.label;
+    const hint = t.screen ? null : hintChipOf(t);
+    if (hint) {
+      hint.classList.add("jump-hint");
+      hint.dataset.jump = t.label;
+      t.chip = hint;
+      t.onHint = true;
+      return;
+    }
     const chip = document.createElement("kbd");
-    chip.className = "key-hint jump-hint";
+    const line = !t.screen && t.el.matches(LINE);
+    chip.className = cx("key-hint", "key-hint--jump", "jump-hint", "jump-hint--made", line ? "jump-hint--end" : "key-hint--caption");
     chip.setAttribute("aria-hidden", "true");
     chip.dataset.jump = t.label;
     chip.textContent = t.label.toUpperCase();
     t.chip = chip;
-    // Which label is whose, for a test to read.
-    t.el.dataset.jumpLabel = t.label;
     if (t.screen) {
       if (!layer) {
         layer = document.createElement("div");
@@ -398,28 +420,50 @@ function labelTargets(targets: JumpTarget[]) {
   placeChips(targets);
 }
 
-/** Sets the open screen's chips on their controls' corners, inside the window. */
+/** Sets the open screen's chips as captions beneath their controls, inside the window. */
 function placeChips(targets: JumpTarget[]) {
   for (const t of targets) {
     if (!t.screen || !t.chip) continue;
     const r = t.el.getBoundingClientRect();
-    t.chip.style.left = `${Math.max(0, r.left - 6)}px`;
-    t.chip.style.top = `${Math.max(0, r.top - 7)}px`;
+    t.chip.style.left = `${Math.min(Math.max(8, r.left + r.width / 2), innerWidth - 8)}px`;
+    t.chip.style.top = `${Math.min(r.bottom - 3, innerHeight - 12)}px`;
   }
 }
 
 function unlabel(targets: JumpTarget[]) {
   for (const t of targets) {
-    t.chip?.remove();
+    if (t.onHint && t.chip) {
+      t.chip.classList.remove("jump-hint", "is-typed", "is-out");
+      delete t.chip.dataset.jump;
+    } else t.chip?.remove();
     delete t.el.dataset.jumpLabel;
     if (t.position !== undefined) t.el.style.position = t.position;
   }
   document.querySelector(".jump-layer")?.remove();
 }
 
+/** Whether jump mode is on: hint chips show then, hints on or off, to be its labels. */
+let jumpOn = false;
+const jumpListeners = new Set<() => void>();
+function subscribeJump(changed: () => void) {
+  jumpListeners.add(changed);
+  return () => void jumpListeners.delete(changed);
+}
+function setJumpOn(on: boolean) {
+  if (jumpOn === on) return;
+  jumpOn = on;
+  for (const changed of jumpListeners) changed();
+}
+
 /** Shows a label on everything jump mode can reach; the next key chooses one. */
 export function enterJump() {
   leaveJump();
+  // The sidebar's hint chips first, hints on or off: they are the labels.
+  letters = sidebarLetters();
+  flushSync(() => {
+    setJumpOn(true);
+    for (const changed of letterListeners) changed();
+  });
   const targets = jumpTargets();
   labelTargets(targets);
   const onKey = (event: KeyboardEvent) => {
@@ -512,6 +556,7 @@ export function leaveJump(chosen = false) {
   const was = jumping;
   jumping = undefined;
   was.off();
+  setJumpOn(false);
   document.documentElement.classList.remove("is-jumping");
   unlabel(was.targets);
   if (chosen) return;
@@ -591,10 +636,11 @@ function subscribeLetters(changed: () => void) {
 
 const noSubscribe = () => () => {};
 
-/** The letter jump mode gives what `key` names, in capitals, while hints show; none while they are off. */
+/** The letter jump mode gives what `key` names, in capitals, while hints show or jump mode is on. */
 export function useJumpHint(key: string | undefined): string | undefined {
-  const shown = useHintsShown();
-  const letter = useSyncExternalStore(shown && key ? subscribeLetters : noSubscribe, () => (shown && key ? letters.get(key) : undefined), () => undefined);
+  const on = useSyncExternalStore(subscribeJump, () => jumpOn, () => false);
+  const active = (useHintsShown() || on) && !!key;
+  const letter = useSyncExternalStore(active ? subscribeLetters : noSubscribe, () => (active ? letters.get(key!) : undefined), () => undefined);
   return letter?.toUpperCase();
 }
 

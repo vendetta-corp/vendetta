@@ -844,6 +844,7 @@ export function Sidebar() {
             </Hinted>
           )}
           {(!phone || selecting) && !simple && (
+            <Hinted jump="selectAgents">
             <Button
               variant="ghost"
               label={selecting ? "Stop selecting" : "Select agents"}
@@ -855,6 +856,7 @@ export function Sidebar() {
                 store.startSelecting();
               }}
             />
+            </Hinted>
           )}
           <Hinted jump="settings">
             <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
@@ -990,10 +992,12 @@ export function Sidebar() {
               { value: "history", label: "History" },
             ]}
           />
-          {/* History's jump letter: the tab itself has no room for it. */}
+          {/* The tabs' jump letters: the tabs themselves have no room for them. */}
+          <JumpHint jump="chats" className="key-hint--caption chats-hint" />
           <JumpHint jump="history" className="key-hint--caption history-hint" />
           </span>
           {tab === "chats" && (
+            <span className="hinted hinted--layout">
             <Segmented
               label="Layout"
               value={layout}
@@ -1003,6 +1007,9 @@ export function Sidebar() {
                 { value: "projects", label: <Folders size={15} aria-label="Projects" />, title: "Projects: one row each, opening to its agents" },
               ]}
             />
+            <JumpHint jump="tree" className="key-hint--caption tree-hint" />
+            <JumpHint jump="projects" className="key-hint--caption projects-hint" />
+            </span>
           )}
         </div>
         )}
