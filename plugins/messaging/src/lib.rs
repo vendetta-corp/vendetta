@@ -14,6 +14,7 @@ pub mod config;
 mod discord;
 mod discord_components;
 mod inbox;
+mod live_activity;
 mod marks;
 mod media_store;
 mod narration;
@@ -1020,6 +1021,9 @@ pub(crate) trait Transport: Send {
     fn timer_cancelled(&mut self, _destination: Option<&Destination>, _id: u64) -> Result<()> {
         Ok(())
     }
+    /// Every Live Activity the worker lists, each with its chat. Only the app
+    /// shows them.
+    fn live_activities(&mut self, _activities: &[(router::LiveListed, Option<Destination>)]) {}
 }
 
 use backend::Backend;
@@ -1164,7 +1168,7 @@ impl Runtime {
                             );
                             // Subscribe before the first full read so no change is missed.
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
-                                Topic::History, Topic::Deletions, Topic::Alerts, Topic::Prompts,
+                                Topic::History, Topic::Deletions, Topic::Alerts, Topic::Live, Topic::Prompts,
                                 Topic::Shares, Topic::Notes])?;
                             let backend = Backend::Client(client.clone());
                             let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?

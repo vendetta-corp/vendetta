@@ -56,6 +56,9 @@ mod album;
 mod alerts;
 #[path = "chats.rs"]
 mod chats;
+#[path = "live.rs"]
+mod live;
+pub(crate) use live::Listed as LiveListed;
 #[path = "commands.rs"]
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
@@ -1384,6 +1387,7 @@ pub(crate) struct Router {
     /// When each uncertain fence or notice intent was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
+    live: live::Live,
     notes: notes::Notes,
     receipts: receipts::Receipts,
     /// Chats other people share with this one, and shares that ended.
@@ -1508,6 +1512,7 @@ impl Router {
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
+            live: live::Live::default(),
             notes: notes::Notes::default(),
             receipts: receipts::Receipts::default(),
             shared: shared::Shared::new(),
@@ -1893,6 +1898,7 @@ impl Router {
         self.transport.new_tick();
         self.apply_events();
         self.deliver_alerts();
+        self.deliver_live();
         self.deliver_notes();
         self.deliver_receipts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;

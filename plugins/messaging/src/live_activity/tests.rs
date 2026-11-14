@@ -1,0 +1,271 @@
+use super::*;
+use muxscope_kit::live::Summary;
+
+const NOW: i64 = 1_800_000_000_000;
+const TOKEN: &str = "abababababababababababababababababababababababababababababababab";
+const START: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+fn status(needs: u32, working: u32, topic: &str) -> Content {
+    Content {
+        title: format!("{topic} title"),
+        summary: Some(Summary {
+            needs,
+            working,
+            ready: 0,
+        }),
+        topic: Some(topic.into()),
+        ..Content::default()
+    }
+}
+
+fn wanted(id: &str, content: Content, active: bool) -> Wanted {
+    Wanted {
+        id: id.into(),
+        content,
+        active,
+        dismiss_ms: None,
+    }
+}
+
+fn showing(key: &str, started_ms: i64) -> LiveTokens {
+    LiveTokens {
+        start: Some(START.into()),
+        activities: vec![LiveInstance {
+            key: key.into(),
+            started_ms,
+            token: Some(TOKEN.into()),
+        }],
+    }
+}
+
+fn sent(key: &str, content: Content, at_ms: i64) -> HashMap<String, Sent> {
+    HashMap::from([(key.to_owned(), Sent { content, at_ms })])
+}
+
+#[test]
+fn a_wanted_activity_starts_once_with_the_start_token() {
+    let tokens = LiveTokens {
+        start: Some(START.into()),
+        activities: Vec::new(),
+    };
+    let want = [wanted(STATUS, status(0, 1, "t1"), true)];
+    let (pushes, next) = plan(NOW, &want, &tokens, &HashMap::new());
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(
+        (pushes[0].event, pushes[0].token.as_str()),
+        (Event::Start, START)
+    );
+    assert_eq!(pushes[0].key, format!("status@{NOW}"));
+    assert_eq!(next.activities[0].token, None);
+    // Waiting for its token: no second start, no update.
+    let (pushes, kept) = plan(NOW + 30_000, &want, &next, &HashMap::new());
+    assert!(pushes.is_empty());
+    assert_eq!(kept, next);
+    // A token that never comes: it starts again after a while.
+    let (pushes, _) = plan(NOW + TOKEN_WAIT_MS, &want, &next, &HashMap::new());
+    assert_eq!(pushes[0].event, Event::Start);
+    // Without a start token nothing starts.
+    let none = LiveTokens::default();
+    assert!(plan(NOW, &want, &none, &HashMap::new()).0.is_empty());
+    // Nothing wanted active: nothing starts.
+    let quiet = [wanted(STATUS, status(0, 0, "t1"), false)];
+    assert!(plan(NOW, &quiet, &tokens, &HashMap::new()).0.is_empty());
+}
+
+#[test]
+fn status_updates_coalesce_and_go_at_once_only_when_something_newly_asks() {
+    let key = format!("status@{NOW}");
+    let tokens = showing(&key, NOW);
+    let working = status(0, 1, "t1");
+    // Unchanged content is never sent again.
+    let last = sent(&key, working.clone(), NOW);
+    let want = [wanted(STATUS, working.clone(), true)];
+    assert!(plan(NOW + 60_000, &want, &tokens, &last).0.is_empty());
+    // A change within the gap waits, then goes at priority 5.
+    let more = [wanted(STATUS, status(0, 2, "t2"), true)];
+    assert!(plan(NOW + 5_000, &more, &tokens, &last).0.is_empty());
+    let (pushes, _) = plan(NOW + STATUS_GAP_MS, &more, &tokens, &last);
+    assert_eq!((pushes[0].event, pushes[0].priority), (Event::Update, 5));
+    // Something newly asks: at once, priority 10.
+    let asks = [wanted(STATUS, status(1, 1, "t3"), true)];
+    let (pushes, _) = plan(NOW + 1_000, &asks, &tokens, &last);
+    assert_eq!((pushes[0].event, pushes[0].priority), (Event::Update, 10));
+    // Another chat asks first: at once too; the same one asking less is not.
+    let asked = sent(&key, status(2, 0, "t3"), NOW);
+    let other = [wanted(STATUS, status(2, 0, "t4"), true)];
+    assert_eq!(plan(NOW + 1_000, &other, &tokens, &asked).0[0].priority, 10);
+    let fewer = [wanted(STATUS, status(1, 0, "t3"), true)];
+    assert!(plan(NOW + 1_000, &fewer, &tokens, &asked).0.is_empty());
+}
+
+#[test]
+fn agent_updates_go_at_priority_10_at_most_every_5_seconds() {
+    let key = format!("agent:coach@{NOW}");
+    let tokens = showing(&key, NOW);
+    let set = |n: u32| Content {
+        title: "Squats".into(),
+        subtitle: Some(format!("Set {n} of 5")),
+        ..Content::default()
+    };
+    let last = sent(&key, set(3), NOW);
+    let want = [wanted("agent:coach", set(4), true)];
+    assert!(plan(NOW + 4_000, &want, &tokens, &last).0.is_empty());
+    let (pushes, _) = plan(NOW + AGENT_GAP_MS, &want, &tokens, &last);
+    assert_eq!((pushes[0].event, pushes[0].priority), (Event::Update, 10));
+}
+
+#[test]
+fn activities_end_with_their_dismissal_and_restart_before_8_hours() {
+    let key = format!("agent:coach@{NOW}");
+    let tokens = showing(&key, NOW);
+    let mut ended = wanted(
+        "agent:coach",
+        Content {
+            title: "Done".into(),
+            ..Content::default()
+        },
+        false,
+    );
+    ended.dismiss_ms = Some(NOW + 300_000);
+    let (pushes, next) = plan(NOW + 10, &[ended], &tokens, &HashMap::new());
+    assert_eq!(
+        (pushes[0].event, pushes[0].dismiss_ms),
+        (Event::End, Some(NOW + 300_000))
+    );
+    assert!(next.activities.is_empty());
+    // One the worker no longer lists ends at once.
+    let (pushes, next) = plan(NOW + 10, &[], &tokens, &HashMap::new());
+    assert_eq!(
+        (pushes[0].event, pushes[0].dismiss_ms),
+        (Event::End, Some(NOW + 10))
+    );
+    assert!(next.activities.is_empty());
+    // Past 7 h 45 min: end now, and start a new one.
+    let want = [wanted(
+        "agent:coach",
+        Content {
+            title: "Squats".into(),
+            ..Content::default()
+        },
+        true,
+    )];
+    let (pushes, next) = plan(NOW + ROTATE_MS, &want, &tokens, &HashMap::new());
+    let events: Vec<_> = pushes.iter().map(|push| push.event).collect();
+    assert_eq!(events, [Event::End, Event::Start]);
+    assert_eq!(next.activities.len(), 1);
+    assert_eq!(
+        next.activities[0].key,
+        format!("agent:coach@{}", NOW + ROTATE_MS)
+    );
+}
+
+#[test]
+fn the_status_activity_stays_two_minutes_after_all_are_quiet() {
+    let live = |active| crate::app::live::StatusLive {
+        content: status(0, u32::from(active), "t1"),
+        active,
+    };
+    let mut quiet = None;
+    assert!(status_wanted(live(true), &mut quiet, NOW).active);
+    assert!(status_wanted(live(false), &mut quiet, NOW + 1_000).active);
+    assert!(status_wanted(live(false), &mut quiet, NOW + 1_000 + QUIET_MS - 1).active);
+    let ended = status_wanted(live(false), &mut quiet, NOW + 1_000 + QUIET_MS);
+    assert!(!ended.active);
+    assert_eq!(
+        ended.dismiss_ms,
+        Some(NOW + 1_000 + QUIET_MS + STATUS_DISMISS_MS)
+    );
+    // Work again resets the wait.
+    assert!(status_wanted(live(true), &mut quiet, NOW + 10 * QUIET_MS).active);
+    assert_eq!(quiet, None);
+}
+
+#[test]
+fn payloads_follow_apples_live_activity_format() {
+    let start = Push {
+        event: Event::Start,
+        key: format!("status@{NOW}"),
+        token: START.into(),
+        priority: 10,
+        content: status(1, 2, "t1"),
+        dismiss_ms: None,
+    };
+    let value: Value = serde_json::from_str(&payload(&start, NOW)).unwrap();
+    let aps = &value["aps"];
+    assert_eq!(aps["event"], "start");
+    assert_eq!(aps["timestamp"], NOW / 1000);
+    assert_eq!(aps["attributes-type"], "MuxscopeActivity");
+    assert_eq!(
+        aps["attributes"],
+        json!({"kind": "status", "key": format!("status@{NOW}")})
+    );
+    assert_eq!(aps["input-push-token"], 1);
+    assert_eq!(aps["alert"]["title"], "t1 title");
+    assert!(aps["alert"].get("sound").is_none() && aps.get("sound").is_none());
+    assert_eq!(
+        aps["content-state"],
+        serde_json::to_value(status(1, 2, "t1")).unwrap()
+    );
+    assert_eq!(aps["stale-date"], (NOW + STALE_MS) / 1000);
+    assert_eq!(aps["relevance-score"], 50);
+    let end = Push {
+        event: Event::End,
+        key: format!("agent:coach@{NOW}"),
+        dismiss_ms: Some(NOW + 60_000),
+        ..start
+    };
+    let value: Value = serde_json::from_str(&payload(&end, NOW)).unwrap();
+    let aps = &value["aps"];
+    assert_eq!(aps["event"], "end");
+    assert_eq!(aps["dismissal-date"], (NOW + 60_000) / 1000);
+    assert_eq!(aps["relevance-score"], 100);
+    for absent in ["attributes", "alert", "stale-date", "input-push-token"] {
+        assert!(aps.get(absent).is_none(), "{absent}");
+    }
+    assert!(payload(&end, NOW).len() < 4096);
+}
+
+#[test]
+fn reports_replace_the_devices_list_but_keep_fresh_starts() {
+    let held = LiveTokens {
+        start: Some(START.into()),
+        activities: vec![
+            LiveInstance {
+                key: format!("status@{NOW}"),
+                started_ms: NOW,
+                token: None,
+            },
+            LiveInstance {
+                key: "agent:a@1".into(),
+                started_ms: 1,
+                token: Some(TOKEN.into()),
+            },
+        ],
+    };
+    let report = Report::read(&json!({
+        "start": START.to_uppercase(),
+        "activities": [{"key": "agent:b@1700000000000", "token": TOKEN}],
+    }))
+    .unwrap();
+    let merged = report.merge(held, NOW + 1_000);
+    assert_eq!(merged.start.as_deref(), Some(START));
+    let keys: Vec<_> = merged
+        .activities
+        .iter()
+        .map(|a| (a.key.as_str(), a.started_ms))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("agent:b@1700000000000", 1_700_000_000_000),
+            (format!("status@{NOW}").as_str(), NOW)
+        ]
+    );
+    for bad in [
+        json!({"start": "zz"}),
+        json!({"activities": [{"key": "nokey"}]}),
+        json!({"activities": [{"key": "a@1", "token": "short"}]}),
+    ] {
+        assert!(Report::read(&bad).is_err(), "{bad}");
+    }
+}

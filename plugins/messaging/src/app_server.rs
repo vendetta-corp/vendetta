@@ -106,6 +106,8 @@ struct Shared {
     uploads: Mutex<crate::app_upload::Uploads>,
     /// The VAPID public key browsers subscribe with, while Web Push is on.
     web_push_key: Option<String>,
+    /// APNs is set, so the server shows Live Activities.
+    live_activities: bool,
     /// This person is the admin, as the worker's `people` last said.
     admin: AtomicBool,
     /// `[master] project`, empty without a Master.
@@ -136,6 +138,7 @@ impl Shared {
                 .voice_max_seconds
                 .load(std::sync::atomic::Ordering::Relaxed),
             web_push_key: self.web_push_key.clone(),
+            live_activities: self.live_activities,
             admin: self.admin.load(Ordering::Acquire),
             providers: Some(self.providers_version.load(Ordering::Acquire))
                 .filter(|version| *version > 0),
@@ -159,12 +162,21 @@ pub(crate) fn start(
     listener.set_nonblocking(true)?;
     let address = listener.local_addr()?;
     if let Some(apns) = &settings.apns {
+        let signer = crate::apns::signer();
         let sender = crate::apns::start(
             apns.clone(),
             crate::app_devices::store_for(&options.directory),
+            signer.clone(),
             stop.clone(),
         )?;
         hub.lock().push.push(sender);
+        crate::live_activity::start(
+            apns.clone(),
+            crate::app_devices::store_for(&options.directory),
+            signer,
+            hub.clone(),
+            stop.clone(),
+        )?;
     }
     let web_push_key = if settings.web_push.enabled {
         let vapid = Arc::new(crate::web_push::Vapid::load_or_create(&options.directory)?);
@@ -223,6 +235,7 @@ pub(crate) fn start(
             options.directory.join("uploads"),
         )?),
         web_push_key,
+        live_activities: settings.apns.is_some(),
         admin: AtomicBool::new(false),
         master_project: options.master_project.clone(),
         ui: Mutex::new(ui::Ui::default()),
@@ -1318,6 +1331,26 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     Ok(())
                 })?;
                 Ok(Some(json!({"type":"push_registered"})))
+            }
+            "live" => {
+                ensure!(
+                    shared.live_activities,
+                    "Live Activities need APNs on this server"
+                );
+                let report = crate::live_activity::Report::read(value)?;
+                shared.store.update(|devices| {
+                    let record = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                        .context("This device was revoked")?;
+                    record.live = Some(report.merge(
+                        record.live.take().unwrap_or_default(),
+                        crate::app_devices::now_ms(),
+                    ));
+                    Ok(())
+                })?;
+                Ok(None)
             }
             "web_push_subscribe" => {
                 let key = shared

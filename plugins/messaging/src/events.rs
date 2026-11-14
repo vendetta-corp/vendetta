@@ -129,10 +129,12 @@ impl Router {
                     }
                     // A lost event may have been an alert or a prompt's fate.
                     self.alerts.due |= event == Event::Resync;
+                    self.live.due |= event == Event::Resync;
                     self.notes.due |= event == Event::Resync;
                     self.receipts.due |= event == Event::Resync;
                 }
                 Event::Alerts => self.alerts.due = true,
+                Event::Live => self.live.due = true,
                 Event::Notes => self.notes.due = true,
                 Event::Prompts => self.receipts.due = true,
                 Event::Shares => self.shared.due = true,

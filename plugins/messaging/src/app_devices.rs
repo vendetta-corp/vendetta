@@ -47,6 +47,37 @@ pub(crate) struct Device {
     /// A browser's Web Push subscription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_push: Option<crate::web_push::Subscription>,
+    /// Live Activity tokens, from the app's `live` frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveTokens>,
+}
+
+/// A device's push-to-start token and the activities it shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LiveTokens {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default)]
+    pub activities: Vec<LiveInstance>,
+}
+
+/// One activity on the device: `key` is its id and when it started,
+/// `ID@MS`, as its attributes carry it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LiveInstance {
+    pub key: String,
+    pub started_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+impl LiveInstance {
+    /// The worker's activity id (`status` for the status activity).
+    pub(crate) fn id(&self) -> &str {
+        self.key.rsplit_once('@').map_or(&self.key, |(id, _)| id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,6 +285,7 @@ impl Store {
                 last_seen_ms: now_ms(),
                 push: None,
                 web_push: None,
+                live: None,
             });
             Ok(Ok(()))
         })?;
