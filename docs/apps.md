@@ -254,7 +254,8 @@ its name and keeps it as more plugins arrive. The list takes the letters left, i
 home row first, with two keys each once they run out. With shortcut hints
 on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
 chat by a few letters of its name or project, Alt+Up and Alt+Down step through the list,
-Alt+I goes to the message box, Alt+R marks the chat read, and `?` outside a text box shows
+Alt+I goes to the message box, Alt+R marks the chat read, Shift+Enter outside a text box
+sends the open chat's message (in the box it is a new line), and `?` outside a text box shows
 every shortcut. Settings → Shortcuts rebinds,
 clears, or resets each one, and warns of a key another action has or the browser uses;
 this browser keeps them. Keys without Ctrl, Alt, or Cmd wait while you type in a box.

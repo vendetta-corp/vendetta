@@ -6,7 +6,7 @@
 // so Shift, Alt, and the layout never change them; other keys from what they type, so "?" is "?"
 // however a layout reaches it.
 
-export type ActionId = "leader" | "switcher" | "searchChats" | "nextChat" | "previousChat" | "focusComposer" | "markRead" | "closeChat" | "cheatSheet";
+export type ActionId = "leader" | "switcher" | "searchChats" | "nextChat" | "previousChat" | "focusComposer" | "markRead" | "sendDraft" | "closeChat" | "cheatSheet";
 
 export interface Action {
   id: ActionId;
@@ -27,6 +27,8 @@ export const ACTIONS: readonly Action[] = [
   { id: "previousChat", label: "Previous chat", group: "Chats", keys: ["Alt+ArrowUp"] },
   { id: "focusComposer", label: "Message box", group: "This chat", keys: ["Alt+I"] },
   { id: "markRead", label: "Mark as read", group: "This chat", keys: ["Alt+R"] },
+  // Outside the message box, which keeps Shift+Enter for a new line.
+  { id: "sendDraft", label: "Send the message, from anywhere but a text box", group: "This chat", keys: ["Shift+Enter"] },
   { id: "closeChat", label: "Close the chat", group: "This chat", keys: ["Escape"] },
   { id: "cheatSheet", label: "Keyboard shortcuts", group: "Help", keys: ["?"] },
 ];
@@ -36,7 +38,7 @@ export const ACTION_IDS: ReadonlySet<string> = new Set(ACTIONS.map((a) => a.id))
 /** Keys the message box itself reads: listed beside the actions, never rebound. */
 export const FIXED: readonly { label: string; keys: string[] }[] = [
   { label: "Send", keys: ["Enter"] },
-  { label: "New line", keys: ["Shift+Enter"] },
+  { label: "New line, in the message box", keys: ["Shift+Enter"] },
   { label: "Add to queue", keys: ["Mod+Enter"] },
   { label: "Leave the message box", keys: ["Escape"] },
 ];
