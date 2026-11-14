@@ -36,7 +36,7 @@ import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
 import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
-import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
+import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
@@ -372,6 +372,8 @@ export class AppStore {
     return undefined;
   });
   drafts: Record<string, string> = readLocal("drafts", {});
+  /** What each chat's draft has attached, as the chat list names it ("Photo", "2 files"); the attachments are on this device. */
+  draftMedia: Record<string, string> = readLocal("draftMedia", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
   /** Projects whose every agent the list shows, past Agents per project, since See all. */
@@ -823,6 +825,9 @@ export class AppStore {
     this.endVoiceMode();
     this.speaker.stop();
     this.drafts = {};
+    this.draftMedia = {};
+    await draftAttachments.clear();
+    writeLocal("draftMedia", null);
     this.collapsed = [];
     this.foldedTeams = [];
     this.foldedFiles = {};
@@ -1539,6 +1544,25 @@ export class AppStore {
     else delete drafts[k];
     this.drafts = drafts;
     writeLocal("drafts", drafts);
+    this.changed();
+  }
+
+  /** The attachments a chat's draft keeps on this device, as it left them. */
+  async draftAttachments(topic?: string): Promise<Outgoing[]> {
+    return draftAttachments.load(chat.key(topic));
+  }
+
+  /** Keeps a chat's draft attachments on this device, or forgets them when there are none. */
+  setDraftAttachments(attachments: Outgoing[], topic?: string) {
+    const k = chat.key(topic);
+    void draftAttachments.save(k, attachments);
+    const label = draftAttachmentsLabel(attachments.map((a) => a.kind));
+    if (this.draftMedia[k] === label) return;
+    const media = { ...this.draftMedia };
+    if (label) media[k] = label;
+    else delete media[k];
+    this.draftMedia = media;
+    writeLocal("draftMedia", media);
     this.changed();
   }
 

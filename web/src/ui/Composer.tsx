@@ -3,7 +3,7 @@ import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileTe
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
-import { displayName } from "../kit/chatState";
+import { displayName, key as chatKey } from "../kit/chatState";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
@@ -488,11 +488,22 @@ export function Composer({
   // The reply a recording answers, for a note kept when the chat closes.
   const replying = useRef(replyTo);
   replying.current = replyTo;
+  // The chat whose draft attachments have been restored: until then, nothing is saved over them.
+  const [restored, setRestored] = useState<string | null>(null);
   useEffect(() => {
     setText(store.draft(topic));
     setAttachments([]);
     setMentioned([]);
+    setRestored(null);
+    let live = true;
+    void store.draftAttachments(topic).then((kept) => {
+      if (!live) return;
+      // Anything attached meanwhile comes after them, so the text's photo numbers still hold.
+      if (kept.length) setAttachments((now) => [...kept, ...now].slice(0, MAX_ATTACHMENTS));
+      setRestored(chatKey(topic));
+    });
     return () => {
+      live = false;
       // Leaving the chat while recording keeps what was said, unsent, in the chat.
       const reply = replying.current?.id;
       void recorder.finish().then((note) => {
@@ -503,6 +514,9 @@ export function Composer({
     };
   }, [topic, recorder]);
   useEffect(() => store.setDraft(text, topic), [text, topic]);
+  useEffect(() => {
+    if (restored === chatKey(topic)) store.setDraftAttachments(attachments, topic);
+  }, [attachments, topic, restored]);
   useEffect(() => {
     if (pending.length) {
       setAttachments((current) => attachAll(current, pending));

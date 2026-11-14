@@ -138,7 +138,8 @@ export const TopicRow = memo(function TopicRow({
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
-  const draft = useApp((s) => s.drafts[topic.id]);
+  // A draft of only attachments says what they are.
+  const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
   const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
   const checked = useApp((s) => !!s.selection?.includes(topic.id));
