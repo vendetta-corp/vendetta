@@ -173,21 +173,10 @@ export function contextLine(context?: ContextUse): string {
   return `${tokens(context.used)} of ${tokens(context.window)} tokens · ${percentOf(context.used, context.window)}%`;
 }
 
-/** A span of minutes: "3d 4h", "2h 14m", "14m". */
-function span(minutes: number): string {
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const rest = minutes % 60;
-  if (days) return hours ? `${days}d ${hours}h` : `${days}d`;
-  if (hours) return rest ? `${hours}h ${rest}m` : `${hours}h`;
-  return `${rest}m`;
-}
-
 /** When a limit's window starts over: "resets in 2h 14m", or "resets now" once it has. */
 export function resetsIn(atMs: number, now = Date.now()): string {
-  const left = atMs - now;
-  if (left <= 0) return "resets now";
-  return `resets in ${span(Math.max(1, Math.floor(left / 60_000)))}`;
+  const left = kit.wordsCountdown(atMs, now);
+  return left === "now" ? "resets now" : `resets in ${left}`;
 }
 
 /** How long ago something was recorded: "just now", "5 min ago", "3 hours ago", "2 days ago". */

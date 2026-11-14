@@ -1,5 +1,7 @@
 // Calendar arithmetic in a named IANA time zone, using only Intl.
 
+import * as kit from "./rust";
+
 export interface ZonedParts {
   year: number;
   month: number;
@@ -104,14 +106,13 @@ export function startOfWeek(date: Date, zone: string): Date {
 
 /** RFC 3339 with any number of fractional digits, which the hub writes. */
 export function parseInstant(text: unknown): Date | undefined {
-  if (typeof text !== "string" || !text) return undefined;
-  const date = new Date(text);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+  const ms = typeof text === "string" ? kit.instantParse(text) : undefined;
+  return ms === undefined ? undefined : new Date(ms);
 }
 
 /** Whole-second UTC, as the hub and scheduler expect. */
 export function stamp(date: Date): string {
-  return new Date(Math.floor(date.getTime() / 1000) * 1000).toISOString().replace(".000Z", "Z");
+  return kit.instantStamp(date.getTime());
 }
 
 /** formatTime's formatters by zone: making one costs far more than formatting with it. */

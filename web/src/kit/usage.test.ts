@@ -44,7 +44,7 @@ describe("usage formatting", () => {
     expect(resetsIn(now + (2 * 60 + 14) * minute + 30_000, now)).toBe("resets in 2h 14m");
     expect(resetsIn(now + 2 * 60 * minute, now)).toBe("resets in 2h");
     expect(resetsIn(now + 14 * minute, now)).toBe("resets in 14m");
-    expect(resetsIn(now + 20_000, now)).toBe("resets in 1m");
+    expect(resetsIn(now + 20_000, now)).toBe("resets now");
     expect(resetsIn(now + (3 * 24 + 4) * 60 * minute, now)).toBe("resets in 3d 4h");
     expect(resetsIn(now + 2 * 24 * 60 * minute, now)).toBe("resets in 2d");
     expect(resetsIn(now, now)).toBe("resets now");

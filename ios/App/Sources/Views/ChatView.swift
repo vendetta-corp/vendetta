@@ -2288,7 +2288,10 @@ struct AgentInfoSheet: View {
             }
             LimitBar(
                 fraction: (limit.usedPercent ?? 0) / 100,
-                resets: limit.resetsAtMs.map { "resets in \(AgentInfo.countdown(to: $0))" })
+                resets: limit.resetsAtMs.map {
+                    let left = AgentInfo.countdown(to: $0)
+                    return left == "now" ? "resets now" : "resets in \(left)"
+                })
             if let asOf = limit.asOfMs {
                 Text("as of \(Date(timeIntervalSince1970: TimeInterval(asOf) / 1000), format: .relative(presentation: .named))")
                     .font(Quiet.Fonts.meta)

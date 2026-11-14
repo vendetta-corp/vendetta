@@ -332,11 +332,6 @@ pub fn video_frame_play_start(time: f64, duration: f64, duration_ms: Option<f64>
     marks::frames::play_start(time, duration, duration_ms.map(|ms| ms as i64), fps)
 }
 
-#[wasm_bindgen(js_name = videoFrameAttempts)]
-pub fn video_frame_attempts(time: f64, fps: f64, tries: u32) -> Vec<f64> {
-    marks::frames::attempts(time, fps, tries)
-}
-
 // MARK: Names, sharing, and providers.
 
 use crate::{names, providers};
@@ -838,11 +833,6 @@ pub fn declared_words(agent: &str) -> Vec<String> {
         crate::files::agent_detail(&agent),
         crate::files::agent_setup(&agent),
     ]
-}
-
-#[wasm_bindgen(js_name = declaredLine)]
-pub fn declared_line(paused: bool, failed: Option<String>) -> Option<String> {
-    crate::files::declared_line(paused, failed.as_deref())
 }
 
 /// A plugin page with a patch applied, as JSON (`ui::Page`).

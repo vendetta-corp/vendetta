@@ -1,5 +1,6 @@
 // Pairing links, reconnect timing, and the agents tools' results.
 import { type AgentMachine, type AgentState, parseMachine } from "./models";
+import * as kit from "./rust";
 import type * as Wire from "./wire";
 import { type SharedFrom, parseShared } from "./sharing";
 import { type ChatState, type Tree, arrangeTree } from "./chatState";
@@ -137,12 +138,7 @@ export function parseHistory(value: unknown): HistoryEntry[] {
  * in hours under a day, in minutes under an hour; nothing without a time.
  */
 export function deletesIn(deletesMs: number | undefined, now = Date.now()): string | undefined {
-  if (deletesMs === undefined) return undefined;
-  const minutes = Math.floor((deletesMs - now) / 60_000);
-  if (minutes < 1) return "Deletes soon";
-  if (minutes < 60) return `Deletes in ${minutes}m`;
-  if (minutes < 1440) return `Deletes in ${Math.floor(minutes / 60)}h`;
-  return `Deletes in ${Math.floor(minutes / 1440)}d`;
+  return deletesMs === undefined ? undefined : kit.wordsDeletesIn(deletesMs, now);
 }
 
 /** A conversation resumed from this app, which reads as starting until the server shows it live. */

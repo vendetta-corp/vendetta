@@ -3,7 +3,8 @@
 // `animate: "move"` layouts): each card goes from where it was to where it
 // is, across columns over the page; new ones fade in, gone ones fade out.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { age, cx } from "../common";
+import { cx } from "../common";
+import * as kit from "../../kit/rust";
 
 /** Cards moving within or between lanes: the iOS spring's feel. */
 const MOVE = { duration: 380, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" };
@@ -40,7 +41,7 @@ export function useNow(): number {
 
 export function Age({ ms, className = "dash-card__age" }: { ms: number; className?: string }) {
   const now = useNow();
-  return <span className={cx(className, "num")}>{ms > 0 ? age(ms, now) : ""}</span>;
+  return <span className={cx(className, "num")}>{kit.wordsAgo(ms, now)}</span>;
 }
 
 // MARK: Counts
