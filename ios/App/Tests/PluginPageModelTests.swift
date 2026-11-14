@@ -40,6 +40,10 @@ extension AppModelTests {
 
     func testTheNavEntryOpensTheOverviewAsTheWideHome() async throws {
         let model = try await pageModel()
+        // The Overview is Advanced's; a new device starts in Simple.
+        let simple = UserDefaults.standard.object(forKey: AppModel.simpleKey)
+        addTeardownBlock { UserDefaults.standard.set(simple, forKey: AppModel.simpleKey) }
+        model.simple = false
         XCTAssertEqual(model.state.pluginUi, 1)
         let nav = model.uiSlot("nav")
         XCTAssertEqual(nav.map(\.label), ["Overview"])
