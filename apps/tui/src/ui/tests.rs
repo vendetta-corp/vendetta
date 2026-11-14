@@ -3335,6 +3335,56 @@ fn searching_opens_ancestors_and_keeps_the_matching_pane() {
     );
 }
 #[test]
+fn a_session_and_pane_id_find_the_pane_in_the_tree_and_its_project_by_name() {
+    // The tree searches every row: a session and a pane id leave that pane.
+    let mut tree_app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    tree_app.panes = panes();
+    tree_app.query = "project %2".into();
+    tree_app.rebuild();
+    let shown: Vec<_> = tree_app
+        .rows
+        .iter()
+        .filter_map(|row| row.target(&tree_app.panes))
+        .collect();
+    assert!(shown.contains(&tree_app.panes[2].location()), "{shown:?}");
+    assert!(!shown.contains(&tree_app.panes[0].location()), "{shown:?}");
+    // The projects view searches the projects by name: the session finds its
+    // project, a pane id no project; the pane's tab is the last of its agents.
+    let mut app = App::new(Config {
+        view: View::All,
+        ..Config::default()
+    });
+    app.panes = panes();
+    app.rebuild();
+    assert!(app.projects_view());
+    app.selected = app.project_rows()[0];
+    app.begin_search();
+    app.query = "project %2".into();
+    app.rebuild();
+    assert!(
+        app.project_rows().is_empty(),
+        "a pane id is no project's name"
+    );
+    app.query = "project".into();
+    app.rebuild();
+    assert_eq!(labels(&app, app.project_rows()), ["project"]);
+    app.selected = app.project_rows()[0];
+    app.enter_agents();
+    // Its tab holds that pane alone, so the tab is the row that shows it.
+    let last = *app.agent_rows().last().unwrap();
+    let pane = &app.panes[2];
+    assert_eq!(
+        app.rows[last]
+            .target(&app.panes)
+            .map(|target| target.target),
+        Some(format!("{}:{}", pane.session, pane.window))
+    );
+}
+
+#[test]
 fn native_agents_are_individually_selectable_with_default_tab_expansion() {
     let mut app = App::new(Config {
         view: View::All,
