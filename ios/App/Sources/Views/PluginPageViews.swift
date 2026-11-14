@@ -99,7 +99,7 @@ struct PluginPageScreen: View {
                             Image(systemName: filter.wrappedValue.picks ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         }
                         .accessibilityLabel("Filter")
-                        .accessibilityIdentifier("dashboard-filter")
+                        .accessibilityIdentifier("ui-filter")
                     }
                 }
             }
@@ -217,7 +217,7 @@ struct WideTitle: View {
                     .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
                     .contentTransition(.numericText())
                     .animation(.dashboardMove, value: subtitle)
-                    .accessibilityIdentifier("dashboard-verdict")
+                    .accessibilityIdentifier("ui-verdict")
             }
         }
         .fixedSize()
@@ -236,7 +236,7 @@ struct SearchField: View {
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .accessibilityIdentifier("dashboard-search")
+                .accessibilityIdentifier("ui-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Quiet.faint) }
                     .buttonStyle(.plain)
@@ -575,7 +575,7 @@ struct UiList: View {
                 .scrollIndicators(.hidden)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 8)
-                .accessibilityIdentifier("dashboard-notices")
+                .accessibilityIdentifier("ui-notices")
             }
         } else if !keys.isEmpty || node["empty"].string != nil {
             VStack(alignment: .leading, spacing: 0) {
