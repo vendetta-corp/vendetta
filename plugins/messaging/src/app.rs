@@ -2513,6 +2513,7 @@ struct Content {
     buttons: Vec<Vec<wire::Button>>,
     question: Option<wire::Question>,
     answered: Option<wire::Answered>,
+    approval: Option<wire::Approval>,
 }
 
 impl Content {
@@ -2529,6 +2530,7 @@ impl Content {
         message.buttons = self.buttons;
         message.question = self.question;
         message.answered = self.answered;
+        message.approval = self.approval;
     }
 }
 
@@ -2606,6 +2608,10 @@ fn content(payload: &Value) -> Result<Content> {
             .map(serde_json::from_value)
             .transpose()
             .context("Invalid answer card")?,
+        approval: parse("approval")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid approval card")?,
     })
 }
 
@@ -3250,7 +3256,36 @@ impl Transport for App {
             if let Some(question) = current.question.as_mut() {
                 question.resolved = true;
             }
+            if let Some(approval) = current.approval.as_mut() {
+                approval.decision.get_or_insert(wire::ApprovalDecision::Closed);
+            }
             state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
+            drop(state);
+            self.hub.changed.notify_all();
+        }
+        Ok(())
+    }
+
+    /// The card stays, saying how the dialog ended, without its buttons.
+    fn settle_approval(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        decision: wire::ApprovalDecision,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let Some(current) = state.message_mut(&topic, message_id) else {
+            drop(state);
+            return self.clear_keyboard(destination, message_id);
+        };
+        let before = current.clone();
+        current.buttons.clear();
+        if let Some(approval) = current.approval.as_mut() {
+            approval.decision = Some(decision);
+        }
+        if *current != before {
+            state.emit_change(&topic, message_id, Some(before));
             drop(state);
             self.hub.changed.notify_all();
         }

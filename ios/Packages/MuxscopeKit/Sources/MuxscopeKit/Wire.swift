@@ -288,6 +288,47 @@ public struct WirePlanPhase: Codable, Equatable, Sendable {
 	}
 }
 
+/// How the owner's answer to a permission dialog ended.
+public enum WireApprovalDecision: String, Codable, Equatable, Sendable {
+	/// Allowed once: the agent makes the call again, which then runs.
+	case allowed
+	case denied
+	/// Closed without an answer from here: in the terminal, or it went away.
+	case closed
+}
+
+/// A provider's permission dialog, on the message holding its Allow and
+/// Deny buttons: the call it asks about, and how it ended.
+public struct WireApproval: Codable, Equatable, Sendable {
+	/// The tool, as the provider names it: `Bash`, `Edit`.
+	public let tool: String
+	/// What the call is for, in the agent's words.
+	public let title: String?
+	/// The command, URL, pattern, or other argument it acts on.
+	public let code: String?
+	/// The file an edit, write, or read touches.
+	public let path: String?
+	/// The text an edit replaces.
+	public let old: String?
+	/// An edit's replacement, or what a write puts in the file.
+	public let new: String?
+	/// Why the provider asks.
+	public let reason: String?
+	/// Absent while the dialog is open.
+	public let decision: WireApprovalDecision?
+
+	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, reason: String?, decision: WireApprovalDecision?) {
+		self.tool = tool
+		self.title = title
+		self.code = code
+		self.path = path
+		self.old = old
+		self.new = new
+		self.reason = reason
+		self.decision = decision
+	}
+}
+
 /// The agent's todo list during a turn.
 public struct WirePlan: Codable, Equatable, Sendable {
 	public let title: String
@@ -484,6 +525,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let question: WireQuestion?
 	/// The answer the agent took, on its receipt.
 	public let answered: WireAnswered?
+	/// A permission dialog, on the message holding its buttons.
+	public let approval: WireApproval?
 	/// The agent waits for a typed reply to this message.
 	public let reply_prompt: Bool?
 	public let reply_to: String?
@@ -537,7 +580,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// without `mark` for the message's own text.
 	public let spoken: [WireSpoken]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -553,6 +596,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.buttons = buttons
 		self.question = question
 		self.answered = answered
+		self.approval = approval
 		self.reply_prompt = reply_prompt
 		self.reply_to = reply_to
 		self.blobs = blobs

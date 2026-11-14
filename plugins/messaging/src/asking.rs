@@ -269,7 +269,11 @@ impl Router {
             // Forgotten before the cleanup, which is never retried.
             self.state.topics[index].approval = None;
             self.save()?;
-            let _ = self.transport.clear_keyboard(&destination, &menu.message);
+            let _ = self.transport.settle_approval(
+                &destination,
+                &menu.message,
+                crate::app_wire::ApprovalDecision::Closed,
+            );
         }
         let Some(open) = open else {
             return Ok(false);
@@ -284,8 +288,9 @@ impl Router {
             .collect();
         let mut parts = self.transport.render(&open.text(), Format::Plain)?;
         let last = parts.last_mut().context("Approval has no visible text")?;
+        last.payload["approval"] = serde_json::to_value(open.card())?;
         last.payload["reply_markup"] = json!({"inline_keyboard": [[
-            {"text": "Allow", "callback_data": format!("a:{token}:allow")},
+            {"text": "Allow once", "callback_data": format!("a:{token}:allow")},
             {"text": "Deny", "callback_data": format!("a:{token}:deny")},
         ]]});
         let count = parts.len();
@@ -356,27 +361,32 @@ impl Router {
         });
         self.state.topics[index].approval = None;
         self.save()?;
-        let _ = self
-            .transport
-            .clear_keyboard(&update.destination, &menu.message);
+        use crate::app_wire::ApprovalDecision;
         let Some(agent) = current else {
+            let _ = self.transport.settle_approval(
+                &update.destination,
+                &menu.message,
+                ApprovalDecision::Closed,
+            );
             self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
             return Ok(());
         };
-        match self.call(
+        let answer = self.call(
             "answer_agent_approval",
             json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
-        ) {
+        );
+        // The card says how it ended, in place of its buttons.
+        let decision = match &answer {
+            Ok(receipt) if receipt["answered"] == true && allow => ApprovalDecision::Allowed,
+            Ok(receipt) if receipt["answered"] == true => ApprovalDecision::Denied,
+            _ => ApprovalDecision::Closed,
+        };
+        let _ = self
+            .transport
+            .settle_approval(&update.destination, &menu.message, decision);
+        match answer {
             Ok(receipt) if receipt["answered"] == true => {
-                self.callback_notice(update, if allow { "Allowed" } else { "Declined" });
-                self.notice(
-                    &update.destination,
-                    if allow {
-                        "You allowed it. The agent makes the call again, which now runs once."
-                    } else {
-                        "You declined it. The agent was told."
-                    },
-                )?;
+                self.callback_notice(update, if allow { "Allowed" } else { "Denied" });
             }
             Ok(_) => self.callback_notice(
                 update,

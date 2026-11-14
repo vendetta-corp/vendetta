@@ -339,6 +339,49 @@ pub struct PlanPhase {
     pub items: Vec<PlanItem>,
 }
 
+/// How the owner's answer to a permission dialog ended.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDecision {
+    /// Allowed once: the agent makes the call again, which then runs.
+    Allowed,
+    Denied,
+    /// Closed without an answer from here: in the terminal, or it went away.
+    Closed,
+}
+
+/// A provider's permission dialog, on the message holding its Allow and
+/// Deny buttons: the call it asks about, and how it ended.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    /// The tool, as the provider names it: `Bash`, `Edit`.
+    pub tool: String,
+    /// What the call is for, in the agent's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The command, URL, pattern, or other argument it acts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The file an edit, write, or read touches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The text an edit replaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    /// An edit's replacement, or what a write puts in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<String>,
+    /// Why the provider asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Absent while the dialog is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ApprovalDecision>,
+}
+
 /// The agent's todo list during a turn.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,6 +423,9 @@ pub struct Message {
     /// The answer the agent took, on its receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<Answered>,
+    /// A permission dialog, on the message holding its buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Approval>,
     /// The agent waits for a typed reply to this message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply_prompt: bool,
@@ -2171,6 +2217,7 @@ impl Message {
             buttons: Vec::new(),
             question: None,
             answered: None,
+            approval: None,
             reply_prompt: false,
             reply_to: None,
             blobs: Vec::new(),

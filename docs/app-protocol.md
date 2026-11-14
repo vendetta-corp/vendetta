@@ -352,11 +352,16 @@ private local file the prompt names with its quoted metadata, kept 24 hours, as 
 documents; a project [machine](machines.md)'s agent cannot take one yet.
 
 A Claude Code session's main-loop permission dialog comes as a message naming the
-call, `Approval needed`, with `Allow` and `Deny` buttons bound to that dialog of that
-process; a press answers it once (`answer_agent_approval`), its buttons go, and a
-notice says what was done. Approved, the call ends unrun and the agent makes it again,
-which runs once; declined, it is refused. The buttons go when the dialog closes in the
-terminal or changes. Other dialogs appear only as topic state and a notice.
+call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
+dialog of that process, and `approval`: `tool`, and when known `title` (what the call is
+for), `code` (the command or other argument), `path`, `old` and `new` (an edit's text
+and its replacement, or a write's content as `new`), and `reason` (why the provider
+asks). A press answers it once (`answer_agent_approval`): its buttons go and its
+`approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
+agent makes it again, which runs once; denied, it is refused. When the dialog closes in
+the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
+event for an approval a client holds means the same. Other dialogs appear only as
+topic state and a notice.
 
 ### Photos, videos, and audio
 
