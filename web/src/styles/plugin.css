@@ -1,0 +1,100 @@
+/* MARK: Plugin pages: the generic layouts and elements; the dashboard's look is dashboard.css's. */
+
+.ui-stack {
+  display: flex;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.ui-stack.is-column {
+  flex-direction: column;
+}
+.ui-stack.is-row {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ui-grid {
+  display: grid;
+  gap: var(--space-sm);
+  padding: 0 var(--q-gutter);
+}
+.ui-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding: 0 var(--q-gutter);
+  overflow-y: auto;
+}
+.ui-section__title {
+  font-size: var(--q-section);
+  font-weight: 600;
+  color: var(--q-muted);
+  padding-bottom: 6px;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.ui-tabs__bar {
+  margin-bottom: var(--space-sm);
+}
+.ui-text {
+  margin: 0;
+  color: var(--q-ink-2);
+}
+.ui-text.is-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--q-ink);
+}
+.ui-text.is-caption,
+.ui-text.is-kicker {
+  font-size: var(--text-xs);
+  color: var(--q-muted);
+}
+.ui-text.is-kicker {
+  font-weight: 600;
+}
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--q-chip-radius);
+  background: var(--color-hover);
+  font-size: var(--text-xs);
+}
+.ui-tone-accent {
+  color: var(--color-accent);
+}
+.ui-faint {
+  color: var(--q-faint);
+}
+.ui-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--q-ink-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+button.ui-row {
+  cursor: pointer;
+}
+.ui-row__kicker {
+  font-weight: 600;
+}
+.ui-row__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.dash-notice {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

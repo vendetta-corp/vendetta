@@ -2,6 +2,7 @@
 import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
+import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
 import { resumeNote } from "../kit/launch";
 import { type Topic, startable } from "../kit/models";
@@ -240,7 +241,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
+  const items = withPluginItems(chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action))), pluginItems);
   return {
     swipes,
     onContextMenu: menu.fromContext,

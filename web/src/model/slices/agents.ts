@@ -112,7 +112,6 @@ export class AgentsSlice {
           const overview = parseOverview(outcome.value);
           if (overview) {
             this.overview = overview;
-            this.overviewJson = JSON.stringify(outcome.value);
             const live = [...overview.attention, ...overview.running, ...overview.ready];
             this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
           }

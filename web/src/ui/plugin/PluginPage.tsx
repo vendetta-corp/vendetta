@@ -1,0 +1,716 @@
+// A plugin's page, drawn with the app's own pieces from the keyed nodes the
+// server sends (docs/dev/plugin-ui.md): layouts, elements, and agent cards,
+// narrowed by this device's filter, kept current by patches. A node of a kind
+// or route this client does not know is skipped with its subtree.
+import { ListFilter } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type AgentState } from "../../kit/models";
+import { type OverviewAgent, taskDue, when } from "../../kit/overview";
+import { type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, showsAt, visible } from "../../kit/ui";
+import { readLocal, writeLocal } from "../../model/storage";
+import { pageKey, targetOf } from "../../model/slices/ui";
+import { routePath, store, useApp } from "../../model/store";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, SkeletonRows, StateGlyph, cx } from "../common";
+import { NewChat } from "../NewChat";
+import { AgentCard, type CardAction } from "./AgentCard";
+import { type Facet, FilterBar, FilterSheetBody, SearchField, facetsOf } from "./filters";
+import { UiIcon } from "./icons";
+import { Age, Count, useFlip, useNow } from "./motion";
+import { UsagePart } from "./UsagePart";
+
+/** A card answered here comes back if the page still asks for its answers this long after. */
+const RESTORE_MS = 8000;
+
+const text = (v: unknown) => (typeof v === "string" ? v : "");
+const TONE: Record<string, string> = { ask: "tone-ask-text", alarm: "tone-alarm-text", ok: "tone-live-text", accent: "ui-tone-accent", muted: "muted" };
+const toneClass = (tone: unknown) => (typeof tone === "string" ? TONE[tone] : undefined);
+const LANE_STATES: ReadonlySet<string> = new Set(["question", "running", "idle", "exited"]);
+
+/** A lane and the keys of the cards it shows now, in order. */
+interface LaneCards {
+  key: string;
+  id: string;
+  cards: string[];
+}
+
+interface PageContext {
+  plugin: string;
+  pageId: string;
+  page: UiPage;
+  narrow: boolean;
+  vis: Visible;
+  filter: UiFilter;
+  setFilter: (f: UiFilter) => void;
+  /** The `filter_bar`'s facets, for the header's sheet. */
+  facets: Facet[];
+  lanes: LaneCards[];
+  answered: ReadonlyMap<string, number>;
+  focused?: string;
+  onFocus: (key: string) => void;
+  onConfirm: (c: Confirmation) => void;
+  onAnswered: (key: string) => void;
+  follow: (on: UiOn, node: string) => void;
+  openFilters: () => void;
+  search: React.RefObject<HTMLInputElement | null>;
+}
+
+const Page = createContext<PageContext | null>(null);
+const usePage = () => useContext(Page)!;
+/** Where a node is drawn, which some kinds draw differently in. */
+const Place = createContext<{ lane?: string; rows?: "strip" | "list" }>({});
+
+/** Whether a node draws: a known kind and route, at this width, through the filter. */
+function shown(c: PageContext, key: string): UiNode | undefined {
+  const node = c.page.nodes[key];
+  return drawable(node) && showsAt(node, c.narrow) && !c.vis.hidden.has(key) ? node : undefined;
+}
+
+/** A node's children that draw, without cards answered here. */
+function shownChildren(c: PageContext, node: UiNode, field: "children" | "footer" | "trailing" = "children"): string[] {
+  const answers = (k: string) => c.page.nodes[k]?.answers === true && c.answered.has(k);
+  return childrenOf(c.page, node, field).filter((k) => shown(c, k) && !answers(k));
+}
+
+/** The first `lanes` drawn from the root, through layouts. */
+function lanesOf(page: UiPage, narrow: boolean): string | undefined {
+  const seen = new Set<string>();
+  const walk = (key: string): string | undefined => {
+    const node = page.nodes[key];
+    if (seen.has(key) || !drawable(node) || !showsAt(node, narrow)) return undefined;
+    seen.add(key);
+    if (node.kind === "lanes") return key;
+    if (node.kind === "agent" || node.kind === "lane") return undefined;
+    for (const child of childrenOf(page, node)) {
+      const found = walk(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return walk(page.root);
+}
+
+/** The page's `filter_bar`, if it has one this client draws. */
+function filterBarOf(page: UiPage): UiNode | undefined {
+  return Object.values(page.nodes).find((n) => n.kind === "filter_bar" && drawable(n));
+}
+
+// MARK: The screen
+
+/** A plugin page as a screen; `label` names it until it arrives (its contribution's). */
+export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: string; page: string; narrow: boolean; label: string }) {
+  useEffect(() => {
+    store.openUiPage(plugin, pageId);
+    return () => store.closeUiPage(plugin, pageId);
+  }, [plugin, pageId]);
+  const held = useApp((s) => s.uiPages.get(pageKey(plugin, pageId)));
+  const page = held?.data;
+  // Each device keeps its own filter for each page.
+  const storage = filterKey(plugin, pageId);
+  const [filter, setFilter] = useState<UiFilter>(() => keptUiFilter(readLocal<unknown>(storage, null)));
+  useEffect(() => writeLocal(storage, narrows(filter) ? filter : null), [storage, filter]);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const [newAgent, setNewAgent] = useState<{ project?: string }>();
+  const [filtering, setFiltering] = useState(false);
+  const [focused, setFocused] = useState<string>();
+  /** Cards answered here, collapsed until the page moves them on, by when. */
+  const [answered, setAnswered] = useState<ReadonlyMap<string, number>>(new Map());
+  const search = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+
+  const vis = useMemo<Visible>(() => (page ? visible(page, filter) : { hidden: new Set(), counts: {} }), [page, filter]);
+
+  // An answered card stays collapsed while the page still asks for its answers, at most RESTORE_MS; then it comes back.
+  useEffect(() => {
+    if (!page || !answered.size) return;
+    const prune = () => {
+      const now = Date.now();
+      setAnswered((held) => {
+        const kept = new Map([...held].filter(([key, at]) => page.nodes[key]?.answers === true && now - at < RESTORE_MS));
+        return kept.size === held.size ? held : kept;
+      });
+    };
+    prune();
+    const oldest = Math.min(...answered.values());
+    const timer = setTimeout(prune, Math.max(0, oldest + RESTORE_MS - Date.now()) + 50);
+    return () => clearTimeout(timer);
+  }, [page, answered]);
+
+  const onAnswered = useCallback((key: string) => setAnswered((held) => new Map(held).set(key, Date.now())), []);
+  const onFocus = useCallback((key: string) => setFocused(key), []);
+  const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
+  const follow = useCallback(
+    (on: UiOn, node: string) => {
+      if ("filter" in on) return setFilter((f) => ({ ...f, facets: { ...f.facets, ...on.filter } }));
+      if ("action" in on) return void store.uiAction(plugin, node, { page: pageId });
+      const target = targetOf(plugin, on);
+      if (target?.kind === "route") store.show(target.route);
+      else if (target?.kind === "terminal") store.inspect(target.topic);
+      else if (target?.kind === "new_agent") setNewAgent({ project: target.project });
+    },
+    [plugin, pageId],
+  );
+
+  const bar = page ? filterBarOf(page) : undefined;
+  const facets = useMemo(() => facetsOf(bar?.facets), [bar]);
+  const lanesKey = page ? lanesOf(page, narrow) : undefined;
+  const base = { plugin, pageId, narrow, vis, filter, answered } as const;
+  const lanes = useMemo<LaneCards[]>(() => {
+    if (!page || !lanesKey) return [];
+    const c = { ...base, page } as PageContext;
+    return shownChildren(c, page.nodes[lanesKey])
+      .filter((k) => page.nodes[k].kind === "lane")
+      .map((k) => ({ key: k, id: text(page.nodes[k].id) || k, cards: shownChildren(c, page.nodes[k]).filter((card) => page.nodes[card].kind === "agent") }));
+    // `base` is made of the values listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, lanesKey, narrow, vis, answered]);
+
+  const order = lanes.length ? `${narrow}|${lanes.map((l) => `${l.key}:${l.cards.join(",")}`).join("|")}` : "";
+  useFlip(root, layer, order);
+
+  // The keyboard: lanes and cards with the arrows, Enter to open, t for the terminal, / to search, and answers.
+  const lanesRef = useRef(lanes);
+  lanesRef.current = lanes;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable], dialog, .menu-layer") || document.querySelector("dialog[open]")) return;
+      if (event.key === "/" && search.current) {
+        event.preventDefault();
+        search.current.focus();
+        return;
+      }
+      if (event.key === "Escape") {
+        if (filter.query) setFilter((f) => ({ ...f, query: "" }));
+        return;
+      }
+      const all = lanesRef.current;
+      if (!all.length) return;
+      const at = focusedRef.current;
+      const laneIndex = at ? all.findIndex((l) => l.cards.includes(at)) : -1;
+      const cardIndex = laneIndex >= 0 ? all[laneIndex].cards.indexOf(at!) : -1;
+      const focus = (key?: string) => key && setFocused(key);
+      switch (event.key) {
+        case "ArrowLeft":
+        case "ArrowRight": {
+          event.preventDefault();
+          const step = event.key === "ArrowRight" ? 1 : -1;
+          for (let i = (laneIndex < 0 ? (step > 0 ? -1 : all.length) : laneIndex) + step; i >= 0 && i < all.length; i += step) {
+            if (all[i].cards.length) return focus(all[i].cards[Math.min(Math.max(0, cardIndex), all[i].cards.length - 1)]);
+          }
+          return;
+        }
+        case "ArrowDown":
+        case "ArrowUp": {
+          event.preventDefault();
+          if (laneIndex < 0) return focus(all.find((l) => l.cards.length)?.cards[0]);
+          const keys = all[laneIndex].cards;
+          return focus(keys[Math.min(keys.length - 1, Math.max(0, cardIndex + (event.key === "ArrowDown" ? 1 : -1)))]);
+        }
+      }
+      if (!at || laneIndex < 0) return;
+      const card = root.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(at)}"]`);
+      const agent = page?.nodes[at]?.agent as OverviewAgent | undefined;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (agent?.topic) store.show({ kind: "topic", topic: agent.topic });
+        return;
+      }
+      if (event.key === "t") {
+        const live = agent?.topic ? store.state.topics[agent.topic] : undefined;
+        if (live && live.state !== "exited") store.inspect(live.id);
+        return;
+      }
+      const answer = /^[1-3]$/.test(event.key) ? event.key : event.key === "a" ? "approve" : event.key === "d" ? "deny" : undefined;
+      if (answer) card?.querySelector<HTMLButtonElement>(`[data-answer="${answer}"]`)?.click();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [page, filter.query]);
+
+  const context = useMemo<PageContext | undefined>(
+    () => (page ? { plugin, pageId, page, narrow, vis, filter, setFilter, facets, lanes, answered, focused, onFocus, onConfirm, onAnswered, follow, openFilters: () => setFiltering(true), search } : undefined),
+    [plugin, pageId, page, narrow, vis, filter, facets, lanes, answered, focused, onFocus, onConfirm, onAnswered, follow],
+  );
+
+  let body: React.ReactNode;
+  if (!held || held.status === "loading" || (held.status === "open" && !page)) {
+    body = (
+      <>
+        <header className="dash-top">
+          <h1>{label}</h1>
+        </header>
+        <div className="dash-loading" aria-busy="true">
+          <SkeletonRows count={4} label={`Reading ${label}`} />
+        </div>
+      </>
+    );
+  } else if (held.status === "gone" || !context) {
+    body = <Empty title={`${label} is not available`}>Its plugin no longer offers it.</Empty>;
+  } else if (needsUpdate(context.page)) {
+    body = <Empty title="Update the app to see this page" />;
+  } else {
+    body = (
+      <Page.Provider value={context}>
+        <Root />
+      </Page.Provider>
+    );
+  }
+  return (
+    <main ref={root} className={cx("screen dash", narrow && "is-phone")} aria-label={page?.title || label}>
+      {body}
+      <div ref={layer} className="dash-ghosts" aria-hidden />
+      <div className="dash-ghosts is-under" aria-hidden />
+      {filtering && bar && (
+        <Dialog title="Filter" onClose={() => setFiltering(false)} className="dash-filter-sheet">
+          <FilterSheetBody facets={facets} filter={filter} onChange={setFilter} />
+        </Dialog>
+      )}
+      {newAgent && <NewChat project={newAgent.project} onClose={() => setNewAgent(undefined)} />}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </main>
+  );
+}
+
+/** The root: a column stack's children straight in the screen, which lays them out. */
+function Root() {
+  const c = usePage();
+  const root = shown(c, c.page.root);
+  if (root?.kind === "stack" && root.axis !== "row" && !root.style) return <Children node={root} />;
+  return <Node k={c.page.root} />;
+}
+
+function Children({ node, field = "children" }: { node: UiNode; field?: "children" | "footer" | "trailing" }) {
+  const c = usePage();
+  return (
+    <>
+      {shownChildren(c, node, field).map((k) => (
+        <Node key={k} k={k} />
+      ))}
+    </>
+  );
+}
+
+// MARK: Nodes
+
+function Node({ k }: { k: string }) {
+  const c = usePage();
+  const node = shown(c, k);
+  if (!node) return null;
+  switch (node.kind) {
+    case "stack":
+      return <StackNode node={node} />;
+    case "lanes":
+      return <LanesNode k={k} node={node} />;
+    case "lane":
+      return <LaneColumn k={k} node={node} />;
+    case "list":
+      return <ListNode node={node} />;
+    case "grid":
+      return (
+        <div className="ui-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Number(node.min_width) || 30}ch), 1fr))` }}>
+          <Children node={node} />
+        </div>
+      );
+    case "sections":
+      return (
+        <div className="ui-sections">
+          <Children node={node} />
+        </div>
+      );
+    case "section":
+      return (
+        <section className="ui-section" aria-label={text(node.title) || undefined}>
+          {text(node.title) && <h2 className="ui-section__title">{text(node.title)}</h2>}
+          <Children node={node} />
+        </section>
+      );
+    case "tabs":
+      return <TabsNode node={node} />;
+    case "tab":
+      return <Children node={node} />;
+    case "header":
+      return <HeaderNode node={node} />;
+    case "text":
+      return <TextNode node={node} />;
+    case "badge":
+      return <span className={cx("ui-badge num", toneClass(node.tone))}>{node.count !== undefined ? String(node.count) : text(node.text)}</span>;
+    case "button":
+      return <ButtonNode k={k} node={node} />;
+    case "row":
+      return <RowNode k={k} node={node} />;
+    case "notice":
+      return <NoticeNode k={k} node={node} />;
+    case "filter_bar":
+      // Narrow, the header's Filter button opens it in a sheet.
+      return c.narrow ? null : <FilterBar facets={c.facets} filter={c.filter} onChange={c.setFilter} />;
+    case "empty":
+      return <Empty title={text(node.title)}>{text(node.text) || undefined}</Empty>;
+    case "agent":
+      return <AgentNode k={k} node={node} />;
+    case "usage":
+      return <UsagePart />;
+    default:
+      return null;
+  }
+}
+
+function StackNode({ node }: { node: UiNode }) {
+  if (node.style === "strip") {
+    return (
+      <section className="dash-strip" aria-label={text(node.title) || undefined}>
+        <Place.Provider value={{ rows: "strip" }}>
+          <Children node={node} />
+        </Place.Provider>
+      </section>
+    );
+  }
+  return (
+    <div className={cx("ui-stack", node.axis === "row" ? "is-row" : "is-column")}>
+      <Children node={node} />
+    </div>
+  );
+}
+
+function TextNode({ node }: { node: UiNode }) {
+  const style = text(node.style) || "body";
+  const className = cx("ui-text", `is-${style}`, style === "mono" && "num", toneClass(node.tone));
+  return style === "title" ? <h2 className={className}>{text(node.text)}</h2> : <p className={className}>{text(node.text)}</p>;
+}
+
+function TabsNode({ node }: { node: UiNode }) {
+  const c = usePage();
+  const tabs = shownChildren(c, node).filter((k) => c.page.nodes[k].kind === "tab");
+  const [open, setOpen] = useState(0);
+  const at = Math.min(open, Math.max(0, tabs.length - 1));
+  if (!tabs.length) return null;
+  return (
+    <div className="ui-tabs">
+      <div className="dash-tabs ui-tabs__bar" role="tablist" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+        {tabs.map((k, i) => (
+          <button key={k} type="button" role="tab" aria-selected={i === at} className={cx("dash-tab", i === at && "is-on")} onClick={() => setOpen(i)}>
+            {text(c.page.nodes[k].title)}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" aria-label={text(c.page.nodes[tabs[at]].title)}>
+        <Node k={tabs[at]} />
+      </div>
+    </div>
+  );
+}
+
+function HeaderNode({ node }: { node: UiNode }) {
+  const c = usePage();
+  const picked = Object.values(c.filter.facets).some((v) => v.length > 0);
+  return (
+    <header className="dash-top">
+      <h1>{text(node.title)}</h1>
+      {!c.narrow && text(node.subtitle) && <p className="dash-verdict">{text(node.subtitle)}</p>}
+      {node.search === true && <SearchField query={c.filter.query} onChange={(query) => c.setFilter({ ...c.filter, query })} field={c.search} label="Search" />}
+      <Children node={node} field="trailing" />
+      {c.narrow && c.facets.length > 0 && <Button size="sm" variant="ghost" icon={<ListFilter size={16} />} label="Filter" pressed={picked} onClick={c.openFilters} />}
+    </header>
+  );
+}
+
+function ButtonNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const on = knownOn(node.on);
+  const label = text(node.label);
+  const style = node.style === "primary" || node.style === "ghost" ? node.style : "secondary";
+  const run = () => {
+    if (!on) return;
+    if (text(node.confirm)) c.onConfirm({ title: text(node.confirm), confirm: label, onConfirm: () => c.follow(on, k) });
+    else c.follow(on, k);
+  };
+  return (
+    <Button size="sm" variant={style} icon={node.icon ? <UiIcon icon={node.icon as { symbol?: string }} size={15} /> : undefined} onClick={run}>
+      {label}
+    </Button>
+  );
+}
+
+// MARK: Rows and notices
+
+/** A time the app words and keeps current: a run's time, a task's due, or an age. */
+function TimeSpan({ span }: { span: Record<string, unknown> }) {
+  const now = useNow();
+  const ms = Number(span.time);
+  const zone = text(span.zone) || undefined;
+  if (span.style === "age") return <Age ms={ms} className="ui-time" />;
+  const words = span.style === "due" ? taskDue({ id: "", title: "", all_day: span.all_day === true, deadline: false, overdue: false, due_ms: ms }, zone, now) : when(ms, now, zone).split(" · ")[0];
+  return <span className="num">{words}</span>;
+}
+
+function Span({ span, strip }: { span: Record<string, unknown>; strip: boolean }) {
+  if (span.time !== undefined) return <TimeSpan span={span} />;
+  return <span className={cx(span.faint === true && (strip ? "dash-strip__faint" : "ui-faint"), span.mono === true && "num", toneClass(span.tone))}>{text(span.text)}</span>;
+}
+
+const spansOf = (node: UiNode): Record<string, unknown>[] => (Array.isArray(node.spans) ? node.spans.filter((s): s is Record<string, unknown> => !!s && typeof s === "object") : []);
+
+/** An `on` as a link where it opens an app page by address. */
+function hrefOf(plugin: string, on: UiOn | undefined): string | undefined {
+  const target = on ? targetOf(plugin, on) : undefined;
+  return target?.kind === "route" ? `#/${routePath(target.route)}` : undefined;
+}
+
+function RowNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const place = useContext(Place);
+  const on = knownOn(node.on);
+  const spans = spansOf(node);
+  const project = node.project && typeof node.project === "object" ? text((node.project as Record<string, unknown>).name) : "";
+  const click = on ? () => c.follow(on, k) : undefined;
+  if (place.rows === "strip") {
+    return (
+      <button type="button" className="dash-strip__part" onClick={click} disabled={!click}>
+        {text(node.kicker) && <span className="dash-strip__label">{text(node.kicker)}</span>}
+        {text(node.title) && <span className="dash-strip__item">{text(node.title)}</span>}
+        {spans.map((s, i) => (
+          <Span key={i} span={s} strip />
+        ))}
+      </button>
+    );
+  }
+  if (place.rows === "list") {
+    // The first part leads in its own column, the row's tone on it; the title and the rest follow.
+    const [lead, ...rest] = spans;
+    const inner = (
+      <>
+        <span className={cx("num dash-coming__when", toneClass(node.tone))}>{lead && <Span span={lead} strip={false} />}</span>
+        <span className="dash-coming__what">
+          {text(node.title)}
+          {rest.map((s, i) => (
+            <Span key={i} span={s} strip={false} />
+          ))}
+        </span>
+      </>
+    );
+    const href = hrefOf(c.plugin, on);
+    return (
+      <li>
+        {href ? (
+          <a href={href}>{inner}</a>
+        ) : click ? (
+          <a href="#" onClick={(e) => (e.preventDefault(), click())}>
+            {inner}
+          </a>
+        ) : (
+          <a>{inner}</a>
+        )}
+      </li>
+    );
+  }
+  const inner = (
+    <>
+      {project && <ProjectBar project={project} small />}
+      {text(node.kicker) && <span className={cx("ui-row__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>}
+      {text(node.title) && <span className="ui-row__title">{text(node.title)}</span>}
+      {spans.map((s, i) => (
+        <Span key={i} span={s} strip={false} />
+      ))}
+    </>
+  );
+  return click ? (
+    <button type="button" className="ui-row" onClick={click}>
+      {inner}
+    </button>
+  ) : (
+    <div className="ui-row">{inner}</div>
+  );
+}
+
+function NoticeNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const on = knownOn(node.on);
+  const href = hrefOf(c.plugin, on);
+  const project = node.project && typeof node.project === "object" ? text((node.project as Record<string, unknown>).name) : "";
+  const inner = (
+    <>
+      <span className={cx("dash-notice__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>
+      <span className="dash-notice__text">{text(node.text)}</span>
+      {project && (
+        <span className="dash-notice__meta">
+          <ProjectBar project={project} small />
+          {project}
+        </span>
+      )}
+    </>
+  );
+  const item = href ? (
+    <a className="dash-notice" href={href}>
+      {inner}
+    </a>
+  ) : on ? (
+    <button type="button" className="dash-notice" onClick={() => c.follow(on, k)}>
+      {inner}
+    </button>
+  ) : (
+    <div className="dash-notice">{inner}</div>
+  );
+  return <li>{item}</li>;
+}
+
+function ListNode({ node }: { node: UiNode }) {
+  const c = usePage();
+  const keys = shownChildren(c, node);
+  const title = text(node.title);
+  if (!keys.length && !text(node.empty)) return null;
+  // Notices are a list of their own, as the screens' notices are.
+  if (keys.length && keys.every((k) => c.page.nodes[k].kind === "notice")) {
+    return (
+      <ul className="dash-notices" aria-label={title || "Notices"}>
+        <Children node={node} />
+      </ul>
+    );
+  }
+  return (
+    <section className="dash-coming" aria-label={title || undefined}>
+      {title && <h2>{title}</h2>}
+      {keys.length ? (
+        <ul>
+          <Place.Provider value={{ rows: "list" }}>
+            {keys.map((k) => (
+              <Node key={k} k={k} />
+            ))}
+          </Place.Provider>
+        </ul>
+      ) : (
+        <p className="dash-lane__empty">{text(node.empty)}</p>
+      )}
+    </section>
+  );
+}
+
+// MARK: Agents and lanes
+
+const actionsOf = (node: UiNode): CardAction[] =>
+  (Array.isArray(node.actions) ? node.actions : []).flatMap((a): CardAction[] => {
+    const on = a && typeof a === "object" ? knownOn((a as Record<string, unknown>).on) : undefined;
+    return on && typeof a.label === "string" ? [{ label: a.label, icon: a.icon && typeof a.icon === "object" ? a.icon : typeof a.icon === "string" ? { symbol: a.icon } : undefined, on }] : [];
+  });
+
+function AgentNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const place = useContext(Place);
+  const agent = node.agent as OverviewAgent | undefined;
+  const actions = useMemo(() => actionsOf(node), [node]);
+  const onAction = useCallback((on: UiOn) => c.follow(on, k), [c.follow, k]);
+  if (!agent || typeof agent !== "object" || typeof agent.title !== "string") return null;
+  return <AgentCard agent={agent} cardKey={k} lane={place.lane} answers={node.answers === true} actions={actions} focused={c.focused === k} onFocus={c.onFocus} onConfirm={c.onConfirm} onAnswered={c.onAnswered} onAction={onAction} />;
+}
+
+/** A lane's cards (and other children), or its empty line, then its footer. */
+function LaneBody({ node }: { node: UiNode }) {
+  const c = usePage();
+  const keys = shownChildren(c, node);
+  return (
+    <>
+      {keys.length ? keys.map((k) => <Node key={k} k={k} />) : <p className="dash-lane__empty">{text(node.empty)}</p>}
+      <Children node={node} field="footer" />
+    </>
+  );
+}
+
+/** What a lane counts: its visible children, less cards answered here. */
+function laneCount(c: PageContext, k: string, node: UiNode): number {
+  const counted = c.vis.counts[k] ?? childrenOf(c.page, node).filter((key) => !c.vis.hidden.has(key)).length;
+  const answered = childrenOf(c.page, node).filter((key) => c.page.nodes[key]?.answers === true && c.answered.has(key) && !c.vis.hidden.has(key)).length;
+  return Math.max(0, counted - answered);
+}
+
+const laneState = (node: UiNode): AgentState => (LANE_STATES.has(text(node.state)) ? (node.state as AgentState) : "idle");
+
+function LaneColumn({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const id = text(node.id) || k;
+  return (
+    <section className={cx("dash-lane", `is-${id}`)} aria-label={text(node.title)}>
+      <header className="dash-lane__head">
+        <StateGlyph state={laneState(node)} size={10} mono={!node.tone} />
+        <h2>{text(node.title)}</h2>
+        {node.count !== "none" && <Count value={laneCount(c, k, node)} />}
+      </header>
+      <div className="dash-lane__list">
+        <Place.Provider value={{ lane: id }}>
+          <LaneBody node={node} />
+        </Place.Provider>
+      </div>
+    </section>
+  );
+}
+
+function LanesNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const lanes = shownChildren(c, node).filter((key) => c.page.nodes[key].kind === "lane");
+  if (c.narrow) return <Pager lanes={lanes} open={text(node.open)} key={k} />;
+  return (
+    <div className="dash-lanes" style={lanes.length === 4 ? undefined : { gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))` }}>
+      {lanes.map((key) => (
+        <LaneColumn key={key} k={key} node={c.page.nodes[key]} />
+      ))}
+    </div>
+  );
+}
+
+/** A phone's lanes as pages to swipe between, under tabs whose underline follows the swipe. */
+function Pager({ lanes, open }: { lanes: string[]; open: string }) {
+  const c = usePage();
+  const pager = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const opening = Math.max(0, lanes.indexOf(open));
+  const [page, setPage] = useState(opening);
+  // Opens on the lane the page names.
+  useLayoutEffect(() => {
+    const el = pager.current;
+    if (el) el.scrollLeft = opening * el.clientWidth;
+    // Only where it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const follow = () => {
+    const el = pager.current;
+    if (!el || !el.clientWidth) return;
+    const at = el.scrollLeft / el.clientWidth;
+    if (line.current) line.current.style.transform = `translateX(${at * 100}%)`;
+    const nearest = Math.round(at);
+    if (nearest !== page) setPage(nearest);
+  };
+  useLayoutEffect(follow);
+  const go = (index: number) => pager.current?.scrollTo({ left: index * pager.current.clientWidth, behavior: "smooth" });
+  const columns = lanes.length === 4 ? undefined : { gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))` };
+  return (
+    <>
+      <div className="dash-tabs" role="tablist" aria-label="Lanes" style={columns}>
+        {lanes.map((key, index) => {
+          const lane = c.page.nodes[key];
+          return (
+            <button key={key} type="button" role="tab" aria-selected={page === index} className={cx("dash-tab", page === index && "is-on")} onClick={() => go(index)}>
+              {text(lane.tab_title) || text(lane.title)}
+              {lane.count !== "none" && <Count value={laneCount(c, key, lane)} />}
+            </button>
+          );
+        })}
+        <span ref={line} className="dash-tabs__line" aria-hidden style={lanes.length && lanes.length !== 4 ? { width: `${100 / lanes.length}%` } : undefined} />
+      </div>
+      <div ref={pager} className="dash-pager" onScroll={follow}>
+        {lanes.map((key) => {
+          const lane = c.page.nodes[key];
+          const id = text(lane.id) || key;
+          return (
+            <section key={key} className={cx("dash-page", `is-${id}`)} role="tabpanel" aria-label={text(lane.title)}>
+              <Place.Provider value={{ lane: id }}>
+                <LaneBody node={lane} />
+              </Place.Provider>
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+

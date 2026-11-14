@@ -835,13 +835,6 @@ pub fn declared_line(paused: bool, failed: Option<String>) -> Option<String> {
     crate::files::declared_line(paused, failed.as_deref())
 }
 
-/// The dashboard's lanes for the overview as the server sent it and a filter
-/// `{projects, providers, query}`, as JSON (`dashboard::Dashboard`).
-#[wasm_bindgen(js_name = dashboardLanes)]
-pub fn dashboard_lanes(overview: &str, filter: &str) -> String {
-    crate::dashboard::lanes_json(overview, filter)
-}
-
 /// A plugin page with a patch applied, as JSON (`ui::Page`).
 #[wasm_bindgen(js_name = uiApply)]
 pub fn ui_apply(page: &str, patch: &str) -> String {

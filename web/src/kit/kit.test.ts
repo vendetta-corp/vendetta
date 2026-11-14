@@ -4,7 +4,7 @@ import * as chat from "./chatState";
 import { type Message, currentTool, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
 import { questionCard } from "./question";
 import { type Overview, parseOverview, taskDue, when } from "./overview";
-import { lastReply, openingLane, teamBadge, todoShare, verdict } from "./dashboard";
+import { lastReply, teamBadge, todoShare } from "./ui";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
 import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
@@ -592,14 +592,10 @@ describe("overview", () => {
     tasks: { available: false, timezone: "UTC", pending: 0, items: [] },
   });
 
-  it("parses only a complete overview and sums it up", () => {
+  it("parses only a complete overview", () => {
     expect(parseOverview({ attention: [] })).toBeUndefined();
     const full = overview([agent("question"), agent("approval")], [agent("running")]);
     expect(parseOverview(full)).toEqual({ ...full, colors: [] });
-    expect(verdict(full)).toBe("2 agents need you · 1 working");
-    expect(verdict(overview([agent("question")], []))).toBe("1 agent needs you");
-    expect(verdict(overview([], [agent("running"), agent("running")]))).toBe("2 working");
-    expect(verdict(overview([], []))).toBe("all quiet");
   });
 
   it("words the dashboard's cards as iOS does", () => {
@@ -612,8 +608,6 @@ describe("overview", () => {
     expect(teamBadge(false, 0)).toBeUndefined();
     expect(todoShare({ done: 2, total: 5 })).toBe(0.4);
     expect(todoShare({ done: 0, total: 0 })).toBe(0);
-    expect(openingLane({ lanes: [{ id: "needs", cards: [] }] })).toBe("working");
-    expect(openingLane({ lanes: [{ id: "needs", cards: [{ key: "k", list: "attention", index: 0 }] }] })).toBe("needs");
   });
 
   it("reads times briefly in the given zone", () => {

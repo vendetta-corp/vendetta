@@ -1,4 +1,5 @@
 // Keyboard shortcuts: the keys every screen listens for, the chat switcher, the cheat sheet, and their Settings panel.
+import { homeOf } from "../kit/ui";
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
@@ -211,7 +212,11 @@ function nextNeedingYou() {
 function useAppShortcuts() {
   useShortcut("switcher", () => store.openKeyboard("switcher"));
   useShortcut("cheatSheet", () => store.openKeyboard("cheatSheet"));
-  useShortcut("overview", () => store.show(store.simple ? { kind: "home" } : { kind: "overview" }));
+  // The home page a plugin gives (the dashboard's Overview), else home.
+  useShortcut("overview", () => {
+    const home = homeOf(store.uiContributions(), store.simple);
+    store.show(home ? { kind: "plugin", plugin: home.plugin, page: home.on.page } : { kind: "home" });
+  });
   useShortcut("master", () => {
     const master = store.masterTopic;
     if (!master) return store.showToast("No Master is running");
