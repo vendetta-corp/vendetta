@@ -333,11 +333,13 @@ struct ProjectView: View {
         .quietListRows()
     }
 
-    /// Tasks, schedules, and a new agent for this project, one tap away; Simple mode keeps New Agent.
+    /// Tasks, schedules, and a new agent for this project, one tap away, as
+    /// plain words in a row: each count a small badge only when there is any,
+    /// New Agent in the accent at the right. Simple mode keeps New Agent.
     private var shortcuts: some View {
         let tasks = model.tasks?.count(in: project) ?? 0
         let schedules = model.schedules?.schedules.filter { $0.tmuxSession == project }.count ?? 0
-        return HStack(spacing: 8) {
+        return HStack(spacing: 20) {
             if model.listing.personalHub && !model.simple {
                 shortcut("Tasks", count: tasks, symbol: "checklist") { model.show(.projectTasks(project)) }
             }
@@ -345,32 +347,45 @@ struct ProjectView: View {
             if group?.sharedBy == nil && !model.simple {
                 shortcut("Schedules", count: schedules, symbol: "calendar.badge.clock") { model.show(.projectSchedules(project)) }
             }
-            if creates { shortcut("New Agent", count: nil, symbol: "plus.bubble") { newAgent = true } }
+            Spacer(minLength: 0)
+            if creates {
+                shortcut("New Agent", symbol: "plus", tint: .accentColor) { newAgent = true }
+            }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private func shortcut(_ title: String, count: Int?, symbol: String, action: @escaping () -> Void) -> some View {
+    private func shortcut(
+        _ title: String, count: Int = 0, symbol: String, tint: Color = Quiet.ink, action: @escaping () -> Void
+    ) -> some View {
         Button {
             Haptics.select()
             action()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.subheadline).foregroundStyle(Quiet.ink2)
+                Image(systemName: symbol)
+                    .font(Quiet.Fonts.rowSecondary.weight(.medium))
+                    .foregroundStyle(tint == Quiet.ink ? Quiet.ink2 : tint)
                 Text(title)
                     .font(Quiet.Fonts.rowSecondary.weight(.medium))
-                    .foregroundStyle(Quiet.ink)
+                    .foregroundStyle(tint)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if let count {
-                    Text("\(count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+                    .fixedSize()
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Quiet.ink2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Quiet.paper3, in: Capsule())
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 40)
-            .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+            .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
     }
 }
 
