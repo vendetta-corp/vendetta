@@ -125,6 +125,24 @@ pub fn mention_edited(queued: &str, edited: &str) -> String {
 }
 
 /// A team update as the apps show it, as Markdown; null when the text is not one.
+/// What a member's tag reads after its glyph (crate::team::member_names).
+#[wasm_bindgen(js_name = teamMemberNames)]
+pub fn team_member_names(names: Vec<String>, also: bool, limit: usize) -> String {
+    crate::team::member_names(&names, also, limit)
+}
+
+/// What a member's tag says aloud.
+#[wasm_bindgen(js_name = teamMemberSpoken)]
+pub fn team_member_spoken(names: Vec<String>, also: bool) -> String {
+    crate::team::member_spoken(&names, also)
+}
+
+/// A name shortened as a team tag shortens it.
+#[wasm_bindgen(js_name = teamShortened)]
+pub fn team_shortened(name: &str, limit: usize) -> String {
+    crate::team::shortened(name, limit)
+}
+
 #[wasm_bindgen(js_name = teamShown)]
 pub fn team_shown(text: &str) -> Option<String> {
     crate::team::shown(text)

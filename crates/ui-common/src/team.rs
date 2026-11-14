@@ -6,8 +6,6 @@ use unicode_width::UnicodeWidthStr;
 
 /// The tag before a manager's name.
 pub const MANAGER_TAG: &str = "[Manager]";
-/// A member tag names its manager in at most this many characters.
-pub const NAME_LIMIT: usize = 24;
 /// The name keeps this many cells, when it has them, before the manager tag
 /// gives way to its glyph.
 const NAME_KEEPS: usize = 6;
@@ -38,41 +36,26 @@ pub fn head(text: &str, cells: usize) -> String {
     out
 }
 
-/// A manager's name as a member tag shows it: without the status glyphs a
-/// terminal title leads with, and at most [`NAME_LIMIT`] characters.
-pub fn manager_name(title: &str) -> Option<String> {
-    let name: String = title
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .skip_while(|ch| !ch.is_alphanumeric())
-        .collect();
-    let name = name.trim();
-    if name.is_empty() {
-        return None;
-    }
-    Some(if name.chars().count() > NAME_LIMIT {
-        let mut short: String = name.chars().take(NAME_LIMIT - 1).collect();
-        short.truncate(short.trim_end().len());
-        short.push('…');
-        short
-    } else {
-        name.to_owned()
-    })
-}
+pub use muxscope_kit::team::{NAME_LIMIT, manager_name};
 
-/// The member tag naming `manager`, already shortened by [`manager_name`].
-pub fn member_tag(manager: &str) -> String {
-    format!("↳ {manager}")
-}
-
-/// The member tag naming several managers, each shortened; none for none.
+/// The member tag naming its managers, as the kit words it; none for none.
 pub fn managers_tag(managers: &[String]) -> Option<String> {
-    (!managers.is_empty()).then(|| member_tag(&managers.join(", ")))
+    (!managers.is_empty()).then(|| {
+        format!(
+            "↳ {}",
+            muxscope_kit::team::member_names(managers, false, NAME_LIMIT)
+        )
+    })
 }
 
 /// The mark of a member drawn beneath one manager naming its others.
 pub fn others_tag(others: &[String]) -> Option<String> {
-    (!others.is_empty()).then(|| format!("↳ also {}", others.join(", ")))
+    (!others.is_empty()).then(|| {
+        format!(
+            "↳ {}",
+            muxscope_kit::team::member_names(others, true, NAME_LIMIT)
+        )
+    })
 }
 
 /// Who manages whom, by conversation key, as the worker lists its agents

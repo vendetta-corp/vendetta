@@ -1,6 +1,7 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
 import { type ChatState, type TreeRow, rowManager, tree } from "./chatState";
 import { type AgentState, type Topic, needsAttention } from "./models";
+import { teamMemberNames, teamMemberSpoken, teamShortened } from "./rust";
 
 /** How many chats a manager's team has, wherever they are listed. */
 export function teamSize(state: Pick<ChatState, "topics">, manager: string): number {
@@ -127,10 +128,19 @@ export function isManager(topic: Pick<Topic, "manager" | "master"> | undefined):
   return !!topic && topic.manager && !topic.master;
 }
 
-/** A name cut to `length` characters, ending in `…` when cut. */
+/** A name cut to `length` characters, ending in `…` when cut, as the kit cuts team tags. */
 export function clip(name: string, length = MEMBER_TAG_LENGTH): string {
-  const chars = Array.from(name.trim());
-  return chars.length > length ? `${chars.slice(0, length - 1).join("").trimEnd()}…` : chars.join("");
+  return teamShortened(name, length);
+}
+
+/** What a member's tag reads after its glyph, as the kit words it: `also`, the first two managers, then `+N`. */
+export function memberNames(names: string[], also: boolean, length = MEMBER_TAG_LENGTH): string {
+  return teamMemberNames(names, also, length);
+}
+
+/** What a member's tag says aloud, every manager named. */
+export function memberSpoken(names: string[], also: boolean): string {
+  return teamMemberSpoken(names, also);
 }
 
 /** A manager a member's tag names: its chat and its current title, clipped. */
