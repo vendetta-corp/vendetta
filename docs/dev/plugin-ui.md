@@ -222,7 +222,8 @@ providers, and the Claude proxy's share items onto these slots and drops
 ## Validation
 
 Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui` and
-`plugin_calls` tests, `cargo test -p muxscope-dashboard`, `python3 tests/plugin_ui.py`
+`plugin_calls` tests, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
+`python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
 renderer, `bun run test` and `bun run e2e` in `web/`; for iOS's, `ios/scripts/kit-test.sh`
 and `ios/scripts/linux-check.sh --isim`.
