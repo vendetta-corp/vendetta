@@ -446,12 +446,16 @@ impl Plugin {
             },
             if uncovered == 1 { "is" } else { "are" }
         );
-        self.client.call_timeout(
-            "send_message",
-            json!({"id": live.id, "text": text, "require_idle": true,
-                "origin": {"kind": "schedule", "name": "Changes check"}}),
+        let sent = self.client.call_timeout(
+            "plugin_prompt",
+            json!({"id": live.id, "text": text, "require_idle": true, "label": "Changes"}),
             CALL_TIME,
         )?;
+        // A refused prompt is tried again at its next turn's end.
+        if sent["submitted"] == false || sent["rejected"] == true {
+            eprintln!("muxscope-diff: {key} was not told of its commits: {sent}");
+            return Ok(());
+        }
         self.store.nudged.insert(nudged, tip);
         self.save()
     }

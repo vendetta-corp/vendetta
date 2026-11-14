@@ -674,6 +674,8 @@ pub enum OriginKind {
     /// Another person a share lets prompt (docs/protocol.md, "Shares"):
     /// `name` is their display name.
     Person,
+    /// A plugin (`plugin_prompt`): `name` is its label, such as "Changes".
+    Plugin,
 }
 
 /// A link to another agent's chat, or to one final reply in it.

@@ -261,7 +261,7 @@ export interface Ref {
 	anchor?: string;
 }
 
-export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person";
+export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person" | "plugin";
 
 export type OriginViaKind = "app" | "chooser" | "agent" | "dictation" | "schedule";
 

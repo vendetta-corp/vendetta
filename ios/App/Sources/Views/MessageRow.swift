@@ -467,6 +467,7 @@ struct OriginCard: View {
         case .schedule: "calendar.badge.clock"
         case .dictation: "mic.fill"
         case .person: "person.fill"
+        case .plugin: "puzzlepiece.extension.fill"
         }
     }
 }

@@ -69,6 +69,7 @@ impl ListedOrigin {
             "schedule" => OriginKind::Schedule,
             "dictation" => OriginKind::Dictation,
             "person" => OriginKind::Person,
+            "plugin" => OriginKind::Plugin,
             _ => return None,
         };
         Some(crate::PromptOrigin {

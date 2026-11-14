@@ -488,6 +488,8 @@ public enum WireOriginKind: String, Codable, Equatable, Sendable {
 	/// Another person a share lets prompt (docs/protocol.md, "Shares"):
 	/// `name` is their display name.
 	case person
+	/// A plugin (`plugin_prompt`): `name` is its label, such as "Changes".
+	case plugin
 }
 
 public enum WireOriginViaKind: String, Codable, Equatable, Sendable {

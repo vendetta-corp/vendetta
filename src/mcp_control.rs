@@ -893,6 +893,27 @@ impl Control {
         sent
     }
 
+    /// Sends `text` to the listed agent `id` as the supervised plugin whose
+    /// label is `label`, through `send_message`'s guards (`plugin_prompt`).
+    pub(crate) fn send_as_plugin(
+        &mut self,
+        id: &str,
+        text: &str,
+        label: &str,
+        require_idle: bool,
+    ) -> Result<Value> {
+        self.sending_as = Some(crate::prompts::Origin::of(
+            crate::prompts::OriginKind::Plugin,
+            Some(label.to_owned()),
+        ));
+        let sent = self.call(
+            "send_message",
+            json!({"id": id, "text": text, "require_idle": require_idle}),
+        );
+        self.sending_as = None;
+        sent
+    }
+
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
