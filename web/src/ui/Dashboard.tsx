@@ -348,7 +348,7 @@ const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFoc
     onConfirm(resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic, kept: false, ephemeral: false }));
   const items: MenuItem[] = [
     ...(agent.topic ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: () => openChat(agent.topic) }] : []),
-    ...(live ? [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", live.id) }] : []),
+    ...(live ? [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(live.id) }] : []),
     ...(manages && topic ? [{ label: "Show team", icon: <UsersRound size={15} />, onSelect: () => onShowTeam(topic.id) }] : []),
     ...(ended && agent.id && !resuming ? [{ label: "Resume", icon: <RotateCcw size={15} />, onSelect: resume }] : []),
     ...(live && !live.shared && !live.master ? [{ label: live.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(live)) }] : []),
@@ -436,7 +436,7 @@ const AgentCard = memo(function AgentCard({ agent, cardKey, lane, focused, onFoc
               </button>
             )}
             {live && (
-              <button type="button" className="icon-button" onClick={() => store.inspect("terminal", live.id)} aria-label={`Terminal of ${agent.title}`} title="Terminal">
+              <button type="button" className="icon-button" onClick={() => store.inspect(live.id)} aria-label={`Terminal of ${agent.title}`} title="Terminal">
                 <SquareTerminal size={14} />
               </button>
             )}
@@ -884,7 +884,7 @@ function DashboardScreen({ narrow }: { narrow: boolean }) {
       }
       if (event.key === "t") {
         const live = held?.topic ? store.state.topics[held.topic] : undefined;
-        if (live && live.state !== "exited") store.inspect("terminal", live.id);
+        if (live && live.state !== "exited") store.inspect(live.id);
         return;
       }
       const answer = /^[1-3]$/.test(event.key) ? event.key : event.key === "a" ? "approve" : event.key === "d" ? "deny" : undefined;
