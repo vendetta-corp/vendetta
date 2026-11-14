@@ -13,7 +13,9 @@ async function hintsAgainstJump(page: Page) {
   await expect(page.locator(".jump-hint").first()).toBeVisible();
   return page.locator(".sidebar .key-hint--jump:not(.jump-hint)").evaluateAll((els) =>
     els.map((el) => {
-      const owner = el.closest(".row")?.querySelector<HTMLElement>(".row__link") ?? el.closest(".hinted")?.querySelector<HTMLElement>("button") ?? el.closest<HTMLElement>("button");
+      // History's caption sits under the tabs, beside Chats: its owner is the History tab.
+      const history = el.classList.contains("history-hint") ? [...document.querySelectorAll<HTMLElement>('.sidebar__views [role="radio"]')].find((r) => r.textContent?.trim() === "History") : undefined;
+      const owner = history ?? el.closest(".row")?.querySelector<HTMLElement>(".row__link") ?? el.closest(".hinted")?.querySelector<HTMLElement>("button") ?? el.closest<HTMLElement>("button");
       return { hint: el.textContent!.trim().toLowerCase(), jump: owner?.dataset.jumpLabel, what: owner?.getAttribute("aria-label") ?? owner?.querySelector(".row__title")?.textContent };
     }),
   );

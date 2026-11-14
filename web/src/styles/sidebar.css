@@ -957,21 +957,6 @@ a.team-tag--member:hover {
 .row__hint + .row__time {
   margin-left: 0;
 }
-.key-hint__short,
-.row-legend {
-  display: none;
-}
-@container sidebar (max-width: 339px) {
-  .row__hint[data-long] .key-hint__full {
-    display: none;
-  }
-  .row__hint[data-long] .key-hint__short {
-    display: inline;
-  }
-  .row-legend[data-long] {
-    display: inline-block;
-  }
-}
 /* History's letter sits under its own half of the tabs. */
 .hinted--views .history-hint {
   left: 75%;

@@ -49,15 +49,6 @@ export function currentKeys(): Map<ActionId, string[]> {
   return resolved.keys;
 }
 
-/** An action's first binding as the keys read, for a tooltip or menu; none while it has none. */
-export function useKeys(id: ActionId): string | undefined {
-  return useApp((s) => {
-    void s.shortcuts;
-    const first = currentKeys().get(id)?.[0];
-    return first ? label(first, MAC) : undefined;
-  });
-}
-
 // MARK: Hints
 
 const KEYBOARD_QUERY = "(hover: hover) and (pointer: fine)";
@@ -85,27 +76,11 @@ export function useHint(id: ActionId): string | undefined {
   return shown && first ? hint(first, MAC) : undefined;
 }
 
-/** A small, quiet chip with an action's keys, where hints show and it has any. */
-export function KeyHint({ action, className }: { action: ActionId; className?: string }) {
-  const keys = useHint(action);
-  return keys ? <HintChip keys={keys} className={className} /> : null;
-}
-
-/**
- * The chip itself: decorative, as the control's name and tooltip already say its keys. With
- * `short`, a narrow sidebar shows that instead, as a legend beside the list reads it.
- */
-export function HintChip({ keys, short, className }: { keys: string; short?: string; className?: string }) {
+/** The chip itself: decorative, as the control's name already says what it does. */
+export function HintChip({ keys, className }: { keys: string; className?: string }) {
   return (
-    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys} data-long={[...keys].length > 4 || undefined}>
-      {short && short !== keys ? (
-        <>
-          <span className="key-hint__full">{keys}</span>
-          <span className="key-hint__short">{short}</span>
-        </>
-      ) : (
-        keys
-      )}
+    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys}>
+      {keys}
     </kbd>
   );
 }
@@ -124,11 +99,6 @@ export function Hinted({ jump, children, className }: { jump: string; children: 
 export function JumpHint({ jump, className }: { jump: string | undefined; className?: string }) {
   const letter = useJumpHint(jump);
   return letter ? <HintChip keys={letter} className={cx("key-hint--jump", className)} /> : null;
-}
-
-/** A button's tooltip with its keys after it. */
-export function withKeys(text: string, keys: string | undefined): string {
-  return keys ? `${text} (${keys})` : text;
 }
 
 /** Chats in the list's order, members beneath their managers unless their team is folded. */
@@ -237,8 +207,11 @@ export function KeyboardHost() {
 
 /** Puts the caret in the open chat's message box, when this device has a keyboard and nothing else is being typed in. */
 export function focusComposerSoon() {
+  // A key pressed since the chat opened (Escape leaving the box, say) has the last word,
+  // though the chat drew after it.
   requestAnimationFrame(() => {
-    if (mayFocusComposer()) runAction("focusComposer");
+    noteRoute();
+    if (presses === routedAt && mayFocusComposer()) runAction("focusComposer");
   });
 }
 
@@ -262,12 +235,27 @@ let jumping: { targets: JumpTarget[]; typed: string; onKey: (event: KeyboardEven
 /** Keys jump mode took, whose release it takes too. */
 const takenKeys = new Set<string>();
 
+/** Every key pressed so far: what a caret placed a frame later checks it was not overtaken by. */
+let presses = 0;
+/** How many keys were pressed when the address last changed: a chat opened then. */
+let routedAt = 0;
+let seenHash = typeof location !== "undefined" ? location.hash : "";
+
+/** Notes an address changed since last looked at, before the key now pressed: its event comes later. */
+function noteRoute() {
+  if (location.hash === seenHash) return;
+  seenHash = location.hash;
+  routedAt = presses;
+}
+
 // Jump mode reads its keys first, before the message box, a menu, or the app's own keys see
 // them: installed as this module loads, ahead of every listener a screen adds.
 if (typeof window !== "undefined") {
   window.addEventListener(
     "keydown",
     (event) => {
+      noteRoute();
+      presses++;
       if (!jumping) return;
       jumping.onKey(event);
     },
