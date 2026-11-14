@@ -291,7 +291,7 @@ def key_routing(kitty, env, socket, config, temp):
         if subprocess.run(['pgrep', '-f', str(fake_ssh)], capture_output=True, text=True).stdout else False,
         'Stand-in ssh did not start')
     answer = json.loads(kitty.run('kitten', f'--match=id:{remote}', str(kitten), 'route', 'alt+s', 'chooser',
-                                  'overlay', *program))
+                                  'overlay', *program, 'tui'))
     assert answer == {'forwarded': 'ssh'}, answer
     wait_for(lambda: received.exists() and received.read_bytes() == b'\x1bs', 'The remote did not get the key')
     # Alt+Shift+letter arrives as ESC and the capital, not Kitty's CSI u.
@@ -301,7 +301,7 @@ def key_routing(kitty, env, socket, config, temp):
     # A shell gets the chooser, here its overlay; panels need the desktop.
     shell = kitty.tab(env, 'sleep', '600')
     answer = json.loads(kitty.run('kitten', f'--match=id:{shell}', str(kitten), 'route', 'alt+s', 'chooser',
-                                  'overlay', *program))
+                                  'overlay', *program, 'tui'))
     assert answer == {'popup': 'overlay'}, answer
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows()
                                      if w['user_vars'].get('muxscope_chooser')), None), 'No overlay opened')
@@ -310,7 +310,7 @@ def key_routing(kitty, env, socket, config, temp):
         'The overlay chooser was listed as a pane'
     # With the chooser in front, the key is the chooser's.
     answer = json.loads(kitty.run('kitten', f'--match=id:{overlay}', str(kitten), 'route', 'alt+s', 'chooser',
-                                  'overlay', *program))
+                                  'overlay', *program, 'tui'))
     assert answer == {'forwarded': 'muxscope-tui'}, answer
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'Overlay chooser did not close')
@@ -431,7 +431,7 @@ def with_tmux(kitty, env, socket, config, temp):
     # The chooser key in the window showing tmux opens over it, on Kitty's side.
     kitten = temp / 'state/muxscope/kitty/muxscope_kitten.py'
     answer = json.loads(kitty.run('kitten', f'--match=id:{client_window}', str(kitten), 'route', 'alt+s', 'chooser',
-                                  'overlay', str(BINARY), '--socket', socket, '--config', str(config)))
+                                  'overlay', str(BINARY), '--socket', socket, '--config', str(config), 'tui'))
     assert answer == {'popup': 'overlay'}, answer
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows()
                                      if w['user_vars'].get('muxscope_chooser')), None), 'No overlay opened')
