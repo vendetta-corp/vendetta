@@ -302,7 +302,8 @@ If you have a manager, every turn you end reaches it as a team update. End a tur
 with a finished report, a blocker, or a question; never to say "still waiting" or "one
 test passed". Wait for background work inside the turn (Monitor with an until-loop, or a
 foreground command up to the tool's limit). Send one report per task, leading with the
-result.
+result. Before you report, stop your background shells and subagents: while any run, the
+turn counts as still running and your report reaches nobody.
 
 ### Managing a team
 
@@ -340,8 +341,10 @@ prompt, so you are the owner's news of them:
 - Link each agent and reply you mention (see References). Team updates carry the links.
 - `muxscope agent unmute KEY` lets a member alert the owner itself; `mute` stops it.
 - Keep the work moving; the owner must never have to ask what happened. On each team
-  update, check `muxscope agent team` and read each idle member's latest full reply
-  (`transcript`), not the excerpt; never assume a sent message is still queued. Act on
+  update, check `muxscope agent team` and read every member's latest full reply
+  (`transcript`), not the excerpt and not only the member that reported. A member
+  shown as running may have reported long ago, so check the time of its last reply too;
+  never assume a sent message is still queued. Act on
   finished work in the same turn, and end a turn only when every open task is running
   in a member, waiting on the owner, or reported as blocked.
 
