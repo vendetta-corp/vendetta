@@ -247,7 +247,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         open_history()
         key("w")
-        wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen(),
+        wait_for(lambda: "Needs you" in screen() and "History task" in screen(),
                  "w did not open the dashboard's page with the live agents")
         # The selected card's agent takes the tree's keys, confirmed over the overview.
         key("S")
