@@ -249,12 +249,12 @@ the page's filter, or calls the plugin, which reads the call with `ui_take` and 
 with `ui_reply`; the call carries the arguments the plugin published, never the
 device's.
 
-```python
-call("ui_set_contributions", {"contributions": [
-    {"id": "note", "slot": "chat_menu", "label": "Add note", "on": {"action": "note"}}]})
-call("ui_set_page", {"page": "notes", "title": "Notes", "root": "top", "nodes": {
-    "top": {"kind": "list", "empty": "No notes yet", "children": ["n1"]},
-    "n1": {"kind": "row", "title": "Ship it", "on": {"navigate": {"tasks": {}}}}}})
+```json
+{"method": "ui_set_contributions", "params": {"contributions": [
+  {"id": "note", "slot": "chat_menu", "label": "Add note", "on": {"action": "note"}}]}}
+{"method": "ui_set_page", "params": {"page": "notes", "title": "Notes", "root": "top", "nodes": {
+  "top": {"kind": "list", "empty": "No notes yet", "children": ["n1"]},
+  "n1": {"kind": "row", "title": "Ship it", "on": {"navigate": {"tasks": {}}}}}}}
 ```
 
 [Plugin UI](dev/plugin-ui.md) lists the slots, layouts, and elements; [the
