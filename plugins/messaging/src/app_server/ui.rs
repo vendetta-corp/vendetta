@@ -331,16 +331,18 @@ fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
         }
         let fresh = shown(shared, &current);
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-        let next = ui.rev + 1;
         let Some(held) = ui.pages.get_mut(&id) else {
             continue;
         };
         held.worker = current;
+        // Each page's patches follow on from its own revision, whatever
+        // other pages are open.
+        let next = held.shown.rev + 1;
         let Some(patch) = diff(&held.shown, &fresh, next) else {
             continue;
         };
         apply(&mut held.shown, &patch);
-        ui.rev = next;
+        ui.rev = ui.rev.max(next);
         let mut frame = json!(patch);
         frame["type"] = json!("ui_patch");
         frame["plugin"] = json!(plugin);
