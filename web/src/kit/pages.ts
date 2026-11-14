@@ -126,8 +126,6 @@ export function waitingText(sent: Message | undefined): string {
   return kit.pageWaitingText(sent?.delivery, sent?.reason);
 }
 
-/** What the panel says of a turn that ended with no reply. */
-export const NO_REPLY = "The agent finished without a reply";
 
 /** Whether a page's value fits as saved state: JSON, and small enough. */
 export function stateProblem(value: unknown): string | undefined {

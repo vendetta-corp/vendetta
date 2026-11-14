@@ -61,7 +61,7 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
     "Schedule morning-plan: cron 30 7 * * * (Europe/Athens) · prompts coach",
   ]);
   await dialog.getByRole("button", { name: "Trust folder" }).click();
-  await expect(page.locator(".toast")).toContainText("The file changed since it was shown. Look at it again.");
+  await expect(page.locator(".toast")).toContainText("muxscope.toml changed since it was shown. Look at it again.");
   await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
   // Reread, so a second press carries the file as it is now.
   await expect.poll(() => trusts.length).toBe(1);

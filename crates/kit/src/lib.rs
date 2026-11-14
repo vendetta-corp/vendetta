@@ -8,6 +8,7 @@ pub mod approval;
 pub mod chat;
 pub mod clock;
 pub mod colors;
+pub mod constants;
 pub mod commands;
 pub mod files;
 pub mod fold;

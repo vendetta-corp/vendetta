@@ -1716,6 +1716,119 @@ public func FfiConverterTypeKitConfirm_lower(_ value: KitConfirm) -> RustBuffer 
 
 
 /**
+ * Words and limits both apps show as they are (`constants`).
+ */
+public struct KitConstants {
+    public var changedMessage: String
+    public var trustNote: String
+    public var shareSummary: String
+    public var onlyContainers: String
+    public var noReply: String
+    public var updateNote: String
+    public var voiceSeconds: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(changedMessage: String, trustNote: String, shareSummary: String, onlyContainers: String, noReply: String, updateNote: String, voiceSeconds: Int64) {
+        self.changedMessage = changedMessage
+        self.trustNote = trustNote
+        self.shareSummary = shareSummary
+        self.onlyContainers = onlyContainers
+        self.noReply = noReply
+        self.updateNote = updateNote
+        self.voiceSeconds = voiceSeconds
+    }
+}
+
+#if compiler(>=6)
+extension KitConstants: Sendable {}
+#endif
+
+
+extension KitConstants: Equatable, Hashable {
+    public static func ==(lhs: KitConstants, rhs: KitConstants) -> Bool {
+        if lhs.changedMessage != rhs.changedMessage {
+            return false
+        }
+        if lhs.trustNote != rhs.trustNote {
+            return false
+        }
+        if lhs.shareSummary != rhs.shareSummary {
+            return false
+        }
+        if lhs.onlyContainers != rhs.onlyContainers {
+            return false
+        }
+        if lhs.noReply != rhs.noReply {
+            return false
+        }
+        if lhs.updateNote != rhs.updateNote {
+            return false
+        }
+        if lhs.voiceSeconds != rhs.voiceSeconds {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(changedMessage)
+        hasher.combine(trustNote)
+        hasher.combine(shareSummary)
+        hasher.combine(onlyContainers)
+        hasher.combine(noReply)
+        hasher.combine(updateNote)
+        hasher.combine(voiceSeconds)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitConstants: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitConstants {
+        return
+            try KitConstants(
+                changedMessage: FfiConverterString.read(from: &buf), 
+                trustNote: FfiConverterString.read(from: &buf), 
+                shareSummary: FfiConverterString.read(from: &buf), 
+                onlyContainers: FfiConverterString.read(from: &buf), 
+                noReply: FfiConverterString.read(from: &buf), 
+                updateNote: FfiConverterString.read(from: &buf), 
+                voiceSeconds: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitConstants, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.changedMessage, into: &buf)
+        FfiConverterString.write(value.trustNote, into: &buf)
+        FfiConverterString.write(value.shareSummary, into: &buf)
+        FfiConverterString.write(value.onlyContainers, into: &buf)
+        FfiConverterString.write(value.noReply, into: &buf)
+        FfiConverterString.write(value.updateNote, into: &buf)
+        FfiConverterInt64.write(value.voiceSeconds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitConstants_lift(_ buf: RustBuffer) throws -> KitConstants {
+    return try FfiConverterTypeKitConstants.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitConstants_lower(_ value: KitConstants) -> RustBuffer {
+    return FfiConverterTypeKitConstants.lower(value)
+}
+
+
+/**
  * One timed line of a subtitle track.
  */
 public struct KitCue {
@@ -7768,6 +7881,12 @@ public func instantStamp(ms: Int64) -> String  {
     )
 })
 }
+public func kitConstants() -> KitConstants  {
+    return try!  FfiConverterTypeKitConstants_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_kit_constants($0
+    )
+})
+}
 public func kitVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_kit_version($0
@@ -8972,6 +9091,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_instant_stamp() != 8772) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_kit_constants() != 60539) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_kit_version() != 16941) {

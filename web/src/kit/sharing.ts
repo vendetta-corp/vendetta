@@ -381,7 +381,6 @@ export function canShare(item: { machine?: AgentMachine; shared?: SharedFrom; sh
   return !!item?.machine && !item.shared && !item.sharedBy;
 }
 
-export const ONLY_CONTAINERS = "Only container projects can be shared.";
 
 /** "Shared with Ana", "Shared with Ana and Ben", "Shared with Ana, Ben, and Cy", "Shared with Ana, Ben, and 2 others". */
 export function sharedWith(shares: ShareTo[] | undefined): string | undefined {

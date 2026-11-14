@@ -7,6 +7,32 @@ pub fn kit_version() -> String {
     crate::version().to_owned()
 }
 
+/// Words and limits both apps show as they are (`constants`).
+#[derive(uniffi::Record)]
+pub struct KitConstants {
+    pub changed_message: String,
+    pub trust_note: String,
+    pub share_summary: String,
+    pub only_containers: String,
+    pub no_reply: String,
+    pub update_note: String,
+    pub voice_seconds: i64,
+}
+
+#[uniffi::export]
+pub fn kit_constants() -> KitConstants {
+    use crate::constants::*;
+    KitConstants {
+        changed_message: CHANGED_MESSAGE.into(),
+        trust_note: TRUST_NOTE.into(),
+        share_summary: SHARE_SUMMARY.into(),
+        only_containers: ONLY_CONTAINERS.into(),
+        no_reply: NO_REPLY.into(),
+        update_note: UPDATE_NOTE.into(),
+        voice_seconds: VOICE_SECONDS,
+    }
+}
+
 /// A project colour's name, as both apps show it.
 #[uniffi::export]
 pub fn project_color_name(color: u32) -> String {

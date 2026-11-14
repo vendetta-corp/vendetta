@@ -67,8 +67,6 @@ export const MAX_POINTS = 64;
 export const MAX_PICTURES = 10;
 /** The marked pictures' long side. */
 export const PICTURE_PIXELS = 2048;
-/** Voice one send carries, all clips together, until Muxscope says its own. */
-export const MAX_VOICE_SECONDS = 15 * 60;
 /** A drawn highlight's width. */
 export const STROKE_WIDTH = 0.035;
 
@@ -325,7 +323,7 @@ export function voiceSecondsLeft(draft: MarkDraft, maxSeconds: number, replacing
 }
 
 /** Why its recordings can't go together, else undefined. */
-export function voiceProblem(draft: MarkDraft, maxSeconds = MAX_VOICE_SECONDS): string | undefined {
+export function voiceProblem(draft: MarkDraft, maxSeconds: number): string | undefined {
   const clips = draftClips(draft);
   return kit.markVoiceProblem(new Float64Array(clips.map((c) => c.duration ?? 0)), new Float64Array(clips.map((c) => c.size)), maxSeconds);
 }

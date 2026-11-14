@@ -1,5 +1,6 @@
 // Agents: project files, projects and launch options, the overview, history, launches, and each agent's actions.
 
+import { KIT } from "../../kit/constants";
 import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
@@ -556,7 +557,7 @@ async function fileAction(store: AppStore, key: string, action: string, args: Re
   busy.delete(key);
   store.fileBusy = busy;
   if (outcome.kind === "done") store.showToast(success);
-  else if (outcome.kind === "failed" && changedRefusal(outcome.message)) store.showToast("The file changed since it was shown. Look at it again.", true);
+  else if (outcome.kind === "failed" && changedRefusal(outcome.message)) store.showToast(KIT.changedMessage, true);
   else if (outcome.kind === "failed") store.showToast(outcome.message, true);
   else store.showToast(`${outcome.message} It may have changed; the project shows which.`, true);
   store.changed();

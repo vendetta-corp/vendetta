@@ -290,7 +290,7 @@ struct PageSendPanel: View {
             }
         case .working(let line):
             agentLine {
-                Text(line ?? PageReply.noReply).font(.subheadline)
+                Text(line ?? Kit.constants.noReply).font(.subheadline)
                     .foregroundStyle(line == nil ? .secondary : .primary).lineLimit(2)
             }
         case .waiting:

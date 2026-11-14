@@ -10,6 +10,18 @@ pub fn kit_version() -> String {
     crate::version().to_owned()
 }
 
+/// Words and limits both apps show as they are (`constants`), as JSON.
+#[wasm_bindgen(js_name = kitConstants)]
+pub fn kit_constants() -> String {
+    use crate::constants::*;
+    serde_json::json!({
+        "changedMessage": CHANGED_MESSAGE, "trustNote": TRUST_NOTE, "shareSummary": SHARE_SUMMARY,
+        "onlyContainers": ONLY_CONTAINERS, "noReply": NO_REPLY, "updateNote": UPDATE_NOTE,
+        "voiceSeconds": VOICE_SECONDS,
+    })
+    .to_string()
+}
+
 /// A project colour's name, as both apps show it.
 #[wasm_bindgen(js_name = projectColorName)]
 pub fn project_color_name(color: u32) -> String {

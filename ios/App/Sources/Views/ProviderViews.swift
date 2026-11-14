@@ -241,7 +241,7 @@ struct ConnectionFlowView: View {
                     .disabled(secret.isEmpty || busy)
                     .accessibilityIdentifier("connection-\(provider.id)-submit")
             case .unknown:
-                Label(ProviderFlow.updateNote, systemImage: "arrow.down.app")
+                Label(Kit.constants.updateNote, systemImage: "arrow.down.app")
                     .font(Quiet.Fonts.rowSecondary)
                     .foregroundStyle(Quiet.muted)
                     .accessibilityIdentifier("connection-\(provider.id)-update")

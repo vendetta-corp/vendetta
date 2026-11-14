@@ -1,6 +1,7 @@
 // Providers on screen (docs/app-protocol.md "Providers"): Settings → Connections,
 // and the project source picker New project opens. Everything shown comes from
 // the provider's own data; nothing here names one.
+import { KIT } from "../kit/constants";
 import { Box, ChevronRight, Cloud, Code, Copy, Crown, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound, UsersRound } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import {
@@ -8,7 +9,6 @@ import {
   type Provider,
   type ProviderEntry,
   type ConnectFlow,
-  UPDATE_NOTE,
   type ProviderItem,
   type ProviderSymbol,
   SEARCH_AFTER,
@@ -360,7 +360,7 @@ function Flow({ provider, flow, call }: { provider: Provider; flow: ConnectFlow;
     );
   return (
     <div className="provider-flow" aria-label={`Connect ${provider.name}`}>
-      <span className="small muted">{UPDATE_NOTE}</span>
+      <span className="small muted">{KIT.updateNote}</span>
       <div className="provider-flow__actions">{cancel}</div>
     </div>
   );

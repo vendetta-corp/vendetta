@@ -1,10 +1,11 @@
 // Agents' interactive pages: the card in the chat, the full-size viewer, the
 // host side of the page API, and what a page sent with the agent's answer.
+import { KIT } from "../kit/constants";
 import { ArrowUpRight, Download, Maximize2, MoreHorizontal, Pin as PinIcon, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { type Blob, inFlight, toolText } from "../kit/models";
-import { NO_REPLY, exchange, pageDocument, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
+import { exchange, pageDocument, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Dots } from "./Bars";
 import { Button, Dialog, Menu, type MenuItem, Spinner, cx, useBlobUrl, useMenu } from "./common";
@@ -190,7 +191,7 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
     answer = (
       <div className="sent-panel__working" role="status">
         {running && <Dots />}
-        {running && tool ? <ToolLine name={tool.name} detail={tool.detail} done={tool.done} title={toolText(tool)} /> : <span className={cx(!reply.line && "muted")}>{reply.line ?? (running ? "Working" : NO_REPLY)}</span>}
+        {running && tool ? <ToolLine name={tool.name} detail={tool.detail} done={tool.done} title={toolText(tool)} /> : <span className={cx(!reply.line && "muted")}>{reply.line ?? (running ? "Working" : KIT.noReply)}</span>}
       </div>
     );
   else

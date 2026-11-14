@@ -705,7 +705,7 @@ struct ProjectFileInfo: View {
                     .font(Quiet.Fonts.label.weight(.medium))
                     .padding(.top, 12)
                 }
-                Text(ProjectFile.trustNote)
+                Text(Kit.constants.trustNote)
                     .font(Quiet.Fonts.meta)
                     .foregroundStyle(Quiet.muted)
                     .fixedSize(horizontal: false, vertical: true)

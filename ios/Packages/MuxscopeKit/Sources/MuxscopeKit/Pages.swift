@@ -101,9 +101,6 @@ public enum PageReply: Equatable, Sendable {
     public static func waiting(_ sent: Message?) -> String {
         pageWaitingText(delivery: sent?.delivery?.rawValue, reason: sent?.reason)
     }
-
-    /// What the viewer says of a turn that ended with no reply.
-    public static let noReply = "The agent finished without a reply"
 }
 
 /// A `timer` request: cancelling an agent's running timer. Its `edit`

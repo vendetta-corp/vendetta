@@ -81,7 +81,7 @@ extension AppModel {
         case .failed(let message):
             Haptics.error()
             if ProjectFile.changed(message) {
-                toast = Toast(text: ProjectFile.changedMessage, isError: true)
+                toast = Toast(text: Kit.constants.changedMessage, isError: true)
                 await refreshProjectFiles()
             } else {
                 toast = Toast(text: message, isError: true)

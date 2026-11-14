@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import type * as Wire from "./wire";
-import { DEFAULT_VOICE_MAX_SECONDS, KEPT_VOICE_AGE_MS, KEPT_VOICE_COUNT, type KeptVoice, boundKept, timeLeft, voiceLimit } from "./voice";
+import { KEPT_VOICE_AGE_MS, KEPT_VOICE_COUNT, type KeptVoice, boundKept, timeLeft, voiceLimit } from "./voice";
 
 describe("the voice limit", () => {
   it("is 300 s until the server says otherwise, and only a whole positive number", () => {
-    expect(DEFAULT_VOICE_MAX_SECONDS).toBe(300);
     expect(voiceLimit(undefined)).toBe(300);
     expect(voiceLimit(900)).toBe(900);
     expect(voiceLimit(8.7)).toBe(8);
