@@ -1539,7 +1539,13 @@ impl App {
         if self.machine(found.pid).is_some() {
             return self.delete_machine_conversation(&found, socket);
         }
-        match planned(&self.server, Vec::new(), &self.panes, vec![found]) {
+        match planned(
+            &self.server,
+            Vec::new(),
+            &self.panes,
+            vec![found],
+            Vec::new(),
+        ) {
             Ok(deletion) => {
                 self.help_scroll = 0;
                 self.mode = Mode::Kill {
@@ -2776,42 +2782,40 @@ pub(crate) fn focus_window(pid: u32) -> Result<()> {
     Ok(())
 }
 
-/// A deletion plan for `targets` and `entries`, with the topics and chats the
-/// worker says are bound to each; none without a worker, which plans again
-/// before it deletes anything.
+/// The worker's deletion plan for `targets` and `entries`, with the topics
+/// and chats bound to each and the selection's `scopes`: the plan the owner
+/// confirms and hands back to `delete_selection`.
 fn planned(
     server: &str,
     targets: Vec<(Kind, TerminalRef)>,
     panes: &[Pane],
     entries: Vec<muxscope_protocol::history::Entry>,
+    scopes: Vec<muxscope_protocol::deletion::SelectionScope>,
 ) -> Result<Deletion> {
-    let topics = if cfg!(test) {
-        // Unit tests never reach a worker.
-        vec![Vec::new(); entries.len()]
-    } else {
-        match muxscope_protocol::socket_path()
-            .and_then(|socket| muxscope_protocol::Client::connect(&socket, "chooser"))
-        {
-            Ok(worker) => {
-                worker
-                    .request(&muxscope_protocol::rpc::deletions::ConversationTopics {
-                        entries: entries.clone(),
-                    })?
-                    .topics
-            }
-            Err(_) => vec![Vec::new(); entries.len()],
-        }
-    };
-    anyhow::ensure!(
-        topics.len() == entries.len(),
-        "The worker listed topics for other conversations"
-    );
-    Ok(Deletion::new(
-        server,
-        targets,
-        panes,
-        entries.into_iter().zip(topics).collect(),
-    ))
+    if cfg!(test) {
+        // Unit tests never reach a worker: the plan as it would come, with no chats.
+        let mut plan = Deletion::new(
+            server,
+            targets,
+            panes,
+            entries
+                .into_iter()
+                .map(|entry| (entry, Vec::new()))
+                .collect(),
+        );
+        plan.scoped_members = Deletion::scope_members(&scopes, panes);
+        plan.scopes = scopes;
+        return Ok(plan);
+    }
+    let worker = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "chooser")
+        .context("Deleting needs the worker; start it with `muxscope notify start`")?;
+    Ok(worker
+        .request(&muxscope_protocol::rpc::deletions::PlanSelection {
+            targets,
+            entries,
+            scopes,
+        })?
+        .plan)
 }
 
 /// A project header's session, from the worker: the existing one, or a new
