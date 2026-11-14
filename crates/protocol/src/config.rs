@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use std::path::PathBuf;
 
 /// The core's selection of the config file for the plugins it supervises.
@@ -16,4 +17,15 @@ pub fn config_path(explicit: Option<PathBuf>) -> (PathBuf, bool) {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
     (base.join("muxscope/config.toml"), false)
+}
+
+/// The top-level `icons`: how the clients choose glyphs, by local Nerd Font
+/// coverage, always Nerd, or text. The worker only checks it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Icons {
+    #[default]
+    Auto,
+    Nerd,
+    Text,
 }
