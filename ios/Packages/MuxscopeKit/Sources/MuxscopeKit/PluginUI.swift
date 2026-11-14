@@ -12,9 +12,6 @@ public enum UiOn: Equatable, Hashable, Sendable {
     case action(String)
     case filter([String: [String]])
 
-    /// The layer's version this app draws.
-    public static let version = 1
-
     /// The app pages a `navigate` names.
     public static let routes: Set<String> = [
         "chat", "terminal", "new_agent", "schedules", "schedule", "tasks", "task", "project", "settings", "home",

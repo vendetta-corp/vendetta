@@ -747,7 +747,7 @@ struct UiButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(node["label"].string ?? label)
-        .accessibilityIdentifier(key == "new" ? "dashboard-new" : "ui-button-\(key)")
+        .accessibilityIdentifier("ui-button-\(key)")
         .confirmationDialog(node["confirm"].string ?? "", isPresented: $confirming, titleVisibility: .visible) {
             Button(label) { run() }
         }

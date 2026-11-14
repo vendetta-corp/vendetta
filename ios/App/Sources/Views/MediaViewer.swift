@@ -302,8 +302,6 @@ struct MediaPager<Page: View>: UIViewControllerRepresentable {
 
         init(parent: MediaPager) { self.parent = parent }
 
-        private var pageWidth: CGFloat { (scroll?.bounds.width ?? 0) }
-
         /// Only a new size lays the pages out again: the pages' own layout must not.
         func layout() {
             guard let scroll, scroll.bounds.size != .zero, scroll.bounds.size != size else { return }

@@ -87,13 +87,9 @@ enum Quiet {
         static let mark: CGFloat = 40
         static let markNested: CGFloat = 32
         static let markGap: CGFloat = 12
-        static let glyphColumn: CGFloat = 18
-        static let glyphGap: CGFloat = 10
         static let row1: CGFloat = 48
         static let row2: CGFloat = 68
-        static let row3: CGFloat = 76
         static let dockHeight: CGFloat = 54
-        static let dockItem: CGFloat = 54
         static let taskRow: CGFloat = 44
         static let sectionAbove: CGFloat = 24
         static let sectionBelow: CGFloat = 8
@@ -764,80 +760,6 @@ struct RowMark: View {
         } else if let state {
             StateGlyph(state: state, size: size * 0.35)
         }
-    }
-}
-
-/// A list row on Linear's inbox pattern: the mark, then a title line with the
-/// unread dot, a grey second line (or a tinted status) with the time at its
-/// end, and an optional mono meta line. Unread rows are bright; read ones dim.
-/// Callers keep their own identifiers, menus, and links around it.
-struct QuietRow<Mark: View, Trailing: View>: View {
-    var title: String
-    /// What the agent is doing or said; ignored when `status` is set.
-    var secondary: String? = nil
-    /// A question or approval shown as its glyph and tinted words instead.
-    var status: (state: AgentState, text: String)? = nil
-    var meta: [String?] = []
-    var time: Date? = nil
-    var unread = 0
-    var muted = false
-    @ViewBuilder var mark: Mark
-    /// Small marks after the title: muted, kept, machine.
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        let fresh = unread > 0
-        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
-            mark
-            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
-                HStack(alignment: .center, spacing: 6) {
-                    if fresh { UnreadDot(muted: muted) }
-                    Text(title)
-                        .font(fresh ? Quiet.Fonts.rowTitleUnread : Quiet.Fonts.rowTitle)
-                        .foregroundStyle(fresh ? Quiet.ink : Quiet.muted)
-                        .lineLimit(1)
-                    trailing
-                    Spacer(minLength: 4)
-                    UnreadCount(count: unread)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let status {
-                        // The mark's corner already carries the glyph; the words take the colour.
-                        TintedStatus(state: status.state, text: status.text, lineLimit: 2, glyph: false)
-                    } else if let secondary {
-                        Text(secondary)
-                            .font(Quiet.Fonts.rowSecondary)
-                            .foregroundStyle(fresh ? Quiet.ink2 : Quiet.faint)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: 4)
-                    if let time {
-                        // Linear's bare age (`2m`, `1d`), redrawn each minute.
-                        TimelineView(.periodic(from: .now, by: 60)) { context in
-                            Text(Quiet.age(time, now: context.date))
-                                .font(Quiet.Fonts.time)
-                                .foregroundStyle(Quiet.faint)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                }
-                if !meta.isEmpty { MetaLine(meta) }
-            }
-        }
-        .padding(.vertical, Quiet.Metrics.rowPad)
-        .frame(minHeight: Quiet.Metrics.row2, alignment: .top)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-}
-
-extension QuietRow where Trailing == EmptyView {
-    init(title: String, secondary: String? = nil, status: (state: AgentState, text: String)? = nil,
-         meta: [String?] = [], time: Date? = nil, unread: Int = 0, muted: Bool = false,
-         @ViewBuilder mark: () -> Mark) {
-        self.init(title: title, secondary: secondary, status: status, meta: meta, time: time,
-                  unread: unread, muted: muted, mark: mark) { EmptyView() }
     }
 }
 
