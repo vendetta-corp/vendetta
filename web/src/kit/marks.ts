@@ -2,6 +2,7 @@
 // their numbering across one reply, the pictures that show them, and every
 // check Muxscope makes before it takes them (plugins/messaging/src/marks.rs).
 import type { Blob, Message } from "./models";
+import { isGone } from "./media";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
@@ -75,9 +76,7 @@ export const isVideo = (blob: Pick<Blob, "mime">) => blob.mime.startsWith("video
 /** An agent's audio file Muxscope keeps, not a voice note or spoken reply. */
 export const isAudioFile = (blob: Pick<Blob, "mime" | "id">) => blob.mime.startsWith("audio/") && blob.id.startsWith("m-");
 /** What marks can go on: a photo, a video, or an audio file. */
-export const isMarkable = (blob: Pick<Blob, "mime" | "id">) => isImage(blob) || isVideo(blob) || isAudioFile(blob);
-/** Listed but no longer kept by Muxscope. */
-export const isGone = (blob: Pick<Blob, "size">) => blob.size === 0;
+export const isMarkable = (blob: Pick<Blob, "mime" | "id">) => kit.blobIsMarkable(blob.mime, blob.id);
 
 /** A note's length as Muxscope counts it: Unicode scalars, not characters. */
 export function noteLength(note: string): number {

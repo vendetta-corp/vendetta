@@ -6,7 +6,7 @@ public enum AgentState: String, Codable, Sendable, CaseIterable {
     case running, idle, question, approval, starting, unknown, exited
 
     /// Approval and questions need the owner; they sort and badge first.
-    public var needsAttention: Bool { self == .approval || self == .question }
+    public var needsAttention: Bool { agentNeedsAttention(state: rawValue) }
 
     public init(_ wire: WireTopicState) {
         self = AgentState(rawValue: wire.rawValue) ?? .unknown
@@ -277,16 +277,16 @@ public struct AgentTimer: Codable, Equatable, Sendable {
 
     /// Whole seconds left at `now`, rounded up, so it reads 0:00 only once due.
     public func remaining(at now: Date) -> Int {
-        max(0, Int(ends.timeIntervalSince(now).rounded(.up)))
+        Int(timerRemaining(endsMs: endsMs, nowMs: Self.ms(now)))
     }
 
     /// How much of the countdown has passed at `now`, from 0 to 1, for one
     /// that started at `start`.
     public func elapsed(at now: Date, since start: Date) -> Double {
-        let total = ends.timeIntervalSince(start)
-        guard total > 0 else { return 1 }
-        return min(1, max(0, now.timeIntervalSince(start) / total))
+        timerElapsed(endsMs: endsMs, nowMs: Self.ms(now), startMs: Self.ms(start))
     }
+
+    static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
     /// `m:ss`, or `h:mm:ss` from an hour.
     public static func clock(_ seconds: Int) -> String { timerClock(seconds: Int64(seconds)) }
@@ -307,7 +307,7 @@ public enum AlertSound: String, Codable, Sendable, CaseIterable {
     /// The bundled sound's name without its `.wav`, as the server's push names it.
     public var file: String { "alert-\(rawValue)" }
 
-    public var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    public var label: String { alertLabel(sound: rawValue) }
 }
 
 public enum MessageKind: String, Codable, Sendable {
@@ -367,8 +367,7 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var aspectRatio: Double? {
-        guard let width, let height, width > 0, height > 0 else { return nil }
-        return Double(width) / Double(height)
+        blobAspectRatio(width: width.map { UInt32(clamping: $0) }, height: height.map { UInt32(clamping: $0) })
     }
 
     public var isImage: Bool { mime.hasPrefix("image/") }
@@ -378,9 +377,9 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     /// An agent's audio file Muxscope keeps, not a voice note or spoken reply.
     public var isAudioFile: Bool { mime.hasPrefix("audio/") && id.hasPrefix("m-") }
     /// What marks can go on: a photo, a video, or an audio file.
-    public var isMarkable: Bool { isMedia || isAudioFile }
+    public var isMarkable: Bool { blobIsMarkable(mime: mime, id: id) }
     /// Listed but no longer kept by Muxscope.
-    public var isGone: Bool { size == 0 }
+    public var isGone: Bool { blobIsGone(size: UInt32(clamping: size)) }
 
     /// An interactive page an agent linked.
     public var isPage: Bool { mime == "text/html" }
@@ -546,15 +545,14 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     public var isHistory: Bool { history == true }
 
-    /// How long after an alert was due it may still sound.
-    public static let alertWindow: TimeInterval = 60
-
     /// The sound an agent's alert makes when it arrives live at `now`: within
     /// a minute of when it was due, a timer's end or else its time, never as
     /// transcript history.
     public func liveAlert(at now: Date) -> AlertSound? {
-        guard from == .agent, !isHistory, let alert else { return nil }
-        return now.timeIntervalSince(timer?.ends ?? date) <= Self.alertWindow ? alert : nil
+        messageLiveAlert(
+            from: from.rawValue, history: isHistory, alert: alert?.rawValue, ts: ts, timerEndsMs: timer?.endsMs,
+            nowMs: AgentTimer.ms(now)
+        ).flatMap(AlertSound.init(rawValue:))
     }
 
     /// Shown between a prompt and its final reply: a turn's response or live progress.
@@ -928,8 +926,5 @@ extension WireOrigin {
     }
 
     /// The label as one line, for VoiceOver and quotes.
-    public var title: String {
-        let (lead, name) = label
-        return name.map { "\(lead) \($0)" } ?? lead
-    }
+    public var title: String { originTitle(kind: kind.rawValue, name: name) }
 }

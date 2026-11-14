@@ -586,6 +586,66 @@ pub fn timer_widest(seconds: i64) -> String {
     crate::models::timer_widest(seconds)
 }
 
+/// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
+#[uniffi::export]
+pub fn timer_remaining(ends_ms: i64, now_ms: i64) -> i64 {
+    crate::models::timer_remaining(ends_ms, now_ms)
+}
+
+/// How much of a countdown that started at `start_ms` has passed, 0 to 1.
+#[uniffi::export]
+pub fn timer_elapsed(ends_ms: i64, now_ms: i64, start_ms: i64) -> f64 {
+    crate::models::timer_elapsed(ends_ms, now_ms, start_ms)
+}
+
+/// An alert sound's name as settings show it; `sound` as the wire names it.
+#[uniffi::export]
+pub fn alert_label(sound: String) -> String {
+    wire_name(&sound).map_or_else(String::new, |sound| {
+        crate::models::alert_label(sound).to_owned()
+    })
+}
+
+/// The sound an agent's alert makes when it arrives live at `now_ms`, as
+/// the wire names it: within a minute of when it was due, never as history.
+#[uniffi::export]
+pub fn message_live_alert(
+    from: String,
+    history: bool,
+    alert: Option<String>,
+    ts: i64,
+    timer_ends_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<String> {
+    let from = wire_name(&from)?;
+    let alert = alert.as_deref().and_then(wire_name);
+    crate::models::live_alert(from, history, alert, ts, timer_ends_ms, now_ms)
+        .map(|sound| name_of(&sound))
+}
+
+/// Whether a chat in `state` needs the owner: an approval or a question.
+#[uniffi::export]
+pub fn agent_needs_attention(state: String) -> bool {
+    crate::models::AgentState::parse(&state).needs_attention()
+}
+
+/// What marks can go on: a photo, a video, or an audio file.
+#[uniffi::export]
+pub fn blob_is_markable(mime: String, id: String) -> bool {
+    crate::models::is_markable(&mime, &id)
+}
+
+/// Listed but no longer kept by Muxscope.
+#[uniffi::export]
+pub fn blob_is_gone(size: u32) -> bool {
+    crate::models::is_gone(size)
+}
+
+#[uniffi::export]
+pub fn blob_aspect_ratio(width: Option<u32>, height: Option<u32>) -> Option<f64> {
+    crate::models::aspect_ratio(width, height)
+}
+
 /// An origin card's label: a lead, and the sender's name after it.
 #[derive(uniffi::Record)]
 pub struct KitOriginLabel {
@@ -598,6 +658,12 @@ pub struct KitOriginLabel {
 pub fn origin_label(kind: String, name: Option<String>) -> KitOriginLabel {
     let (lead, name) = crate::models::origin_label(&crate::models::origin(&kind, name));
     KitOriginLabel { lead, name }
+}
+
+/// The origin's label as one line, for screen readers and quotes.
+#[uniffi::export]
+pub fn origin_title(kind: String, name: Option<String>) -> String {
+    crate::models::origin_title(&crate::models::origin(&kind, name))
 }
 
 #[uniffi::export]
@@ -755,6 +821,12 @@ pub fn login_target_title(id: String, person: Option<String>, machine: Option<St
 #[uniffi::export]
 pub fn login_state_label(state: String) -> String {
     crate::sharing::login_state_label(&state)
+}
+
+/// Whether a login target's state is trouble worth showing as such.
+#[uniffi::export]
+pub fn login_trouble(state: String) -> bool {
+    crate::sharing::login_trouble(&state)
 }
 
 #[uniffi::export]
@@ -982,6 +1054,14 @@ fn wire_name<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::from(name)).ok()
 }
 
+/// A value's name as the wire writes it.
+fn name_of<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 #[uniffi::export]
 pub fn file_state_label(state: String) -> String {
     wire_name(&state)
@@ -1072,6 +1152,15 @@ pub fn file_need_words(need: String) -> Vec<String> {
     })
 }
 
+/// The most pressing of a project's files' needs, each as `file_need_words` takes it.
+#[uniffi::export]
+pub fn files_most_pressing(needs: Vec<String>) -> Option<String> {
+    let needs = needs
+        .iter()
+        .filter_map(|need| wire_name::<crate::files::Need>(need));
+    crate::files::most_pressing(needs).map(|need| name_of(&need))
+}
+
 /// What both apps show of a project file, worked out once.
 #[derive(uniffi::Record)]
 pub struct KitFileView {
@@ -1102,10 +1191,7 @@ pub fn file_view(file: String) -> Option<KitFileView> {
     Some(KitFileView {
         state_line: view.state_line,
         note: view.note.to_owned(),
-        need: view
-            .need
-            .and_then(|need| serde_json::to_value(need).ok())
-            .and_then(|v| v.as_str().map(str::to_owned)),
+        need: view.need.map(|need| name_of(&need)),
         need_tag: view.need.map(|need| need.tag().to_owned()),
         need_spoken: view.need.map(|need| need.spoken().to_owned()),
         trust_summary: view.trust_summary,

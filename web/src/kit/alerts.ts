@@ -1,13 +1,11 @@
 // Agents' alerts: when one sounds, and the notes each of its sounds plays.
 import type { Message } from "./models";
+import { alertLabel as kitAlertLabel, messageLiveAlert } from "./rust";
 import type { AlertSound } from "./wire";
 
 export type { AlertSound };
 
 export const ALERT_SOUNDS: AlertSound[] = ["ping", "chime", "bell", "alarm"];
-
-/** An alert sounds only when it arrives live at most this long after it was raised. */
-export const ALERT_WINDOW = 60_000;
 
 export function alertSound(value: unknown): AlertSound | undefined {
   return ALERT_SOUNDS.includes(value as AlertSound) ? (value as AlertSound) : undefined;
@@ -19,12 +17,13 @@ export function alertSound(value: unknown): AlertSound | undefined {
  * history never come here.
  */
 export function soundFor(message: Message, now: number): AlertSound | undefined {
-  if (message.from !== "agent" || !message.alert || message.history) return undefined;
-  const due = message.timer?.endsMs ?? message.ts;
-  return now - due <= ALERT_WINDOW ? message.alert : undefined;
+  return alertSound(messageLiveAlert(message.from, !!message.history, message.alert, message.ts, message.timer?.endsMs, now));
 }
 
-export const alertLabel: Record<AlertSound, string> = { ping: "Ping", chime: "Chime", bell: "Bell", alarm: "Alarm" };
+/** A sound's name, as settings list it. */
+export function alertLabel(sound: AlertSound): string {
+  return kitAlertLabel(sound);
+}
 
 /** One note: a struck tone that rings out, or a held beep. */
 export interface Note {

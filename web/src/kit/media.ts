@@ -1,4 +1,5 @@
 // Streamed media: what `media` answers, and what a device keeps of a video or audio file.
+import * as kit from "./rust";
 
 /** A `media_result` frame, as `docs/app-protocol.md` describes it; typeshare does not generate it. */
 export interface MediaResult {
@@ -198,5 +199,5 @@ export function isVisual(blob: { mime: string }): boolean {
 
 /** Listed with `size: 0`: the copy was removed, and clients show it unavailable. */
 export function isGone(blob: { size: number }): boolean {
-  return blob.size === 0;
+  return kit.blobIsGone(blob.size);
 }

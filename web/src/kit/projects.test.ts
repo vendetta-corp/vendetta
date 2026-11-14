@@ -90,7 +90,7 @@ describe("the projects view", () => {
       { folder: "/p/garden", project: "garden", hash: "e", state: "untrusted", trusted: false, error: "bad" },
     ]);
     const summaries = projectSummaries(state, chat.tree(state), history, files);
-    expect(summaries.at(-1)).toMatchObject({ name: "api", fileNeed: "untrusted", counts: {}, exited: 0 });
+    expect(summaries.at(-1)).toMatchObject({ name: "api", fileNeed: "trust", counts: {}, exited: 0 });
     expect(summaries.filter((p) => p.name === "api")).toHaveLength(1);
     expect(summaries.find((p) => p.name === "shop")?.fileNeed).toBe("approval");
     expect(summaries.find((p) => p.name === "muxscope")?.fileNeed).toBeUndefined();

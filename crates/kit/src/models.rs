@@ -405,18 +405,6 @@ impl Message {
         numeric_id(&self.id)
     }
 
-    /// The sound its alert makes when it arrives live at `now_ms`: within a
-    /// minute of when it was due, a timer's end or else its time, never as
-    /// transcript history.
-    pub fn live_alert(&self, now_ms: i64) -> Option<wire::AlertSound> {
-        if self.from != Sender::Agent || self.history {
-            return None;
-        }
-        let alert = self.alert?;
-        let due = self.timer.as_ref().map_or(self.ts, |timer| timer.ends_ms);
-        (now_ms - due <= ALERT_WINDOW_MS).then_some(alert)
-    }
-
     /// Shown between a prompt and its final reply: a turn's response or live progress.
     pub fn is_in_between(&self) -> bool {
         self.step || (self.format == Format::Progress && !self.text.is_empty())
@@ -707,18 +695,21 @@ pub fn is_audio_file(blob: &Blob) -> bool {
     blob.mime.starts_with("audio/") && blob.id.starts_with("m-")
 }
 
-/// What marks can go on: a photo, a video, or an audio file.
-pub fn is_markable(blob: &Blob) -> bool {
-    is_media(blob) || is_audio_file(blob)
+/// What marks can go on: a photo, a video, or an audio file, by its type and ID.
+pub fn is_markable(mime: &str, id: &str) -> bool {
+    mime.starts_with("image/")
+        || mime.starts_with("video/")
+        || (mime.starts_with("audio/") && id.starts_with("m-"))
 }
 
-/// Listed but no longer kept by Muxscope.
-pub fn is_gone(blob: &Blob) -> bool {
-    blob.size == 0
+/// Listed but no longer kept by Muxscope: its size is 0.
+pub fn is_gone(size: u32) -> bool {
+    size == 0
 }
 
-pub fn aspect_ratio(blob: &Blob) -> Option<f64> {
-    match (blob.width, blob.height) {
+/// Width over height, when both are known.
+pub fn aspect_ratio(width: Option<u32>, height: Option<u32>) -> Option<f64> {
+    match (width, height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => {
             Some(f64::from(width) / f64::from(height))
         }
@@ -870,6 +861,24 @@ pub fn timer_elapsed(ends_ms: i64, now_ms: i64, start_ms: i64) -> f64 {
         return 1.0;
     }
     ((now_ms - start_ms) as f64 / total).clamp(0.0, 1.0)
+}
+
+/// The sound an agent's alert makes when it arrives live at `now_ms`: within
+/// a minute of when it was due, `timer_ends_ms` or else `ts`, never as
+/// transcript history.
+pub fn live_alert(
+    from: Sender,
+    history: bool,
+    alert: Option<wire::AlertSound>,
+    ts: i64,
+    timer_ends_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<wire::AlertSound> {
+    if from != Sender::Agent || history {
+        return None;
+    }
+    let alert = alert?;
+    (now_ms - timer_ends_ms.unwrap_or(ts) <= ALERT_WINDOW_MS).then_some(alert)
 }
 
 pub fn alert_label(sound: wire::AlertSound) -> &'static str {

@@ -80,7 +80,7 @@ export function TimerCard({ message, timer, highlighted }: { message: Message; t
         timer.state === "done" &&
         message.alert && (
           <span className="timer-card__control">
-            <button type="button" className="timer-card__action" onClick={() => message.alert && store.alerts.play(message.alert)} aria-label={`Play the ${alertLabel[message.alert].toLowerCase()} again`} title={`${alertLabel[message.alert]}: play again`}>
+            <button type="button" className="timer-card__action" onClick={() => message.alert && store.alerts.play(message.alert)} aria-label={`Play the ${alertLabel(message.alert).toLowerCase()} again`} title={`${alertLabel(message.alert)}: play again`}>
               <BellRing size={17} aria-hidden />
             </button>
           </span>

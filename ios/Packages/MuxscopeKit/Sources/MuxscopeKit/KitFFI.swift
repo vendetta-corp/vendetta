@@ -7737,6 +7737,26 @@ fileprivate struct FfiConverterSequenceSequenceTypeKitChoice: FfiConverterRustBu
     }
 }
 /**
+ * Whether a chat in `state` needs the owner: an approval or a question.
+ */
+public func agentNeedsAttention(state: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_agent_needs_attention(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+/**
+ * An alert sound's name as settings show it; `sound` as the wire names it.
+ */
+public func alertLabel(sound: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_alert_label(
+        FfiConverterString.lower(sound),$0
+    )
+})
+}
+/**
  * A permission dialog's card, from its wire JSON; none when it is not one.
  */
 public func approvalCard(approval: String) -> ApprovalCard?  {
@@ -7753,6 +7773,35 @@ public func approvalGroupPlaces(approvals: [Bool]) -> [GroupPlace]  {
     return try!  FfiConverterSequenceTypeGroupPlace.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_approval_group_places(
         FfiConverterSequenceBool.lower(approvals),$0
+    )
+})
+}
+public func blobAspectRatio(width: UInt32?, height: UInt32?) -> Double?  {
+    return try!  FfiConverterOptionDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_blob_aspect_ratio(
+        FfiConverterOptionUInt32.lower(width),
+        FfiConverterOptionUInt32.lower(height),$0
+    )
+})
+}
+/**
+ * Listed but no longer kept by Muxscope.
+ */
+public func blobIsGone(size: UInt32) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_blob_is_gone(
+        FfiConverterUInt32.lower(size),$0
+    )
+})
+}
+/**
+ * What marks can go on: a photo, a video, or an audio file.
+ */
+public func blobIsMarkable(mime: String, id: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_blob_is_markable(
+        FfiConverterString.lower(mime),
+        FfiConverterString.lower(id),$0
     )
 })
 }
@@ -7847,6 +7896,16 @@ public func fileView(file: String) -> KitFileView?  {
 })
 }
 /**
+ * The most pressing of a project's files' needs, each as `file_need_words` takes it.
+ */
+public func filesMostPressing(needs: [String]) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_files_most_pressing(
+        FfiConverterSequenceString.lower(needs),$0
+    )
+})
+}
+/**
  * Whether the text has the query, ignoring case and diacritics.
  */
 public func foldMatches(query: String, text: String) -> Bool  {
@@ -7918,6 +7977,16 @@ public func loginTargetTitle(id: String, person: String?, machine: String?) -> S
         FfiConverterString.lower(id),
         FfiConverterOptionString.lower(person),
         FfiConverterOptionString.lower(machine),$0
+    )
+})
+}
+/**
+ * Whether a login target's state is trouble worth showing as such.
+ */
+public func loginTrouble(state: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_login_trouble(
+        FfiConverterString.lower(state),$0
     )
 })
 }
@@ -8144,6 +8213,22 @@ public func mentionTyping(text: String) -> String?  {
     )
 })
 }
+/**
+ * The sound an agent's alert makes when it arrives live at `now_ms`, as
+ * the wire names it: within a minute of when it was due, never as history.
+ */
+public func messageLiveAlert(from: String, history: Bool, alert: String?, ts: Int64, timerEndsMs: Int64?, nowMs: Int64) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_message_live_alert(
+        FfiConverterString.lower(from),
+        FfiConverterBool.lower(history),
+        FfiConverterOptionString.lower(alert),
+        FfiConverterInt64.lower(ts),
+        FfiConverterOptionInt64.lower(timerEndsMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
 public func nameClone(url: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_name_clone(
@@ -8185,6 +8270,17 @@ public func nameSharedWith(names: [String]) -> String?  {
 public func originLabel(kind: String, name: String?) -> KitOriginLabel  {
     return try!  FfiConverterTypeKitOriginLabel_lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_origin_label(
+        FfiConverterString.lower(kind),
+        FfiConverterOptionString.lower(name),$0
+    )
+})
+}
+/**
+ * The origin's label as one line, for screen readers and quotes.
+ */
+public func originTitle(kind: String, name: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_origin_title(
         FfiConverterString.lower(kind),
         FfiConverterOptionString.lower(name),$0
     )
@@ -8746,6 +8842,29 @@ public func timerClock(seconds: Int64) -> String  {
     )
 })
 }
+/**
+ * How much of a countdown that started at `start_ms` has passed, 0 to 1.
+ */
+public func timerElapsed(endsMs: Int64, nowMs: Int64, startMs: Int64) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_timer_elapsed(
+        FfiConverterInt64.lower(endsMs),
+        FfiConverterInt64.lower(nowMs),
+        FfiConverterInt64.lower(startMs),$0
+    )
+})
+}
+/**
+ * Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
+ */
+public func timerRemaining(endsMs: Int64, nowMs: Int64) -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_timer_remaining(
+        FfiConverterInt64.lower(endsMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
 public func timerWidest(seconds: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_timer_widest(
@@ -9045,10 +9164,25 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_agent_needs_attention() != 16606) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_alert_label() != 38768) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_approval_card() != 42360) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_approval_group_places() != 15540) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_blob_aspect_ratio() != 25004) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_blob_is_gone() != 13782) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_blob_is_markable() != 51352) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_cron_words() != 51029) {
@@ -9081,6 +9215,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_file_view() != 10722) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_files_most_pressing() != 47787) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_fold_matches() != 32952) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9106,6 +9243,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_login_target_title() != 62172) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_login_trouble() != 36619) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_login_usage() != 5061) {
@@ -9189,6 +9329,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_mention_typing() != 24135) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_message_live_alert() != 61828) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_name_clone() != 15586) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9205,6 +9348,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_origin_label() != 49723) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_origin_title() != 46730) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_page_reply() != 191) {
@@ -9397,6 +9543,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_timer_clock() != 3548) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_timer_elapsed() != 45326) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_timer_remaining() != 29296) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_timer_widest() != 7465) {

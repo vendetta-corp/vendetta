@@ -2,7 +2,7 @@
 import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
 import { photoLink } from "../kit/mentions";
 import { type ViewerItem, openMedia } from "../model/viewer";
@@ -407,7 +407,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
 function AlertBubble({ message, sound, onLink, highlighted }: { message: Message; sound: AlertSound; onLink?: LinkHandler; highlighted?: boolean }) {
   return (
     <div className={cx("bubble bubble--agent bubble--alert", highlighted && "is-found")} role="group" aria-label="Alert">
-      <button type="button" className="alert-bubble__bell" onClick={() => store.alerts.play(sound)} aria-label={`Play the ${alertLabel[sound].toLowerCase()} again`} title={`${alertLabel[sound]}: play again`}>
+      <button type="button" className="alert-bubble__bell" onClick={() => store.alerts.play(sound)} aria-label={`Play the ${alertLabel(sound).toLowerCase()} again`} title={`${alertLabel(sound)}: play again`}>
         <BellRing size={17} aria-hidden />
       </button>
       <div className="alert-bubble__body">
@@ -440,7 +440,7 @@ function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: 
   }, [message.text, open]);
   const { lead, name } = originLabel(origin);
   const Icon = ORIGIN_ICONS[origin.kind];
-  const label = name ? `${lead} ${name}` : lead;
+  const label = originTitle(origin);
   return (
     <div className={cx("bubble bubble--origin", highlighted && "is-found")} role="group" aria-label={label}>
       <span className="origin__label">

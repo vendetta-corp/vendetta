@@ -489,7 +489,7 @@ public struct ClaudeLogin: Equatable, Sendable {
 
         public var stateLabel: String { loginStateLabel(state: state) }
 
-        public var trouble: Bool { state == "refused" || state == "error" }
+        public var trouble: Bool { loginTrouble(state: state) }
 
         /// "42 requests · 120k in · 8k out", when it was used.
         public var usage: String? { loginUsage(requests: Int64(requests), input: Int64(inputTokens), output: Int64(outputTokens)) }

@@ -4,11 +4,11 @@ import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin
 import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, stateLabel } from "../kit/models";
+import { type AgentState, needsAttention, stateLabel } from "../kit/models";
 import type { JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type HistoryEntry, arrange, historyMatches, shownEntry, withLaunches } from "../kit/support";
-import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
+import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
 import { between, foldTeams, inTeams } from "../kit/teams";
 import { relative } from "../kit/time";
@@ -37,7 +37,7 @@ type Tab = "chats" | "history";
 type Layout = "tree" | "projects";
 
 /** Which counts a narrow place keeps, in the order it gives them up: exited first, then all but what needs the owner. */
-const COUNT_TIERS: ((state: AgentState) => boolean)[] = [() => true, (state) => state !== "exited", (state) => state === "approval" || state === "question", () => false];
+const COUNT_TIERS: ((state: AgentState) => boolean)[] = [() => true, (state) => state !== "exited", needsAttention, () => false];
 
 /**
  * A project's agents by state beside its name: each count before its state's
@@ -195,13 +195,6 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
 }
 
 /** A project in the projects view: its agents by state; it opens to list them. */
-const FILE_NEED: Record<FileNeed, string> = { untrusted: "trust?", invalid: "toml invalid", approval: "approve?" };
-
-const FILE_NEED_TITLE: Record<FileNeed, string> = {
-  untrusted: "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
-  invalid: "Its muxscope.toml does not check; nothing changed from it",
-  approval: "Its muxscope.toml added agents or schedules that wait for your approval",
-};
 
 const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "not finished", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable" };
 
@@ -227,8 +220,8 @@ function ProjectStatusTag({ status }: { status: chat.ProjectStatus }) {
 /** What a project's muxscope.toml needs, beside its name wherever the project is listed. */
 function FileNeedTag({ need }: { need: FileNeed }) {
   return (
-    <span className={cx("team-tag", "file-need", need === "invalid" && "is-alarm")} title={FILE_NEED_TITLE[need]}>
-      {FILE_NEED[need]}
+    <span className={cx("team-tag", "file-need", need === "invalid" && "is-alarm")} title={fileNeedSpoken(need)}>
+      {fileNeedTag(need)}
     </span>
   );
 }
@@ -239,7 +232,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
   const machine = group?.machine ?? summary.section?.topics.find((t) => t.machine)?.machine;
   return (
     <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
-      <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${FILE_NEED_TITLE[summary.fileNeed]}` : ""}`}>
+      <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${fileNeedSpoken(summary.fileNeed)}` : ""}`}>
         <ProjectTile project={summary.name} className="project-row__icon" />
         <span className="row__body">
           <span className="row__top">

@@ -2,7 +2,7 @@
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { elapsedText as kitElapsedText, originLabel as kitOriginLabel, speakable, toolCallLine, toolKind, withoutToolCalls } from "./rust";
+import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, originTitle as kitOriginTitle, speakable, toolCallLine, toolKind, withoutToolCalls } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom } from "./sharing";
 
@@ -79,7 +79,7 @@ export function simpleWorking(state: AgentState, messages: readonly Message[], n
 
 /** Approval and questions need the owner; they sort and badge first. */
 export function needsAttention(state: AgentState): boolean {
-  return state === "approval" || state === "question";
+  return agentNeedsAttention(state);
 }
 
 export const stateLabel: Record<AgentState, string> = {
@@ -294,7 +294,7 @@ function fromWireBlob(blob: Wire.BlobRef): Blob {
 }
 
 export function aspectRatio(blob: Blob): number | undefined {
-  return blob.width && blob.height ? blob.width / blob.height : undefined;
+  return blobAspectRatio(blob.width, blob.height);
 }
 
 export interface Choice {
@@ -519,6 +519,11 @@ function parseOrigin(value: unknown): Origin | undefined {
 export function originLabel(origin: Origin): { lead: string; name?: string } {
   const [lead, name] = kitOriginLabel(origin.kind, origin.name);
   return name === undefined ? { lead } : { lead, name };
+}
+
+/** The label as one line, for screen readers and quotes. */
+export function originTitle(origin: Origin): string {
+  return kitOriginTitle(origin.kind, origin.name);
 }
 
 /** Who wrote a message, in a reply's quote. */

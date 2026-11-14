@@ -2,7 +2,7 @@ import Foundation
 
 /// What a project's muxscope.toml needs from the owner, most pressing first,
 /// as a project row tags it.
-public enum FileNeed: Equatable, Sendable {
+public enum FileNeed: String, Equatable, Sendable {
     /// It checks and waits for the owner to trust its folder.
     case trust
     /// It doesn't check.
@@ -11,30 +11,15 @@ public enum FileNeed: Equatable, Sendable {
     case approval
 
     /// The row's tag, as the web client words it.
-    public var tag: String { fileNeedWords(need: name).first ?? "" }
+    public var tag: String { fileNeedWords(need: rawValue).first ?? "" }
 
     /// What VoiceOver reads for the tag.
-    public var spoken: String { fileNeedWords(need: name).last ?? "" }
-
-    var name: String {
-        switch self {
-        case .trust: "trust"
-        case .invalid: "invalid"
-        case .approval: "approval"
-        }
-    }
+    public var spoken: String { fileNeedWords(need: rawValue).last ?? "" }
 }
 
 extension ProjectFile {
     /// What this file needs from the owner; nil when nothing.
-    public var need: FileNeed? {
-        switch view?.need {
-        case "trust": .trust
-        case "invalid": .invalid
-        case "approval": .approval
-        default: nil
-        }
-    }
+    public var need: FileNeed? { view?.need.flatMap(FileNeed.init(rawValue:)) }
 
     /// Its state on one line, as the folded section shows it.
     public var stateLine: String { view?.stateLine ?? state.label }
@@ -43,8 +28,7 @@ extension ProjectFile {
 extension ProjectFiles {
     /// The most pressing need among a project's files: trust first, then a broken file, then approvals.
     public func need(project: String) -> FileNeed? {
-        let needs = files(in: project).compactMap(\.need)
-        return [FileNeed.trust, .invalid, .approval].first(where: needs.contains)
+        filesMostPressing(needs: files(in: project).compactMap(\.need?.rawValue)).flatMap(FileNeed.init(rawValue:))
     }
 }
 
