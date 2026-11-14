@@ -1492,8 +1492,8 @@ extension PastingTextView {
         for range in fresh {
             storage.addAttributes([
                 .photoChip: true,
-                .backgroundColor: UIColor(Color.app).withAlphaComponent(0.14),
-                .foregroundColor: UIColor(Color.app),
+                .backgroundColor: tintColor.withAlphaComponent(0.14),
+                .foregroundColor: tintColor as UIColor,
             ], range: range)
         }
         storage.endEditing()
