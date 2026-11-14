@@ -145,6 +145,10 @@ class StandIn:
             return {'id': params['id'], 'submitted': True, 'completed': False}
         if method in ('prompts', 'alerts'):
             return {method: []}
+        if method == 'live':
+            return {'activities': []}
+        if method == 'ui_contributions':
+            return {'version': 1, 'contributions': []}
         if method == 'deletions_list':
             return {'requests': []}
         if method == 'teams':
