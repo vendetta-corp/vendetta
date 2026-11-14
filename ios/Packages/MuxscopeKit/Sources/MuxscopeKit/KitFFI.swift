@@ -4472,12 +4472,13 @@ public struct KitScalars {
     public var webPushKey: String?
     public var admin: Bool
     public var providersVersion: UInt32
+    public var pluginUiVersion: UInt32
     public var masterProject: String?
     public var awaitingCopies: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, providersVersion: UInt32, masterProject: String?, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, providersVersion: UInt32, pluginUiVersion: UInt32, masterProject: String?, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
@@ -4490,6 +4491,7 @@ public struct KitScalars {
         self.webPushKey = webPushKey
         self.admin = admin
         self.providersVersion = providersVersion
+        self.pluginUiVersion = pluginUiVersion
         self.masterProject = masterProject
         self.awaitingCopies = awaitingCopies
     }
@@ -4538,6 +4540,9 @@ extension KitScalars: Equatable, Hashable {
         if lhs.providersVersion != rhs.providersVersion {
             return false
         }
+        if lhs.pluginUiVersion != rhs.pluginUiVersion {
+            return false
+        }
         if lhs.masterProject != rhs.masterProject {
             return false
         }
@@ -4560,6 +4565,7 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(webPushKey)
         hasher.combine(admin)
         hasher.combine(providersVersion)
+        hasher.combine(pluginUiVersion)
         hasher.combine(masterProject)
         hasher.combine(awaitingCopies)
     }
@@ -4586,6 +4592,7 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
                 providersVersion: FfiConverterUInt32.read(from: &buf), 
+                pluginUiVersion: FfiConverterUInt32.read(from: &buf), 
                 masterProject: FfiConverterOptionString.read(from: &buf), 
                 awaitingCopies: FfiConverterUInt32.read(from: &buf)
         )
@@ -4604,6 +4611,7 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)
         FfiConverterUInt32.write(value.providersVersion, into: &buf)
+        FfiConverterUInt32.write(value.pluginUiVersion, into: &buf)
         FfiConverterOptionString.write(value.masterProject, into: &buf)
         FfiConverterUInt32.write(value.awaitingCopies, into: &buf)
     }
@@ -7651,18 +7659,6 @@ public func cronWords(cron: String) -> String  {
 })
 }
 /**
- * The dashboard's lanes for the overview as the server sent it and a filter
- * `{projects, providers, query}`, as JSON (`dashboard::Dashboard`).
- */
-public func dashboardLanes(overview: String, filter: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_dashboard_lanes(
-        FfiConverterString.lower(overview),
-        FfiConverterString.lower(filter),$0
-    )
-})
-}
-/**
  * A declared agent's state with why the worker says.
  */
 public func declaredDetail(state: String, reason: String?) -> String  {
@@ -8821,6 +8817,29 @@ public func treeTitleMatches(title: String, query: String) -> Bool  {
     )
 })
 }
+/**
+ * A plugin page with a patch applied, as JSON (`ui::Page`).
+ */
+public func uiApply(page: String, patch: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_ui_apply(
+        FfiConverterString.lower(page),
+        FfiConverterString.lower(patch),$0
+    )
+})
+}
+/**
+ * What a filter `{facets, query}` hides on a plugin page, and each counting
+ * layout's visible children, as JSON (`ui::Visible`).
+ */
+public func uiVisible(page: String, filter: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_ui_visible(
+        FfiConverterString.lower(page),
+        FfiConverterString.lower(filter),$0
+    )
+})
+}
 public func videoFrameAttempts(time: Double, fps: Double, tries: UInt32) -> [Double]  {
     return try!  FfiConverterSequenceDouble.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_video_frame_attempts(
@@ -8963,9 +8982,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_cron_words() != 51029) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_dashboard_lanes() != 40848) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_declared_detail() != 8681) {
@@ -9359,6 +9375,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_tree_title_matches() != 38419) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_ui_apply() != 2285) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_ui_visible() != 20492) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_video_frame_attempts() != 61161) {

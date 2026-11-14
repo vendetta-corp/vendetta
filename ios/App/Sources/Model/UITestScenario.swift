@@ -396,6 +396,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private func handle(_ frame: JSON) {
         if MockSharing.shared.handle(frame, self) { return }
         if MockProviders.shared.handle(frame, self) { return }
+        if handleUi(frame) { return }
         switch frame["type"].string {
         case "hello":
             if Self.resumes, frame["token"].string == MockServer.token, frame["epoch"] == "mock",
@@ -407,10 +408,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     "type": "welcome", "epoch": "mock", "seq": .number(Double(seq)), "device": "mock-device",
                     "features": snapshot()["features"],
                 ])
+                if Self.uiOn { push(uiFrame()) }
                 return
             }
             if frame["token"].string == MockServer.token {
                 push(snapshot())
+                if Self.uiOn { push(uiFrame()) }
                 ringLater()
                 MockSharing.shared.scheduleLaunchEvents(self)
             } else {
@@ -420,6 +423,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             if PairingLink.normalize(frame["code"].string ?? "") == MockServer.code {
                 push(["type": "paired", "device": "mock-device", "token": .string(MockServer.token)])
                 push(snapshot())
+                if Self.uiOn { push(uiFrame()) }
             } else {
                 push(["type": "error", "code": "pairing", "message": "Invalid pairing code"])
             }
@@ -1283,6 +1287,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         seq += 1
         object["seq"] = .number(Double(seq))
         push(.object(object))
+        // The dashboard plugin rereads as the worker's events reach it.
+        refreshUi()
     }
 
     func push(_ frame: JSON) {

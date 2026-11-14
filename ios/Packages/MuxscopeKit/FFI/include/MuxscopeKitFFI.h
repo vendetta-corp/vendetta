@@ -362,11 +362,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_approval_group_places(RustBuffer approval
 RustBuffer uniffi_muxscope_kit_fn_func_cron_words(RustBuffer cron, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DASHBOARD_LANES
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DASHBOARD_LANES
-RustBuffer uniffi_muxscope_kit_fn_func_dashboard_lanes(RustBuffer overview, RustBuffer filter, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_DETAIL
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_DECLARED_DETAIL
 RustBuffer uniffi_muxscope_kit_fn_func_declared_detail(RustBuffer state, RustBuffer reason, RustCallStatus *_Nonnull out_status
@@ -1025,6 +1020,16 @@ RustBuffer uniffi_muxscope_kit_fn_func_tree_simple_shown(RustBuffer states, int8
 int8_t uniffi_muxscope_kit_fn_func_tree_title_matches(RustBuffer title, RustBuffer query, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_UI_APPLY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_UI_APPLY
+RustBuffer uniffi_muxscope_kit_fn_func_ui_apply(RustBuffer page, RustBuffer patch, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_UI_VISIBLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_UI_VISIBLE
+RustBuffer uniffi_muxscope_kit_fn_func_ui_visible(RustBuffer page, RustBuffer filter, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
 RustBuffer uniffi_muxscope_kit_fn_func_video_frame_attempts(double time, double fps, uint32_t tries, RustCallStatus *_Nonnull out_status
@@ -1390,12 +1395,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_approval_group_places(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_CRON_WORDS
 uint16_t uniffi_muxscope_kit_checksum_func_cron_words(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DASHBOARD_LANES
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_DASHBOARD_LANES
-uint16_t uniffi_muxscope_kit_checksum_func_dashboard_lanes(void
     
 );
 #endif
@@ -2182,6 +2181,18 @@ uint16_t uniffi_muxscope_kit_checksum_func_tree_simple_shown(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_TITLE_MATCHES
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_TREE_TITLE_MATCHES
 uint16_t uniffi_muxscope_kit_checksum_func_tree_title_matches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_UI_APPLY
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_UI_APPLY
+uint16_t uniffi_muxscope_kit_checksum_func_ui_apply(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_UI_VISIBLE
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_UI_VISIBLE
+uint16_t uniffi_muxscope_kit_checksum_func_ui_visible(void
     
 );
 #endif

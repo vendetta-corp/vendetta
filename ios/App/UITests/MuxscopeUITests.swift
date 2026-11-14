@@ -264,7 +264,7 @@ final class MuxscopeUITests: XCTestCase {
         let overview = app.buttons["overview"]
         XCTAssertTrue(overview.waitForExistence(timeout: 5))
         overview.tap()
-        XCTAssertTrue(app.otherElements["dashboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.otherElements["plugin-page-dashboard-overview"].waitForExistence(timeout: 10))
         // Something needs the owner, so a phone opens on Needs you.
         XCTAssertTrue(app.buttons["lane-tab-needs"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["lane-tab-needs"].isSelected)

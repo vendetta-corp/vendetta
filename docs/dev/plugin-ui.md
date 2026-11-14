@@ -164,13 +164,15 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 
 ## iOS and terminals
 
-iOS renders the same nodes natively: `lanes` as a paged `TabView` on iPhone and columns
-on iPad, `list`/`sections` as `List`, `agent` as the existing `AgentCard`, `filter_bar`
-as the existing chips and menus, tones as Quiet's, through the kit's `ui` module. Until
-that renderer lands, iOS keeps its native dashboard on the kit's `dashboard_lanes`
-(`crates/kit/src/dashboard.rs`, its FFI export): **the one dashboard piece left in core,
-deleted with the iOS renderer.** A terminal client draws lanes as columns or a lane
-switcher, tones as colours, and skips `usage` and animation.
+iOS draws the same nodes natively (`PluginPageViews.swift`, `PluginUIModel.swift`, the
+kit's `ui_apply`/`ui_visible` in MuxscopeKit's `PluginUI.swift`): the header in the
+navigation bar (title, subtitle, search, trailing buttons; on a phone the search drawer
+and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
+pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
+as its card; `nav` in the home dock with its badge, and wide, the `home` page as the
+detail when nothing is open; `chat_menu` in a chat's row and header menus. iOS draws no
+`usage` yet. A terminal client draws lanes as columns or a lane switcher, tones as
+colours, and skips `usage` and animation.
 
 ## Providers
 
@@ -192,4 +194,5 @@ providers, and the Claude proxy's share items onto these slots and drops
 Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui` and
 `plugin_calls` tests, `cargo test -p muxscope-dashboard`, `python3 tests/plugin_ui.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
-renderer, `bun run test` and `bun run e2e` in `web/`.
+renderer, `bun run test` and `bun run e2e` in `web/`; for iOS's, `ios/scripts/kit-test.sh`
+and `ios/scripts/linux-check.sh --isim`.

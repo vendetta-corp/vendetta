@@ -160,8 +160,8 @@ struct FirstFitting: Layout {
     }
 }
 
-/// The home screen's floating dock: Chats, Overview, Tasks, Schedules, and
-/// Settings, with a new agent in its own circle beside it.
+/// The home screen's floating dock: Chats, the plugins' entries (such as
+/// Overview), Tasks, Schedules, and Settings, with a new agent in its own circle beside it.
 struct HomeDock: View {
     @Environment(AppModel.self) private var model
     @Binding var tab: HomeTab
@@ -169,9 +169,15 @@ struct HomeDock: View {
 
     var body: some View {
         var items = [DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats")]
-        // Simple: the chats and Settings; the overview, tasks, and schedules are Advanced's.
+        // The plugins' entries, such as the dashboard's Overview, in the modes they name.
+        for entry in model.uiSlot("nav") {
+            items.append(
+                DockItem(
+                    id: "ui:\(entry.id)", symbol: UiSymbol.system(entry.symbol), label: entry.label, identifier: entry.name,
+                    badge: entry.badge))
+        }
+        // Simple: the chats and Settings; tasks and schedules are Advanced's.
         if !model.simple {
-            items.append(DockItem(id: "overview", symbol: "square.grid.2x2", label: "Overview", identifier: "overview"))
             if model.listing.personalHub {
                 items.append(DockItem(id: "tasks", symbol: "checkmark.circle", label: "Tasks", identifier: "tasks"))
             }
@@ -190,7 +196,8 @@ struct HomeDock: View {
         Haptics.select()
         switch item.id {
         case "chats": withAnimation(.quietMotion) { tab = .chats }
-        case "overview": model.push(.overview)
+        case let id where id.hasPrefix("ui:"):
+            if let entry = model.uiSlot("nav").first(where: { "ui:\($0.id)" == id }) { model.run(entry) }
         case "tasks":
             // Tasks opens in its list, not its calendar.
             UserDefaults.standard.set(false, forKey: "tasksCalendar")

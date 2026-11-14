@@ -1,0 +1,1244 @@
+import MuxscopeKit
+import SwiftUI
+
+// A plugin's page (docs/dev/plugin-ui.md), drawn with the app's own pieces:
+// its header in the navigation bar, lanes as columns where there is room and
+// as pages a swipe apart on a phone, agent nodes as the app's agent card,
+// and the filter bar as chips and menus (a sheet on a phone). Nodes of a kind
+// or route this app does not know are skipped with what they hold.
+
+/// A contribution's or button's icon as an SF Symbol: the providers' list
+/// and the layer's own; any other is a box.
+enum UiSymbol {
+    static func system(_ symbol: String?) -> String {
+        switch symbol {
+        case "grid": return "square.grid.2x2"
+        case "plus": return "plus"
+        case "team": return "person.3"
+        case "list": return "list.bullet"
+        case "bell": return "bell"
+        default: return ProviderSymbol(symbol ?? "box").systemName
+        }
+    }
+}
+
+extension JSON {
+    /// A node's strings in `field`.
+    func strings(_ field: String) -> [String] { (self[field].array ?? []).compactMap(\.string) }
+}
+
+/// What every node on the page draws from.
+struct UiScope {
+    var plugin: String
+    var pageID: String
+    var page: UiPage
+    var visible: UiVisible
+    var filter: UiFilter
+    var wide: Bool
+    var now: Date
+    var setFilter: (UiFilter) -> Void
+    var cardActions: CardActions
+
+    /// The keys a layout draws: those that exist, are drawable, show at this
+    /// width, and pass the filter.
+    func shown(_ node: JSON, _ field: String = "children") -> [String] {
+        page.keys(node, field).filter { key in
+            guard let child = page.nodes[key], UiPage.drawable(child), !visible.hidden.contains(key) else { return false }
+            switch child["show"].string {
+            case "wide": return wide
+            case "narrow": return !wide
+            default: return true
+            }
+        }
+    }
+
+    func node(_ key: String) -> JSON { page.nodes[key] ?? .null }
+}
+
+/// A screen showing one plugin page, asked for while it shows.
+struct PluginPageScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    var plugin: String
+    var page: String
+    /// Drawn as the wide layout's home: no back to go to.
+    var home = false
+    @State private var width: CGFloat = 0
+    @State private var filtering = false
+    @State private var stopping: Topic?
+    @State private var resuming: HistoryEntry?
+
+    private var wide: Bool { width >= 900 }
+    private var held: UiHeld? { model.uiPages[AppModel.uiKey(plugin, page)] }
+    private var filter: Binding<UiFilter> {
+        Binding(get: { model.uiFilter(plugin, page) }, set: { model.setUiFilter(plugin, page, $0) })
+    }
+
+    var body: some View {
+        let data = held?.data
+        let header = data?.first("header")
+        let bar = data?.first("filter_bar")
+        content(data)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Quiet.paper)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .navigationTitle(wide && header != nil ? "" : (header?.node["title"].string ?? data?.title ?? ""))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let data, let header, wide {
+                    // The title, subtitle, search, and trailing buttons sit in the bar, beside the sidebar's toggle.
+                    ToolbarItem(placement: .topBarLeading) { WideTitle(header: header.node) }
+                    ToolbarItem(placement: .topBarTrailing) { trailing(data, header.node) }
+                }
+                if !wide, bar != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Haptics.select()
+                            filtering = true
+                        } label: {
+                            Image(systemName: filter.wrappedValue.picks ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        }
+                        .accessibilityLabel("Filter")
+                        .accessibilityIdentifier("dashboard-filter")
+                    }
+                }
+            }
+            .modifier(
+                PhoneSearch(
+                    on: !wide && header?.node["search"] == true, prompt: header?.node["search_label"].string ?? "Search",
+                    query: filter.query)
+            )
+            .sheet(isPresented: $filtering) {
+                if let bar {
+                    FilterSheet(facets: bar.node["facets"].array ?? [], filter: filter)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                }
+            }
+            .confirmationDialog(
+                "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
+                isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
+            ) {
+                if let topic = stopping {
+                    Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
+                }
+            } message: {
+                Text(StopWording(stopping).message)
+            }
+            .confirmationDialog(
+                "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let entry = resuming {
+                    Button("Resume") { Task { await model.resume(entry) } }
+                }
+            } message: {
+                Text(model.resumeWording(resuming?.project))
+            }
+            .onAppear { model.openUiPage(plugin, page) }
+            .onDisappear { model.closeUiPage(plugin, page) }
+            .accessibilityIdentifier("plugin-page-\(plugin)-\(page)")
+    }
+
+    @ViewBuilder private func content(_ data: UiPage?) -> some View {
+        if let data, held?.status == .open {
+            if data.needsUpdate {
+                ContentUnavailableView(
+                    "Update the App", systemImage: "arrow.down.app", description: Text("Update the app to see this page."))
+            } else {
+                // Times since each card's change, a minute at a time.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let scope = UiScope(
+                        plugin: plugin, pageID: page, page: data, visible: data.visible(filter.wrappedValue), filter: filter.wrappedValue,
+                        wide: wide, now: context.date, setFilter: { next in withAnimation(.dashboardMove) { filter.wrappedValue = next } },
+                        cardActions: CardActions(stop: { stopping = $0 }, resume: { resuming = $0 }))
+                    if data.first("lanes") != nil {
+                        // Lanes fill the screen and scroll on their own.
+                        UiNodeView(key: data.root, scope: scope)
+                    } else {
+                        ScrollView { UiNodeView(key: data.root, scope: scope).padding(.bottom, 24) }
+                    }
+                }
+            }
+        } else if held?.status == .gone {
+            ContentUnavailableView(
+                "Page Unavailable", systemImage: "square.dashed",
+                description: Text("The plugin that showed this page is off or no longer has it."))
+        } else {
+            ProgressView("Loading")
+                .accessibilityIdentifier("plugin-page-loading")
+        }
+    }
+
+    /// The wide bar's search and the header's trailing buttons.
+    private func trailing(_ data: UiPage, _ header: JSON) -> some View {
+        HStack(spacing: 12) {
+            if header["search"] == true {
+                SearchField(prompt: header["search_label"].string ?? "Search", query: filter.query)
+            }
+            ForEach(data.keys(header, "trailing"), id: \.self) { key in
+                let node = data.nodes[key] ?? .null
+                if node["kind"] == "button", UiPage.drawable(node), node["show"] != "narrow" {
+                    UiButton(node: node, key: key, plugin: plugin, page: page, bar: true) {
+                        filter.wrappedValue = filter.wrappedValue.adding($0)
+                    }
+                }
+            }
+        }
+        .fixedSize()
+    }
+}
+
+/// The phone's search in its navigation bar; the wide top bar has its own field.
+private struct PhoneSearch: ViewModifier {
+    var on: Bool
+    var prompt: String
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if on {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        } else {
+            content
+        }
+    }
+}
+
+/// The wide layout's title and subtitle, in the navigation bar.
+struct WideTitle: View {
+    var header: JSON
+
+    var body: some View {
+        let subtitle = header["subtitle"].string ?? ""
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(header["title"].string ?? "").font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
+            if !subtitle.isEmpty {
+                Text(subtitle.prefix(1).uppercased() + subtitle.dropFirst())
+                    .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
+                    .contentTransition(.numericText())
+                    .animation(.dashboardMove, value: subtitle)
+                    .accessibilityIdentifier("dashboard-verdict")
+            }
+        }
+        .fixedSize()
+    }
+}
+
+/// The wide bar's search field.
+struct SearchField: View {
+    var prompt: String
+    @Binding var query: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Quiet.muted)
+            TextField(prompt, text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("dashboard-search")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Quiet.faint) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear Search")
+            }
+        }
+        .font(Quiet.Fonts.rowSecondary)
+        .padding(.horizontal, 10)
+        .frame(width: 240, height: 32)
+        .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(Quiet.rule2))
+    }
+}
+
+// MARK: Nodes
+
+/// One node and what it holds, by kind.
+struct UiNodeView: View {
+    var key: String
+    var scope: UiScope
+
+    var body: some View {
+        let node = scope.node(key)
+        switch node["kind"].string {
+        case "stack": UiStack(node: node, scope: scope)
+        case "lanes": UiLanes(key: key, node: node, scope: scope)
+        case "lane": UiLaneColumn(key: key, node: node, scope: scope)
+        case "list": UiList(node: node, scope: scope)
+        case "grid": UiGrid(node: node, scope: scope)
+        case "sections", "section": UiSections(node: node, scope: scope)
+        case "tabs": UiTabs(node: node, scope: scope)
+        case "tab": UiChildren(node: node, scope: scope)
+        case "text": UiText(node: node)
+        case "badge": UiBadge(node: node)
+        case "button":
+            UiButton(node: node, key: key, plugin: scope.plugin, page: scope.pageID) { scope.setFilter(scope.filter.adding($0)) }
+        case "row": UiRow(key: key, node: node, scope: scope, inline: node["kicker"].string != nil)
+        case "notice": UiNotice(node: node, scope: scope)
+        case "filter_bar": UiFilterBar(node: node, scope: scope)
+        case "empty": UiEmpty(node: node)
+        case "agent": UiAgent(key: key, node: node, scope: scope)
+        // The header sits in the navigation bar; this app has no usage summary to draw yet.
+        default: EmptyView()
+        }
+    }
+}
+
+/// A layout's children in a column.
+struct UiChildren: View {
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(scope.shown(node), id: \.self) { UiNodeView(key: $0, scope: scope) }
+        }
+    }
+}
+
+struct UiStack: View {
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        // The header sits in the navigation bar, and this app has no usage summary yet: no room for either.
+        let keys = scope.shown(node).filter { !["header", "usage"].contains(scope.node($0)["kind"].string ?? "") }
+        if node["style"] == "strip" {
+            // A footer bar: its parts in one line under a rule.
+            VStack(spacing: 0) {
+                Hairline()
+                HStack(spacing: 20) {
+                    ForEach(Array(keys.enumerated()), id: \.element) { index, key in
+                        if index > 0 { Rectangle().fill(Quiet.rule2).frame(width: 1, height: 14) }
+                        UiNodeView(key: key, scope: scope)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(Quiet.Fonts.meta)
+                .frame(height: 40)
+                .padding(.horizontal, Quiet.Metrics.gutter)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(node["title"].string ?? "")
+        } else if node["axis"] == "row" {
+            HStack(spacing: 12) {
+                ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(keys, id: \.self) { key in
+                    let child = scope.node(key)
+                    if child["kind"] == "lanes" {
+                        UiNodeView(key: key, scope: scope).frame(maxHeight: .infinity)
+                    } else {
+                        UiNodeView(key: key, scope: scope)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: Lanes
+
+/// Lanes side by side where there is room; on a phone, pages a swipe apart
+/// under a strip of their names and counts, opening on `open`.
+struct UiLanes: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var scope: UiScope
+    @State private var lane: String?
+    @Namespace private var cards
+
+    var body: some View {
+        let lanes = scope.shown(node).filter { scope.node($0)["kind"] == "lane" }
+        if scope.wide {
+            VStack(spacing: 0) {
+                Hairline()
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(lanes, id: \.self) { key in
+                        UiLaneColumn(key: key, node: scope.node(key), scope: scope, namespace: cards)
+                            // An ended lane needs less room than the rest.
+                            .frame(maxWidth: scope.node(key)["state"] == "exited" ? 260 : .infinity)
+                    }
+                }
+                .padding(.horizontal, Quiet.Metrics.gutter)
+                .padding(.top, 12)
+            }
+        } else {
+            let open = node["open"].string.flatMap { lanes.contains($0) ? $0 : nil } ?? lanes.first ?? ""
+            let selection = Binding(get: { lane.flatMap { lanes.contains($0) ? $0 : nil } ?? open }, set: { lane = $0 })
+            VStack(spacing: 0) {
+                LaneTabs(lanes: lanes, scope: scope, lane: selection)
+                Hairline()
+                TabView(selection: selection) {
+                    ForEach(lanes, id: \.self) { key in
+                        UiLanePage(key: key, node: scope.node(key), scope: scope)
+                            .tag(key)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(.dashboardMove, value: selection.wrappedValue)
+            }
+        }
+    }
+}
+
+extension UiScope {
+    /// A lane's cards as shown: what passes the filter, less cards answered here.
+    func cards(_ lane: JSON, answered: [String: DashboardAnswer]) -> [String] {
+        shown(lane).filter { key in
+            guard let agent = page.agents[key], node(key)["answers"] == true else { return true }
+            return answered[agent.cardKey] == nil
+        }
+    }
+
+    /// What a lane's count says: what passes, as the kit counted, less answered cards.
+    func count(_ key: String, _ lane: JSON, answered: [String: DashboardAnswer]) -> Int {
+        cards(lane, answered: answered).count
+    }
+}
+
+struct LaneHeader: View {
+    var lane: JSON
+    var count: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            StateGlyph(state: AgentState(glyph: lane["state"].string), size: 9)
+            Text(lane["title"].string ?? "").font(Quiet.Fonts.section).foregroundStyle(Quiet.ink)
+            if lane["count"] != "none" {
+                Text("\(count)")
+                    .font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+                    .contentTransition(.numericText())
+                    .animation(.dashboardMove, value: count)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension AgentState {
+    /// A lane's glyph: `question`, `running`, `idle`, `exited`.
+    init(glyph: String?) {
+        switch glyph {
+        case "question": self = .question
+        case "running": self = .running
+        case "exited": self = .exited
+        default: self = .idle
+        }
+    }
+}
+
+/// One lane as a column: its glyph, name, and count, then its cards, scrolling on its own.
+struct UiLaneColumn: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var scope: UiScope
+    var namespace: Namespace.ID?
+
+    var body: some View {
+        let cards = scope.cards(node, answered: model.answered)
+        VStack(alignment: .leading, spacing: 8) {
+            LaneHeader(lane: node, count: cards.count)
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(cards, id: \.self) { card in
+                        if let namespace {
+                            UiNodeView(key: card, scope: scope)
+                                .matchedGeometryEffect(id: card, in: namespace)
+                                .transition(.dashboardCard)
+                        } else {
+                            UiNodeView(key: card, scope: scope).transition(.dashboardCard)
+                        }
+                    }
+                    if cards.isEmpty, let empty = node["empty"].string {
+                        Text(empty)
+                            .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.faint)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                    }
+                    ForEach(scope.shown(node, "footer"), id: \.self) { UiNodeView(key: $0, scope: scope) }
+                }
+                .padding(.bottom, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .accessibilityIdentifier("lane-\(node["id"].string ?? key)")
+    }
+}
+
+/// The lanes' names and counts on a phone; the underline follows the page.
+struct LaneTabs: View {
+    @Environment(AppModel.self) private var model
+    var lanes: [String]
+    var scope: UiScope
+    @Binding var lane: String
+    @Namespace private var underline
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(lanes, id: \.self) { tab in
+                let node = scope.node(tab)
+                let count = scope.count(tab, node, answered: model.answered)
+                // A lane whose tab shows no count still says when it has any.
+                let counted = node["count"] != "none" && (node["tab_count"] != false || count > 0)
+                Button {
+                    Haptics.select()
+                    withAnimation(.dashboardMove) { lane = tab }
+                } label: {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Text(node["tab_title"].string ?? node["title"].string ?? "")
+                                .font(Quiet.Fonts.label.weight(tab == lane ? .semibold : .regular))
+                                .lineLimit(1).fixedSize()
+                            if counted {
+                                Text("\(count)")
+                                    .font(Quiet.Fonts.count).monospacedDigit()
+                                    .foregroundStyle(count > 0 ? (UiTone.color(node["tone"].string) ?? Quiet.muted) : Quiet.muted)
+                                    .contentTransition(.numericText())
+                                    .animation(.dashboardMove, value: count)
+                            }
+                        }
+                        .foregroundStyle(tab == lane ? Quiet.ink : Quiet.muted)
+                        ZStack {
+                            Rectangle().fill(Color.clear).frame(height: 2)
+                            if tab == lane {
+                                Rectangle().fill(Quiet.ink).frame(height: 2)
+                                    .matchedGeometryEffect(id: "underline", in: underline)
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == lane ? .isSelected : [])
+                .accessibilityIdentifier("lane-tab-\(node["id"].string ?? tab)")
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+/// One lane's page on a phone: its cards full width, then its footer.
+struct UiLanePage: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        let cards = scope.cards(node, answered: model.answered)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(cards, id: \.self) { card in
+                    UiNodeView(key: card, scope: scope).transition(.dashboardCard)
+                }
+                if cards.isEmpty, let empty = node["empty"].string {
+                    Text(empty)
+                        .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.faint)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 24)
+                }
+                ForEach(scope.shown(node, "footer"), id: \.self) { UiNodeView(key: $0, scope: scope) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .animation(.dashboardMove, value: cards)
+        }
+        .refreshable { model.askUiPage(scope.plugin, scope.pageID) }
+        .accessibilityIdentifier("lane-\(node["id"].string ?? key)")
+    }
+}
+
+// MARK: Lists, grids, sections, tabs
+
+struct UiList: View {
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        let keys = scope.shown(node)
+        if node["style"] == "notices" {
+            // Small items in one line, only when there are any.
+            if !keys.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                    }
+                    .padding(.horizontal, scope.wide ? Quiet.Metrics.gutter : 16)
+                }
+                .scrollIndicators(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("dashboard-notices")
+            }
+        } else if !keys.isEmpty || node["empty"].string != nil {
+            VStack(alignment: .leading, spacing: 0) {
+                if let title = node["title"].string {
+                    Text(title).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
+                        .padding(.top, 20).padding(.bottom, 6)
+                    Hairline()
+                }
+                if keys.isEmpty, let empty = node["empty"].string {
+                    Text(empty).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.faint).padding(.vertical, 10)
+                }
+                ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(node["title"] == "Coming up" ? "coming-up" : "plugin-list")
+        }
+    }
+}
+
+struct UiGrid: View {
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        // `min_width` is in characters; about 8 points each.
+        let minimum = CGFloat(node["min_width"].number ?? 30) * 8
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minimum, scope.wide ? minimum : 280)), spacing: 12)], spacing: 12) {
+            ForEach(scope.shown(node), id: \.self) { UiNodeView(key: $0, scope: scope) }
+        }
+        .padding(.horizontal, Quiet.Metrics.gutter)
+    }
+}
+
+struct UiSections: View {
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if node["kind"] == "section", let title = node["title"].string {
+                Text(title).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted).padding(.top, 16)
+                Hairline()
+            }
+            ForEach(scope.shown(node), id: \.self) { UiNodeView(key: $0, scope: scope) }
+        }
+        .padding(.horizontal, node["kind"] == "sections" ? Quiet.Metrics.gutter : 0)
+    }
+}
+
+struct UiTabs: View {
+    var node: JSON
+    var scope: UiScope
+    @State private var picked: String?
+
+    var body: some View {
+        let tabs = scope.shown(node)
+        let current = picked.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs.first
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("", selection: Binding(get: { current ?? "" }, set: { picked = $0 })) {
+                ForEach(tabs, id: \.self) { Text(scope.node($0)["title"].string ?? "").tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Quiet.Metrics.gutter)
+            if let current { UiNodeView(key: current, scope: scope) }
+        }
+    }
+}
+
+// MARK: Elements
+
+/// A tone as the app's colour.
+@MainActor
+enum UiTone {
+    static func color(_ tone: String?) -> Color? {
+        switch tone {
+        case "ask": return Quiet.ask
+        case "alarm": return Quiet.alarm
+        case "ok": return Quiet.live
+        case "accent": return Color.app
+        case "muted": return Quiet.muted
+        default: return nil
+        }
+    }
+}
+
+struct UiText: View {
+    var node: JSON
+
+    var body: some View {
+        let style = node["style"].string
+        let font: Font =
+            switch style {
+            case "title": Quiet.Fonts.heading
+            case "caption": Quiet.Fonts.meta
+            case "mono": Quiet.Fonts.time
+            case "kicker": Quiet.Fonts.kicker
+            default: Quiet.Fonts.rowSecondary
+            }
+        Text(node["text"].string ?? "")
+            .font(font)
+            .foregroundStyle(UiTone.color(node["tone"].string) ?? (style == "caption" ? Quiet.muted : Quiet.ink))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct UiBadge: View {
+    var node: JSON
+
+    var body: some View {
+        let text = node["text"].string ?? node["count"].int.map(String.init) ?? ""
+        Text(text)
+            .font(Quiet.Fonts.chip).monospacedDigit()
+            .foregroundStyle(UiTone.color(node["tone"].string) ?? Quiet.ink2)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Quiet.rule2))
+    }
+}
+
+struct UiEmpty: View {
+    var node: JSON
+
+    var body: some View {
+        ContentUnavailableView {
+            Text(node["title"].string ?? "")
+        } description: {
+            if let text = node["text"].string { Text(text) }
+        }
+    }
+}
+
+/// A plugin's button: an app page, a plugin page, its action (asked first
+/// with `confirm`), or a filter.
+struct UiButton: View {
+    @Environment(AppModel.self) private var model
+    var node: JSON
+    var key: String
+    var plugin: String
+    var page: String
+    /// Drawn in the navigation bar, whose own button styles would stretch it.
+    var bar = false
+    var filter: ([String: [String]]) -> Void = { _ in }
+    @State private var confirming = false
+
+    var body: some View {
+        let label = node["label"].string ?? ""
+        let style = node["style"].string ?? "secondary"
+        Button {
+            if node["confirm"].string != nil {
+                confirming = true
+            } else {
+                run()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if let symbol = node["icon"]["symbol"].string, style != "primary" {
+                    Image(systemName: UiSymbol.system(symbol)).imageScale(.small)
+                }
+                Text(label).lineLimit(1)
+            }
+            .font(Quiet.Fonts.rowSecondary.weight(style == "primary" ? .semibold : .regular))
+            .foregroundStyle(style == "primary" ? Quiet.paper : Quiet.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(style == "primary" ? Quiet.ink : Color.clear, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+                    .strokeBorder(style == "secondary" ? Quiet.rule2 : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(node["label"].string ?? label)
+        .accessibilityIdentifier(key == "new" ? "dashboard-new" : "ui-button-\(key)")
+        .confirmationDialog(node["confirm"].string ?? "", isPresented: $confirming, titleVisibility: .visible) {
+            Button(label) { run() }
+        }
+    }
+
+    private func run() {
+        Haptics.select()
+        guard let on = UiOn(node["on"]) else { return }
+        switch on {
+        case .action: Task { await model.uiAction(plugin, node: key, page: page) }
+        case .filter(let picks): filter(picks)
+        default: model.follow(on, plugin: plugin)
+        }
+    }
+}
+
+/// A span's time in words, kept current by the page's clock.
+enum UiTime {
+    static func words(_ span: JSON, now: Date, short: Bool) -> String {
+        guard let ms = span["time"].number.map({ Int64($0) }) else { return "" }
+        let zone = span["zone"].string.flatMap(TimeZone.init(identifier:)) ?? .current
+        switch span["style"].string {
+        case "age": return Overview.ago(ms, now: now)
+        case "due":
+            let task = WireOverviewTask(
+                id: "", title: "", project: nil, due_ms: ms, all_day: span["all_day"] == true, deadline: false,
+                overdue: span["tone"] == "alarm")
+            return Overview.due(task, zone: zone, now: now)
+        default:
+            if short {
+                let format = DateFormatter()
+                format.locale = Locale(identifier: "en_GB")
+                format.timeZone = zone
+                format.dateFormat = "HH:mm"
+                return format.string(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
+            }
+            return Overview.when(ms, now: now, zone: zone)
+        }
+    }
+}
+
+/// A row's inline parts.
+struct UiSpans: View {
+    var spans: [JSON]
+    var now: Date
+    /// In a strip: each part apart, as the strip's line spaces them.
+    var strip: Bool
+
+    var body: some View {
+        HStack(spacing: strip ? 8 : 4) {
+            ForEach(Array(spans.enumerated()), id: \.offset) { _, span in
+                if span["time"].number != nil {
+                    Text(UiTime.words(span, now: now, short: strip))
+                        .font(Quiet.Fonts.time)
+                        .foregroundStyle(UiTone.color(span["tone"].string) ?? (strip ? Quiet.ink2 : Quiet.muted))
+                        .lineLimit(1)
+                } else {
+                    Text(span["text"].string ?? "")
+                        .font(span["mono"] == true ? Quiet.Fonts.time : Quiet.Fonts.meta)
+                        .foregroundStyle(UiTone.color(span["tone"].string) ?? (span["faint"] == true ? Quiet.faint : Quiet.ink2))
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+struct UiRow: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var scope: UiScope
+    /// A kicker and its parts on one line, as a strip draws them.
+    var inline: Bool
+
+    var body: some View {
+        let spans = node["spans"].array ?? []
+        let tone = UiTone.color(node["tone"].string)
+        Button(action: open) {
+            if inline {
+                HStack(spacing: 12) {
+                    Text(node["kicker"].string ?? "").font(Quiet.Fonts.meta.weight(.semibold)).foregroundStyle(Quiet.muted)
+                    if let title = node["title"].string { Text(title).foregroundStyle(tone ?? Quiet.ink2).lineLimit(1) }
+                    UiSpans(spans: spans, now: scope.now, strip: true)
+                }
+                .contentShape(Rectangle())
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(node["title"].string ?? "").font(Quiet.Fonts.rowSecondary.weight(.medium)).foregroundStyle(tone ?? Quiet.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        UiSpans(spans: spans, now: scope.now, strip: false)
+                    }
+                    if let project = node["project"]["name"].string {
+                        ProjectMark(project: project).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    }
+                }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(UiOn(node["on"]) == nil)
+        .accessibilityLabel(node["label"].string ?? node["title"].string ?? node["kicker"].string ?? "")
+        .accessibilityIdentifier(
+            key == "strip:next" ? "strip-schedules" : key == "strip:today" ? "strip-tasks" : "ui-row-\(key)")
+    }
+
+    private func open() {
+        guard let on = UiOn(node["on"]) else { return }
+        Haptics.select()
+        if case .action = on {
+            Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID) }
+        } else {
+            model.follow(on, plugin: scope.plugin)
+        }
+    }
+}
+
+/// A project's colour mark and name.
+struct ProjectMark: View {
+    @Environment(AppModel.self) private var model
+    var project: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(model.projectColor(project).map(Quiet.project) ?? Quiet.rule2)
+                .frame(width: 8, height: 8)
+            Text(project).lineLimit(1)
+        }
+    }
+}
+
+/// One small item: what is wrong in its tone, then what it is about.
+struct UiNotice: View {
+    @Environment(AppModel.self) private var model
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+        Button {
+            Haptics.select()
+            if let on = UiOn(node["on"]) { model.follow(on, plugin: scope.plugin) }
+        } label: {
+            HStack(spacing: 5) {
+                Text(node["kicker"].string ?? "").font(Quiet.Fonts.meta.weight(.semibold))
+                    .foregroundStyle(UiTone.color(node["tone"].string) ?? Quiet.ask)
+                if let project = node["project"]["name"].string {
+                    ProjectMark(project: project).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2)
+                }
+                Text(node["text"].string ?? "").font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: 420, minHeight: 26)
+            .overlay(shape.strokeBorder(Quiet.rule2, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// An `agent` node: the app's own card.
+struct UiAgent: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        if let agent = scope.page.agents[key] {
+            let actions = (node["actions"].array ?? []).enumerated().compactMap { item, action -> CardAction? in
+                guard let label = action["label"].string, let on = UiOn(action["on"]) else { return nil }
+                return CardAction(item: item, label: label, symbol: action["icon"]["symbol"].string, on: on, aria: action["aria"].string)
+            }
+            DashboardCardView(
+                agent: agent, answers: node["answers"] == true, pluginActions: actions, now: scope.now, actions: scope.cardActions,
+                perform: perform)
+        }
+    }
+
+    private func perform(_ action: CardAction) {
+        Haptics.select()
+        switch action.on {
+        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: action.item) }
+        default: model.follow(action.on, plugin: scope.plugin)
+        }
+    }
+}
+
+// MARK: Filters
+
+/// One facet of a filter bar, as the plugin offers it.
+struct UiFacet: Identifiable {
+    struct Option: Identifiable {
+        var value: String
+        var label: String
+        var project: String?
+        var provider: String?
+        var id: String { value }
+    }
+
+    var id: String
+    var label: String
+    var menu: Bool
+    var symbol: String?
+    var options: [Option]
+
+    init(_ json: JSON) {
+        id = json["id"].string ?? ""
+        label = json["label"].string ?? ""
+        menu = json["style"] == "menu"
+        symbol = json["icon"]["symbol"].string
+        options = (json["options"].array ?? []).compactMap { option in
+            guard let value = option["value"].string else { return nil }
+            return Option(
+                value: value, label: option["label"].string ?? value, project: option["project"]["name"].string,
+                provider: option["provider"].string)
+        }
+    }
+
+    /// "All projects" for chips, "Any provider" for a menu.
+    var all: String { menu ? "Any \(label.lowercased())" : "All \(label.lowercased())s" }
+
+    func option(_ value: String) -> Option { options.first { $0.value == value } ?? Option(value: value, label: value) }
+}
+
+/// An option's label: a project's colour mark, a provider's mark, or plain.
+struct UiOptionLabel: View {
+    var option: UiFacet.Option
+    var prefix: String = ""
+
+    var body: some View {
+        if let project = option.project {
+            HStack(spacing: 5) {
+                ProjectSquare(project: project)
+                Text(prefix + option.label).lineLimit(1)
+            }
+        } else if let provider = option.provider {
+            HStack(spacing: 5) {
+                ProviderIcon(provider: provider)
+                Text(prefix + ProviderIcon.name(provider)).lineLimit(1)
+            }
+        } else {
+            Text(prefix + option.label).lineLimit(1)
+        }
+    }
+}
+
+struct ProjectSquare: View {
+    @Environment(AppModel.self) private var model
+    var project: String
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(model.projectColor(project).map(Quiet.project) ?? Quiet.rule2)
+            .frame(width: 8, height: 8)
+    }
+}
+
+/// The filter bar: chips for some facets, menus for others, and what is picked as chips that remove it.
+struct UiFilterBar: View {
+    var node: JSON
+    var scope: UiScope
+
+    var body: some View {
+        let facets = (node["facets"].array ?? []).map(UiFacet.init)
+        VStack(alignment: .leading, spacing: 0) {
+            if scope.wide {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(facets.enumerated()), id: \.element.id) { index, facet in
+                            if index > 0, facet.menu, !facets[index - 1].menu {
+                                Rectangle().fill(Quiet.rule2).frame(width: 1, height: 18).padding(.horizontal, 4)
+                            }
+                            if facet.menu {
+                                FacetMenu(facet: facet, filter: scope.filter, set: scope.setFilter)
+                            } else {
+                                FilterChip(label: facet.all, color: nil, on: scope.filter.picked(facet.id).isEmpty) {
+                                    scope.setFilter(scope.filter.setting(facet.id, []))
+                                }
+                                ForEach(facet.options) { option in
+                                    FacetChip(facet: facet, option: option, filter: scope.filter, set: scope.setFilter)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Quiet.Metrics.gutter)
+                }
+                .scrollIndicators(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+            }
+            ActiveFilters(facets: facets, filter: scope.filter, set: scope.setFilter)
+                .padding(.horizontal, scope.wide ? Quiet.Metrics.gutter : 16)
+                .padding(.bottom, scope.filter.narrows ? (scope.wide ? 10 : 8) : 0)
+                .padding(.top, scope.filter.narrows && !scope.wide ? 8 : 0)
+        }
+    }
+}
+
+struct FacetChip: View {
+    var facet: UiFacet
+    var option: UiFacet.Option
+    var filter: UiFilter
+    var set: (UiFilter) -> Void
+
+    var body: some View {
+        let on = filter.picked(facet.id).contains(option.value)
+        let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+        Button {
+            Haptics.select()
+            set(filter.toggling(facet.id, option.value))
+        } label: {
+            UiOptionLabel(option: option)
+                .font(Quiet.Fonts.chip)
+                .padding(.horizontal, 9)
+                .frame(minHeight: 28)
+                .foregroundStyle(on ? Quiet.ink : Quiet.ink2)
+                .background(on ? Quiet.paper3 : Color.clear, in: shape)
+                .overlay(shape.strokeBorder(on ? Color.clear : Quiet.rule2, lineWidth: 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("filter-\(option.label)")
+    }
+}
+
+/// A menu facet: any, or several picked.
+struct FacetMenu: View {
+    var facet: UiFacet
+    var filter: UiFilter
+    var set: (UiFilter) -> Void
+
+    var body: some View {
+        let picked = filter.picked(facet.id)
+        Menu {
+            Button {
+                set(filter.setting(facet.id, []))
+            } label: {
+                if picked.isEmpty { Label(facet.all, systemImage: "checkmark") } else { Text(facet.all) }
+            }
+            ForEach(facet.options) { option in
+                let label = option.provider.map(ProviderIcon.name) ?? option.label
+                Button {
+                    set(filter.toggling(facet.id, option.value))
+                } label: {
+                    if picked.contains(option.value) { Label(label, systemImage: "checkmark") } else { Text(label) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let symbol = facet.symbol { Image(systemName: UiSymbol.system(symbol)).imageScale(.small) }
+                if picked.count == 1 {
+                    UiOptionLabel(option: facet.option(picked[0]))
+                } else {
+                    Text(picked.isEmpty ? facet.all : "\(picked.count) \(facet.label.lowercased())s")
+                }
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .font(Quiet.Fonts.chip)
+            .foregroundStyle(picked.isEmpty ? Quiet.ink2 : Quiet.ink)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 28)
+        }
+        .disabled(facet.options.isEmpty && picked.isEmpty)
+        .accessibilityIdentifier("filter-\(facet.id)")
+    }
+}
+
+/// Every active part of the filter as a chip that removes it, and Clear.
+struct ActiveFilters: View {
+    var facets: [UiFacet]
+    var filter: UiFilter
+    var set: (UiFilter) -> Void
+
+    private struct Chip: Identifiable {
+        var facet: UiFacet?
+        var option: UiFacet.Option
+        var id: String { "\(facet?.id ?? "search"):\(option.value)" }
+    }
+
+    var body: some View {
+        let query = filter.query.trimmingCharacters(in: .whitespaces)
+        let chips =
+            facets.flatMap { facet in filter.picked(facet.id).map { Chip(facet: facet, option: facet.option($0)) } }
+            + (query.isEmpty ? [] : [Chip(facet: nil, option: .init(value: query, label: "\u{201C}\(query)\u{201D}"))])
+        if !chips.isEmpty {
+            FlowLayout(spacing: 6) {
+                ForEach(chips) { chip in
+                    // A menu's pick says which facet it is, unless its mark does.
+                    let prefix = chip.facet.map { $0.menu && chip.option.provider == nil ? "\($0.label): " : "" } ?? ""
+                    Button {
+                        Haptics.select()
+                        if let facet = chip.facet { set(filter.toggling(facet.id, chip.option.value)) } else { set(UiFilter(facets: filter.facets)) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            UiOptionLabel(option: chip.option, prefix: prefix)
+                            Image(systemName: "xmark").imageScale(.small).foregroundStyle(Quiet.muted)
+                        }
+                        .font(Quiet.Fonts.chip)
+                        .foregroundStyle(Quiet.ink)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 26)
+                        .background(Quiet.paper3, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(prefix)\(chip.option.label)")
+                    .accessibilityIdentifier("chip-\(chip.id)")
+                }
+                Button("Clear") {
+                    Haptics.select()
+                    set(UiFilter())
+                }
+                .font(Quiet.Fonts.chip)
+                .foregroundStyle(Quiet.ink2)
+                .frame(minHeight: 26)
+                .accessibilityIdentifier("filters-clear")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(.opacity)
+        }
+    }
+}
+
+/// The phone's filters: each facet's options as chips, in a sheet.
+struct FilterSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var facets: [JSON]
+    @Binding var filter: UiFilter
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(facets.map(UiFacet.init)) { facet in
+                        if !facet.options.isEmpty || !filter.picked(facet.id).isEmpty {
+                            Text(facet.label).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
+                            FlowLayout(spacing: 6) {
+                                FilterChip(label: facet.all, color: nil, on: filter.picked(facet.id).isEmpty) {
+                                    filter = filter.setting(facet.id, [])
+                                }
+                                ForEach(facet.options) { option in
+                                    FacetChip(facet: facet, option: option, filter: filter) { filter = $0 }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(Quiet.Metrics.gutter)
+            }
+            .navigationTitle("Filter")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Clear") { filter = UiFilter(query: filter.query) }.disabled(!filter.picks)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
+/// A chat menu's `chat_menu` items, each calling its plugin with the chat;
+/// a divider sets them apart, after them when `trailing`, else before.
+struct PluginMenuItems: View {
+    @Environment(AppModel.self) private var model
+    var topic: String
+    var live: Bool
+    var trailing = false
+
+    var body: some View {
+        let items = model.uiSlot("chat_menu").filter { $0.shows(live: live) }
+        if !items.isEmpty {
+            if !trailing { Divider() }
+            ForEach(items) { item in
+                Button { model.run(item, context: ["topic": .string(topic)]) } label: {
+                    Label(item.label, systemImage: UiSymbol.system(item.symbol))
+                }
+                .accessibilityIdentifier("chat-menu-\(item.name)")
+            }
+            if trailing { Divider() }
+        }
+    }
+}

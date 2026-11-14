@@ -32,9 +32,8 @@ enum Route: Hashable {
     /// A provider's rows: `owner` a person, `_machines` for the admin's
     /// container projects (both from People), or "" for this person's own (Connections).
     case providerItems(provider: String, owner: String)
-    /// The dashboard: every agent by what needs you, works, waits, or ended
-    /// today, and what comes up, across every project.
-    case overview
+    /// A plugin's page, such as the dashboard plugin's Overview.
+    case plugin(plugin: String, page: String)
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
     var path: String {
@@ -54,7 +53,7 @@ enum Route: Hashable {
         case .claudeLogin: return "claude-login"
         case .connections: return "connections"
         case .providerItems(let provider, let owner): return owner.isEmpty ? "items/\(provider)" : "items/\(provider)/\(owner)"
-        case .overview: return "overview"
+        case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
         }
     }
 
@@ -78,7 +77,10 @@ enum Route: Hashable {
         case "items" where parts.count == 2 && !parts[1].isEmpty:
             let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
             self = .providerItems(provider: rest[0], owner: rest.count == 2 ? rest[1] : "")
-        case "overview": self = .overview
+        case "p" where parts.count == 2:
+            let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
+            guard rest.count == 2, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
+            self = .plugin(plugin: rest[0], page: rest[1])
         default: return nil
         }
     }
@@ -305,25 +307,23 @@ final class AppModel {
     var historyError: String?
     var overview: Overview?
     var overviewError: String?
-    /// Needs-you cards answered from the dashboard, by card key, until the
-    /// overview moves them on or the answer turns out not taken.
+    /// Needs-you cards answered in place, by card key, until the page moves
+    /// them on or the answer turns out not taken.
     var answered: [String: DashboardAnswer] = [:]
     /// Why a card's answer came back, by card key.
     var answerErrors: [String: String] = [:]
-    /// What the dashboard is narrowed to; its picks are kept on this device.
-    var dashboardFilter: DashboardFilter = AppModel.loadDashboardFilter() {
-        didSet {
-            guard dashboardFilter.kept != oldValue.kept else { return }
-            UserDefaults.standard.set(try? JSONEncoder().encode(dashboardFilter.kept), forKey: Self.dashboardFilterKey)
-        }
-    }
-    static let dashboardFilterKey = "dashboardFilter"
-    static func loadDashboardFilter() -> DashboardFilter {
-        (UserDefaults.standard.object(forKey: dashboardFilterKey) as? Data).flatMap { try? JSONDecoder().decode(DashboardFilter.self, from: $0) }
-            ?? DashboardFilter()
-    }
-    /// The dashboard last laid out, for the overview and filter it was laid out for.
-    @ObservationIgnored var laidOut: (overview: WireOverview, filter: DashboardFilter, dashboard: Dashboard)?
+    /// The plugins' contributions to the app's slots, as the last `ui` frame listed them.
+    var uiSlots: [UiContribution] = []
+    /// The plugin pages this device holds, by `plugin/page`.
+    var uiPages: [String: UiHeld] = [:]
+    /// How many screens show each page; only those take patches.
+    @ObservationIgnored var uiOpen: [String: Int] = [:]
+    /// The newest `ui_open` request for each page.
+    @ObservationIgnored var uiAsked: [String: String] = [:]
+    /// What this device narrowed each page to, search included.
+    var uiFilters: [String: UiFilter] = [:]
+    /// A new agent asked for by a page or a plugin's reply.
+    var newAgentAsk: NewAgentAsk?
     /// When the home list last read the overview for its project colours.
     @ObservationIgnored var colorsRead: Date?
     /// Every project's muxscope.toml, as the server last listed or pushed them.
@@ -682,6 +682,10 @@ final class AppModel {
         overview = nil
         answered = [:]
         answerErrors = [:]
+        uiSlots = []
+        uiPages = [:]
+        uiOpen = [:]
+        uiAsked = [:]
         endVoiceMode()
         speaker.stop()
         drafts = [:]
@@ -760,7 +764,10 @@ final class AppModel {
     private func handle(_ frame: JSON, text: String? = nil) {
         // A batch's events are applied in one pass, so views redraw once.
         let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
+        // Plugin UI frames carry no chat state; the engine never sees them.
+        if events.count == 1, takeUi(frame) { return }
         for event in events {
+            if takeUi(event) { continue }
             receiveUploadStatus(event)
             observeInspection(event)
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
@@ -875,6 +882,7 @@ final class AppModel {
                 // Changes made while away are not replayed: a new connection,
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
+                reopenUiPages()
                 Task { [weak self] in await self?.refreshSharing() }
                 Task { [weak self] in await self?.refreshProviders() }
                 // The server's config may have changed: options read before are read again.
@@ -1700,7 +1708,7 @@ final class AppModel {
         }
     }
 
-    private func settle(_ id: String, _ outcome: RequestOutcome) {
+    func settle(_ id: String, _ outcome: RequestOutcome) {
         requests.removeValue(forKey: id)?.resume(returning: outcome)
     }
 
