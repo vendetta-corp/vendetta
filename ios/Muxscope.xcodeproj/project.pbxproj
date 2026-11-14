@@ -64,6 +64,7 @@
 		7C3C74CDF999768BB818EB2D /* MarkCanvasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93E0E660A87CAD5EAC52367 /* MarkCanvasTests.swift */; };
 		7E99BDA93A2F837A6EAFA550 /* media-voice.json in Resources */ = {isa = PBXBuildFile; fileRef = EBCD2ABA252314842F3E4753 /* media-voice.json */; };
 		8104F5C7530609D1CFC35120 /* ManagerColorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BA9FA584EEF6B5528EC496E /* ManagerColorTests.swift */; };
+		95038C2FF263EA3D5C89007B /* TagTargetsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A96C515584AD42F03E5C5D /* TagTargetsTests.swift */; };
 		81FFEAA2D8B3EAFCDCE6F249 /* VideoHandoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9DD396157E95E85A38EF778 /* VideoHandoverTests.swift */; };
 		875F0DEB2EFBB04C0B0E2878 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AEDA304E3EF0BADE85B9921 /* ShareViewController.swift */; };
 		8C12A52C26B57F9EB687AA2A /* MarkEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB77D47E5AB6D347C812577D /* MarkEditor.swift */; };
@@ -230,6 +231,7 @@
 		578094087C171E2C5B40F9BA /* CaptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionTests.swift; sourceTree = "<group>"; };
 		578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerViews.swift; sourceTree = "<group>"; };
 		5BA9FA584EEF6B5528EC496E /* ManagerColorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagerColorTests.swift; sourceTree = "<group>"; };
+		A6A96C515584AD42F03E5C5D /* TagTargetsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagTargetsTests.swift; sourceTree = "<group>"; };
 		636E75A7A687EC1208E328F5 /* StyledText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StyledText.swift; sourceTree = "<group>"; };
 		681ADABBC0EDB12B59791424 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		68AFE3FAA297C04021975D22 /* SchedulesModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesModel.swift; sourceTree = "<group>"; };
@@ -512,6 +514,7 @@
 				8B75EC410671125548228844 /* DraftAttachmentTests.swift */,
 				3C0670C285F70916AFFD261B /* EditorPlayerTests.swift */,
 				5BA9FA584EEF6B5528EC496E /* ManagerColorTests.swift */,
+				A6A96C515584AD42F03E5C5D /* TagTargetsTests.swift */,
 				A93E0E660A87CAD5EAC52367 /* MarkCanvasTests.swift */,
 				8D704B742D4E1E97131F0046 /* MarkedFrameTests.swift */,
 				F0C783F41210F1387E3C806B /* MarkSendFlowTests.swift */,
@@ -878,6 +881,7 @@
 				76AB685B3938776DEB9561EE /* DraftAttachmentTests.swift in Sources */,
 				74E1F2590E1BA812BC110FA0 /* EditorPlayerTests.swift in Sources */,
 				8104F5C7530609D1CFC35120 /* ManagerColorTests.swift in Sources */,
+				95038C2FF263EA3D5C89007B /* TagTargetsTests.swift in Sources */,
 				7C3C74CDF999768BB818EB2D /* MarkCanvasTests.swift in Sources */,
 				30251F7D0CC1744879547D0D /* MarkSendFlowTests.swift in Sources */,
 				A0F88BC12B8554A0D35CD58C /* MarkSessionMediaTests.swift in Sources */,

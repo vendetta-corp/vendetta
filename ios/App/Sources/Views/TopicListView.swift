@@ -1379,6 +1379,7 @@ struct ChatActions: ViewModifier {
                 }
                 .disabled(!ChatAction.enabled(action, topic: topic, interrupting: model.interrupting.contains(topic.id)))
             }
+            if index == 0 && placement == .row { ManagerMenuItems(topic: topic, under: under) }
         }
     }
 
@@ -1581,7 +1582,7 @@ struct RouteLink<Label: View>: View {
 
     var body: some View {
         if button && !model.wide {
-            Button {
+            TagTapButton {
                 Haptics.select()
                 model.push(route)
             } label: {
@@ -1593,7 +1594,7 @@ struct RouteLink<Label: View>: View {
             .buttonStyle(.plain)
         } else if model.wide {
             let selected = model.selection == route
-            Button {
+            TagTapButton {
                 Haptics.select()
                 model.selection = route
             } label: {
@@ -2253,15 +2254,26 @@ struct ManagerLink: View {
 }
 
 /// A member's tag opens its managers' chats: one at a tap, several from a
-/// short list of their names.
+/// short list of their names. Inside a row that opens on a tap, the row
+/// decides (`TagTapButton`): only a tap on the tag's drawn icon and words
+/// opens a manager, since a gesture of its own takes taps beside it too.
 struct OpensManagers: ViewModifier {
     @Environment(AppModel.self) private var model
+    @Environment(\.tagTargets) private var targets
     var managers: [Topic]
     @State private var choosing = false
 
     func body(content: Content) -> some View {
         if managers.isEmpty {
             content
+        } else if let targets {
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    targets.tag = (frame, open)
+                }
+                .onDisappear { targets.tag = nil }
+                .accessibilityIdentifier("team-tag-managers")
+                .modifier(ManagerChoice(managers: managers, choosing: $choosing))
         } else {
             content
                 .contentShape(Rectangle())
@@ -2269,17 +2281,87 @@ struct OpensManagers: ViewModifier {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(managers.count == 1 ? "Opens its manager's chat" : "Opens one of its managers' chats")
                 .accessibilityIdentifier("team-tag-managers")
-                .confirmationDialog("Open a Manager's Chat", isPresented: $choosing, titleVisibility: .visible) {
-                    ForEach(managers) { manager in
-                        Button(manager.title) { model.push(.topic(manager.id)) }
-                    }
-                }
+                .modifier(ManagerChoice(managers: managers, choosing: $choosing))
         }
     }
 
     private func open() {
         Haptics.select()
         if managers.count == 1 { model.push(.topic(managers[0].id)) } else { choosing = true }
+    }
+}
+
+private struct ManagerChoice: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var managers: [Topic]
+    @Binding var choosing: Bool
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Open a Manager's Chat", isPresented: $choosing, titleVisibility: .visible) {
+            ForEach(managers) { manager in
+                Button(manager.title) { model.push(.topic(manager.id)) }
+            }
+        }
+    }
+}
+
+/// Where a row's member tag is drawn, in the window's coordinates, so the
+/// row can tell a tap on the tag from one beside it.
+@MainActor final class TagTargets {
+    var tag: (frame: CGRect, open: () -> Void)?
+
+    /// Opens the manager when the tap fell on the tag; otherwise does what the row does.
+    func resolve(at point: CGPoint?, otherwise action: () -> Void) {
+        if let point, let tag, tag.frame.contains(point) { tag.open() } else { action() }
+    }
+}
+
+private struct TagTargetsKey: EnvironmentKey {
+    static let defaultValue: TagTargets? = nil
+}
+
+extension EnvironmentValues {
+    var tagTargets: TagTargets? {
+        get { self[TagTargetsKey.self] }
+        set { self[TagTargetsKey.self] = newValue }
+    }
+}
+
+/// A row that opens on a tap and leaves taps on its member tag to the tag:
+/// exactly the tag's drawn bounds, nothing around them. One tap gesture
+/// takes the whole row and its location decides, as a gesture on the tag
+/// itself would also take taps beside it.
+struct TagTapButton<Label: View>: View {
+    var action: () -> Void
+    @ViewBuilder var label: Label
+    @State private var targets = TagTargets()
+
+    var body: some View {
+        label
+            .environment(\.tagTargets, targets)
+            .contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .global) { point in
+                targets.resolve(at: point, otherwise: action)
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+    }
+}
+
+/// A row's Open Manager items: one manager's, or each of several by name.
+struct ManagerMenuItems: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic?
+    var under: String? = nil
+
+    var body: some View {
+        let managers = model.simple || topic == nil ? [] : TeamTag.others(of: topic!, in: model.listing.topics, under: under)
+        ForEach(managers) { manager in
+            Button { model.push(.topic(manager.id)) } label: {
+                Label(managers.count == 1 ? "Open Manager" : "Open \(manager.title)", systemImage: "person.2")
+            }
+            .accessibilityIdentifier("open-manager-\(manager.id)")
+        }
     }
 }
 
@@ -2560,7 +2642,7 @@ struct SearchHitRow: View {
                 Text(hit.message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                TeamTagMark(topic: hit.topic.flatMap { model.listing.topics[$0] }, size: 10, followed: true)
+                TeamTagMark(topic: hit.topic.flatMap { model.listing.topics[$0] }, size: 10, followed: true, opens: false)
                 Text(highlighted).font(.subheadline).lineLimit(3)
             }
         }
