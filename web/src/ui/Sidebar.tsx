@@ -28,7 +28,7 @@ import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { highlight, teamProps, TopicRow, LaunchRow } from "./TopicRow";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
-import { KeyHint, HintChip, useHint, useKeys, useShortcut, withKeys } from "./shortcuts";
+import { KeyHint, HintChip, Hinted, useHint, useKeys, useRowLegend, useShortcut, withKeys } from "./shortcuts";
 
 type Tab = "chats" | "history";
 
@@ -683,10 +683,21 @@ function StatusSummary() {
   );
 }
 
-/** Next chat that needs you, beside the counts while any chat asks or waits for an approval. */
-function NeedsYouHint() {
+/** The counts, with the keys to the next chat that needs you beneath them while any chat asks or waits for an approval. */
+function StatusWithHint() {
   const asking = useApp((s) => Object.values(s.view.topics).some((t) => needsAttention(t.state)));
-  return asking ? <KeyHint action="nextNeedsYou" className="key-hint--head key-hint--needs" /> : null;
+  return (
+    <span className="hinted hinted--status">
+      <StatusSummary />
+      {asking && <KeyHint action="nextNeedsYou" className="key-hint--caption" />}
+    </span>
+  );
+}
+
+/** What the rows' short hints mean: the keys Chat 1 to 9 share, with # for the row's digit. */
+function RowLegend() {
+  const legend = useRowLegend();
+  return legend ? <HintChip keys={legend} className="key-hint--caption row-legend" /> : null;
 }
 
 function NavItem({ label, icon, count, current, onClick, keys, action }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; keys?: string; action?: ActionId }) {
@@ -836,15 +847,20 @@ export function Sidebar() {
         {/* No title shows: the counts take its place; the name stays for screen readers. */}
         <h1 className="visually-hidden">Muxscope</h1>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
-        <StatusSummary />
-        <NeedsYouHint />
+        <StatusWithHint />
         <div className="sidebar__actions">
           {!selecting && <MarkAllRead />}
-          {voiceOn && !simple && <Button variant="ghost" label="Talk to Master" title={withKeys("Talk to Master", talkKeys)} icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />}
-          {voiceOn && !simple && <KeyHint action="talkToMaster" className="key-hint--head" />}
+          {voiceOn && !simple && (
+            <Hinted action="talkToMaster">
+              <Button variant="ghost" label="Talk to Master" title={withKeys("Talk to Master", talkKeys)} icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
+            </Hinted>
+          )}
           {/* On a phone the dock starts agents and the menu selects them, as on iOS. */}
-          {!phone && <Button variant="ghost" label="New agent" title={withKeys("New agent", newAgentKeys)} icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />}
-          {!phone && <KeyHint action="newAgent" className="key-hint--head" />}
+          {!phone && (
+            <Hinted action="newAgent">
+              <Button variant="ghost" label="New agent" title={withKeys("New agent", newAgentKeys)} icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />
+            </Hinted>
+          )}
           {(!phone || selecting) && !simple && (
             <Button
               variant="ghost"
@@ -978,6 +994,7 @@ export function Sidebar() {
         )}
         {!simple && (
         <div className="sidebar__views">
+          <span className="hinted hinted--views">
           <Segmented
             label="View"
             value={tab}
@@ -987,6 +1004,8 @@ export function Sidebar() {
               { value: "history", label: "History" },
             ]}
           />
+          {tab === "chats" && !projectsLayout && <RowLegend />}
+          </span>
           {tab === "chats" && (
             <Segmented
               label="Layout"

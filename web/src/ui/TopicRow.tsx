@@ -205,7 +205,7 @@ export const TopicRow = memo(function TopicRow({
           <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
-          {keys && !selecting && <HintChip keys={keys} className="row__hint" />}
+          {keys && !selecting && <HintChip keys={keys.keys} short={keys.short} className="row__hint" />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
         {asking && <span className={cx("row__ask", "q-inset", topic.state === "approval" && "is-call")}>{asking}</span>}

@@ -4,7 +4,7 @@ import { CheckCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { store, useApp } from "../model/store";
 import { Button } from "./common";
-import { KeyHint, useShortcut } from "./shortcuts";
+import { Hinted, useShortcut } from "./shortcuts";
 
 /** How long the in-place question waits for the second click. */
 const ASKS_FOR_MS = 4000;
@@ -30,10 +30,9 @@ export function MarkAllRead() {
   if (count === 0) return null;
   if (!asking)
     return (
-      <>
+      <Hinted action="markAllRead">
         <Button variant="ghost" label="Mark all as read" icon={<CheckCheck size={16} />} onClick={() => setAsking(true)} />
-        <KeyHint action="markAllRead" className="key-hint--head" />
-      </>
+      </Hinted>
     );
   const text = count === 1 ? "Mark 1 chat as read" : `Mark ${count} chats as read`;
   return (
