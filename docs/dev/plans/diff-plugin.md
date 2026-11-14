@@ -39,7 +39,15 @@ after on the same kit elements.
   no messages.
 - **Kept forever.** Change records and mirrors are never pruned automatically.
   Deleting a conversation (auto-delete included) keeps its changes, listed under
-  the agent's title as it was. `muxscope diff forget ID` removes one and its pins.
+  the agent's title as it was; the text of its comments goes with its transcript,
+  their anchors stay. Agents close their own changes, managers their members';
+  only the owner's shell can `muxscope diff forget ID`, which removes one and its pins.
+- **No highlighting** in the first version; each app may add its own later, by the
+  file's extension.
+
+Owner, 2026-11-14: Forgejo gets commit links only, no provider; turn-end commits
+outside a change get a notice and one quiet prompt per tip; the nav badge counts
+changes with open comments; deletion and comment storage as above.
 
 ## Data model
 
@@ -97,10 +105,10 @@ plus each live agent's repo for the enforcement check.
   by the git login): `https://HOST/OWNER/REPO/commit/SHA` for GitHub and Forgejo/Gitea
   alike, shown only once the commit is on the remote (`refs/remotes/origin/*` in the
   repo contains it, read at fetch).
-- **PR links:** GitHub through the github plugin's token, by a new provider action
-  `pulls {repo, branch}` (the plugin calls it as any caller would); Forgejo needs an
-  API token (owner decision below). Checked when the branch first reaches the remote,
-  then every 10 min while open.
+- **PR links:** GitHub only, through the github plugin's token, by a new provider
+  action `pulls {repo, branch}` (the plugin calls it as any caller would). Checked when
+  the branch first reaches the remote, then every 10 min while open. Forgejo and other
+  hosts get commit links only.
 - `muxscope://page/diff/change:ID` opens a change in the apps; agents send it instead
   of a Forgejo link. The skill says so.
 
@@ -151,7 +159,7 @@ None of these name diffs.
 
 | Where | What |
 |---|---|
-| `nav` `changes` | Changes: all changes, newest activity first; `filter_bar` project, agent, team (managers), state; badge = changes with commits the owner hasn't opened (decision below) |
+| `nav` `changes` | Changes: all changes, newest activity first; `filter_bar` project, agent, team (managers), state; badge = changes with open comments |
 | `chat_menu` `changes` | "Changes" → action replying `{page: "agent:KEY"}` |
 | `agent:KEY` | that conversation's changes, open first, then closed and merged by date |
 | `team:KEY` | a manager's members' changes grouped by member, any depth; linked from the manager's agent page and its chat menu |
@@ -202,7 +210,7 @@ and shown in place on its own.
 - Muxscope checks: when a conversation's turn ends, its repo's current branch has
   commits beyond the base not in any open change of that conversation → a notice on
   its `agent:` page and the team page ("3 commits not in a change"), and, once per tip,
-  a quiet prompt to the agent (decision below). Uncommitted work is never checked.
+  a quiet prompt to the agent. Uncommitted work is never checked.
 
 ## Phases
 
@@ -221,8 +229,7 @@ and split views; keyboard: `j`/`k` files, `n`/`p` hunks.
 **Comments.** Marks on page nodes (web drafting, messaging block, the plugin's anchor
 index), threads, outdated mapping, `addressed`. Skill text for diff marks.
 
-**PRs and enforcement.** The github plugin's `pulls`, Forgejo per the decision, the
-turn-end check, skill and manager rules.
+**PRs and enforcement.** The github plugin's `pulls`, the turn-end check, skill and manager rules.
 
 **iOS.** The same elements in the kit's Swift renderer, after its plugin page renderer.
 
