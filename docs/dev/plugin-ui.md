@@ -113,49 +113,24 @@ plugin --ui_set_page--> worker --ui event--> messaging --ui_page/ui_patch--> app
 app --ui_action--> messaging --ui_call--> worker --ui_call event--> plugin
 ```
 
-### Plugin and worker (`docs/protocol.md`, "Plugin UI")
+The methods and frames are [the protocol's](../protocol.md#plugin-ui) and [the app
+protocol's](../app-protocol.md#plugin-ui). What each side does:
 
-| Method | Caller | Does |
-|---|---|---|
-| `ui_set_contributions {contributions}` | supervised plugins | Replaces this plugin's (at most 16). |
-| `ui_set_page {page, title, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin). |
-| `ui_remove_page {page}` | supervised plugins | Removes it. |
-| `ui_contributions {}` | any | `{version, contributions}`, each with its `plugin`. |
-| `ui_page {plugin, page, since?}` | any | `{rev, patches}` since `since`, or `{rev, title, root, nodes}`. |
-| `ui_call {plugin, page?, node, item?, context?}` | any | The plugin's reply; 10 s, never resent. |
-| `ui_take {call}` / `ui_reply {call, result?, error?}` | the owning plugin | `{call, page?, node, action, args, context}`, once; then its answer. |
-
-The plugin always sends the whole page. The worker checks it (ids a lowercase word,
-4,000 nodes, 16 KiB a node, 2 MiB a page, keys at most 200 bytes, children naming
-nodes that exist), compares it node by node by key, and when anything changed raises
-`rev` and keeps the patch `{rev, set: {KEY: node|null}, root?, title?}`, the last 64 per
-page. Everything a plugin published ends with its connection. Events: `ui {plugin}`
-(topic `ui`) and `ui_call {call, plugin}` (topic `ui_calls`).
-
-`ui_call` looks the node up in what the plugin published (a contribution by id, or a
-page node) and passes its `on.action` and `args` as published, so a caller names a node
-and can't forge an action or its arguments. One call per node at a time (`ui_busy`);
-past 10 s `ui_timeout`; its plugin gone, `ui_gone`. The call registry is the provider
-calls' (`src/plugin_calls.rs`).
-
-### Messaging and the app (`docs/app-protocol.md`, "Plugin UI")
-
-- `ui {version, contributions}`: right after `snapshot` or `welcome`, and on change.
-- `ui_open {request, plugin, page}` → `ui_page {request, plugin, page, rev, title,
-  root, nodes}` (or `{request, plugin, page, gone: true}`), then `ui_patch {plugin, page,
-  rev, set, root?, title?}` while it stays open. A patch whose `rev` isn't one past the
-  client's means a gap: open again. `ui_close {plugin, page}` stops them; so does the
-  connection ending. A page that goes sends `ui_page {plugin, page, gone: true}`.
-- Messaging keeps one copy of each page with its `agent` nodes made the app's, its own
-  `rev` and patch log, and diffs again when chats change (a todo, a chat linked), so
-  devices get patches that way too. Patches go to connections with the page open,
-  outside the replayed event log.
-- A key is a node's identity: the same key elsewhere is the same node moved, which
+- **The plugin** always sends the whole page; it never diffs.
+- **The worker** checks bounds and structure (never kinds), compares each page node by
+  node by key, and keeps the last 64 patches by `rev`. `ui_call` looks the node up in
+  what the plugin published and passes its `on.action` and `on.args` as published, so a
+  caller names a node and can't forge an action or its arguments. Its call registry is
+  the provider calls' (`src/plugin_calls.rs`). Everything ends with the plugin's connection.
+- **Messaging** keeps one copy of each page some device has open, its `agent` nodes made
+  the app's, with its own `rev`; it diffs again on the worker's `ui` event and every 2 s
+  for chats that changed (a todo, a chat linked), and queues each patch to the
+  connections with the page open, outside the replayed event log. It checks an action's
+  `context.topic` is this person's chat and adds its `conversation_key`.
+- **The app** applies patches with the kit (`ui::apply`), reopens on a gap, and treats a
+  key as a node's identity: the same key elsewhere is the same node moved, which
   `animate: "move"` layouts animate (FLIP on the web, matched geometry on iOS, nothing in
   a terminal).
-- `ui_action {request, plugin, page?, node, item?, context?}` (`item`: one of a node's `actions`) → `ui_action_result {request, ok,
-  notice?, on?, message?}`. Messaging checks `context.topic` is a chat of this person's
-  and adds its `conversation_key`.
 
 ## The dashboard page
 
@@ -199,16 +174,14 @@ switcher, tones as colours, and skips `usage` and animation.
 
 ## Providers
 
-One model: a provider becomes a contribution with an app element. Next step:
+One model, the next step:
 
-| Today | In plugin UI |
-|---|---|
-| `set_providers` provider | slot `connections`, element `provider` (`name`, `description`, `icon`, `origin`, `state`, `flow`, `actions`, `items`, `confirm_off`), drawn as today |
-| `offers.project_source {label}` | slot `new_project`, `{action: "list"}` with its search |
-| `offers.git_host` | stays a worker declaration (not UI) |
-| `items` with share switches (People) | slot `people`, element `toggle_row` |
-| `provider_call` / `provider_take` / `provider_reply` | `ui_call` / `ui_take` / `ui_reply` |
-| `providers` reread every 2 s | the `ui` event |
+A `set_providers` provider becomes a `connections` contribution with a `provider`
+element (its `name`, `description`, `icon`, `origin`, `state`, `flow`, `actions`, `items`,
+`confirm_off`, drawn as today); `offers.project_source` a `new_project` contribution
+calling `list`; `items` with share switches a `people` slot with `toggle_row`;
+`provider_call`/`take`/`reply` become `ui_call`/`take`/`reply`; the 2 s `providers`
+reread becomes the `ui` event. `offers.git_host` stays a worker declaration.
 
 This step shares the call registry; the next moves GitHub, the worker's admin-given
 providers, and the Claude proxy's share items onto these slots and drops
