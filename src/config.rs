@@ -49,6 +49,8 @@ pub struct Config {
     pub schedules: Schedules,
     /// Deleting stopped conversations from Muxscope after a while.
     pub auto_delete: crate::auto_delete::Settings,
+    /// Following up the team updates the worker sends managers.
+    pub teams: crate::relay::Settings,
     pub(crate) harnesses: crate::harnesses::Settings,
     pub(crate) launch: crate::terminal::Settings,
     /// Projects whose agents run in containers.
@@ -279,6 +281,7 @@ impl Default for Config {
             plugins: std::collections::BTreeMap::new(),
             schedules: Schedules::default(),
             auto_delete: crate::auto_delete::Settings::default(),
+            teams: crate::relay::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
             machines: crate::machines::Settings::default(),
@@ -373,6 +376,7 @@ impl Config {
         crate::plugins::validate(&config)?;
         crate::terminal::validate(&config.launch)?;
         crate::auto_delete::validate(&config.auto_delete)?;
+        crate::relay::validate(&config.teams)?;
         crate::machines::validate(&config.machines, &config.master.project)?;
         Ok(config)
     }

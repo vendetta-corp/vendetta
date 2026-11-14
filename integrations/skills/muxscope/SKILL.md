@@ -340,6 +340,10 @@ prompt, so you are the owner's news of them:
   owner, rather than flagging every turn.
 - Link each agent and reply you mention (see References). Team updates carry the links.
 - `muxscope agent unmute KEY` lets a member alert the owner itself; `mute` stops it.
+- A team update that starts "Reminder:" lists members whose report, question, or error
+  you were told of and have not acted on since. Act on each now: answer it, send it its
+  next task, or release or delete it. Prompting, answering, renaming, releasing, or
+  deleting a member settles its reminder; reading its reply alone does not.
 - Keep the work moving; the owner must never have to ask what happened. On each team
   update, check `muxscope agent team` and read every member's latest full reply
   (`transcript`), not the excerpt and not only the member that reported. A member

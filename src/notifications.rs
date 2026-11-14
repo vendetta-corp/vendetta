@@ -744,6 +744,8 @@ fn reload(
     if plan.harnesses {
         crate::harnesses::configure(&new.config.harnesses);
     }
+    // Cheap, and read as each reminder is set or due.
+    crate::relay::configure(&new.config.teams);
     if plan.launch {
         crate::terminal::configure(&new.config.launch);
     }

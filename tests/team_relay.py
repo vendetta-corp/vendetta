@@ -9,8 +9,10 @@ owner. The manager's turn a notice starts is quiet unless it flags it, and a
 turn the owner starts is not. The CLI prints each agent's and reply's link, and `muxscope open LINK`
 switches an owned tmux client to the agent. Nested: a muted sub-manager's member
 reaches the sub-manager only; the sub-manager's quiet turn reaches nobody, and
-its flagged turn reaches the manager above it. Every agent is a harmless fixture
-that logs its input."""
+its flagged turn reaches the manager above it. With a short `[teams] remind_after`
+applied by a config reload, a manager that does not act on a member's finished
+turn is reminded of it once, and one that acts is not. Every agent is a harmless
+fixture that logs its input."""
 import fcntl
 import hashlib
 import json
@@ -500,6 +502,52 @@ def main():
                                 'The owner did not get the event both managers refused', timeout=45)
             assert len(fallback) == 1, fallback
             print('PASS the owner gets a member\'s event only when none of its managers takes it')
+
+            # A short [teams] remind_after, applied by a config reload: a manager that has
+            # not acted on a member's finished turn is reminded of it once; one that acted is not.
+            # The owned worker runs its own config file, which it watches.
+            worker_config = Path(tmux_control.TMUX_HOSTS[tmux_control.state_of(env)][1]) / 'worker.toml'
+            with worker_config.open('a') as stream:
+                stream.write('\n[teams]\nremind_after = "3s"\n')
+            reloaded = subprocess.run([str(BINARY), '--config', str(worker_config), 'config', 'reload'],
+                                      env=env, capture_output=True, text=True, timeout=30)
+            assert reloaded.returncode == 0, reloaded.stderr
+            assert 'teams' in reloaded.stdout or 'unchanged' in reloaded.stdout.lower(), reloaded.stdout
+            for name in ('manager', 'co'):
+                set_state(name, state='idle', question_pending=False, detail='Done')
+                wait_for(lambda name=name: state_of(name) == 'idle', f'{name} did not settle')
+
+            def finish(text):
+                set_state('finisher', state='running', detail='Working')
+                wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+                time.sleep(1.5)
+                reply('finisher', text)
+                set_state('finisher', state='idle', detail='Done')
+
+            reminded = 'Reminder: you have not acted on these members since their team update.'
+            before = typed(manager_pane)
+            finish('RELAY_REMIND_ME')
+            wait_for(lambda: 'RELAY_REMIND_ME' in typed(manager_pane)[len(before):],
+                     'The manager got no notice to be reminded of', timeout=40)
+            update = wait_for(lambda: reminded in typed(manager_pane)[len(before):]
+                              and typed(manager_pane)[len(before):],
+                              'The manager was not reminded of what it did not act on', timeout=30)
+            assert f'[reply]({link(key["finisher"], "RELAY_REMIND_ME")})' in update.split(reminded, 1)[1], update
+            time.sleep(8)
+            assert typed(manager_pane)[len(before):].count(reminded) == 1, \
+                f'Reminded more than once:\n{typed(manager_pane)[len(before):]}'
+            print('PASS a manager that does not act on a member\'s finished turn is reminded once')
+
+            before = typed(manager_pane)
+            finish('RELAY_ACTED_ON')
+            wait_for(lambda: 'RELAY_ACTED_ON' in typed(manager_pane)[len(before):],
+                     'The manager got no notice to act on', timeout=40)
+            sent = run_as_manager('send', key['finisher'], 'RELAY_NEXT_TASK from the manager')
+            assert sent['submitted'] is True, sent
+            time.sleep(10)
+            assert reminded not in typed(manager_pane)[len(before):], \
+                f'Reminded though it acted:\n{typed(manager_pane)[len(before):]}'
+            print('PASS a manager that acts on a member\'s finished turn is not reminded of it')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)

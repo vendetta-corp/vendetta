@@ -426,6 +426,7 @@ fn main() -> Result<()> {
     )?;
     harnesses::configure(&config.harnesses);
     terminal::configure(&config.launch);
+    relay::configure(&config.teams);
     if let Some(Action::Page { command }) = cli.command {
         return pages::command(command);
     }
