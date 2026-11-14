@@ -4,7 +4,7 @@
 import { ChevronDown, Search, X } from "lucide-react";
 import { useRef } from "react";
 import { type UiFilter, NO_UI_FILTER, narrows } from "../../kit/ui";
-import { Menu, type MenuItem, ProviderIcon, cx, useMenu } from "../common";
+import { Menu, type MenuItem, ProviderIcon, cx, providerName, useMenu } from "../common";
 import { ProjectSquare } from "./AgentCard";
 
 export interface FacetOption {
@@ -22,6 +22,8 @@ export interface Facet {
 }
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
+/** A project as a node names it: `{name}`, or its name. */
+const projectName = (v: unknown) => (v && typeof v === "object" ? text((v as Record<string, unknown>).name) : text(v));
 
 /** A `filter_bar`'s facets as this client reads them. */
 export function facetsOf(value: unknown): Facet[] {
@@ -29,7 +31,15 @@ export function facetsOf(value: unknown): Facet[] {
   return value.flatMap((f): Facet[] => {
     if (!f || typeof f !== "object" || !text(f.id)) return [];
     const options = (Array.isArray(f.options) ? f.options : []).flatMap((o: Record<string, unknown>): FacetOption[] =>
-      o && typeof o === "object" && text(o.value) ? [{ value: text(o.value), label: text(o.label) || text(o.value), ...(text(o.project) ? { project: text(o.project) } : {}), ...(text(o.provider) ? { provider: text(o.provider) } : {}) }] : [],
+      o && typeof o === "object" && text(o.value) ? [
+            {
+              value: text(o.value),
+              // A provider's option says its name as the app spells it.
+              label: text(o.provider) && (!text(o.label) || text(o.label) === text(o.provider)) ? providerName(text(o.provider)) : text(o.label) || text(o.value),
+              ...(projectName(o.project) ? { project: projectName(o.project) } : {}),
+              ...(text(o.provider) ? { provider: text(o.provider) } : {}),
+            },
+          ] : [],
     );
     return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" ? "chips" : "menu", options }];
   });

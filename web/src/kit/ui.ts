@@ -179,9 +179,7 @@ export interface Visible {
 }
 
 export function visible(page: UiPage, filter: UiFilter): Visible {
-  // A header's `search: true` names its field, not texts to find it by: the kit would hide it while searching.
-  const json = JSON.stringify(page, (key, value) => (key === "search" && value === true ? undefined : value));
-  const read = JSON.parse(kit.uiVisible(json, JSON.stringify(filter))) as { hidden?: string[]; counts?: Record<string, number> };
+  const read = JSON.parse(kit.uiVisible(JSON.stringify(page), JSON.stringify(filter))) as { hidden?: string[]; counts?: Record<string, number> };
   return { hidden: new Set(read.hidden ?? []), counts: read.counts ?? {} };
 }
 

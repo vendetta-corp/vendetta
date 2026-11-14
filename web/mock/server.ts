@@ -22,6 +22,7 @@ import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
+import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
@@ -88,6 +89,7 @@ function reset() {
   Object.assign(todos, structuredClone(INITIAL_TODOS));
   for (const k of Object.keys(startedBy)) delete startedBy[k];
   Object.assign(startedBy, INITIAL_STARTED_BY);
+  resetUi();
   restartLog();
   for (const ws of sockets) ws.close();
 }
@@ -96,6 +98,7 @@ function handle(ws: any, frame: J) {
   if (handlePush(frame, (text) => out(ws, text))) return;
   if (sharing.handle(ws, frame)) return;
   if (connections.handle(ws, frame)) return;
+  if (handleUi(ws, frame)) return;
   switch (frame.type) {
     case "ping":
       return out(ws, JSON.stringify({ type: "pong" }));
@@ -163,6 +166,8 @@ Bun.serve({
       setMasterInHistory(true);
       return new Response("listed");
     }
+    const ui = uiRoute(url);
+    if (ui) return ui;
     const provided = connections.route(url);
     if (provided) return provided;
     const marked = marks.route(url);
@@ -506,7 +511,8 @@ Bun.serve({
           }
           ws.data.authed = true;
           out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
-          return out(ws, JSON.stringify(snapshot()));
+          out(ws, JSON.stringify(snapshot()));
+          return sendUi(ws);
         }
         if (frame.type === "hello" && frame.token === TOKEN) {
           ws.data.authed = true;
@@ -517,9 +523,10 @@ Bun.serve({
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);
             else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
-            return;
+            return sendUi(ws);
           }
-          return out(ws, JSON.stringify(snapshot(new Set(Array.isArray(frame.known) ? frame.known : []))));
+          out(ws, JSON.stringify(snapshot(new Set(Array.isArray(frame.known) ? frame.known : []))));
+          return sendUi(ws);
         }
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();

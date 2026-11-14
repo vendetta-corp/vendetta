@@ -89,7 +89,7 @@ test("says which projects' files need the owner, in the projects view and the ov
   await expect(card.locator(".project-file__state")).toHaveText("Invalid");
   await expect(card.locator(".project-file__error")).toHaveText("agents.cook: unknown key `nmae`");
   await expect(card).toContainText("Nothing changed from it");
-  await open(page, "#/overview");
+  await open(page, "#/p/dashboard/overview");
   const files = page.getByRole("main", { name: "Overview" }).getByRole("list", { name: "Notices" }).locator('a[href^="#/project/"]');
   // shop's and peak-coach's wait for trust, api's and billing's have items to approve, garden's and recipes' do not check.
   await expect(files).toHaveCount(6);
