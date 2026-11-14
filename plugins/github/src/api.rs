@@ -256,6 +256,62 @@ impl Api {
     }
 }
 
+/// A pull request as a change links it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Pull {
+    pub number: u64,
+    pub url: String,
+    /// `open`, `closed`, or `merged`.
+    pub state: &'static str,
+}
+
+/// Whether `text` is a repository's `OWNER/NAME` or a branch name the API may
+/// be asked about as is.
+pub fn plain_name(text: &str, slashes: usize) -> bool {
+    !text.is_empty()
+        && text.len() <= 200
+        && text.matches('/').count() <= slashes
+        && !text.starts_with(['-', '.', '/'])
+        && !text.contains("..")
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/_.-".contains(&byte))
+}
+
+impl Api {
+    /// The newest pull requests from `branch` of `repo` (`OWNER/NAME`).
+    pub fn pulls(&self, token: &str, repo: &str, branch: &str) -> Result<Vec<Pull>> {
+        ensure!(
+            plain_name(repo, 1) && repo.contains('/'),
+            "Not a repository: {repo}"
+        );
+        ensure!(plain_name(branch, 20), "Not a branch: {branch}");
+        let owner = repo.split('/').next().unwrap_or_default();
+        let path = format!("/repos/{repo}/pulls?state=all&per_page=5&head={owner}:{branch}");
+        let value = Self::json(&mut self.get(&path, token)?)?;
+        Ok(value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|pull| {
+                let url = pull["html_url"].as_str()?;
+                (url.starts_with("https://") && url.len() <= 2000).then_some(())?;
+                Some(Pull {
+                    number: pull["number"].as_u64()?,
+                    url: url.to_owned(),
+                    state: if !pull["merged_at"].is_null() {
+                        "merged"
+                    } else if pull["state"] == "open" {
+                        "open"
+                    } else {
+                        "closed"
+                    },
+                })
+            })
+            .collect())
+    }
+}
+
 /// `2026-11-10T12:00:00Z` as milliseconds.
 fn parse_time(text: &str) -> Option<u64> {
     let (date, time) = text.trim_end_matches('Z').split_once('T')?;
@@ -277,6 +333,17 @@ fn parse_time(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pull_lookups_name_only_plain_repos_and_branches() {
+        assert!(plain_name("me/app", 1));
+        assert!(plain_name("feature/retry-2", 20));
+        assert!(!plain_name("me/app/x", 1));
+        assert!(!plain_name("../x", 20));
+        assert!(!plain_name("a b", 20));
+        assert!(!plain_name("a&state=x", 20));
+        assert!(!plain_name("-x", 20));
+    }
 
     #[test]
     fn times_and_bases() {

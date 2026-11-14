@@ -37,6 +37,8 @@ const HELD: usize = 32;
 /// Revisions whose files stay read.
 const RENDERED: usize = 24;
 const HISTORY: usize = 60;
+/// How often an open change's pull request is looked up again.
+const PULLS: Duration = Duration::from_secs(600);
 const PLUGIN: &str = "diff";
 
 #[derive(Parser)]
@@ -524,6 +526,74 @@ impl Plugin {
             self.save()?;
         }
         Ok(added)
+    }
+
+    /// Looks up open changes' pull requests on GitHub, through the github
+    /// plugin, once their branch is on the remote. Whether any changed.
+    fn check_pulls(&mut self, force: bool) -> bool {
+        let now = now_ms();
+        let due: Vec<(String, String, String)> = self
+            .store
+            .changes
+            .values()
+            .filter(|c| c.state == State::Open)
+            .filter(|c| {
+                force
+                    || c.pr
+                        .as_ref()
+                        .is_none_or(|pr| now - pr.checked_ms >= PULLS.as_millis() as i64)
+            })
+            .filter_map(|c| {
+                let base = git::web_base(c.repo.remote.as_deref()?)?;
+                let repo = base.strip_prefix("https://github.com/")?.to_owned();
+                let branch = c.branch.clone()?;
+                let mirror = self.mirrors.get(&c.repo.common)?;
+                mirror
+                    .resolve(&format!("refs/remotes/origin/{branch}"))
+                    .map(|_| (c.id.clone(), repo, branch))
+            })
+            .collect();
+        let mut changed = false;
+        for (id, repo, branch) in due {
+            let Ok(found) = self.client.call_timeout(
+                "provider_call",
+                json!({"provider": "github", "action": "pulls", "args": {"repo": repo, "branch": branch}}),
+                Duration::from_secs(15),
+            ) else {
+                continue;
+            };
+            let Some(pull) = found["pulls"].as_array().and_then(|pulls| pulls.first()) else {
+                continue;
+            };
+            let pr = store::Pr {
+                url: pull["url"].as_str().unwrap_or_default().to_owned(),
+                number: pull["number"].as_u64().unwrap_or(0),
+                state: pull["state"].as_str().unwrap_or_default().to_owned(),
+                checked_ms: now,
+            };
+            let change = self.store.changes.get_mut(&id).expect("listed");
+            if change
+                .pr
+                .as_ref()
+                .is_none_or(|old| old.url != pr.url || old.state != pr.state)
+            {
+                changed = true;
+            }
+            if pr.state == "merged" && change.state == State::Open {
+                change.state = State::Merged;
+                change.merged = Some(store::Merged {
+                    how: "pr".into(),
+                    at_ms: now,
+                    landed: change.latest().map_or(0, |r| r.commits.len() as u32),
+                });
+                changed = true;
+            }
+            change.pr = Some(pr);
+        }
+        if changed {
+            let _ = self.save();
+        }
+        changed
     }
 
     /// The threads of a change on revision `n`.
@@ -1135,6 +1205,7 @@ fn run() -> Result<()> {
         if checked.elapsed() >= RECHECK {
             checked = Instant::now();
             dirty |= plugin.recheck();
+            dirty |= plugin.check_pulls(false);
         }
         if dirty {
             dirty = false;
