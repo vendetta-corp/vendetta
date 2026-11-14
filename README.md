@@ -257,7 +257,7 @@ There is no App Store build of the iPhone app yet;
 ## Safety
 
 - **Approvals are yours alone.** A Claude Code session's permission dialog shows Allow
-  and Deny in the iPhone and web apps, and you answer it there or at the terminal.
+  once and Deny in the iPhone and web apps, and you answer it there or at the terminal.
   Telegram, Discord, agents, the Master, and schedules never answer one.
 - **Agents Muxscope starts run in YOLO mode by default.** Tools are auto-approved, and
   Codex runs without its sandbox. Use it only in projects you trust, or
@@ -313,8 +313,8 @@ Its integration isn't loaded. Install it, and restart the agent or trust its hoo
 [Provider integrations](docs/install.md#provider-integrations)
 
 **Can I approve a tool call from my phone?**
-For Claude Code, yes, in the iPhone or web app: the chat shows the call with Allow and
-Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the
+For Claude Code, yes, in the iPhone or web app: the chat shows a card with the command
+or edit and why Claude asks, with Allow once and Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the
 chooser can reach over SSH.
 
 **Does a Master agent have to run?**
