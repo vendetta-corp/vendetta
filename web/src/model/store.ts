@@ -303,7 +303,6 @@ export class AppStore {
   historyError?: string;
   historyLoading = false;
   overview?: Overview;
-  overviewError?: string;
   /** Every project's muxscope.toml, as the server last listed or pushed them. */
   projectFiles?: ProjectFile[];
   /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */

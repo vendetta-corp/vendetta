@@ -115,9 +115,6 @@ export class AgentsSlice {
             const live = [...overview.attention, ...overview.running, ...overview.ready];
             this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
           }
-          this.overviewError = overview ? undefined : "The server sent an overview this client cannot read";
-        } else {
-          this.overviewError = outcome.message;
         }
         this.changed();
       } while (this.overviewStale);
@@ -126,7 +123,7 @@ export class AgentsSlice {
     return this.overviewRead;
   }
 
-  /** The lists' project colours are the overview's: they read it at most once a minute unless the overview shows and reads it. */
+  /** The lists' project colours are the overview's: they read it at most once a minute. */
   readColors(this: AppStore): void {
     if (this.link.kind !== "online" || this.overviewRead || Date.now() - this.overviewAt < 60_000) return;
     void this.refreshOverview();
