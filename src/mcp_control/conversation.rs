@@ -23,6 +23,7 @@ pub(super) const METHODS: &[Method] = &[
     ("interrupt_agent", interrupt_agent),
     ("record_prompt", record_prompt),
     ("notify_reply", notify_reply),
+    ("caller_identity", caller_identity),
 ];
 
 /// What chats and the apps read beside the agent calls.
@@ -502,6 +503,20 @@ fn record_prompt(control: &mut Control, _name: &str, arguments: Value) -> Result
         chrono::Utc::now().timestamp_millis(),
     );
     Ok(json!({ "prompt": id }))
+}
+
+/// Who is calling, as a plugin command's plugin is told: the nearest agent
+/// among the caller's ancestors, its working directory, and whether it is
+/// the owner (a supervised plugin, the chooser, or no agent's process).
+fn caller_identity(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    let owner = control.is_owner();
+    let agent = if owner { None } else { control.launcher() };
+    let cwd = control
+        .peer
+        .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
+        .map(|path| path.display().to_string());
+    Ok(json!({"conversation_key": agent, "cwd": cwd, "owner": owner || agent.is_none()}))
 }
 
 /// A manager's quiet turn, the calling agent's, needs the owner after all.
