@@ -91,9 +91,17 @@ function command(ws: any, topic: string | null, text: string) {
   return undefined;
 }
 
-/** The server's references block for the mentions the text still names. */
-function withReferences(text: string, mentions: J[]): string {
+/** Whether the text names `@Photo N` whole: `@Photo 1` is not in `@Photo 10`. */
+const namesPhoto = (text: string, number: number) => new RegExp(`@Photo ${number}(?!\\d)`).test(text);
+
+/** The server's references block for the mentions the text still names; `photo` names the message's own Nth attachment, a photo. */
+function withReferences(text: string, mentions: J[], attachments: J[] = []): string {
   const lines = mentions.flatMap((m) => {
+    if (m.kind === "photo") {
+      const number = Number(m.id);
+      if (attachments[number - 1]?.kind !== "photo" || !namesPhoto(text, number)) return [];
+      return [`- @Photo ${number}: ${attachments.length > 1 ? `album member ${number}, a photo attached to this message` : "the photo attached to this message"}`];
+    }
     const name = m.kind === "agent" ? topics[m.id]?.title : tasks.find((t) => t.id === m.id)?.title;
     if (!name || !text.includes(`@${name}`)) return [];
     if (m.kind === "task") {
@@ -137,7 +145,7 @@ export function handleSend(ws: any, frame: J) {
     from: "owner",
     ts: Date.now(),
     kind,
-    text: withReferences(frame.text ?? "", frame.mentions ?? []),
+    text: withReferences(frame.text ?? "", frame.mentions ?? [], frame.attachments ?? []),
     format: "plain",
     client_id: frame.client_id,
     reply_to: frame.reply_to,

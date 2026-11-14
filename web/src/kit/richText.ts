@@ -165,8 +165,14 @@ export const roundTrip = (markdown: string) => writeMarkdown(parseMarkdown(markd
 
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+/** A message's own photo as the text names it, `@Photo N`: a chip in the editor, read back as its text. */
+const PHOTO_REF = /(?<![\w@])@Photo [1-9]\d*(?!\d)/g;
+
+export const photoChip = (name: string) => `<span class="photo-ref" contenteditable="false">${escape(name)}</span>`;
+
 function runHtml(run: Run): string {
   let html = escape(run.text);
+  if (!run.href && !run.marks.includes("code")) html = html.replace(PHOTO_REF, photoChip);
   if (run.marks.includes("code")) html = `<code>${html}</code>`;
   if (run.marks.includes("s")) html = `<s>${html}</s>`;
   if (run.marks.includes("i")) html = `<em>${html}</em>`;

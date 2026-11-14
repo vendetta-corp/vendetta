@@ -74,3 +74,50 @@ test("removing a draft's last attachment forgets it", async ({ page }) => {
   await expect(tray(page)).toHaveCount(0);
   await expect(page.locator(".sidebar .row__draft")).toHaveCount(0);
 });
+
+test("@ lists the message's own photos first, as chips that send their references", async ({ page }) => {
+  const frames = sentFrames(page, ["send"]);
+  await open(page, "#/topic/t5");
+  const field = page.getByLabel("Message", { exact: true });
+  await files(page).setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+  await library(page).setInputFiles({ name: "a.png", mimeType: "image/png", buffer: await png(page, 40, 30) });
+  await library(page).setInputFiles({ name: "b.png", mimeType: "image/png", buffer: await png(page, 30, 40) });
+  await expect(tray(page)).toHaveCount(3);
+  // A photo is named by its place among all the attachments: the file is the first.
+  await field.pressSequentially("Circle @");
+  const options = page.getByRole("listbox", { name: "Mention" }).getByRole("option");
+  await expect(options.nth(0)).toHaveText("Photo 2");
+  await expect(options.nth(1)).toHaveText("Photo 3");
+  await expect(options.nth(0).locator("img.mention__thumb")).toBeVisible();
+  await expect(options.nth(2)).not.toHaveText(/^Photo/);
+  await options.nth(1).click();
+  const chips = field.locator(".photo-ref");
+  await expect(chips).toHaveText(["@Photo 3"]);
+  await field.pressSequentially("and @pho");
+  await field.press("Enter");
+  await expect(chips).toHaveText(["@Photo 3", "@Photo 2"]);
+  // Backspace takes a chip whole.
+  await field.press("Backspace");
+  await field.press("Backspace");
+  await expect(chips).toHaveText(["@Photo 3"]);
+  await expect(field).toHaveText("Circle @Photo 3 and ");
+  await field.pressSequentially("not the rest");
+  // Removing the file moves the photos down, and their names with them.
+  await page.getByRole("button", { name: "Remove notes.txt" }).click();
+  await expect(tray(page)).toHaveCount(2);
+  await expect(field).toHaveText("Circle @Photo 2 and not the rest");
+  await expect(chips).toHaveText(["@Photo 2"]);
+  await field.press("Enter");
+  await expect.poll(() => frames.length).toBe(1);
+  expect(frames[0]).toMatchObject({ text: "Circle @Photo 2 and not the rest", mentions: [{ kind: "photo", id: "2" }] });
+  // The sent message shows the name as a chip, which opens that photo.
+  const sent = page.locator(".message--owner").last();
+  const chip = sent.getByRole("button", { name: "@Photo 2" });
+  await expect(chip).toBeVisible();
+  await expect(sent).not.toContainText("Muxscope references");
+  await chip.click();
+  const viewer = page.getByRole("dialog", { name: "Photos and videos" });
+  await expect(viewer).toBeVisible();
+  const shown = viewer.locator(".viewer__page:not([aria-hidden=true]) img");
+  await expect.poll(() => shown.evaluate((img: HTMLImageElement) => `${img.naturalWidth}x${img.naturalHeight}`)).toBe("30x40");
+});

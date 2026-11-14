@@ -4,7 +4,8 @@ import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
-import type { ViewerItem } from "../model/viewer";
+import { photoLink } from "../kit/mentions";
+import { type ViewerItem, openMedia } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
@@ -521,6 +522,16 @@ export const MessageRow = memo(function MessageRow({
   const markable = message.blobs.find((b) => markableItems(message.topic, b.id))?.id;
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
+    // `@Photo N` is the message's own Nth attachment: the viewer opens on it.
+    const photo = photoLink(href);
+    if (photo !== undefined) {
+      const blob = message.blobs[photo - 1];
+      if (blob && isVisual(blob)) {
+        const items = gallery.some((i) => i.id === blob.id) ? gallery : message.blobs.filter(isVisual).map((b) => ({ id: b.id, blob: b, message: message.id, topic: message.topic }));
+        openMedia({ items, start: blob.id });
+      }
+      return true;
+    }
     // A reference opens the chat or reply it names, here, as does this client's own link to one.
     if (isReference(href)) {
       store.openReference(href, message.refs);
