@@ -6,7 +6,7 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
 
 - `src/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, what the admin gives a person published as the worker's own `connections` UI, people's summaries for the admin (read from their `connections` pages), and `muxscope providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
 - `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the Claude proxy serves the admin's git login.
-- `src/peers/`: people and shares on this computer: `identity.rs`
+- `src/peers/`: people and shares on this computer: `notes.rs` (notes between the people of a shared chat), `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
@@ -82,6 +82,13 @@ These rules are the owner's: change them only when asked, and add new ones here,
   connected devices with a `features` event, so it comes whichever worker started first and goes
   when the admin stops giving it, with no restart. The speech plugin, which holds the
   credentials, serves the calls.
+
+- Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
+  person of it is a note for the chat's people and never reaches the agent, its transcript,
+  or its machine. They are the one kind of message Muxscope keeps: the sharer's worker
+  holds each chat's (`src/peers/notes.rs`, `person-notes/`, 0600, the newest 200, never
+  logged) and removes them with the chat; only supervised plugins and a link's person,
+  as its socket names them, read or write them. A mention of oneself does nothing.
 
 ## Validation
 

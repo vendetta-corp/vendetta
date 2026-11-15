@@ -822,6 +822,32 @@ A page a shared reply links is copied here as `PERSON--MACHINE--PAGE`, its state
 person's own; its images come inline, kept in this person's media store. A shared chat
 alerts this person's devices as their own chats do, with their own mutes.
 
+### Notes between people
+
+In a shared chat (`shared` or `shares` on its topic), `@` lists the chat's other people
+first, then what it lists elsewhere. A message that names any of them with `@Name` (the
+kit's `people_named`, display names, longest first) is a note: it goes to the people of
+the chat, never the agent, and the composer says so while it does ("Only people see
+this; the agent won't."). A note carries no attachments, marks, or reply.
+
+`notes {request, action, args}` replies `notes_result` the same way as `shares`:
+
+- `people {topic}` → `{topic, people: [{name, display_name}]}`: who else sees the chat,
+  this person left out. `not_shared` for a chat no one else sees.
+- `add {topic, text, mentions: [name]}` → `{topic}`: the note is written at the chat's
+  sharer and arrives as a `message` like any other. `not_in_chat` when a mentioned
+  person no longer sees it.
+
+A note is a `message` `from` `owner` with `note` `{by, mentions}`, each
+`{name, display_name, me?}`, `me` on this person. It has no delivery, receipt, or
+Resend, and is not among the owner's own messages; clients draw it as a card between
+people, headed by the kit's `note_heading` ("Ana to you"). Notes written before the plugin
+started come as `history`, and a note keeps one content key (`note:ID`). A note that
+mentions this person, by someone else, pushes to their devices with the chat's title and
+"NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
+device shows the chat, never in a muted chat. Telegram and Discord post a note written
+while they run as one plain message.
+
 ### Providers
 
 What a person connects is plugin UI ([Plugin UI](#plugin-ui), [slots](dev/plugin-ui-providers.md)):

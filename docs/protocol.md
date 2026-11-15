@@ -76,6 +76,7 @@ connections always scan afresh.
 | `claude_login` | The Claude proxy reported; reread `claude_login`. |
 | `expose` | What is [exposed](#tailscale) changed; the plugin that exposes rereads `expose_targets`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
+| `person_notes {conversation_key}` | Topic `transcripts`: a [note between people](#notes-between-people) of that shared chat was written or removed; reread `person_notes`. |
 | `choosers` | A full chooser opened or closed; reread [`window_viewports`](#desktop). |
 | `focus_master {pid}` | Topic `choosers`: the chooser of process `pid` selects the Master, as the Master key pressed where it shows asks. |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
@@ -586,6 +587,8 @@ only these, with the caller's shares applied:
   was given; `create_agent {project, provider?, name?, model?, effort?}` in a project
   shared with it;
 - `leave_share {id}`;
+- `chat_people`, `person_notes`, and `add_person_note` for a conversation shared with it
+  ([Notes between people](#notes-between-people)), the note written as the caller;
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this person's app),
   `jobs {}`, and the [container project](#container-projects) methods; to the
@@ -599,6 +602,21 @@ Everything a link says is untrusted input, as a machine's is: keys wrapped with 
 link's person, sizes bounded, events only rereads. A request written when a link ends is
 uncertain: the worker ends its caller's connection unanswered, as for a machine, and
 never repeats it.
+
+### Notes between people
+
+A message in a shared chat that mentions a person of it is a note for the chat's people,
+never the agent: no prompt, transcript, or machine carries it. The sharer's worker keeps
+each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
+folder (0600), never logged, and removes them with the chat. Only supervised plugins call
+these; a peer conversation's go to its sharer, the note written as the person the link's
+socket names.
+
+| Method | Result |
+|---|---|
+| `chat_people {conversation_key}` | `{people: [{name, display_name}]}`: the sharer, then each person the project is shared with. `not_shared` for a chat no one else sees. |
+| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name}, text, mentions: [{name, display_name}]}]}`, oldest first; `id` increases. |
+| `add_person_note {conversation_key, text, mentions: [name]}` | `{note}`, by this worker's person. Refuses, keeping nothing, without a mention, a mention not of the chat (`not_in_chat`), empty or too long text. |
 
 ### Services for people
 
