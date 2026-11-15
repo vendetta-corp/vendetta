@@ -1,7 +1,9 @@
-// Providers against the mock's made-up ones (mock/providers.ts): Settings →
-// Connections walks each flow from data alone, New project lists a connected
-// provider's project source, and People shows what the admin gives as switches
-// and a person's own providers as a line. PROVIDER_SHOTS names a folder for pictures.
+// Providers as plugins publish them, against the mock's made-up ones
+// (mock/providers.ts): Settings → Connections draws each `connections` page's
+// `provider` node and walks each flow from data alone, New project lists a
+// `new_project` source's items, and People shows what the admin gives as
+// switches and a person's own providers as a line. PROVIDER_SHOTS names a
+// folder for pictures.
 import { type Page, expect, test } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -105,21 +107,25 @@ test.describe("connections", () => {
     await expect(vault.getByLabel("Access token")).toHaveCount(0);
   });
 
-  test("yours, then From the admin with its note; a failed list says why, and Try again reads it", async ({ page }) => {
+  test("yours, then From the admin with its note, each page by its contribution's order", async ({ page }) => {
     await open(page);
     const panel = connections(page);
     await expect(panel.getByRole("heading", { name: "Yours" })).toBeVisible();
     await expect(panel.getByRole("heading", { name: "From the admin" })).toBeVisible();
     await expect(panel.getByText("The admin gives these; they turn them on or off for you.")).toBeVisible();
-    const headings = await panel.locator(".provider-section, .provider strong").allTextContents();
-    expect(headings.indexOf("From the admin")).toBeLessThan(headings.indexOf("Shared models"));
-    expect(headings.indexOf("Acme Code")).toBeLessThan(headings.indexOf("From the admin"));
-    await fetch(`${MOCK}/providers/failList?on`);
-    await page.reload();
-    await expect(connections(page).getByRole("alert")).toHaveText("Muxscope could not list the connections.");
-    await fetch(`${MOCK}/providers/failList`);
-    await connections(page).getByRole("button", { name: "Try again" }).click();
-    await expect(provider(page, "Acme Code")).toBeVisible();
+    await expect(panel.locator(".provider-section, .provider > .setting:first-child strong")).toHaveText(["Yours", "Acme Code", "Vault", "Weather", "Lab", "From the admin", "Shared models", "Tools from Georgi"]);
+  });
+
+  test("each connection's page is open while Connections shows, and closed when it goes", async ({ page }) => {
+    const sent: Record<string, string>[] = [];
+    page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(JSON.parse(f.payload))));
+    await open(page);
+    await expect(provider(page, "Lab")).toBeVisible();
+    const pages = (type: string) => sent.filter((f) => f.type === type).map((f) => `${f.plugin}/${f.page}`);
+    expect(pages("ui_open")).toEqual(expect.arrayContaining(["acme/acme", "vault/vault", "weather/weather", "lab/lab", "muxscope/models", "muxscope/given-tools"]));
+    expect(pages("ui_close")).toEqual([]);
+    await page.goto("/#/people");
+    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "muxscope/given-tools", "muxscope/models", "vault/vault", "weather/weather"]);
   });
 
   test("Simple shows Connections too, without descriptions", async ({ page }) => {
@@ -128,10 +134,25 @@ test.describe("connections", () => {
     await expect(connections(page).getByText("Your Acme Code account, for your projects")).toHaveCount(0);
   });
 
-  test("a server without the layer shows no Connections", async ({ page }) => {
-    await open(page, "#/settings", ["/features?providers=off"]);
-    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-    await expect(connections(page)).toHaveCount(0);
+  test("with nothing to connect, Connections says so", async ({ page }) => {
+    await open(page, "#/settings", ["/providers/none"]);
+    await expect(connections(page).getByText("Nothing to connect here yet.", { exact: false })).toBeVisible();
+    await expect(connections(page).locator(".provider")).toHaveCount(0);
+    await fetch(`${MOCK}/providers/none?off`);
+    await expect(provider(page, "Acme Code")).toBeVisible();
+  });
+
+  test("each button calls its node's action by index, the secret as context", async ({ page }) => {
+    await open(page);
+    await provider(page, "Vault").getByRole("button", { name: "Connect" }).click();
+    await provider(page, "Vault").getByLabel("Access token").fill("vlt_good");
+    await provider(page, "Vault").getByRole("button", { name: "Submit" }).click();
+    await expect(provider(page, "Vault").getByText("Connected as ops-bot")).toBeVisible();
+    const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as Record<string, unknown>[];
+    expect(actions).toEqual([
+      { plugin: "vault", page: "vault", node: "provider", item: 0 },
+      { plugin: "vault", page: "vault", node: "provider", item: 1, context: { secret: "vlt_good" } },
+    ]);
   });
 });
 
@@ -163,13 +184,13 @@ test.describe("project sources", () => {
       await expect(dialog(page).locator(".job")).toBeVisible();
       const create = sent.map((s) => JSON.parse(s)).find((f) => f.type === "projects" && f.action === "create");
       expect(create?.args).toEqual({ from: { clone: "https://code.acme.test/acme/rockets.git" } });
-      const searched = sent.map((s) => JSON.parse(s)).filter((f) => f.type === "providers" && f.action === "call" && f.args.action === "list");
-      expect(searched.map((f) => f.args.args.query)).toContain("wile");
-      expect(searched.every((f) => f.args.provider === "acme" && f.args.args.offer === "project_source")).toBe(true);
+      const searched = sent.map((s) => JSON.parse(s)).filter((f) => f.type === "ui_action");
+      expect(searched.map((f) => f.context?.query)).toContain("wile");
+      expect(searched.every((f) => f.plugin === "acme" && f.node === "acme-source" && f.page === undefined && f.item === undefined)).toBe(true);
     });
   }
 
-  test("a provider not connected offers no source", async ({ page }) => {
+  test("no new_project contribution, no source", async ({ page }) => {
     await open(page, "#/", ["/sharing?on"]);
     await page.locator(".sidebar").getByRole("button", { name: "More" }).first().click();
     await page.getByRole("menuitem", { name: "New project" }).click();

@@ -75,7 +75,6 @@ const TOOLS: J[] = [
   { kind: "skill", name: "telescopes", description: "Grinds lenses", state: "ok", status: "polishing", detail: "Being copied again" },
   { kind: "skill", name: "typesetting", description: "Sets pages in lead", state: "ok", extra: ["levitate"] },
 ];
-const TOOLS_PROVIDER = "toolbox";
 const OWN_MACHINES = "_machines";
 const toolId = (t: J) => `${t.kind}:${t.name}`;
 
@@ -91,13 +90,33 @@ function initialPicks(): J {
   };
 }
 
-/** The provider the admin's People screen shows for a person (or their own machines), as the worker builds it. */
-function toolsProvider(picks: J, person: string): J {
+const KIND_TITLE: Record<string, string> = { mcp: "MCP server", skill: "Skill" };
+const STATUS_WORDS: Record<string, string> = { shared: "On", off: "Off", own: "Theirs wins", unavailable: "Unavailable" };
+const RELOAD_NOTE = "Each reloads once idle; nothing working, asking, or waiting for approval is interrupted.";
+
+/** A reload's answer in one line, as the picker's plugin words it: "1 reloaded · 3 reload when idle". */
+function reloadLine(sessions: J[]): string {
+  if (!sessions.length) return "No running conversations to reload";
+  const reloaded = sessions.filter((s) => s.state === "reloaded").length;
+  const pending = sessions.length - reloaded;
+  return [reloaded ? `${reloaded} reloaded` : "", pending ? `${pending} reload${pending === 1 ? "s" : ""} when idle` : ""].filter(Boolean).join(" · ");
+}
+
+/**
+ * The admin's picker of their tools for a person (or their own machines), as
+ * the shared-tools plugin builds page `share-NAME`: a header with the
+ * picker's status, search, and Reload when it is offered; then a section per
+ * kind with a switch per tool, and Everyone as the row's action.
+ */
+function toolsPage(picks: J, person: string, display: string): J {
   const machines = person === OWN_MACHINES;
+  const their = machines ? "Your container projects’" : "Their";
   const own: string[] = machines ? picks.machines : picks.people[person] ?? [];
   const theirs: string[] = picks.own[person] ?? [];
+  const nodes: Record<string, J> = {};
+  const kinds: Record<string, string[]> = { mcp: [], skill: [] };
   let on = 0;
-  const items = TOOLS.map((t) => {
+  for (const t of TOOLS) {
     const id = toolId(t);
     const everyone = !machines && picks.everyone.includes(id);
     const picked = own.includes(id) || everyone;
@@ -105,34 +124,70 @@ function toolsProvider(picks: J, person: string): J {
     const status = t.status ?? (!available ? "unavailable" : picked && theirs.includes(id) ? "own" : picked ? "shared" : "off");
     if (status === "shared") on += 1;
     const detail = !available ? t.reason : status === "own" ? "They have their own of this name, which wins" : t.detail ?? (t.kind === "mcp" ? "Runs as you: they can use it as you can" : t.description);
-    const actions: string[] = [];
+    const known = STATUS_WORDS[status];
+    const key = `item:${id}`;
+    const share = (yes: boolean, extra: J = {}) => ({ action: "share", args: { name: person, item: id, on: yes, ...extra } });
+    const row: J = {
+      kind: "toggle_row",
+      title: t.name,
+      status: known ?? t.detail ?? "Unavailable",
+      tone: status === "shared" ? "ok" : "muted",
+      ...(known && detail ? { detail } : {}),
+      value: picked,
+      search: [t.name, detail ?? "", KIND_TITLE[t.kind]],
+    };
     if (available || own.includes(id)) {
-      if (everyone) actions.push("unshare_all");
-      else {
-        actions.push(own.includes(id) ? "unshare" : "share");
-        if (!machines && available) actions.push("share_all");
+      row.on = share(!own.includes(id));
+      if (everyone) row.locked = true;
+      // A server turned on reaches running conversations after a reload: asked first.
+      if (!picked && t.reload) {
+        row.ask = {
+          title: `Share ${t.name}`,
+          text: `${their} running conversations get it after a reload. Reload them now?`,
+          note: RELOAD_NOTE,
+          choices: [{ label: "Later", on: share(true) }, { label: "Reload now", style: "primary", on: share(true, { reload: true }) }],
+        };
+      }
+      if (!machines && (available || everyone)) {
+        row.actions = [
+          {
+            label: "Everyone",
+            icon: { symbol: "team" },
+            pressed: everyone,
+            aria: `Share ${t.name} with everyone`,
+            on: { action: "share", args: { item: id, everyone: true, on: !everyone } },
+            ask: everyone
+              ? { title: `Stop sharing ${t.name} with everyone?`, text: "Each person keeps it only where you turned it on for them.", choices: [{ label: "Stop sharing with everyone", style: "primary", on: { action: "share", args: { item: id, everyone: true, on: false } } }] }
+              : { title: `Share ${t.name} with everyone?`, text: "Everyone has it, now and people you add later, until you stop it here.", choices: [{ label: "Share with everyone", style: "primary", on: { action: "share", args: { item: id, everyone: true, on: true } } }] },
+          },
+        ];
       }
     }
-    return { id, title: t.name, subtitle: t.kind === "mcp" ? "MCP server" : "Skill", status, detail, everyone, reload: t.reload === true, actions: [...actions, ...(t.extra ?? [])] };
-  });
+    nodes[key] = row;
+    kinds[t.kind].push(key);
+  }
   const stale = picks.stale[person] ?? 0;
-  let detail = on === 0 ? "Nothing shared. Pick each one to share it" : `${on} shared`;
-  if (stale > 0) detail += ` · ${stale} running conversation${stale === 1 ? "" : "s"} get new tools after a reload`;
-  return {
-    id: TOOLS_PROVIDER,
-    name: "Workshop tools",
-    description: "Yours, one by one: nothing is shared until you pick it",
-    icon: { symbol: "box" },
-    origin: "admin",
-    state: { status: on > 0 ? "shared" : "off", detail },
-    actions: stale > 0 ? ["reload", "teleport"] : ["teleport"],
-    offers: [],
-    items,
-  };
+  let line = on === 0 ? "Nothing shared. Pick each one to share it" : `${on} shared`;
+  if (stale > 0) line += ` · ${stale} running conversation${stale === 1 ? "" : "s"} get new tools after a reload`;
+  nodes.top = { kind: "stack", axis: "column", children: ["head", "groups"] };
+  nodes.head = { kind: "header", title: "Workshop tools", subtitle: `For ${display} · ${line}`, search: true, search_label: "Search Workshop tools", trailing: stale > 0 ? ["reload"] : [] };
+  if (stale > 0) {
+    nodes.reload = {
+      kind: "button",
+      label: "Reload their sessions",
+      icon: { symbol: "list" },
+      on: { action: "reload", args: { name: person } },
+      ask: { title: "Reload their sessions", text: `${their} running conversations get what you share after a reload. Reload them now?`, note: RELOAD_NOTE, cancel: "Later", choices: [{ label: "Reload now", style: "primary", on: { action: "reload", args: { name: person } } }] },
+    };
+  }
+  nodes.groups = { kind: "sections", children: ["group:0", "group:1"] };
+  nodes["group:0"] = { kind: "section", title: KIND_TITLE.mcp, children: kinds.mcp };
+  nodes["group:1"] = { kind: "section", title: KIND_TITLE.skill, children: kinds.skill };
+  return { title: "Workshop tools", root: "top", nodes };
 }
 
 /** An instance as `instances` gives it: what the admin gives as providers with their switch, then their own. */
-function wireInstance(i: J, picks?: J): J {
+function wireInstance(i: J): J {
   const { capabilities: caps, own, ...rest } = structuredClone(i);
   const given = caps.map((c: J) => ({
     id: c.name,
@@ -142,8 +197,7 @@ function wireInstance(i: J, picks?: J): J {
     actions: [c.on ? "unshare" : "share"],
     offers: [],
   }));
-  const tools = picks ? [toolsProvider(picks, i.name)] : [];
-  return { ...rest, providers: [...given, ...tools, ...(own ?? []).map((p: J) => ({ icon: { symbol: "code" }, origin: "own", actions: [], offers: [], ...p }))] };
+  return { ...rest, providers: [...given, ...(own ?? []).map((p: J) => ({ icon: { symbol: "code" }, origin: "own", actions: [], offers: [], ...p }))] };
 }
 
 /** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
@@ -435,7 +489,7 @@ export function createSharing(d: SharingDeps) {
         if (!admin) return fail("admin_only", "Only the admin's devices can do this."), true;
         switch (frame.action) {
           case "instances":
-            return ok({ instances: instances.map((i) => wireInstance(i, picks)), machines_shared: toolsProvider(picks, OWN_MACHINES) }), true;
+            return ok({ instances: instances.map((i) => wireInstance(i)) }), true;
           case "add": {
             const name = String(args.name ?? "");
             if (!/^[a-z][a-z0-9-]{0,30}$/.test(name)) return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter."), true;
@@ -472,7 +526,6 @@ export function createSharing(d: SharingDeps) {
             return ok({ job: job.id }), true;
           }
           case "share": {
-            if (args.item !== undefined && args.item !== null) return shareTool(args, ok, fail), true;
             const instance = instanceOf(String(args.name ?? ""));
             if (!instance) return fail("unknown", "No such person."), true;
             const capability = instance.capabilities.find((c: J) => c.name === args.provider);
@@ -487,11 +540,6 @@ export function createSharing(d: SharingDeps) {
               Object.assign(capability, { on, applied: true });
             });
             return ok({ job: job.id }), true;
-          }
-          case "reload": {
-            const name = String(args.name ?? "");
-            if (name !== OWN_MACHINES && !instanceOf(name)) return fail("unknown", "No such person."), true;
-            return ok(reloadOf(name)), true;
           }
           case "remove_plan": {
             const instance = instanceOf(String(args.name ?? ""));
@@ -778,16 +826,25 @@ export function createSharing(d: SharingDeps) {
     return { name, sessions };
   }
 
-  /** `share` with an `item`: one of the admin's tools on or off for a person, their own machines, or everyone; at once, no job. */
-  function shareTool(args: J, ok: (value?: J) => void, fail: (reason: string, message: string) => void) {
+  /**
+   * The shared-tools plugin's actions, as the worker passes them with the
+   * arguments the page published: `share` one of the admin's tools on or off
+   * for a person, their own machines, or everyone, at once; and `reload`.
+   */
+  function toolsAct(args: J): J {
+    const fail = (message: string) => ({ ok: false, message });
+    const name = String(args.name ?? "");
+    if (args.item === undefined) {
+      if (name !== OWN_MACHINES && !instances.some((i) => i.name === name)) return fail("No such person.");
+      return { ok: true, notice: reloadLine(reloadOf(name).sessions) };
+    }
     const item = String(args.item);
     const tool = TOOLS.find((t) => toolId(t) === item);
-    if (!tool) return fail("invalid", `There is no ${item} to share.`);
-    if (typeof args.on !== "boolean") return fail("invalid", "Missing on");
-    const name = String(args.name ?? "");
+    if (!tool) return fail(`There is no ${item} to share.`);
+    if (typeof args.on !== "boolean") return fail("Missing on");
     const everyone = args.everyone === true;
-    if (!everyone && name !== OWN_MACHINES && !instances.some((i) => i.name === name)) return fail("unknown", "No such person.");
-    if (args.on && tool.state !== "ok") return fail("invalid", `${tool.name} can't be shared: ${tool.reason}`);
+    if (!everyone && name !== OWN_MACHINES && !instances.some((i) => i.name === name)) return fail("No such person.");
+    if (args.on && tool.state !== "ok") return fail(`${tool.name} can't be shared: ${tool.reason}`);
     const list: string[] = everyone ? picks.everyone : name === OWN_MACHINES ? picks.machines : (picks.people[name] ??= []);
     const at = list.indexOf(item);
     if (args.on && at < 0) list.push(item);
@@ -795,11 +852,22 @@ export function createSharing(d: SharingDeps) {
     // A server turned on reaches running conversations only after a reload.
     const reached = everyone ? instances.map((i) => i.name) : [name];
     if (args.on && tool.reload) for (const n of reached) picks.stale[n] = (picks.stale[n] ?? 0) + 2;
-    const result: J = { item, on: args.on };
-    if (args.reload === true) result.reloads = reached.map(reloadOf);
+    const reloads = args.reload === true ? reached.map(reloadOf) : [];
     d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
-    ok(result);
+    return { ok: true, ...(reloads.length ? { notice: reloadLine(reloads.flatMap((r) => r.sessions)) } : {}) };
   }
+
+  /** The tools picker for a person (or `_machines`), as the shared-tools plugin publishes it; nothing for no such person. */
+  const tools = {
+    admin: () => on && d.features.admin === true,
+    page: (person: string) => {
+      if (!on) return undefined;
+      if (person === OWN_MACHINES) return toolsPage(picks, person, "your container projects");
+      const instance = instances.find((i) => i.name === person);
+      return instance ? toolsPage(picks, person, instance.display_name) : undefined;
+    },
+    act: toolsAct,
+  };
 
   /** Answers `/sharing…`; undefined for any other path. `reset` restores every fixture. */
   function route(url: URL, reset: () => void): Response | undefined {
@@ -865,7 +933,7 @@ export function createSharing(d: SharingDeps) {
     before = undefined;
   }
 
-  return { off, install, installEmpty, adopt, topicFields, refusal, agentsRefusal, handle, route, isShared: (topic: string) => on && !!sharedTopics[topic] };
+  return { off, install, installEmpty, adopt, topicFields, refusal, agentsRefusal, handle, route, tools, isShared: (topic: string) => on && !!sharedTopics[topic] };
 }
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;

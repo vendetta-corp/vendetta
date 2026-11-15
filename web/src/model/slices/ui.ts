@@ -3,7 +3,18 @@
 // (docs/dev/plugin-ui.md, "Messaging and the app").
 
 import { type UiContribution, type UiOn, type UiPage, type UiPatch, applyPatch, follows, parseContributions, parsePage } from "../../kit/ui";
-import type { AppStore, Route } from "../store";
+import type { AppStore, RequestOutcome, Route } from "../store";
+
+/** What names a plugin action beyond its node: the page it is on, one of its `actions`, one of its `ask`'s choices, and the caller's context. */
+export interface UiCall {
+  page?: string;
+  item?: number;
+  choice?: number;
+  context?: Record<string, unknown>;
+}
+
+/** Names a running plugin action, so what started it waits. */
+export const uiBusyKey = (plugin: string, node: string, call: Pick<UiCall, "page" | "item"> = {}) => `${plugin}/${call.page ?? ""}/${node}/${call.item ?? ""}`;
 
 /** A plugin page as this device holds it: asked for, drawn, or gone. */
 export interface UiHeld {
@@ -139,13 +150,34 @@ export class UiSlice {
 
   /**
    * Calls a plugin's action through a contribution (by id) or a page's node
-   * (by key); shows what its reply says and follows its `on`.
+   * (by key), its `item` (one of the node's `actions`) and `choice` (one of
+   * its `ask`'s); shows what its reply says and follows its `on`. A refusal is
+   * toasted unless `inline`, where the caller shows it. Busy under
+   * `uiBusyKey` while it runs.
    */
-  async uiAction(this: AppStore, plugin: string, node: string, options: { page?: string; item?: number; context?: Record<string, unknown> } = {}): Promise<boolean> {
-    const outcome = await this.request({ type: "ui_action", plugin, ...(options.page ? { page: options.page } : {}), node, ...(options.item !== undefined ? { item: options.item } : {}), ...(options.context ? { context: options.context } : {}) }, 15);
+  async uiAction(this: AppStore, plugin: string, node: string, options: UiCall & { inline?: boolean; timeout?: number } = {}): Promise<RequestOutcome> {
+    const busy = uiBusyKey(plugin, node, options);
+    this.uiBusy = new Set(this.uiBusy).add(busy);
+    this.changed();
+    const outcome = await this.request(
+      {
+        type: "ui_action",
+        plugin,
+        ...(options.page ? { page: options.page } : {}),
+        node,
+        ...(options.item !== undefined ? { item: options.item } : {}),
+        ...(options.choice !== undefined ? { choice: options.choice } : {}),
+        ...(options.context ? { context: options.context } : {}),
+      },
+      options.timeout ?? 15,
+    );
+    const left = new Set(this.uiBusy);
+    left.delete(busy);
+    this.uiBusy = left;
+    this.changed();
     if (outcome.kind !== "done") {
-      this.showToast(outcome.message, true);
-      return false;
+      if (!options.inline) this.showToast(outcome.kind === "uncertain" ? `${outcome.message} It may or may not have happened; look before trying again.` : outcome.message, true);
+      return outcome;
     }
     const reply = (outcome.value ?? {}) as { notice?: unknown; on?: unknown };
     if (typeof reply.notice === "string" && reply.notice) this.showToast(reply.notice);
@@ -153,6 +185,6 @@ export class UiSlice {
     const target = on ? targetOf(plugin, on) : undefined;
     if (target?.kind === "route") this.show(target.route);
     else if (target?.kind === "terminal") this.inspect(target.topic);
-    return true;
+    return outcome;
   }
 }

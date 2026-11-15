@@ -86,6 +86,8 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
   "diff_file",
   "diff_hunk",
   "thread",
+  "provider",
+  "toggle_row",
 ]);
 
 /** The app pages a `navigate` names. */
@@ -240,6 +242,50 @@ export function needsUpdate(page: UiPage): boolean {
     return keys.some(walk);
   };
   return walk(page.root);
+}
+
+/** A choice of an `ask`, with its index in the plugin's `choices` (what `ui_action`'s `choice` names). */
+export interface UiChoice {
+  index: number;
+  label: string;
+  style?: string;
+  on?: UiOn;
+}
+
+/** A question asked before a click acts: its text, a note, Cancel, and each choice. */
+export interface UiAsk {
+  title?: string;
+  text: string;
+  note?: string;
+  cancel: string;
+  choices: UiChoice[];
+}
+
+/** An `ask` this client can show; nothing without text or a choice. A choice whose `on` this client cannot follow is left out. */
+export function askOf(value: unknown): UiAsk | undefined {
+  const ask = obj(value);
+  if (typeof ask.text !== "string" || !ask.text) return undefined;
+  const choices = (Array.isArray(ask.choices) ? ask.choices : []).flatMap((c, index): UiChoice[] => {
+    const choice = obj(c);
+    if (typeof choice.label !== "string" || !choice.label) return [];
+    const on = choice.on === undefined || choice.on === null ? undefined : knownOn(choice.on);
+    if (choice.on !== undefined && choice.on !== null && !on) return [];
+    return [{ index, label: choice.label, ...(typeof choice.style === "string" ? { style: choice.style } : {}), ...(on ? { on } : {}) }];
+  });
+  if (!choices.length) return undefined;
+  return {
+    ...(typeof ask.title === "string" && ask.title ? { title: ask.title } : {}),
+    text: ask.text,
+    ...(typeof ask.note === "string" && ask.note ? { note: ask.note } : {}),
+    cancel: typeof ask.cancel === "string" && ask.cancel ? ask.cancel : "Cancel",
+    choices,
+  };
+}
+
+/** A page's `provider` node: its root when it is one, else the first it holds. */
+export function providerKey(page: UiPage): string | undefined {
+  if (page.nodes[page.root]?.kind === "provider") return page.root;
+  return Object.keys(page.nodes).find((k) => page.nodes[k]?.kind === "provider");
 }
 
 /** The keys a layout draws, in order, that exist. */

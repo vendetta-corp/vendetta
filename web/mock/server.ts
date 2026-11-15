@@ -97,7 +97,6 @@ function reset() {
 function handle(ws: any, frame: J) {
   if (handlePush(frame, (text) => out(ws, text))) return;
   if (sharing.handle(ws, frame)) return;
-  if (connections.handle(ws, frame)) return;
   if (handleUi(ws, frame)) return;
   switch (frame.type) {
     case "ping":
@@ -450,7 +449,6 @@ Bun.serve({
       if (url.searchParams.get("web_push") === "off") delete features.web_push_key;
       // `admin=false`: a device of a person who is not the admin, with the sharing world on.
       const admin = url.searchParams.get("admin");
-      if (url.searchParams.get("providers") === "off") delete features.providers;
       if (admin === "false") delete features.admin;
       else if (admin) features.admin = true;
       return Response.json(features);

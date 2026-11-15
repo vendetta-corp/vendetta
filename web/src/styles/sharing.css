@@ -405,13 +405,7 @@
   margin-left: auto;
 }
 
-/* A provider's rows (`items`): grouped, searchable, each with its status and, for the admin, a switch. */
-.shared-picker {
-  display: grid;
-  gap: var(--space-xs);
-  padding-top: var(--space-xs);
-  border-top: var(--rule-hair) solid var(--q-rule);
-}
+/* A provider's rows (`items`), and a page's switches: grouped, searchable, each with its status. */
 .entries {
   display: grid;
   gap: var(--space-sm);
@@ -494,11 +488,6 @@
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--q-muted);
-}
-.provider__error {
-  display: grid;
-  gap: var(--space-xs);
-  justify-items: start;
 }
 
 /* People's In progress: each job's title over its steps. */

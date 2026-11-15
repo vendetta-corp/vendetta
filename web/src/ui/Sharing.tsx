@@ -39,11 +39,14 @@ import {
 } from "../kit/sharing";
 import * as kit from "../kit/rust";
 import { relative } from "../kit/time";
-import { type Provider, type ProviderEntry, type ProviderItem, isSwitch, needsReload, ownLine, projectSources, reloadSummary, statusLine, statusTone } from "../kit/providers";
+import { type Provider, type ProviderItem, isSwitch, ownLine } from "../kit/providers";
+import { type UiContribution } from "../kit/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, ProviderIcon, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
-import { ProviderEntries, ProviderGlyph, ProviderItemsLink, SourcePicker } from "./Connections";
+import { PeoplePickerLink, SourcePicker } from "./Connections";
+import { UiIcon } from "./plugin/icons";
+import { useSlot } from "./plugin/slots";
 
 // MARK: Marks
 
@@ -212,7 +215,8 @@ export function People() {
   const admin = useApp((s) => s.state.admin);
   const simple = useApp((s) => s.simple);
   const instances = useApp((s) => s.instances);
-  const machinesShared = useApp((s) => s.machinesShared);
+  const slot = useSlot("people");
+  const pickers = useMemo(() => slot.filter((c): c is UiContribution & { on: { page: string } } => "page" in c.on), [slot]);
   const error = useApp((s) => s.instancesError);
   const online = useApp((s) => s.link.kind === "online");
   const busy = useApp((s) => s.sharingBusy);
@@ -293,7 +297,7 @@ export function People() {
               ))}
             </section>
           )}
-          {machinesShared?.items && (
+          {pickers.length > 0 && (
             <section className="panel person" aria-label="Your container projects">
               <div className="person__head">
                 <Container size={18} aria-hidden />
@@ -301,7 +305,9 @@ export function People() {
                   <strong>Your container projects</strong>
                 </div>
               </div>
-              <ProviderItemsLink provider={machinesShared} owner={OWN_MACHINES} />
+              {pickers.map((c) => (
+                <PeoplePickerLink key={`${c.plugin}/${c.id}`} contribution={c} name={OWN_MACHINES} />
+              ))}
             </section>
           )}
           {!instances && !error && <SkeletonRows count={3} label="Loading people" />}
@@ -338,11 +344,9 @@ export function People() {
                 </details>
               )}
               <PersonCapabilities instance={i} />
-              {i.providers
-                .filter((p) => p.items && p.origin !== "own")
-                .map((p) => (
-                  <ProviderItemsLink key={p.id} provider={p} owner={i.name} />
-                ))}
+              {pickers.map((c) => (
+                <PeoplePickerLink key={`${c.plugin}/${c.id}`} contribution={c} name={i.name} />
+              ))}
               {!simple && <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
                 {i.projects.map((p) =>
@@ -435,8 +439,8 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
     const t = setTimeout(() => setRereading(undefined), 10_000);
     return () => clearTimeout(t);
   }, [rereading]);
-  const switches = instance.providers.filter((p) => isSwitch(p) && !p.items);
-  const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own" && !p.items);
+  const switches = instance.providers.filter((p) => isSwitch(p));
+  const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own");
   if (!switches.length && !lines.length) return null;
   const share = async (id: string, on: boolean) => {
     setRefusal(undefined);
@@ -510,193 +514,6 @@ export function switchOffConfirmation(provider: Pick<Provider, "name" | "confirm
     danger: true,
     onConfirm: off,
   };
-}
-
-/**
- * A provider with rows the admin picks one by one for a person (or their own
- * container projects): its status line, Reload when it offers one, and each
- * row's switch and "Share with everyone". Turning on a row whose kind needs a
- * reload asks whether to reload now. What shows is `instances` read again,
- * never what was asked.
- */
-/**
- * A provider's rows on their own screen: for a person or the admin's container
- * projects, "For {whom}" with each row's switch and "Share with everyone"; on
- * this person's own Connections, read-only.
- */
-export function ProviderItems({ provider: id, owner }: { provider: string; owner: string }) {
-  const online = useApp((s) => s.link.kind === "online");
-  const admin = useApp((s) => s.state.admin);
-  const machines = owner === OWN_MACHINES;
-  const instance = useApp((s) => (owner && !machines ? s.instances?.find((i) => i.name === owner) : undefined));
-  const found = useApp((s) => (!owner ? s.state.providers?.find((p) => p.id === id) : machines ? (s.machinesShared?.id === id ? s.machinesShared : undefined) : instance?.providers.find((p) => p.id === id)));
-  const read = useApp((s) => (!owner ? !!s.state.providers : !!s.instances));
-  const error = useApp((s) => (!owner ? s.providersError : s.instancesError));
-  useEffect(() => {
-    if (!online) return;
-    if (!owner) void store.refreshProviders();
-    else if (admin) void store.refreshInstances();
-  }, [online, owner, admin]);
-  const whom = machines ? "your container projects" : instance?.display_name ?? owner;
-  return (
-    <main className="screen screen--items" aria-label={found?.name ?? "Shared"}>
-      <header className="screen__head">
-        <h1>{found?.name ?? "Shared"}</h1>
-      </header>
-      <div className="screen__body">
-        <div className="settings">
-          {found ? (
-            owner ? (
-              <section className="panel" aria-label={`For ${whom}`}>
-                <h2>For {whom}</h2>
-                {found.description && <p className="small muted">{found.description}</p>}
-                <SharedPicker provider={found} name={owner} their={machines ? "Your container projects’" : "Their"} everyone={!machines} />
-              </section>
-            ) : (
-              <section className="panel" aria-label={found.name}>
-                <div role="group" aria-label={found.name}>
-                  {found.description && <p className="small muted">{found.description}</p>}
-                  <p className={cx("small", statusTone(found) === "alarm" ? "tone-alarm-text" : "muted")}>{statusLine(found)}</p>
-                  <ProviderEntries entries={found.items ?? []} label={found.name} />
-                </div>
-              </section>
-            )
-          ) : error ? (
-            <p className="small tone-alarm-text" role="alert">
-              {error}
-            </p>
-          ) : read ? (
-            <p className="small muted">This is no longer here.</p>
-          ) : (
-            <SkeletonRows count={3} label="Loading" />
-          )}
-        </div>
-      </div>
-    </main>
-  );
-}
-
-function SharedPicker({ provider, name, their, everyone }: { provider: Provider; name: string; their: string; everyone: boolean }) {
-  const [pending, setPending] = useState<{ id: string; on: boolean; everyone: boolean }>();
-  const [asking, setAsking] = useState<{ entry: ProviderEntry; on: boolean; everyone: boolean }>();
-  const [reloading, setReloading] = useState(false);
-  const [refusal, setRefusal] = useState<string>();
-  const reloadBusy = useApp((s) => s.sharingBusy.has(`reload:${name}`));
-  const send = async (entry: ProviderEntry, on: boolean, all: boolean, reload: boolean) => {
-    setRefusal(undefined);
-    setPending({ id: entry.id, on, everyone: all });
-    const args = { name, provider: provider.id, item: entry.id, on, ...(all ? { everyone: true } : {}), ...(reload ? { reload: true } : {}) };
-    const outcome = await store.sharing("people", "share", args, `item:${name}:${entry.id}`, undefined, 60, true);
-    if (outcome.kind === "failed") setRefusal(outcome.message);
-    else if (outcome.kind === "done" && reload) store.showToast(reloadSummary(outcome.value));
-    await store.refreshInstances();
-    setPending(undefined);
-  };
-  const [confirm, setConfirm] = useState<Confirmation>();
-  const change = (entry: ProviderEntry, on: boolean, all: boolean) => {
-    // Everyone's switch asks first, as on iOS, and never about a reload.
-    if (all)
-      setConfirm({
-        title: on ? `Share ${entry.title} with everyone?` : `Stop sharing ${entry.title} with everyone?`,
-        message: on ? "Everyone has it, now and people you add later, until you stop it here." : "Each person keeps it only where you turned it on for them.",
-        confirm: on ? "Share with everyone" : "Stop sharing with everyone",
-        danger: !on,
-        onConfirm: () => void send(entry, on, true, false),
-      });
-    else if (on && needsReload(entry)) setAsking({ entry, on, everyone: false });
-    else void send(entry, on, all, false);
-  };
-  const reload = async () => {
-    setRefusal(undefined);
-    const outcome = await store.sharing("people", "reload", { name }, `reload:${name}`, undefined, 60, true);
-    if (outcome.kind === "failed") setRefusal(outcome.message);
-    else if (outcome.kind === "done") store.showToast(reloadSummary(outcome.value));
-    void store.refreshInstances();
-  };
-  return (
-    <div className="shared-picker" role="group" aria-label={provider.name}>
-      <div className="setting">
-        <ProviderGlyph provider={provider} size={16} />
-        <div className="setting__text">
-          <strong>{provider.name}</strong>
-          <span className={cx("small", statusTone(provider) === "live" ? "tone-live-text" : statusTone(provider) === "alarm" ? "tone-alarm-text" : "muted")}>{statusLine(provider)}</span>
-        </div>
-        {provider.actions.includes("reload") && (
-          <Button size="sm" icon={<RotateCw size={14} />} busy={reloadBusy} onClick={() => setReloading(true)}>
-            Reload their sessions
-          </Button>
-        )}
-      </div>
-      <ProviderEntries
-        entries={provider.items ?? []}
-        label={provider.name}
-        edits={{ pending, disabled: !!pending, everyone, onSwitch: (entry, on) => change(entry, on, false), onEveryone: (entry, on) => change(entry, on, true) }}
-      />
-      {refusal && (
-        <p className="small tone-alarm-text" role="alert">
-          {refusal}
-        </p>
-      )}
-      {asking && (
-        <Dialog
-          title={`Share ${asking.entry.title}`}
-          onClose={() => setAsking(undefined)}
-          className="dialog--confirm"
-          footer={
-            <>
-              <Button
-                onClick={() => {
-                  setAsking(undefined);
-                  void send(asking.entry, asking.on, asking.everyone, false);
-                }}
-              >
-                Later
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setAsking(undefined);
-                  void send(asking.entry, asking.on, asking.everyone, true);
-                }}
-              >
-                Now
-              </Button>
-            </>
-          }
-        >
-          <p>
-            {their} running conversations get it after a reload. Reload them now?
-          </p>
-          <p className="small muted">Each reloads once idle; nothing working, asking, or waiting for approval is interrupted.</p>
-        </Dialog>
-      )}
-      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-      {reloading && (
-        <Dialog
-          title="Reload their sessions"
-          onClose={() => setReloading(false)}
-          className="dialog--confirm"
-          footer={
-            <>
-              <Button onClick={() => setReloading(false)}>Later</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setReloading(false);
-                  void reload();
-                }}
-              >
-                Now
-              </Button>
-            </>
-          }
-        >
-          <p>{their} running conversations get what you share after a reload. Reload them now?</p>
-          <p className="small muted">Each reloads once idle; nothing working, asking, or waiting for approval is interrupted.</p>
-        </Dialog>
-      )}
-    </div>
-  );
 }
 
 function AddPersonDialog({ onClose }: { onClose: () => void }) {
@@ -1158,16 +975,16 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const [instance, setInstance] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  // A provider's project source being picked from, and the item picked: made as a clone of its URL.
+  // A `new_project` source being picked from (`plugin/id`), and the item picked: made as a clone of its URL.
   const [source, setSource] = useState<string>();
   const [picked, setPicked] = useState<ProviderItem>();
-  const providers = useApp((s) => s.state.providers);
-  // One's own providers clone for oneself: none for another person's project.
-  const sources = useMemo(() => (existing || instance ? [] : projectSources(providers ?? [])), [providers, existing, instance]);
-  const sourceLabel = sources.find((o) => o.provider === source)?.label;
+  const slot = useSlot("new_project");
+  // One's own sources clone for oneself: none for another person's project.
+  const sources = useMemo(() => (existing || instance ? [] : slot.filter((c) => "action" in c.on).map((c) => ({ key: `${c.plugin}/${c.id}`, contribution: c }))), [slot, existing, instance]);
+  const sourceOf = sources.find((o) => o.key === source)?.contribution;
   useEffect(() => {
-    if (source && !sourceLabel) setSource(undefined);
-  }, [source, sourceLabel]);
+    if (source && !sourceOf) setSource(undefined);
+  }, [source, sourceOf]);
   const choose = (next: ContainerFrom, provider?: string) => {
     setFrom(next);
     if (provider !== source || !provider) {
@@ -1281,7 +1098,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
               options={[
                 { value: "new", label: "Empty" },
                 { value: "clone", label: "Clone URL" },
-                ...sources.map((o) => ({ value: `source:${o.provider}`, label: o.label })),
+                ...sources.map((o) => ({ value: `source:${o.key}`, label: <SourceLabel source={o.contribution} /> })),
                 { value: "existing", label: "Existing folder" },
               ]}
             />
@@ -1297,11 +1114,11 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
               </span>
             </label>
           )}
-          {from === "clone" && source && sourceLabel && (
+          {from === "clone" && sourceOf && (
             <>
               <SourcePicker
-                provider={source}
-                label={sourceLabel}
+                key={source}
+                source={sourceOf}
                 picked={picked?.id}
                 onPick={(item) => {
                   setPicked(item);
@@ -1340,10 +1157,10 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                 </button>
               )}
               {sources
-                .filter((o) => o.provider !== source)
+                .filter((o) => o.key !== source)
                 .map((o) => (
-                  <button key={o.provider} type="button" className="link-button" onClick={() => choose("clone", o.provider)}>
-                    {o.label}
+                  <button key={o.key} type="button" className="link-button" onClick={() => choose("clone", o.key)}>
+                    <SourceLabel source={o.contribution} />
                   </button>
                 ))}
             </div>
@@ -1356,6 +1173,17 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
         </>
       )}
     </Dialog>
+  );
+}
+
+/** A `new_project` source as New project names it: its icon, when it has one, and its label. */
+function SourceLabel({ source }: { source: UiContribution }) {
+  return source.icon ? (
+    <>
+      <UiIcon icon={source.icon} size={14} /> {source.label}
+    </>
+  ) : (
+    <>{source.label}</>
   );
 }
 

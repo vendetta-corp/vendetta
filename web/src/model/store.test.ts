@@ -39,6 +39,8 @@ vi.mock("./storage", () => ({
 
 import { writeLocal } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
+import { uiBusyKey } from "./slices/ui";
+import { parseProviderItems } from "../kit/providers";
 
 /** A store whose frames go to `sent` instead of a connection, and which takes frames as if from the server. */
 function connected() {
@@ -800,9 +802,9 @@ describe("routes", () => {
     expect(parseRoute("#/sharing")).toEqual({ kind: "sharing" });
     expect(parseRoute("#/connections")).toEqual({ kind: "settings", section: "connections" });
     expect(parseRoute("#/claude-login")).toEqual({ kind: "settings", section: "claude-login" });
-    expect(parseRoute("#/items/github")).toEqual({ kind: "items", provider: "github", owner: "" });
-    expect(parseRoute("#/items/github/ana")).toEqual({ kind: "items", provider: "github", owner: "ana" });
-    expect(routePath({ kind: "items", provider: "github", owner: "_machines" })).toBe("items/github/_machines");
+    expect(parseRoute("#/items/muxscope/shared-tools")).toEqual({ kind: "items", plugin: "muxscope", page: "shared-tools" });
+    expect(parseRoute("#/items/github")).toEqual({ kind: "settings", section: "connections" });
+    expect(routePath({ kind: "items", plugin: "muxscope", page: "shared-tools" })).toBe("items/muxscope/shared-tools");
     expect(routePath({ kind: "settings", section: "connections" })).toBe("connections");
     expect(routePath({ kind: "settings" })).toBe("settings");
   });
@@ -935,7 +937,30 @@ describe("plugin pages", () => {
     const done = store.uiAction("notes", "note", { context: { topic: "t4" } });
     expect(sent[0]).toMatchObject({ type: "ui_action", plugin: "notes", node: "note", context: { topic: "t4" } });
     receive({ type: "ui_action_result", request: sent[0].request, ok: true, notice: "Noted" });
-    expect(await done).toBe(true);
+    expect((await done).kind).toBe("done");
     expect(shown).toEqual(["Noted"]);
+  });
+
+  it("names a node's action and its ask's choice, busy while it runs, and leaves an inline refusal to the caller", async () => {
+    const { store, sent, receive } = connected();
+    const shown: string[] = [];
+    store.showToast = (text: string) => void shown.push(text);
+    const done = store.uiAction("toolbox", "tool:mcp:almanac", { page: "share-ana", item: 0, choice: 1, inline: true });
+    expect(sent[0]).toMatchObject({ type: "ui_action", plugin: "toolbox", page: "share-ana", node: "tool:mcp:almanac", item: 0, choice: 1 });
+    expect(store.uiBusy.has(uiBusyKey("toolbox", "tool:mcp:almanac", { page: "share-ana", item: 0 }))).toBe(true);
+    receive({ type: "ui_action_result", request: sent[0].request, ok: false, message: "No such person" });
+    expect(await done).toMatchObject({ kind: "failed", message: "No such person" });
+    expect(store.uiBusy.size).toBe(0);
+    expect(shown).toEqual([]);
+  });
+
+  it("reads a source's items from its action's reply", async () => {
+    const { store, sent, receive } = connected();
+    const done = store.uiAction("github", "github-source", { context: { query: "shop" }, inline: true, timeout: 35 });
+    expect(sent[0]).toMatchObject({ type: "ui_action", plugin: "github", node: "github-source", context: { query: "shop" } });
+    expect(sent[0].page).toBeUndefined();
+    receive({ type: "ui_action_result", request: sent[0].request, ok: true, items: [{ id: "1", title: "me/shop", clone_url: "https://git.test/me/shop.git" }], cursor: "2" });
+    const outcome = await done;
+    expect(outcome.kind === "done" && parseProviderItems(outcome.value)).toEqual({ items: [{ id: "1", title: "me/shop", clone_url: "https://git.test/me/shop.git" }], cursor: "2" });
   });
 });

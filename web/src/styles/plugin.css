@@ -32,6 +32,15 @@
   padding-bottom: 6px;
   border-bottom: var(--rule-hair) solid var(--q-rule);
 }
+.ui-section__count {
+  margin-left: var(--space-xs);
+  font-weight: 400;
+}
+/* A section of switches (`toggle_row`): ruled rows, as a picker's. */
+.ui-toggles {
+  display: grid;
+  min-width: 0;
+}
 .ui-tabs__bar {
   margin-bottom: var(--space-sm);
 }

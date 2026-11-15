@@ -15,7 +15,8 @@ import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
 import { Pairing, Settings } from "./ui/Settings";
-import { People, ProviderItems, Shares } from "./ui/Sharing";
+import { People, Shares } from "./ui/Sharing";
+import { ProviderItems } from "./ui/Connections";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
@@ -119,7 +120,10 @@ export function App() {
   const narrow = width < 900;
   const home = useHome();
   const advancedPage = useAdvancedPage(route.kind === "plugin" ? route.plugin : "", route.kind === "plugin" ? route.page : "");
-  const pageLabel = useApp((s) => (route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && c.on.page === route.page)?.label : undefined));
+  // A `people` contribution names the pages it opens by prefix: `share-ana` is its page for Ana.
+  const pageLabel = useApp((s) =>
+    route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && (c.on.page === route.page || (c.slot === "people" && route.page.startsWith(`${c.on.page}-`))))?.label : undefined,
+  );
 
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
@@ -151,7 +155,7 @@ export function App() {
       screen = <Shares />;
       break;
     case "items":
-      screen = <ProviderItems key={`${route.provider}/${route.owner}`} provider={route.provider} owner={route.owner} />;
+      screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;
       break;
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} />;

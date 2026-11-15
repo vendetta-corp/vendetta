@@ -6,11 +6,12 @@ import { ListFilter } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, showsAt, visible } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, showsAt, visible } from "../../kit/ui";
+import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { pageKey, targetOf } from "../../model/slices/ui";
 import { routePath, store, useApp } from "../../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, SkeletonRows, StateGlyph, cx } from "../common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, SkeletonRows, StateGlyph, Spinner, Switch, cx } from "../common";
 import { NewChat } from "../NewChat";
 import { AgentCard, type CardAction } from "./AgentCard";
 import { type Facet, FilterBar, FilterSheetBody, SearchField, facetsOf } from "./filters";
@@ -18,6 +19,9 @@ import { UiIcon } from "./icons";
 import { Age, Count, useFlip, useNow } from "./motion";
 import { DiffFileNode, DiffHostProvider, type DiffHost, FileTreeNode, OpenFilesProvider, PageMarks, ThreadNode } from "./Diff";
 import { UsagePart } from "./UsagePart";
+import { AskDialog } from "./Ask";
+import { ProviderElement } from "./Provider";
+import { uiBusyKey } from "../../model/slices/ui";
 
 /** A card answered here comes back if the page still asks for its answers this long after. */
 const RESTORE_MS = 8000;
@@ -55,7 +59,7 @@ interface PageContext {
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
-  follow: (on: UiOn, node: string, item?: number) => void;
+  follow: (on: UiOn, node: string, item?: number, choice?: number) => void;
   openFilters: () => void;
   search: React.RefObject<HTMLInputElement | null>;
 }
@@ -158,15 +162,11 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(
-    (on: UiOn, node: string, item?: number) => {
-      if ("url" in on) return openUrl(on.url);
-      if ("filter" in on) return setFilter((f) => ({ ...f, facets: { ...f.facets, ...on.filter } }));
-      if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item });
-      const target = targetOf(plugin, on);
-      if (target?.kind === "route") store.show(target.route);
-      else if (target?.kind === "terminal") store.inspect(target.topic);
-      else if (target?.kind === "new_agent") setNewAgent({ project: target.project });
-    },
+    (on: UiOn, node: string, item?: number, choice?: number) =>
+      followOn(plugin, pageId, on, node, item, choice, {
+        filter: (facets) => setFilter((f) => ({ ...f, facets: { ...f.facets, ...facets } })),
+        newAgent: (project) => setNewAgent({ project }),
+      }),
     [plugin, pageId],
   );
 
@@ -296,6 +296,59 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   );
 }
 
+/** Follows a click's `on` from a page's node: a web link, the page's filter, the plugin's action (its `item` and `choice`), or an app page. */
+function followOn(plugin: string, pageId: string, on: UiOn, node: string, item: number | undefined, choice: number | undefined, here: { filter: (facets: Record<string, string[]>) => void; newAgent: (project?: string) => void }) {
+  if ("url" in on) return openUrl(on.url);
+  if ("filter" in on) return here.filter(on.filter);
+  if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice });
+  const target = targetOf(plugin, on);
+  if (target?.kind === "route") store.show(target.route);
+  else if (target?.kind === "terminal") store.inspect(target.topic);
+  else if (target?.kind === "new_agent") here.newAgent(target.project);
+}
+
+/**
+ * A plugin page drawn inside another screen, as Connections draws each
+ * connection's: its nodes alone, without the screen's header, filter, or
+ * lanes. The caller opens and closes the page.
+ */
+export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string; page: string; narrow: boolean }) {
+  const page = useApp((s) => s.uiPages.get(pageKey(plugin, pageId))?.data);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const [newAgent, setNewAgent] = useState<{ project?: string }>();
+  const search = useRef<HTMLInputElement>(null);
+  const context = useMemo<PageContext | undefined>(() => {
+    if (!page) return undefined;
+    const filter = { facets: {}, query: "" };
+    return {
+      plugin,
+      pageId,
+      page,
+      narrow,
+      vis: visible(page, filter),
+      filter,
+      setFilter: () => {},
+      facets: [],
+      lanes: [],
+      answered: new Map(),
+      onFocus: () => {},
+      onConfirm: setConfirm,
+      onAnswered: () => {},
+      follow: (on, node, item, choice) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, newAgent: (project) => setNewAgent({ project }) }),
+      openFilters: () => {},
+      search,
+    };
+  }, [plugin, pageId, page, narrow]);
+  if (!context || needsUpdate(context.page)) return null;
+  return (
+    <Page.Provider value={context}>
+      <Node k={context.page.root} />
+      {newAgent && <NewChat project={newAgent.project} onClose={() => setNewAgent(undefined)} />}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </Page.Provider>
+  );
+}
+
 /** What the diff elements need of the page, and the page's mark drafts and their tray. */
 function DiffHost({ split, children }: { split: boolean; children: React.ReactNode }) {
   const c = usePage();
@@ -375,12 +428,7 @@ function Node({ k }: { k: string }) {
         </div>
       );
     case "section":
-      return (
-        <section className="ui-section" aria-label={text(node.title) || undefined}>
-          {text(node.title) && <h2 className="ui-section__title">{text(node.title)}</h2>}
-          <Children node={node} />
-        </section>
-      );
+      return <SectionNode k={k} node={node} />;
     case "tabs":
       return <TabsNode node={node} />;
     case "tab":
@@ -413,6 +461,12 @@ function Node({ k }: { k: string }) {
     case "thread":
       // Drawn by its file, under its line; one elsewhere stands where it is.
       return <ThreadNode node={node} />;
+    case "provider": {
+      const provider = parseProviderNode(node);
+      return provider ? <ProviderElement plugin={c.plugin} page={c.pageId} k={k} provider={provider} /> : null;
+    }
+    case "toggle_row":
+      return <ToggleRow k={k} node={node} />;
     default:
       return null;
   }
@@ -491,15 +545,139 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
       </a>
     );
   }
+  const ask = askOf(node.ask);
+  const busy = useApp((s) => s.uiBusy.has(uiBusyKey(c.plugin, k, { page: c.pageId })));
+  const [asking, setAsking] = useState<UiAsk>();
   const run = () => {
+    if (ask) return setAsking(ask);
     if (!on) return;
     if (text(node.confirm)) c.onConfirm({ title: text(node.confirm), confirm: label, onConfirm: () => c.follow(on, k) });
     else c.follow(on, k);
   };
   return (
-    <Button size="sm" variant={style} icon={node.icon ? <UiIcon icon={node.icon as { symbol?: string }} size={15} /> : undefined} onClick={run}>
-      {label}
-    </Button>
+    <>
+      <Button size="sm" variant={style} busy={busy} icon={node.icon ? <UiIcon icon={node.icon as { symbol?: string }} size={15} /> : undefined} onClick={run}>
+        {label}
+      </Button>
+      {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice) => c.follow(choice.on!, k, undefined, choice.index)} />}
+    </>
+  );
+}
+
+/** A titled group; with `count: "visible"` its count beside the title. One whose children all are filtered out goes. */
+function SectionNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const keys = shownChildren(c, node);
+  if (!keys.length && childrenOf(c.page, node).length) return null;
+  const title = text(node.title);
+  const rows = keys.length > 0 && keys.every((key) => c.page.nodes[key].kind === "toggle_row");
+  return (
+    <section className="ui-section" aria-label={title || undefined}>
+      {title && (
+        <h2 className="ui-section__title">
+          {title}
+          {node.count === "visible" && <span className="ui-section__count num">{c.vis.counts[k] ?? keys.length}</span>}
+        </h2>
+      )}
+      {rows ? (
+        <div className="ui-toggles" role="list" aria-label={title || undefined}>
+          <Children node={node} />
+        </div>
+      ) : (
+        <Children node={node} />
+      )}
+    </section>
+  );
+}
+
+/** A row's small buttons (`actions`), each with its own `ask`. */
+interface RowAction {
+  item: number;
+  label: string;
+  icon?: { symbol?: string };
+  pressed?: boolean;
+  /** Its accessible name, when its label alone is not enough ("Share gate with everyone"). */
+  aria?: string;
+  on: UiOn;
+  ask?: UiAsk;
+}
+
+const rowActionsOf = (node: UiNode): RowAction[] =>
+  (Array.isArray(node.actions) ? node.actions : []).flatMap((a, item): RowAction[] => {
+    const action = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
+    const on = knownOn(action.on);
+    if (!on || typeof action.label !== "string") return [];
+    const ask = askOf(action.ask);
+    return [{ item, label: action.label, on, ...(action.icon && typeof action.icon === "object" ? { icon: action.icon as { symbol?: string } } : {}), ...(typeof action.pressed === "boolean" ? { pressed: action.pressed } : {}), ...(typeof action.aria === "string" && action.aria ? { aria: action.aria } : {}), ...(ask ? { ask } : {}) }];
+  });
+
+/**
+ * A row with a switch showing `value` (none without `on`): flipping it runs `on` (after `ask`, whose choice runs instead),
+ * busy while its call runs; the page's next patch shows the result. `locked`
+ * disables the switch.
+ */
+function ToggleRow({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const on = knownOn(node.on);
+  const ask = askOf(node.ask);
+  const title = text(node.title);
+  const value = node.value === true;
+  const actions = useMemo(() => rowActionsOf(node), [node]);
+  const working = useApp((s) => [undefined, ...actions.map((a) => a.item)].some((item) => s.uiBusy.has(uiBusyKey(c.plugin, k, { page: c.pageId, item }))));
+  /** What was asked for (the switch, or one of `actions`), shown as asked until the page's next patch of this row. */
+  const [asked, setAsked] = useState<{ item?: number }>();
+  const [asking, setAsking] = useState<{ ask: UiAsk; item?: number }>();
+  useEffect(() => setAsked(undefined), [node]);
+  useEffect(() => {
+    if (working || !asked) return;
+    // A patch that never comes frees the row all the same.
+    const t = setTimeout(() => setAsked(undefined), 5000);
+    return () => clearTimeout(t);
+  }, [working, asked]);
+  const run = async (target: UiOn, item?: number, choice?: number) => {
+    if (!("action" in target)) return c.follow(target, k, item, choice);
+    setAsked({ item });
+    const outcome = await store.uiAction(c.plugin, k, { page: c.pageId, item, choice });
+    if (outcome.kind !== "done") setAsked(undefined);
+  };
+  const flip = () => {
+    if (ask) return setAsking({ ask });
+    if (on) void run(on);
+  };
+  const busy = working || !!asked;
+  const status = text(node.status);
+  return (
+    <div className={cx("entry", node.locked === true && "is-locked")} role="listitem" aria-label={title}>
+      <div className="entry__text">
+        <span className="entry__top">
+          <strong>{title}</strong>
+          {status && <span className={cx("small", toneClass(node.tone) ?? "muted")}>{status}</span>}
+        </span>
+        {text(node.detail) && <span className="small muted">{text(node.detail)}</span>}
+      </div>
+      {busy && <Spinner size={13} label="Working" />}
+      {actions.map((a) => {
+        const pressed = asked && asked.item === a.item ? !a.pressed : a.pressed;
+        return (
+          <Button
+            key={a.item}
+            size="sm"
+            variant="ghost"
+            className={cx("entry__everyone", pressed && "is-on")}
+            icon={a.icon ? <UiIcon icon={a.icon} size={14} /> : undefined}
+            pressed={pressed}
+            label={a.aria}
+            disabled={busy}
+            onClick={() => (a.ask ? setAsking({ ask: a.ask, item: a.item }) : void run(a.on, a.item))}
+          >
+            {a.label}
+          </Button>
+        );
+      })}
+      {/* No `on`, no switch: a row that can't be changed, such as an unavailable one. */}
+      {on && <Switch checked={asked && asked.item === undefined ? !value : value} label={title} disabled={busy || node.locked === true} onChange={flip} />}
+      {asking && <AskDialog ask={asking.ask} title={title} onClose={() => setAsking(undefined)} onChoose={(choice) => void run(choice.on!, asking.item, choice.index)} />}
+    </div>
   );
 }
 
