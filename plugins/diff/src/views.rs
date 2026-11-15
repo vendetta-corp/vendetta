@@ -13,6 +13,8 @@ const MAX_LINE: usize = 2000;
 const MAX_THREAD_TEXT: usize = 1200;
 /// A file tree node's most entries, so it stays under 16 KiB.
 const TREE_PART: usize = 120;
+/// Files per stack of files.
+const FILES_PART: usize = 400;
 
 pub fn h12(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -153,6 +155,8 @@ pub struct ViewFile {
     /// It has no hunks to show: binary, or too large to read.
     pub bare: bool,
     pub parts: Vec<Part>,
+    /// Only its first hunks fit on the page.
+    pub cut: bool,
 }
 
 /// A comment as a view shows it.
@@ -272,6 +276,15 @@ pub fn files(
         for part in &file.parts {
             nodes.insert(part.key.clone(), part.node.clone());
         }
+        if file.cut {
+            let note = format!("more:{}", h12(&file.path));
+            nodes.insert(
+                note.clone(),
+                json!({"kind": "text", "style": "caption",
+                "text": "The rest of this file is too large to show here."}),
+            );
+            children.push(note);
+        }
         for thread in threads.iter().filter(|t| t.path == file.path) {
             let thread_key = format!("t:{}", thread.key);
             nodes.insert(thread_key.clone(), thread_node(thread, &key, &part_keys));
@@ -318,9 +331,19 @@ pub fn page(view: Page, item: impl Fn(&str) -> String) -> Value {
     }
     let keys = files(&mut nodes, view.files, view.threads, item);
     if !keys.is_empty() {
+        // In stacks of a bounded size, so no node passes 16 KiB.
+        let mut stacks = Vec::new();
+        for (i, chunk) in keys.chunks(FILES_PART).enumerate() {
+            let key = format!("files:{i}");
+            nodes.insert(
+                key.clone(),
+                json!({"kind": "stack", "axis": "column", "children": chunk}),
+            );
+            stacks.push(key);
+        }
         nodes.insert(
             "files".into(),
-            json!({"kind": "stack", "axis": "column", "children": keys}),
+            json!({"kind": "stack", "axis": "column", "children": stacks}),
         );
         top.push("files".into());
     }
