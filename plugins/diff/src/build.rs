@@ -604,7 +604,7 @@ impl Plugin {
                 files: &view_files,
                 threads: &threads,
                 after: Self::more_files(hidden),
-                extra: Vec::new(),
+                extra,
                 chat_key: &change.owner,
             },
             item,
