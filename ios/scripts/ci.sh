@@ -31,17 +31,29 @@ step "toolchain"
   sw_vers
   bounded 30 xcode-select -p
   bounded 60 xcodebuild -version
-  # simctl blocks on an authorization prompt until a new Xcode's first launch is done.
+  # simctl blocks on an authorization prompt until a new Xcode's first launch is done, which
+  # needs root. The runner may run that one command through sudo (a sudoers rule for it alone
+  # is enough), so it is tried as itself, never gated on sudo for anything else.
   if ! bounded 120 xcodebuild -checkFirstLaunchStatus; then
-    if sudo -n true 2>/dev/null; then
-      bounded 900 sudo -n xcodebuild -runFirstLaunch
+    if bounded 900 sudo -n /usr/bin/xcodebuild -runFirstLaunch; then
       killall com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
     else
-      echo "!! Xcode first launch is pending and needs: sudo xcodebuild -runFirstLaunch" | tee -a "$OUT/summary.txt"
+      {
+        echo "!! Xcode's first launch is pending, and this runner may not run it. Once, on the Mac:"
+        echo "!!   echo '$(id -un) ALL=(root) NOPASSWD: /usr/bin/xcodebuild -runFirstLaunch' | sudo tee /etc/sudoers.d/xcode-first-launch"
+        echo "!! (or run sudo xcodebuild -runFirstLaunch there after each Xcode update)"
+      } | tee -a "$OUT/summary.txt"
       touch "$OUT/.no-simulators"
     fi
   fi
-  [ -e "$OUT/.no-simulators" ] || bounded 180 xcrun simctl list runtimes
+  if [ ! -e "$OUT/.no-simulators" ]; then
+    bounded 180 xcrun simctl list runtimes
+    # No iOS runtime installed (a fresh Xcode comes without one): fetch it once.
+    if ! bounded 180 xcrun simctl list runtimes | grep -q '^iOS '; then
+      echo "no iOS simulator runtime; downloading one" | tee -a "$OUT/summary.txt"
+      bounded 2400 xcodebuild -downloadPlatform iOS || echo "!! xcodebuild -downloadPlatform iOS failed" | tee -a "$OUT/summary.txt"
+    fi
+  fi
 } 2>&1 | tee "$OUT/toolchain.txt"
 [ -e "$OUT/.no-simulators" ] && simulators=0 && rm "$OUT/.no-simulators"
 
@@ -79,7 +91,7 @@ print(best[1] if best else "")
 print(best[2] if best else "", file=sys.stderr)
 ' 2>>"$OUT/summary.txt")
 if [ -z "$UDID" ]; then
-  echo "no iPhone simulator available; skipping app tests" | tee -a "$OUT/summary.txt"; status=1
+  echo "app tests: FAILED, not run: no iPhone simulator" | tee -a "$OUT/summary.txt"; status=1
 else
 echo "simulator: $UDID" | tee -a "$OUT/summary.txt"
 bounded 120 xcrun simctl boot "$UDID" 2>/dev/null || true
