@@ -996,8 +996,10 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
         {text(node.kicker) && <span className={cx("ui-row__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>}
         <span className="ui-row__line">
           {text(node.title) && <span className="ui-row__title">{text(node.title)}</span>}
-          {spans.length > 0 && (
+          {(spans.length > 0 || project) && (
             <span className="ui-row__spans">
+              {/* The project's name leads the row's line, by its colour's mark. */}
+              {project && <Span span={{ text: project }} strip={false} />}
               {spans.map((s, i) => (
                 <Span key={i} span={s} strip={false} />
               ))}
