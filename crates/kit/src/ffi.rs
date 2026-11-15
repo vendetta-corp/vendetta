@@ -111,6 +111,30 @@ pub fn mention_matches(fields: Vec<String>, term: String) -> bool {
     mentions::matches(&fields, &term)
 }
 
+/// What the composer says while a message in a shared chat names a person.
+#[uniffi::export]
+pub fn note_warning() -> String {
+    mentions::NOTE_WARNING.to_owned()
+}
+
+/// The people of a shared chat a message names, as indexes into `names`.
+#[uniffi::export]
+pub fn note_people_named(text: String, names: Vec<String>) -> Vec<u32> {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    mentions::people_named(&text, &names)
+        .into_iter()
+        .map(|index| index as u32)
+        .collect()
+}
+
+/// A note's heading, from its `note` JSON: "Ana to you".
+#[uniffi::export]
+pub fn note_heading(note: String) -> String {
+    serde_json::from_str::<muxscope_app_wire::Note>(&note)
+        .map(|note| mentions::heading(&note))
+        .unwrap_or_default()
+}
+
 /// A mention as the kit reads it: its kind, chat topic or task ID, and name.
 #[derive(uniffi::Record)]
 pub struct KitMention {

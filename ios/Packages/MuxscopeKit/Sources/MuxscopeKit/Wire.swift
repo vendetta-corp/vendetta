@@ -554,10 +554,13 @@ public struct WireSpoken: Codable, Equatable, Sendable {
 public struct WireNotePerson: Codable, Equatable, Sendable {
 	public let name: String
 	public let display_name: String
+	/// This person, on a note's `by` or `mentions`.
+	public let me: Bool?
 
-	public init(name: String, display_name: String) {
+	public init(name: String, display_name: String, me: Bool?) {
 		self.name = name
 		self.display_name = display_name
+		self.me = me
 	}
 }
 
@@ -565,16 +568,10 @@ public struct WireNotePerson: Codable, Equatable, Sendable {
 public struct WireNote: Codable, Equatable, Sendable {
 	public let by: WireNotePerson
 	public let mentions: [WireNotePerson]
-	/// This person wrote it.
-	public let mine: Bool?
-	/// It mentions this person.
-	public let mentions_me: Bool?
 
-	public init(by: WireNotePerson, mentions: [WireNotePerson], mine: Bool?, mentions_me: Bool?) {
+	public init(by: WireNotePerson, mentions: [WireNotePerson]) {
 		self.by = by
 		self.mentions = mentions
-		self.mine = mine
-		self.mentions_me = mentions_me
 	}
 }
 

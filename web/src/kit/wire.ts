@@ -309,16 +309,14 @@ export interface Spoken {
 export interface NotePerson {
 	name: string;
 	display_name: string;
+	/** This person, on a note's `by` or `mentions`. */
+	me?: boolean;
 }
 
 /** A note between the people of a shared chat. */
 export interface Note {
 	by: NotePerson;
 	mentions: NotePerson[];
-	/** This person wrote it. */
-	mine?: boolean;
-	/** It mentions this person. */
-	mentions_me?: boolean;
 }
 
 export interface Message {

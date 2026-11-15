@@ -110,6 +110,30 @@ pub fn mention_references(
         .collect()
 }
 
+/// What the composer says while a message in a shared chat names a person.
+#[wasm_bindgen(js_name = noteWarning)]
+pub fn note_warning() -> String {
+    mentions::NOTE_WARNING.to_owned()
+}
+
+/// The people of a shared chat a message names, as indexes into `names`.
+#[wasm_bindgen(js_name = notePeopleNamed)]
+pub fn note_people_named(text: &str, names: Vec<String>) -> Vec<u32> {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    mentions::people_named(text, &names)
+        .into_iter()
+        .map(|index| index as u32)
+        .collect()
+}
+
+/// A note's heading, from its `note` JSON: "Ana to you".
+#[wasm_bindgen(js_name = noteHeading)]
+pub fn note_heading(note: &str) -> String {
+    serde_json::from_str::<muxscope_app_wire::Note>(note)
+        .map(|note| mentions::heading(&note))
+        .unwrap_or_default()
+}
+
 /// An owner message's text as shown and its mention links, as JSON
 /// `{text, mentions}`; null when it has no references block.
 #[wasm_bindgen(js_name = mentionShown)]

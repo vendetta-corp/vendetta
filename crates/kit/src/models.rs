@@ -275,6 +275,9 @@ pub struct Message {
     /// The agents and tasks an owner message names, as links.
     #[serde(default)]
     pub mentions: Option<Vec<crate::mentions::Link>>,
+    /// A note between the people of a shared chat, never the agent's.
+    #[serde(default)]
+    pub note: Option<wire::Note>,
     pub rev: u64,
 }
 
@@ -290,7 +293,9 @@ impl Message {
         let delivery = match message.outcome {
             Some(wire::Outcome::Accepted) => Some(Delivery::Accepted),
             Some(wire::Outcome::Rejected) => Some(Delivery::Rejected),
-            None if message.from == Sender::Owner && !message.history => Some(Delivery::Queued),
+            None if message.from == Sender::Owner && !message.history && message.note.is_none() => {
+                Some(Delivery::Queued)
+            }
             None => None,
         };
         let reason = message
@@ -354,6 +359,7 @@ impl Message {
             spoken: some_vec(message.spoken),
             page_marks: some_vec(message.page_marks),
             mentions: None,
+            note: message.note,
             rev: message.rev,
         };
         // The agent got the references block; the owner sees the names as links.
@@ -398,7 +404,7 @@ impl Message {
     }
 
     pub fn is_own(&self) -> bool {
-        self.from == Sender::Owner && self.origin.is_none()
+        self.from == Sender::Owner && self.origin.is_none() && self.note.is_none()
     }
 
     pub fn numeric_id(&self) -> u64 {

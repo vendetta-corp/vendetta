@@ -63,6 +63,69 @@ fn whole(text: &str, word: &str, end: usize) -> bool {
         && text[end..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// What the composer says while a message in a shared chat names a person:
+/// it goes to the people of the chat as a note, never to the agent.
+pub const NOTE_WARNING: &str = "Only people see this; the agent won't.";
+
+/// The people of a shared chat a message names with `@Name`, as indexes
+/// into `names`, their display names, each once in order. A message that
+/// names any is a note.
+pub fn people_named(text: &str, names: &[&str]) -> Vec<usize> {
+    // Where `@name` stands whole: not inside a longer word, nor a longer
+    // name of the chat at the same place (`@Bob Ray` is not `@Bob`).
+    let at = |name: &str| -> Vec<usize> {
+        let word = format!("@{name}");
+        text.match_indices(&word)
+            .filter(|(start, _)| {
+                let end = start + word.len();
+                !text[end..].starts_with(|c: char| c.is_alphanumeric())
+                    && !names.iter().any(|longer| {
+                        longer.len() > name.len()
+                            && longer.starts_with(name)
+                            && text[start + 1..].starts_with(longer)
+                    })
+            })
+            .map(|(start, _)| start)
+            .collect()
+    };
+    let mut named: Vec<usize> = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        if !name.is_empty()
+            && !named.iter().any(|&other| names[other] == *name)
+            && !at(name).is_empty()
+        {
+            named.push(index);
+        }
+    }
+    named
+}
+
+/// A note's heading: who wrote it to whom, "You" and "you" for this person.
+/// "Ana to you", "You to Bob and Cara", "Ana to Bob, Cara, and you".
+pub fn note_heading(by: &str, mine: bool, mentions: &[(&str, bool)]) -> String {
+    let names: Vec<&str> = mentions
+        .iter()
+        .map(|&(name, me)| if me { "you" } else { name })
+        .collect();
+    let to = match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    };
+    format!("{} to {to}", if mine { "You" } else { by })
+}
+
+/// A note's heading from its wire form.
+pub fn heading(note: &muxscope_app_wire::Note) -> String {
+    let mentions: Vec<(&str, bool)> = note
+        .mentions
+        .iter()
+        .map(|person| (person.display_name.as_str(), person.me))
+        .collect();
+    note_heading(&note.by.display_name, note.by.me, &mentions)
+}
+
 /// What an attached photo is named: `Photo N`, N its place among the
 /// message's attachments from 1, as the agent is told it (album member N).
 const PHOTO: &str = "Photo ";
@@ -391,5 +454,27 @@ mod tests {
         let ten =
             format!("@Photo 10{BLOCK}- @Photo 1: album member 1, a photo attached to this message");
         assert!(shown(&ten).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn people_named_and_note_headings() {
+        let names = ["Bob", "Bob Ray", "Cara", ""];
+        assert_eq!(people_named("hi @Bob Ray and @Cara", &names), [1, 2]);
+        assert_eq!(people_named("hi @Bob, @Bob", &names), [0]);
+        assert!(people_named("@Bobby and @Carala", &names).is_empty());
+        assert!(people_named("nobody", &names).is_empty());
+        assert_eq!(note_heading("Ana", false, &[("Bob", true)]), "Ana to you");
+        assert_eq!(
+            note_heading("Ana", true, &[("Bob", false), ("Cara", false)]),
+            "You to Bob and Cara"
+        );
+        assert_eq!(
+            note_heading(
+                "Ana",
+                false,
+                &[("Bob", false), ("Cara", false), ("Dan", true)]
+            ),
+            "Ana to Bob, Cara, and you"
+        );
     }
 }

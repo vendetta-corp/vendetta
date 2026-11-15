@@ -147,6 +147,8 @@ struct WebMessage<'a> {
     page_marks: Option<&'a [wire::PageMarkShown]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mentions: Option<&'a [crate::mentions::Link]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a wire::Note>,
     // What the kit works out of it.
     #[serde(skip_serializing_if = "skip")]
     is_own: bool,
@@ -230,6 +232,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         spoken: m.spoken.as_deref(),
         page_marks: m.page_marks.as_deref(),
         mentions: m.mentions.as_deref(),
+        note: m.note.as_ref(),
         is_own: m.is_own(),
         offers_send_again: m.offers_send_again(),
         resend_text: m.resend_text(),
