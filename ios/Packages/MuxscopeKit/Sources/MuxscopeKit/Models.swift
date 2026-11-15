@@ -537,6 +537,11 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// The agents and tasks an owner message names, drawn as links: the kit
     /// takes the server's references block off its text.
     public var mentions: [MentionLink]?
+    /// A note between the people of a shared chat: who wrote it and whom it
+    /// names. It never reached the agent, and has no delivery, receipt, or Resend.
+    public var note: WireNote?
+    /// A note that names this person.
+    public var mentionsMe: Bool { note?.mentions.contains { $0.me == true } == true }
 
     /// The message's revision, one more with each change; absent is 0. A
     /// `progress` event applies to the revision it names.
@@ -621,7 +626,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         switch wire.outcome {
         case .accepted: delivery = .accepted
         case .rejected: delivery = .rejected
-        case nil: delivery = wire.from == .owner && !history ? .queued : nil
+        case nil: delivery = wire.from == .owner && !history && wire.note == nil ? .queued : nil
         }
         self.init(
             id: wire.id, topic: wire.topic, from: Sender(rawValue: wire.from.rawValue) ?? .agent, ts: wire.ts,
@@ -648,6 +653,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         marked = wire.marked.flatMap { $0.isEmpty ? nil : $0.map(Blob.init(wire:)) }
         spoken = wire.spoken.flatMap { $0.isEmpty ? nil : $0.map(Spoken.init(wire:)) }
         pageMarks = wire.page_marks.flatMap { $0.isEmpty ? nil : $0 }
+        note = wire.note
         anchor = wire.anchor
         refs = wire.refs
         rev = wire.rev
