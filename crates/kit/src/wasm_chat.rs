@@ -164,17 +164,6 @@ struct WebMessage<'a> {
     /// A response that is the agent's thinking.
     #[serde(skip_serializing_if = "skip")]
     thought: bool,
-    /// A running turn's: of each message `displayed` shows of it, whether
-    /// it is a status and whether it may be read aloud.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parts: Option<Vec<WebShown>>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebShown {
-    is_status: bool,
-    may_be_spoken: bool,
 }
 
 /// The media marks name, as the wire has them.
@@ -248,19 +237,6 @@ fn message(m: &Message) -> WebMessage<'_> {
         may_be_spoken: m.may_be_spoken(),
         step: m.step,
         thought: m.is_thinking,
-        parts: m
-            .responses
-            .as_ref()
-            .is_some_and(|list| !list.is_empty())
-            .then(|| {
-                m.shown_facts()
-                    .into_iter()
-                    .map(|f| WebShown {
-                        is_status: f.is_status,
-                        may_be_spoken: f.may_be_spoken,
-                    })
-                    .collect()
-            }),
     }
 }
 

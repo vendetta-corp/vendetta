@@ -127,9 +127,8 @@ pub struct KitMessage {
 /// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
 /// `marks`, `spoken`, and `mentions` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
-/// `may_be_spoken`, `is_thinking` and `step` (a shown response's), and, for a
-/// running turn's, `is_status` and `may_be_spoken` of each message
-/// `displayed` shows of it. MuxscopeKit's `Pack` reads it.
+/// `may_be_spoken`, and `is_thinking` and `step` (a shown response's).
+/// MuxscopeKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
 impl Pack {
@@ -263,13 +262,6 @@ impl Pack {
         self.bool(m.may_be_spoken());
         self.bool(m.is_thinking);
         self.bool(m.step);
-        let parts = m.responses.as_ref().is_some_and(|list| !list.is_empty());
-        self.opt(parts.then(|| m.shown_facts()), |p, list| {
-            p.list(&list, |p, part| {
-                p.bool(part.is_status);
-                p.bool(part.may_be_spoken);
-            })
-        });
     }
 }
 

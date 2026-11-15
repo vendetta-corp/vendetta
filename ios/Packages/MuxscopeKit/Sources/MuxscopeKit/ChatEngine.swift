@@ -499,7 +499,6 @@ struct Pack {
         message.mayBeSpoken = bool()
         message.isThinking = bool() ? true : nil
         message.step = bool() ? true : nil
-        message.parts = opt { p in p.list { p in Message.Part(isStatus: p.bool(), mayBeSpoken: p.bool()) } }
         return message
     }
 }
