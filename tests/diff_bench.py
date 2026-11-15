@@ -235,6 +235,7 @@ def main():
     parser.add_argument('--out')
     parser.add_argument('--only', choices=['self', 'synthetic'])
     parser.add_argument('--idle', type=float, default=30)
+    parser.add_argument('--check', action='store_true', help='fail when a target is missed')
     parser.add_argument('--depth', type=int, default=200, help="how far this repo's branch is past its base")
     args = parser.parse_args()
     global DEPTH
@@ -306,6 +307,27 @@ def main():
                 print(f'{name} {key}: {value}')
     if args.out:
         Path(args.out).write_text(json.dumps(results, indent=2))
+    if args.check:
+        missed = []
+        for name, numbers in results.items():
+            targets = [('changes_ms', 150), ('change_cold_ms', 300), ('commits_ms', 500), ('commit_ms', 300),
+                       ('load_file_ms', 300), ('idle_cpu_ms_per_min', 100)]
+            if name == 'self':
+                targets.append(('uncommitted_ms', 500))
+            for key, most in targets:
+                value = numbers.get(key)
+                if value is None or value > most:
+                    missed.append(f'{name} {key}: {value} (target {most})')
+            # A new revision and a loaded file send what changed, not the page.
+            if numbers.get('patch_nodes', 1 << 30) * 4 > numbers.get('change_nodes', 0):
+                missed.append(f"{name}: a new revision patched {numbers.get('patch_nodes')} of {numbers.get('change_nodes')} nodes")
+            if numbers.get('load_file_nodes', 1 << 30) > 50:
+                missed.append(f"{name}: loading one file patched {numbers.get('load_file_nodes')} nodes")
+        for line in missed:
+            print(f'MISSED {line}')
+        if missed:
+            sys.exit(1)
+        print('diff bench within its targets')
 
 
 if __name__ == '__main__':

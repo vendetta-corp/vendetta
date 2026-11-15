@@ -648,6 +648,12 @@ run = "python3 tests/install_binary.py"
 paths = ["install.sh"]
 
 [[test]]
+run = "python3 tests/diff_bench.py --check --idle 10"
+paths = ["plugins/diff/**", "src/plugin_ui.rs", "tests/diff_bench.py"]
+before = ["release"]
+note = "The plugin's costs on this repo and a synthetic large one, against its targets; --out FILE keeps the numbers."
+
+[[test]]
 run = "python3 tests/diff.py"
 paths = ["plugins/diff/**", "src/plugin_ui.rs", "src/plugin_calls.rs", "plugins/messaging/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/messaging/src/app_server/ui.rs", "tests/diff.py"]
 before = ["release"]

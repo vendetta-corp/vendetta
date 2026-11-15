@@ -28,7 +28,7 @@ agent's. A change has three views:
   opens its own diff.
 - **Uncommitted**: staged, unstaged, and untracked changes in the agent's work tree,
   read when you open it and when the agent's turn ends. Machines' work trees are not on
-  this computer, so it shows them not.
+  this computer, so Uncommitted does not show theirs.
 
 Diffs are unified when narrow and side by side when wide. A view shows its first 300
 files, and the first files' diffs; the rest load when you open them. Lockfiles,
