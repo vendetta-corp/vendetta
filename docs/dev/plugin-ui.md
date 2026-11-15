@@ -169,7 +169,11 @@ page without lanes leads with the header's subtitle and puts the header's button
 bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
 switch, and `ask` a confirmation dialog. Settings → Connections opens every `connections`
 page while it shows; New project lists each `new_project` source; People links each
-`people` contribution per person. iOS draws no `usage` yet.
+`people` contribution per person. iOS draws no `usage` yet. A page with diff elements draws as a document (`DiffViews.swift`, the kit's
+`DiffUI.swift`): one lazy stack down to each line, each file a section whose header stays
+at the top, the system's segmented control, hunks unified under 700 points and side by
+side from there; a line's number marks it, a second in its hunk makes a range, and the
+drafts sit in a tray over the page's foot until sent.
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the
@@ -191,5 +195,5 @@ Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui`,
 `python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
 `python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
-renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`
-and `ios/scripts/linux-check.sh --isim`.
+renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`,
+`ios/scripts/linux-check.sh --isim`, and `ios/scripts/isim-diff.sh`.

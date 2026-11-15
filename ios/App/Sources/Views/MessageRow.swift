@@ -531,6 +531,7 @@ struct MessageContent: View {
     /// The message's own photo an `@Photo N` chip opened.
     @State private var viewingPhoto: GalleryStart?
     @Environment(\.openReference) private var openReference
+    @Environment(\.openPluginPage) private var openPluginPage
 
     var body: some View {
         content
@@ -550,11 +551,17 @@ struct MessageContent: View {
         let pages = message.blobs.filter(\.isPage)
         let reference = openReference
         let photos = message.mentions?.contains { $0.kind == .photo } == true ? message.blobs : []
-        guard !pages.isEmpty || reference != nil || !photos.isEmpty else { return nil }
+        let pluginPage = openPluginPage
+        guard !pages.isEmpty || reference != nil || !photos.isEmpty || pluginPage != nil else { return nil }
         let open = $opening
         let viewing = $viewingPhoto
         let refs = message.refs
         return { url in
+            if let link = PageMarks.link(url), let pluginPage {
+                // `muxscope://page/PLUGIN/PAGE`: that plugin's page, such as a change.
+                pluginPage(link.plugin, link.page)
+                return true
+            }
             if let number = Mention.photoNumber(url) {
                 // `@Photo N` is the message's Nth attachment.
                 guard photos.indices.contains(number - 1), photos[number - 1].isMedia else { return true }
@@ -616,6 +623,7 @@ struct MessageContent: View {
                 AudioFileRow(blob: blob, label: "", message: message)
             }
             if let marks = message.marks, !marks.isEmpty { MarkedReply(message: message, marks: marks) }
+            if let marks = message.pageMarks, !marks.isEmpty { PageMarksReply(marks: marks) }
             // Interactive pages the agent linked travel with its reply.
             ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
                 PageCard(blob: page, topic: message.topic)

@@ -168,6 +168,9 @@ extension AppModel {
                 if wide { selection = nil } else { path = [] }
             default: return false
             }
+        case .url(let link):
+            guard let url = URL(string: link) else { return false }
+            UIApplication.shared.open(url)
         case .action, .filter:
             return false
         }
@@ -231,4 +234,59 @@ extension AppModel {
 
 struct SourceItemsError: Error, Equatable {
     var message: String
+}
+
+/// The owner's marks drafted on one page, and the words to send them with.
+struct PageMarkDrafts: Equatable, Codable {
+    var marks: [PageMarkDraft] = []
+    var text = ""
+
+    var isEmpty: Bool { marks.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+extension AppModel {
+    // MARK: Page marks
+
+    /// A page's drafts, as this device keeps them across launches.
+    func pageMarks(_ plugin: String, _ page: String) -> PageMarkDrafts {
+        let key = Self.uiKey(plugin, page)
+        if let held = uiMarks[key] { return held }
+        let stored = UserDefaults.standard.data(forKey: PageMarks.key(plugin: plugin, page: page))
+        let text = UserDefaults.standard.string(forKey: PageMarks.key(plugin: plugin, page: page) + ":text") ?? ""
+        return PageMarkDrafts(marks: PageMarks.kept(stored), text: text)
+    }
+
+    func setPageMarks(_ plugin: String, _ page: String, _ drafts: PageMarkDrafts) {
+        let key = Self.uiKey(plugin, page)
+        guard uiMarks[key] != drafts else { return }
+        uiMarks[key] = drafts
+        let stored = PageMarks.key(plugin: plugin, page: page)
+        if drafts.isEmpty {
+            UserDefaults.standard.removeObject(forKey: stored)
+            UserDefaults.standard.removeObject(forKey: stored + ":text")
+        } else {
+            UserDefaults.standard.set(try? JSONEncoder().encode(drafts.marks), forKey: stored)
+            UserDefaults.standard.set(drafts.text, forKey: stored + ":text")
+        }
+    }
+
+    /// Sends a page's drafts to its chat and opens the chat; they clear only
+    /// once Muxscope takes them, and stay to send again when it refuses.
+    func sendPageMarks(_ plugin: String, _ pageID: String, _ page: UiPage) {
+        let drafts = pageMarks(plugin, pageID)
+        guard let topic = PageMarks.chat(page), PageMarks.problem(drafts.marks) == nil else { return }
+        let wire = PageMarks.wire(plugin: plugin, page: pageID, drafts.marks)
+        let shown = PageMarks.shown(page, wire)
+        Task {
+            let outcome = await send(pageMarks: wire, shown: shown, text: drafts.text, topic: topic)
+            guard case .accepted = outcome else { return }
+            // What went goes; anything drafted meanwhile stays.
+            var now = pageMarks(plugin, pageID)
+            let sent = Set(drafts.marks.map(\.id))
+            now.marks.removeAll { sent.contains($0.id) }
+            if now.text == drafts.text { now.text = "" }
+            setPageMarks(plugin, pageID, now)
+        }
+        push(.topic(topic))
+    }
 }

@@ -397,6 +397,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     private func handle(_ frame: JSON) {
         if MockSharing.shared.handle(frame, self) { return }
+        if handleDiffUi(frame) { return }
         if handleUi(frame) { return }
         switch frame["type"].string {
         case "hello":
@@ -430,6 +431,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
         case "upload_start", "upload_chunk", "upload_cancel":
             Self.uploads.handle(frame, self)
+        case "send" where frame["page_marks"].array != nil:
+            takePageMarks(frame)
         case "send":
             let id = next()
             let topic = frame["topic"]

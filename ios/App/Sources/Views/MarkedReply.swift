@@ -333,3 +333,44 @@ struct CueMarkText: View {
         .accessibilityIdentifier("cue-mark-\(mark.number)")
     }
 }
+
+/// The owner's marks on plugin pages, as their message shows them: each
+/// numbered, with what it is on and its note, and a link to each page.
+struct PageMarksReply: View {
+    @Environment(\.openPluginPage) private var openPage
+    let marks: [WirePageMarkShown]
+
+    var body: some View {
+        let pages = marks.reduce(into: [(plugin: String, page: String)]()) { list, mark in
+            if !list.contains(where: { $0.plugin == mark.plugin && $0.page == mark.page }) { list.append((mark.plugin, mark.page)) }
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(marks, id: \.number) { mark in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(mark.number)")
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(.black)
+                        .frame(width: 18, height: 18)
+                        .background(Color(uiColor: MarkDrawing.ink), in: Circle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text([mark.item, mark.where].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption2).opacity(0.75)
+                        Text(mark.note).font(.subheadline)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("page-mark-note-\(mark.number)")
+            }
+            ForEach(pages, id: \.page) { page in
+                Button {
+                    openPage?(page.plugin, page.page)
+                } label: {
+                    Label("Open the page", systemImage: "doc.text.magnifyingglass").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .disabled(openPage == nil)
+                .accessibilityIdentifier("page-marks-open-\(page.page)")
+            }
+        }
+    }
+}

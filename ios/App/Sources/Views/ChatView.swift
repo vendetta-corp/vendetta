@@ -464,6 +464,7 @@ struct ChatView: View {
         .environment(\.openReference) { reference, refs in
             Task { await model.openReference(reference, refs: refs, from: topic) }
         }
+        .environment(\.openPluginPage) { plugin, page in model.push(.plugin(plugin: plugin, page: page)) }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
