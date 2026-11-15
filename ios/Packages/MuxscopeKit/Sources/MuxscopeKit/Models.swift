@@ -567,9 +567,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         ).flatMap(AlertSound.init(rawValue:))
     }
 
-    /// Shown between a prompt and its final reply: a turn's response or live progress.
-    public var isInBetween: Bool { step == true || (format == .progress && !text.isEmpty) }
-
     /// The agent's final reply, the one that notifies; only finals are Markdown.
     public var isFinal: Bool { from == .agent && format == .markdown && step != true }
 
@@ -582,12 +579,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     /// The newest line it says, as plain text: what a working agent is on.
     public var latestLine: String { MuxscopeKit.latestLine(text: responses?.last ?? text) }
-
-    /// Images alone, with nothing else to show.
-    public var isImagesOnly: Bool {
-        (kind == .image || kind == .video || kind == .album) && text.isEmpty && buttons.isEmpty && replyTo == nil
-            && !media.isEmpty && media.count == blobs.count
-    }
 
     public var images: [Blob] { blobs.filter(\.isImage) }
     /// Its photos and videos, in order: what the gallery lists.
@@ -735,8 +726,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         guard text.contains("](") else { return text }
         return text.replacing(#/!?\[([^\]]*)\]\([^)\s]*\)/#) { String($0.output.1) }
     }
-
-    public var hasChoices: Bool { !buttons.isEmpty }
 
     /// Whether text is all whitespace and newlines, as trimming them would
     /// leave nothing, checked up to its first other character, not copied.

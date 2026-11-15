@@ -40,7 +40,7 @@ final class ModelFixturesTests: XCTestCase {
             cases.append([
                 "wire": w, "message": view(m), "preview": .string(m.preview),
                 "latestLine": .string(m.latestLine), "isBlank": .bool(m.isBlank),
-                "imagesOnly": .bool(m.isImagesOnly), "inBetween": .bool(m.isInBetween), "final": .bool(m.isFinal),
+                "final": .bool(m.isFinal),
                 "liveAlert": s(m.liveAlert(at: now)?.rawValue),
                 "media": .array(m.media.map { .string($0.id) }),
                 "blobs": .array(m.blobs.map { bl in ["id": .string(bl.id), "aspect": bl.aspectRatio.map { .number($0) } ?? .null, "audioFile": .bool(bl.isAudioFile), "markable": .bool(bl.isMarkable), "gone": .bool(bl.isGone), "page": s(bl.pageName), "tracks": .array(bl.tracks.map { .string($0.id) })] }),
@@ -80,7 +80,7 @@ final class ModelFixturesTests: XCTestCase {
         }
         let out: JSON = ["messages": .array(cases), "lists": .array(lists), "topics": .array(topicCases), "clocks": .array(clocks), "timer": .array(remaining), "alerts": .array(AlertSound.allCases.map { ["sound": .string($0.rawValue), "label": .string($0.label), "file": .string($0.file)] })]
         // What the engine reports of each message, the Rust kit's own replay checks.
-        let engine: Set<String> = ["rowPreview", "onlyThought", "status", "resendText", "offersSendAgain", "mayBeSpoken", "spokenText", "isOwn", "displayed"]
+        let engine: Set<String> = ["rowPreview", "onlyThought", "status", "resendText", "offersSendAgain", "mayBeSpoken", "spokenText", "isOwn", "displayed", "imagesOnly", "inBetween"]
         for key in ["messages", "lists", "topics", "clocks", "alerts"] {
             let got = out[key].array ?? []
             let want = (fixture[key].array ?? []).map { item -> JSON in

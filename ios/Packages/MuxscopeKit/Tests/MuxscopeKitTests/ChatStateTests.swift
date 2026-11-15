@@ -688,7 +688,7 @@ final class ChatStateTests: XCTestCase {
         _ = state.apply(messageEvent(6, ["id": "600", "topic": "t1", "from": "agent", "ts": 1, "text": "Delete?", "buttons": buttons]))
         XCTAssertEqual(state.find("t1", id: "600").map { ChoiceRole($0.buttons[0][0]) }, .destructive)
         _ = state.apply(frame(#"{"type":"buttons_cleared","seq":7,"topic":"t1","id":"600"}"#))
-        XCTAssertFalse(state.find("t1", id: "600")!.hasChoices)
+        XCTAssertTrue(state.find("t1", id: "600")!.buttons.isEmpty)
         _ = state.apply(messageEvent(8, ["id": "600", "topic": "t1", "from": "agent", "ts": 1, "text": "Deleted", "edited": 2], type: "edit"))
         XCTAssertEqual(state.find("t1", id: "600")?.text, "Deleted")
     }

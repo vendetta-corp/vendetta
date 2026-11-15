@@ -108,7 +108,6 @@ final class ParsingTests: XCTestCase {
         let folded = RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: true)
         let shown = drawn(messages, folded).shown
         XCTAssertEqual(shown.map(\.isFinal), [false, false, false, true, false, false])
-        XCTAssertEqual(shown.map(\.isInBetween), [false, true, true, false, false, true])
         let rows = drawn(messages, folded).rows
         XCTAssertEqual(rows.map(\.id), ["1", "responses-2~0", "3", "4", "responses-5"])
         XCTAssertEqual(rows[1].messages.map(\.text), ["First look", "Then a fix"])

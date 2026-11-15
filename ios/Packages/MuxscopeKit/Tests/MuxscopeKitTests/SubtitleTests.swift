@@ -192,10 +192,7 @@ final class CueMarkTests: XCTestCase {
         for cue in cues {
             draft.add(Mark(blob: video, note: long, time: .segment(start: cue.startMs, end: cue.endMs), cue: CueMark(track: narration, cue: cue.number, edit: .change, suggest: long)))
         }
-        XCTAssertGreaterThan(CueMarks.renderedBytes(draft.marks, media: [many], cues: [narration: cues]), CueMarks.maxBytes)
         XCTAssertEqual(draft.problem(media: [many], cues: [narration: cues]), "Too much for one message; send fewer marks.")
-        // A plain few fit.
-        XCTAssertLessThan(CueMarks.renderedBytes(try! self.draft().marks, media: [blob], cues: self.cues), 8 * 1024)
     }
 
     func testAnAudioMarkIsATime() {

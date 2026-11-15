@@ -968,13 +968,6 @@ pub fn subtitle_send_problem(marks: String, media: String, cues: String) -> Opti
 }
 
 #[uniffi::export]
-pub fn subtitle_rendered_bytes(marks: String, media: String, cues: String) -> u32 {
-    crate::subtitles::read_send(&marks, &media, &cues).map_or(0, |(marks, media, cues)| {
-        crate::subtitles::rendered_bytes(&marks, &media, &cues) as u32
-    })
-}
-
-#[uniffi::export]
 pub fn subtitle_cue_heading(
     edit: Option<String>,
     cue: u32,

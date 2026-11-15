@@ -189,17 +189,6 @@ public enum CueMarks {
         let table = JSON.object(cues.mapValues { .array($0.map(\.json)) })
         return (JSON.array(marks.map(\.json)).serialized(), JSON.array(media.map(\.wire)).serialized(), table.serialized())
     }
-
-    /// What Muxscope takes of the marks' typed parts: 48 KiB.
-    public static let maxBytes = 48 * 1024
-
-    /// A generous estimate of the marks block Muxscope renders from the typed
-    /// parts: each mark's line and notes, a cue's current and suggested text
-    /// as JSON strings, and each item's and track's header.
-    public static func renderedBytes(_ marks: [Mark], media: [Blob], cues: [String: [Cue]]) -> Int {
-        let (marks, media, cues) = send(marks, media: media, cues: cues)
-        return Int(subtitleRenderedBytes(marks: marks, media: media, cues: cues))
-    }
 }
 
 extension Blob {
