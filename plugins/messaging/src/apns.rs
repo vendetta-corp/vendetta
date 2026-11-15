@@ -100,6 +100,8 @@ pub(crate) struct Notice {
     pub sound: Option<crate::app_wire::AlertSound>,
     /// Devices that get it live instead.
     pub except: Vec<String>,
+    /// A note that mentions this person: its author's display name.
+    pub mention: Option<String>,
 }
 
 /// The provider token both push threads share: Apple refuses one that
@@ -268,6 +270,8 @@ fn truncate(text: &str, limit: usize) -> String {
 pub(crate) fn wording(preview: bool, notice: &Notice) -> (String, String) {
     let body = if preview && !notice.body.trim().is_empty() {
         truncate(&notice.body, PREVIEW_CHARS)
+    } else if let Some(author) = &notice.mention {
+        format!("{author} mentioned you")
     } else if notice.question {
         "Question waiting".into()
     } else if notice.sound.is_some() {
@@ -501,6 +505,7 @@ mod tests {
             badge: 3,
             sound: None,
             except: Vec::new(),
+            mention: None,
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["category"], "QUESTION");
@@ -545,6 +550,7 @@ mod tests {
                 badge: 1,
                 sound: Some(sound),
                 except: Vec::new(),
+                mention: None,
             };
             let value: serde_json::Value =
                 serde_json::from_str(&payload(&settings, &notice)).unwrap();
@@ -562,6 +568,7 @@ mod tests {
             badge: 1,
             sound: Some(crate::app_wire::AlertSound::Bell),
             except: Vec::new(),
+            mention: None,
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["alert"]["body"], "Alert");

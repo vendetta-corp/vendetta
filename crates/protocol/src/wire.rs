@@ -113,6 +113,9 @@ pub enum Event {
     /// A one-line note for an agent's chat, such as a reload to pick up new
     /// tools; read them through `agent_notes`.
     Notes,
+    /// A note between people in a shared chat was added or removed; reread
+    /// `person_notes` for the conversation.
+    PersonNotes { conversation_key: String },
     /// A full chooser opened or closed; reread `window_viewports`.
     Choosers,
     /// The chooser of process `pid` selects the Master: the Master key was
@@ -126,7 +129,7 @@ impl Event {
     pub fn topic(&self) -> Topic {
         match self {
             Self::Agents => Topic::Agents,
-            Self::Transcript { .. } => Topic::Transcripts,
+            Self::Transcript { .. } | Self::PersonNotes { .. } => Topic::Transcripts,
             Self::History => Topic::History,
             Self::Deletions => Topic::Deletions,
             Self::Tasks => Topic::Tasks,

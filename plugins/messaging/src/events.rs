@@ -132,13 +132,22 @@ impl Router {
                     self.live.due |= event == Event::Resync;
                     self.live.overview_due = true;
                     self.notes.due |= event == Event::Resync;
+                    if event == Event::Resync {
+                        self.person_notes.reread_all();
+                    }
                     self.receipts.due |= event == Event::Resync;
                 }
                 Event::Alerts => self.alerts.due = true,
                 Event::Live => self.live.due = true,
                 Event::Notes => self.notes.due = true,
                 Event::Prompts => self.receipts.due = true,
-                Event::Shares => self.shared.due = true,
+                Event::Shares => {
+                    self.shared.due = true;
+                    self.person_notes.reread_all();
+                }
+                Event::PersonNotes { conversation_key } => {
+                    self.person_notes.changed(conversation_key);
+                }
                 Event::Transcript { process_key } => {
                     self.observed.current.remove(&process_key);
                     self.observed.written.insert(process_key.clone());

@@ -416,6 +416,13 @@ fn linked(
                 }
             }
             Some(Event::Prompts) => (peers.context.publish)(&Event::Prompts),
+            Some(Event::PersonNotes { conversation_key }) => {
+                if let Some(key) = peer_key(&person, &conversation_key) {
+                    (peers.context.publish)(&Event::PersonNotes {
+                        conversation_key: key,
+                    });
+                }
+            }
             Some(event) => link.wake(changed_by(&event)),
             None => {}
         }
@@ -427,6 +434,13 @@ fn linked(
                     }
                 }
                 Event::Prompts => (peers.context.publish)(&Event::Prompts),
+                Event::PersonNotes { conversation_key } => {
+                    if let Some(key) = peer_key(&person, &conversation_key) {
+                        (peers.context.publish)(&Event::PersonNotes {
+                            conversation_key: key,
+                        });
+                    }
+                }
                 event => link.wake(changed_by(&event)),
             }
         }

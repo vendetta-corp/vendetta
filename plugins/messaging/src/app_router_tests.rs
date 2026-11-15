@@ -1623,6 +1623,82 @@ fn notes_written_after_start_reach_their_chat_once() {
 }
 
 #[test]
+fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_the_agent() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    // Ana shares the chat with Bob.
+    harness.lock().agents[0]["shares"] = json!([{"id": "s-1", "person": "bob", "name": "Bob"}]);
+    let person = |name: &str| json!({"name": name, "display_name": name.to_uppercase()});
+    let note = |id: u64, at_ms: i64, from: &str, text: &str, mentions: &[&str]| {
+        json!({"id": id, "at_ms": at_ms, "from": person(from), "text": text,
+            "mentions": mentions.iter().map(|name| person(name)).collect::<Vec<_>>()})
+    };
+    // Written before this plugin started: read back, never pushed.
+    harness.lock().person_notes = vec![note(1_000, 1, "bob", "Earlier", &["ana"])];
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let notes = |hub: &crate::app::Hub| -> Vec<Value> {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message.get("note").is_some())
+            .collect()
+    };
+    let shown = notes(&hub);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0]["history"], true);
+    assert_eq!(shown[0]["from"], "owner");
+    assert_eq!(shown[0]["note"]["by"], person("bob"));
+    assert_eq!(shown[0]["note"]["mentions_me"], true);
+    assert!(receiver.try_recv().is_err());
+
+    let now = chrono::Utc::now().timestamp_millis();
+    harness.lock().person_notes = vec![
+        note(1_000, 1, "bob", "Earlier", &["ana"]),
+        note(now as u64 * 1000, now, "bob", "Look at the build @Ana", &["ana"]),
+        note(now as u64 * 1000 + 1, now, "ana", "On it @Bob", &["bob"]),
+    ];
+    harness.lock().calls.clear();
+    inbox.push(muxscope_protocol::Event::PersonNotes {
+        conversation_key: "conversation-a".into(),
+    });
+    router.tick().unwrap();
+    let shown = notes(&hub);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(shown[1]["text"], "Look at the build @Ana");
+    assert!(shown[1].get("history").is_none());
+    assert_eq!(shown[2]["note"]["mine"], true);
+    // Only the note that mentions Ana, by someone else, pushes.
+    let pushed = receiver.try_recv().unwrap();
+    assert_eq!(pushed.body, "BOB: Look at the build @Ana");
+    assert_eq!(pushed.mention.as_deref(), Some("BOB"));
+    assert_eq!(crate::apns::wording(false, &pushed).1, "BOB mentioned you");
+    assert!(receiver.try_recv().is_err());
+    // Nothing went to the agent.
+    let calls: Vec<String> = harness.lock().calls.iter().map(|(name, _)| name.clone()).collect();
+    assert!(
+        !calls.iter().any(|name| matches!(name.as_str(), "send_message" | "send_image")),
+        "{calls:?}"
+    );
+    // Each note goes once; a muted chat pushes none.
+    inbox.push(muxscope_protocol::Event::Resync);
+    router.tick().unwrap();
+    assert_eq!(notes(&hub).len(), 3);
+    harness.lock().agents[0]["muted"] = json!(true);
+    inbox.push(muxscope_protocol::Event::Agents);
+    router.tick().unwrap();
+    harness.lock().person_notes.push(note(now as u64 * 1000 + 2, now, "bob", "Again", &["ana"]));
+    inbox.push(muxscope_protocol::Event::PersonNotes {
+        conversation_key: "conversation-a".into(),
+    });
+    router.tick().unwrap();
+    assert_eq!(notes(&hub).len(), 4);
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
 fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);

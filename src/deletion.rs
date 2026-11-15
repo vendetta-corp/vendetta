@@ -294,6 +294,9 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
         crate::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
         Ok(())
     });
+    for key in &gone {
+        crate::peers::notes::forget(key);
+    }
     let processes: Vec<String> = fresh
         .entries
         .iter()

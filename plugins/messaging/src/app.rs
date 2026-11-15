@@ -2683,6 +2683,41 @@ fn notify(state: &mut State, message: &wire::Message) {
         badge: state.unread() + usize::from(!muted),
         sound: message.alert,
         except,
+        mention: None,
+    };
+    for push in &state.push {
+        let _ = push.try_send(notice.clone());
+    }
+}
+
+/// Push a note that mentions this person to their devices, unless the chat
+/// is muted or a device shows it: the chat's title, the author, and the text.
+fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
+    if state.push.is_empty() {
+        return;
+    }
+    let topic = message.topic.clone();
+    if topic.as_ref().is_some_and(|id| state.muted.contains(id))
+        || state
+            .foreground
+            .values()
+            .any(|viewing| viewing.is_none() || *viewing == topic)
+    {
+        return;
+    }
+    let title = match topic.as_deref().and_then(|id| state.topic(id)) {
+        Some(meta) => parse_name(&meta.name).1.to_owned(),
+        None => "Muxscope".into(),
+    };
+    let notice = crate::apns::Notice {
+        title,
+        body: format!("{author}: {}", message.text),
+        topic,
+        question: false,
+        badge: state.unread(),
+        sound: None,
+        except: Vec::new(),
+        mention: Some(author.to_owned()),
     };
     for push in &state.push {
         let _ = push.try_send(notice.clone());
@@ -3894,6 +3929,50 @@ impl Transport for App {
         );
         message.alert = Some(sound);
         notify(&mut state, &message);
+        state.push_message(message);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    /// A note between the people of a shared chat: an owner-side message
+    /// with its `note`, one content key across its live and read-back copies,
+    /// and a push to this person's devices when it mentions them.
+    fn show_person_note(
+        &mut self,
+        destination: &Destination,
+        note: &crate::PersonNote,
+        live: bool,
+        me: &str,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let id = if live {
+            state.next_id()
+        } else {
+            (note.at_ms.max(0) as u64)
+                .saturating_mul(1000)
+                .saturating_add(500 + note.id % 500)
+        };
+        let mut message = wire::Message::new(
+            id.to_string(),
+            topic,
+            Sender::Owner,
+            note.at_ms,
+            Kind::Text,
+            note.text.clone(),
+        );
+        message.history = !live;
+        message.note = Some(wire::Note {
+            by: note.from.clone(),
+            mentions: note.mentions.clone(),
+            mine: note.from.name == me,
+            mentions_me: note.for_me(me),
+        });
+        message.same = vec![format!("note:{}", note.id)];
+        if live && note.for_me(me) {
+            notify_note(&mut state, &message, &note.from.display_name);
+        }
         state.push_message(message);
         drop(state);
         self.hub.changed.notify_all();

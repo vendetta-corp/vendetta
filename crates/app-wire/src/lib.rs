@@ -534,6 +534,34 @@ pub struct Message {
     /// The owner's marks on lines of plugin pages, such as a diff.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub page_marks: Vec<PageMarkShown>,
+    /// A note between the people of a shared chat, never the agent's: who
+    /// wrote it and whom it mentions. Its message is `from` `owner`, with no
+    /// delivery, receipt, or Resend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
+}
+
+/// A note between the people of a shared chat.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub by: NotePerson,
+    pub mentions: Vec<NotePerson>,
+    /// This person wrote it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
+    /// It mentions this person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_me: bool,
+}
+
+/// A person of a shared chat: their name on this computer, what a note's
+/// `mentions` name, and their display name.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotePerson {
+    pub name: String,
+    pub display_name: String,
 }
 
 /// A spoken note on a marked send, or its spoken text.
@@ -2071,6 +2099,7 @@ impl Message {
             marked: Vec::new(),
             spoken: Vec::new(),
             page_marks: Vec::new(),
+            note: None,
         }
     }
 

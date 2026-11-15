@@ -150,7 +150,17 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "release_agents" => return keys_call(control, &links, name, args, &["agents", "manager"]),
         "set_managers" => return keys_call(control, &links, name, args, &["agent", "managers"]),
         "assign_agents" => return keys_call(control, &links, name, args, &["members", "manager"]),
-        "delete_agent" => return keys_call(control, &links, name, args, &["agent"]),
+        "delete_agent" => {
+            let result = keys_call(control, &links, name, args, &["agent"]);
+            // A container chat's notes between people stay here, with its sharer.
+            if let Ok(Some(deleted)) = &result
+                && deleted["deleted"] == true
+                && let Some(key) = deleted["agent"].as_str()
+            {
+                crate::peers::notes::forget(key);
+            }
+            return result;
+        }
         "team" => return keys_call(control, &links, name, args, &["manager"]),
         "process_replaced" => {
             return keys_call(control, &links, name, args, &["previous", "current"]);

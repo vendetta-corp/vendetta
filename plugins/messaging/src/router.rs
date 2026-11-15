@@ -65,6 +65,8 @@ pub(crate) mod commands;
 mod delivery_diagnostics;
 #[path = "notes.rs"]
 mod notes;
+#[path = "person_notes.rs"]
+mod person_notes;
 #[path = "receipts.rs"]
 pub(crate) mod receipts;
 use delivery_diagnostics::{Event as DeliveryEvent, Refusal, emit as delivery_event};
@@ -1392,6 +1394,7 @@ pub(crate) struct Router {
     alerts: alerts::Alerts,
     live: live::Live,
     notes: notes::Notes,
+    person_notes: person_notes::PersonNotes,
     receipts: receipts::Receipts,
     /// Chats other people share with this one, and shares that ended.
     shared: shared::Shared,
@@ -1518,6 +1521,7 @@ impl Router {
             alerts: alerts::Alerts::default(),
             live: live::Live::default(),
             notes: notes::Notes::default(),
+            person_notes: person_notes::PersonNotes::default(),
             receipts: receipts::Receipts::default(),
             shared: shared::Shared::new(),
             shown: None,
@@ -1905,6 +1909,7 @@ impl Router {
         self.deliver_live();
         self.deliver_overview();
         self.deliver_notes();
+        self.deliver_person_notes();
         self.deliver_receipts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;

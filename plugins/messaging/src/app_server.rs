@@ -1525,6 +1525,15 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 sharing::request(shared, connection, kind, request, value)?;
                 Ok(None)
             }
+            "notes" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                notes::request(shared, connection, request, value)?;
+                Ok(None)
+            }
             "schedule" | "task" | "agents" => {
                 let request = value["request"]
                     .as_str()
@@ -3335,6 +3344,7 @@ fn tasks(shared: &Shared) -> Value {
     }
 }
 
+mod notes;
 mod sharing;
 #[cfg(test)]
 mod tests;
