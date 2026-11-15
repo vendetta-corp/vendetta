@@ -109,6 +109,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in Self.model?.registerPush(token: token, sandbox: sandbox) }
     }
 
+    /// A clear push: its badge is already shown; the notices it names go.
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        let clears = DeliveredNotices.parse(userInfo["clear"])
+        guard !clears.isEmpty else { return .noData }
+        DeliveredNotices.remove(clears)
+        return .newData
+    }
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {

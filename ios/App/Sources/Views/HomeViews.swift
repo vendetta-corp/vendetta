@@ -42,13 +42,30 @@ struct HomeStatus: View {
         var any: Bool { asking + approvals + running + due > 0 }
     }
 
+    /// The Overview's Needs you lane, split, and its Working lane, as the
+    /// server counts them for the Overview and the status Live Activity.
+    struct Lanes: Equatable {
+        var asking: Int, approvals: Int, working: Int
+    }
+
     static func counts(_ model: AppModel) -> Counts {
-        let states = model.listing.topics.values.map(\.state)
+        counts(
+            lanes: model.lanes, states: model.listing.topics.values.map(\.state),
+            due: model.listing.personalHub && !model.simple ? due(model.tasks) : 0)
+    }
+
+    /// From the Overview's lanes when the server sends them, so the bar agrees
+    /// with the Overview and the status Live Activity; until then from the
+    /// chats' states, starting agents working as the Overview counts them.
+    static func counts(lanes: Lanes?, states: [AgentState], due: Int) -> Counts {
+        if let lanes {
+            return Counts(asking: lanes.asking, approvals: lanes.approvals, running: lanes.working, due: due)
+        }
         return Counts(
             asking: states.filter { $0 == .question }.count,
             approvals: states.filter { $0 == .approval }.count,
-            running: states.filter { $0 == .running }.count,
-            due: model.listing.personalHub && !model.simple ? due(model.tasks) : 0)
+            running: states.filter { $0 == .running || $0 == .starting }.count,
+            due: due)
     }
 
     static func shows(_ model: AppModel) -> Bool { counts(model).any }
