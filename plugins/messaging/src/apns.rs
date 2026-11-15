@@ -102,6 +102,47 @@ pub(crate) struct Notice {
     pub except: Vec<String>,
     /// A note that mentions this person: its author's display name.
     pub mention: Option<String>,
+    /// The chat's project, shown under the title, as the apps show it.
+    pub subtitle: Option<String>,
+    /// The message it announces, so devices remove it once it is read or answered.
+    pub message: Option<String>,
+    /// Not an announcement but a clear: the delivered notices to remove, and
+    /// `badge`, the unread count now. Nothing shows and nothing sounds.
+    pub clear: Vec<Cleared>,
+}
+
+/// Delivered notices a clear removes: a chat's up to a message, as a read
+/// marks it, or one message, as a question or approval is answered.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct Cleared {
+    pub topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upto: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Notice {
+    /// A clear for every device: those notices go, and the badge shows `badge`.
+    pub(crate) fn clearing(clear: Vec<Cleared>, badge: usize) -> Self {
+        Self {
+            title: String::new(),
+            body: String::new(),
+            topic: None,
+            question: false,
+            badge,
+            sound: None,
+            except: Vec::new(),
+            mention: None,
+            subtitle: None,
+            message: None,
+            clear,
+        }
+    }
+
+    pub(crate) fn is_clear(&self) -> bool {
+        !self.clear.is_empty()
+    }
 }
 
 /// The provider token both push threads share: Apple refuses one that
@@ -175,7 +216,8 @@ fn worker(
                 token: &push.token,
                 sandbox: push.sandbox,
                 push_type: "alert",
-                priority: 10,
+                // A clear shows nothing, so it waits for the device's convenience.
+                priority: if notice.is_clear() { 5 } else { 10 },
                 payload: &payload,
             }) {
                 Ok(Delivery::Sent) => {}
@@ -283,9 +325,21 @@ pub(crate) fn wording(preview: bool, notice: &Notice) -> (String, String) {
 }
 
 pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
+    if notice.is_clear() {
+        // Updates the badge as it lands; the app, woken, removes those notices.
+        return json!({
+            "aps": {"badge": notice.badge, "content-available": 1},
+            "clear": notice.clear,
+        })
+        .to_string();
+    }
     let (title, body) = wording(settings.preview, notice);
+    let mut alert = json!({"title": title, "body": body});
+    if let Some(subtitle) = &notice.subtitle {
+        alert["subtitle"] = json!(truncate(subtitle, 60));
+    }
     let mut aps = json!({
-        "alert": {"title": title, "body": body},
+        "alert": alert,
         "sound": "default",
         "badge": notice.badge,
         "thread-id": notice.topic.clone().unwrap_or_else(|| "root".into()),
@@ -300,7 +354,7 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
         aps["sound"] = json!(format!("alert-{}.wav", name.as_str().unwrap_or("ping")));
         aps["interruption-level"] = json!("time-sensitive");
     }
-    json!({"aps": aps, "topic": notice.topic}).to_string()
+    json!({"aps": aps, "topic": notice.topic, "message": notice.message}).to_string()
 }
 
 pub(crate) enum Delivery {
@@ -506,6 +560,9 @@ mod tests {
             sound: None,
             except: Vec::new(),
             mention: None,
+            subtitle: None,
+            message: None,
+            clear: Vec::new(),
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["category"], "QUESTION");
@@ -551,6 +608,9 @@ mod tests {
                 sound: Some(sound),
                 except: Vec::new(),
                 mention: None,
+                subtitle: None,
+                message: None,
+                clear: Vec::new(),
             };
             let value: serde_json::Value =
                 serde_json::from_str(&payload(&settings, &notice)).unwrap();
@@ -569,9 +629,38 @@ mod tests {
             sound: Some(crate::app_wire::AlertSound::Bell),
             except: Vec::new(),
             mention: None,
+            subtitle: None,
+            message: None,
+            clear: Vec::new(),
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["alert"]["body"], "Alert");
+    }
+
+    #[test]
+    fn clears_set_the_badge_and_name_the_notices_to_remove() {
+        let settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topics: vec!["dev.example.muxscope".into()],
+            key: TokenSource::Env {
+                env: "UNUSED".into(),
+            },
+            preview: true,
+        };
+        let clear = Notice::clearing(
+            vec![Cleared {
+                topic: Some("t1".into()),
+                upto: Some("42".into()),
+                message: None,
+            }],
+            3,
+        );
+        let value: serde_json::Value = serde_json::from_str(&payload(&settings, &clear)).unwrap();
+        assert_eq!(
+            value,
+            json!({"aps": {"badge": 3, "content-available": 1}, "clear": [{"topic": "t1", "upto": "42"}]})
+        );
     }
 
     #[test]

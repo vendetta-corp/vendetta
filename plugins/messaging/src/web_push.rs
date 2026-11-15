@@ -230,11 +230,16 @@ fn write_private(directory: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// What the service worker shows: the APNs notice's wording and chat.
 pub(crate) fn payload(preview: bool, notice: &crate::apns::Notice) -> String {
+    if notice.is_clear() {
+        return json!({"clear": notice.clear, "badge": notice.badge}).to_string();
+    }
     let (title, body) = crate::apns::wording(preview, notice);
     json!({
         "title": title,
+        "subtitle": notice.subtitle,
         "body": body,
         "topic": notice.topic,
+        "message": notice.message,
         "question": notice.question,
         "alert": notice.sound,
         "badge": notice.badge,

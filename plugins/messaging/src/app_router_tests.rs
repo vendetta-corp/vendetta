@@ -1746,8 +1746,8 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
         "oldest first, each in its conversation's chat or the root chat"
     );
     assert!(alerts.iter().all(|alert| alert["from"] == "agent" && alert["format"] == "plain"));
-    // Alerts count as unread.
-    assert!(hub.lock().unread() >= 3);
+    // Alerts count as unread, in an agent's chat: the apps count none in the root chat.
+    assert_eq!(hub.lock().unread(), 1);
     let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
     assert_eq!(pushes.len(), 3);
     let set = pushes.iter().find(|notice| notice.body == "Start set 3").unwrap();
