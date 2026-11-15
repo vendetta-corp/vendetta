@@ -501,7 +501,6 @@ impl Chat {
             | "notes_result"
             | "jobs_result"
             | "claude_login_result"
-            | "notes_result"
             | "media_result"
             | "push_registered"
             | "web_push_registered"
