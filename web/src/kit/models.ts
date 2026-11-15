@@ -399,8 +399,6 @@ export interface Message {
   isStatus?: boolean;
   /** It may have prose to read aloud; `spokenText` derives it. */
   mayBeSpoken?: boolean;
-  /** A running turn's: `isStatus` and `mayBeSpoken` of each message `displayed` shows of it, in order. */
-  parts?: { isStatus: boolean; mayBeSpoken: boolean }[];
 }
 
 /** One question of an answer, as asked, with what was picked or typed. */

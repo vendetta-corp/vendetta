@@ -622,32 +622,6 @@ impl Message {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
-    /// Of each message `displayed` shows of it, in order, whether it is a
-    /// status and whether it may be read aloud, without making them.
-    pub fn shown_facts(&self) -> Vec<Shown> {
-        let Some(responses) = self.responses.as_ref().filter(|list| !list.is_empty()) else {
-            return vec![Shown {
-                is_status: self.is_status(),
-                may_be_spoken: self.may_be_spoken(),
-            }];
-        };
-        // Each response is Markdown; the status that follows has no text.
-        let speaks = self.from == Sender::Agent && self.kind == Kind::Text;
-        let mut shown: Vec<Shown> = responses
-            .iter()
-            .enumerate()
-            .map(|(index, text)| Shown {
-                is_status: false,
-                may_be_spoken: speaks && !self.thought(index) && !text.is_empty(),
-            })
-            .collect();
-        shown.push(Shown {
-            is_status: self.format == Format::Progress,
-            may_be_spoken: false,
-        });
-        shown
-    }
-
     /// How the chat shows it. Each response of a running turn becomes its
     /// own agent message, followed by the turn's status and plan.
     pub fn displayed(&self) -> Vec<Message> {
@@ -678,13 +652,6 @@ impl Message {
         shown.push(status);
         shown
     }
-}
-
-/// What the apps ask of each message `Message::displayed` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shown {
-    pub is_status: bool,
-    pub may_be_spoken: bool,
 }
 
 /// The newest line of a message's newest response or text, as plain text:
@@ -765,73 +732,6 @@ pub fn tracks(blob: &Blob) -> Vec<&wire::Subtitle> {
             first
         })
         .collect()
-}
-
-/// Runs of image-only messages from one sender become one album.
-pub fn grouping_images(messages: &[Message]) -> Vec<Message> {
-    let mut grouped: Vec<Message> = Vec::with_capacity(messages.len());
-    for message in messages {
-        if let Some(last) = grouped.last_mut()
-            && message.is_images_only()
-            && last.is_images_only()
-            && last.from == message.from
-            && last.delivery.is_none()
-            && message.delivery.is_none()
-        {
-            last.kind = Kind::Album;
-            last.blobs.extend(message.blobs.iter().cloned());
-            last.ts = message.ts;
-        } else {
-            grouped.push(message.clone());
-        }
-    }
-    grouped
-}
-
-/// A chat row: one message, or a run of in-between responses shown folded,
-/// as indexes into the messages given.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Row {
-    Message(usize),
-    Responses(Vec<usize>),
-}
-
-/// Runs of in-between responses fold into one row; everything else stays a message.
-pub fn folding_responses(messages: &[Message]) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    for (index, message) in messages.iter().enumerate() {
-        match rows.last_mut() {
-            Some(Row::Responses(run)) if message.is_in_between() => run.push(index),
-            _ if message.is_in_between() => rows.push(Row::Responses(vec![index])),
-            _ => rows.push(Row::Message(index)),
-        }
-    }
-    rows
-}
-
-/// A row's ID: its message's, or `responses-` and its first's.
-pub fn row_id(row: &Row, messages: &[Message]) -> String {
-    match row {
-        Row::Message(index) => messages[*index].id.clone(),
-        Row::Responses(run) => format!("responses-{}", messages[run[0]].id),
-    }
-}
-
-/// The shown messages an "Interrupted" mark goes under: each interrupted
-/// message's own place, or, for one not shown, the last shown at or before it.
-pub fn interrupted_at(all: &[Message], shown: &[Message]) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for message in all.iter().filter(|message| message.interrupted) {
-        if let Some(at) = shown
-            .iter()
-            .rev()
-            .find(|m| m.id == message.id || m.ts <= message.ts)
-            && !ids.contains(&at.id)
-        {
-            ids.push(at.id.clone());
-        }
-    }
-    ids
 }
 
 /// When the running turn began: the newest owner message, when no final

@@ -81,14 +81,10 @@ final class ModelFixturesTests: XCTestCase {
         let out: JSON = ["messages": .array(cases), "lists": .array(lists), "topics": .array(topicCases), "clocks": .array(clocks), "timer": .array(remaining), "alerts": .array(AlertSound.allCases.map { ["sound": .string($0.rawValue), "label": .string($0.label), "file": .string($0.file)] })]
         // What the engine reports of each message, the Rust kit's own replay checks.
         let engine: Set<String> = ["rowPreview", "onlyThought", "status", "resendText", "offersSendAgain", "mayBeSpoken", "spokenText", "isOwn", "displayed"]
-        // What the kit's rows work out of a run, which the Rust kit's own replay checks.
-        let rows: Set<String> = ["grouped", "folded", "interruptedAt"]
         for key in ["messages", "lists", "topics", "clocks", "alerts"] {
             let got = out[key].array ?? []
             let want = (fixture[key].array ?? []).map { item -> JSON in
-                guard case .object(let fields) = item else { return item }
-                if key == "lists" { return .object(fields.filter { !rows.contains($0.key) }) }
-                guard key == "messages" else { return item }
+                guard key == "messages", case .object(let fields) = item else { return item }
                 return .object(fields.filter { !engine.contains($0.key) })
             }
             XCTAssertEqual(got.count, want.count, key)

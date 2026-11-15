@@ -555,15 +555,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// Whether it may have prose to read aloud, for views that ask on every
     /// redraw; `ChatState.spokenText` derives it.
     public var mayBeSpoken = false
-    /// A running turn's: `isStatus` and `mayBeSpoken` of each message
-    /// `displayed` shows of it, in order.
-    public var parts: [Part]?
-
-    public struct Part: Codable, Equatable, Sendable {
-        public var isStatus: Bool
-        public var mayBeSpoken: Bool
-    }
-
     public var isHistory: Bool { history == true }
 
     /// The sound an agent's alert makes when it arrives live at `now`: within

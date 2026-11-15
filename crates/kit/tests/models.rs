@@ -1,6 +1,6 @@
 //! Replays `fixtures/kit/models.json`: wire messages and chats as the iOS kit
 //! read them, with what it derived from each.
-use muxscope_kit::models::{self, AgentState, Message, Row, Topic};
+use muxscope_kit::models::{self, AgentState, Message, Topic};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -78,16 +78,6 @@ fn messages_read_and_derive_as_on_ios() {
                 "tracks": models::tracks(b).iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         });
-        // What the engine reports of each shown message, worked out without making them.
-        let facts: Vec<models::Shown> = message
-            .displayed()
-            .iter()
-            .map(|m| models::Shown {
-                is_status: m.is_status(),
-                may_be_spoken: m.may_be_spoken(),
-            })
-            .collect();
-        assert_eq!(message.shown_facts(), facts, "{id}");
         for (key, value) in derived.as_object().unwrap() {
             let expected = if key == "displayed" {
                 Value::from(
@@ -108,7 +98,7 @@ fn messages_read_and_derive_as_on_ios() {
 }
 
 #[test]
-fn lists_group_fold_and_time_as_on_ios() {
+fn lists_time_turns_as_on_ios() {
     let fixture = fixture();
     let all: Vec<Message> = fixture["messages"]
         .as_array()
@@ -127,29 +117,6 @@ fn lists_group_fold_and_time_as_on_ios() {
             .iter()
             .map(|id| all.iter().find(|m| m.id == *id).unwrap().clone())
             .collect();
-        let shown: Vec<Message> = run.iter().flat_map(Message::displayed).collect();
-        let grouped: Vec<Value> = models::grouping_images(&run)
-            .iter()
-            .map(|m| json!({"id": m.id, "kind": name(m.kind), "ts": m.ts, "blobs": m.blobs.iter().map(|b| b.id.clone()).collect::<Vec<_>>()}))
-            .collect();
-        assert_eq!(Value::from(grouped), case["grouped"], "grouped {ids:?}");
-        let folded: Vec<Value> = models::folding_responses(&shown)
-            .iter()
-            .map(|row| {
-                let indexes = match row {
-                    Row::Message(index) => vec![*index],
-                    Row::Responses(run) => run.clone(),
-                };
-                json!({
-                    "id": models::row_id(row, &shown), "folded": matches!(row, Row::Responses(_)),
-                    "ids": indexes.iter().map(|i| shown[*i].id.clone()).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        assert_eq!(Value::from(folded), case["folded"], "folded {ids:?}");
-        let mut marks = models::interrupted_at(&run, &shown);
-        marks.sort();
-        assert_eq!(json!(marks), case["interruptedAt"], "interrupted {ids:?}");
         assert_eq!(
             json!(models::turn_start(&run, 1_700_000_500_000)),
             case["turnStart"],
