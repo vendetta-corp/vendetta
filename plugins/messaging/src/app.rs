@@ -1900,9 +1900,17 @@ impl State {
             return Ok(());
         }
         self.save()?;
+        let mut cleared = Vec::new();
         for (topic, upto) in moved {
             self.emit(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+            cleared.push(crate::apns::Cleared {
+                topic: topic.map(str::to_owned),
+                upto: Some(upto.to_string()),
+                message: None,
+            });
         }
+        // Read anywhere: every device drops those notices and its badge follows.
+        self.clear_notices(cleared);
         Ok(())
     }
 
@@ -1926,13 +1934,17 @@ impl State {
         })
     }
 
-    /// Unread agent messages across unmuted topics, for the app icon badge.
+    /// Unread across the chats that notify, for the app icon badge, by the
+    /// apps' own rule (the kit's `unread`, over `ChatState.totalUnread`): an
+    /// agent's messages past the chat's read marker, not history copies, a
+    /// timer once it rings, in agent chats that are not muted. The root chat
+    /// is not one: the apps show no unread for it.
     pub(crate) fn unread(&self) -> usize {
         self.messages
             .iter()
             .map(|(topic, messages)| {
                 let read = match topic {
-                    None => self.persisted.root_read,
+                    None => return 0,
                     Some(id) if self.muted.contains(id) => return 0,
                     Some(id) => match self.topic(id) {
                         Some(topic) => topic.read,
@@ -1942,17 +1954,24 @@ impl State {
                 messages
                     .iter()
                     .filter(|message| {
-                        message.from != Sender::Owner
+                        counts_unread(message)
                             && message.id.parse::<u64>().is_ok_and(|id| id > read)
-                            // A timer counts once it rings.
-                            && message
-                                .timer
-                                .as_ref()
-                                .is_none_or(|timer| timer.state == wire::TimerState::Done)
                     })
                     .count()
             })
             .sum()
+    }
+
+    /// Tells every device that these notices are done: each removes them,
+    /// and the badge shows what is unread now.
+    pub(crate) fn clear_notices(&self, clear: Vec<crate::apns::Cleared>) {
+        if clear.is_empty() || self.push.is_empty() {
+            return;
+        }
+        let notice = crate::apns::Notice::clearing(clear, self.unread());
+        for push in &self.push {
+            let _ = push.try_send(notice.clone());
+        }
     }
 }
 
@@ -2621,12 +2640,39 @@ fn content(payload: &Value) -> Result<Content> {
     })
 }
 
+/// Whether a message counts as unread once past its chat's read marker: an
+/// agent's, not a history copy, and a timer only once it rings.
+fn counts_unread(message: &wire::Message) -> bool {
+    message.from == Sender::Agent
+        && !message.history
+        && message
+            .timer
+            .as_ref()
+            .is_none_or(|timer| timer.state == wire::TimerState::Done)
+}
+
 /// Whether a message may push: never a turn's in-between work, its running
 /// copy or the responses it carries, only what ends or stops a turn and what an
 /// agent sends on purpose; an alert always.
 fn pushes(message: &wire::Message) -> bool {
     message.alert.is_some()
         || !(message.format == TextFormat::Progress || !message.responses.is_empty())
+}
+
+/// A notice's title and subtitle: the chat as the apps title it, its project
+/// beneath; the root chat is Muxscope.
+fn titled(state: &State, topic: Option<&str>) -> (String, Option<String>) {
+    match topic.and_then(|id| state.topic(id)) {
+        Some(meta) => {
+            let project = meta
+                .group
+                .as_ref()
+                .and_then(|group| state.persisted.groups.get(group))
+                .map(|project| crate::project_label(project).into_owned());
+            (state.wire_topic(meta).title, project)
+        }
+        None => ("Muxscope".into(), None),
+    }
 }
 
 /// Queue a push notification for an agent message when no device is looking.
@@ -2657,10 +2703,7 @@ fn notify(state: &mut State, message: &wire::Message) {
     } else {
         Vec::new()
     };
-    let title = match topic.as_deref().and_then(|id| state.topic(id)) {
-        Some(meta) => parse_name(&meta.name).1.to_owned(),
-        None => "Muxscope".into(),
-    };
+    let (title, subtitle) = titled(state, topic.as_deref());
     let body = match message.kind {
         Kind::Image => "Image".to_owned(),
         Kind::Speech => "Voice reply".to_owned(),
@@ -2675,15 +2718,20 @@ fn notify(state: &mut State, message: &wire::Message) {
         _ => message.text.clone(),
     };
     let question = message.format == TextFormat::Question || message.has_buttons();
+    // What is unread once this message lands, as the apps will count it.
+    let badge = state.unread() + usize::from(!muted && topic.is_some() && counts_unread(message));
     let notice = crate::apns::Notice {
         title,
         body,
         topic,
         question,
-        badge: state.unread() + usize::from(!muted),
+        badge,
         sound: message.alert,
         except,
         mention: None,
+        subtitle,
+        message: Some(message.id.clone()),
+        clear: Vec::new(),
     };
     for push in &state.push {
         let _ = push.try_send(notice.clone());
@@ -2705,10 +2753,7 @@ fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
     {
         return;
     }
-    let title = match topic.as_deref().and_then(|id| state.topic(id)) {
-        Some(meta) => parse_name(&meta.name).1.to_owned(),
-        None => "Muxscope".into(),
-    };
+    let (title, subtitle) = titled(state, topic.as_deref());
     let notice = crate::apns::Notice {
         title,
         body: format!("{author}: {}", message.text),
@@ -2718,6 +2763,9 @@ fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
         sound: None,
         except: Vec::new(),
         mention: Some(author.to_owned()),
+        subtitle,
+        message: Some(message.id.clone()),
+        clear: Vec::new(),
     };
     for push in &state.push {
         let _ = push.try_send(notice.clone());
@@ -3283,7 +3331,16 @@ impl Transport for App {
         let before = current.clone();
         body.apply(current);
         current.edited = Some(crate::app_devices::now_ms());
+        // A question whose buttons an edit takes away was answered: its notice is stale.
+        let answered = !before.buttons.is_empty() && current.buttons.is_empty();
         state.emit_change(&topic, message_id, Some(before));
+        if answered {
+            state.clear_notices(vec![crate::apns::Cleared {
+                topic: topic.clone(),
+                upto: None,
+                message: Some(message_id.to_owned()),
+            }]);
+        }
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
@@ -3311,6 +3368,12 @@ impl Transport for App {
                     .get_or_insert(wire::ApprovalDecision::Closed);
             }
             state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
+            // Answered: its notice is stale on every device.
+            state.clear_notices(vec![crate::apns::Cleared {
+                topic: topic.clone(),
+                upto: None,
+                message: Some(message_id.to_owned()),
+            }]);
             drop(state);
             self.hub.changed.notify_all();
         }
@@ -3337,6 +3400,11 @@ impl Transport for App {
         }
         if *current != before {
             state.emit_change(&topic, message_id, Some(before));
+            state.clear_notices(vec![crate::apns::Cleared {
+                topic: topic.clone(),
+                upto: None,
+                message: Some(message_id.to_owned()),
+            }]);
             drop(state);
             self.hub.changed.notify_all();
         }

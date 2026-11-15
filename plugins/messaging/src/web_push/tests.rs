@@ -65,6 +65,9 @@ fn notice(body: &str) -> Notice {
         sound: None,
         except: Vec::new(),
         mention: None,
+        subtitle: None,
+        message: None,
+        clear: Vec::new(),
     }
 }
 
@@ -88,7 +91,7 @@ fn payload_words_notices_as_apns_does() {
     let shown: serde_json::Value = serde_json::from_str(&payload(true, &notice("Done."))).unwrap();
     assert_eq!(
         shown,
-        json!({"title":"Build","body":"Done.","topic":"42","question":false,"alert":null,"badge":3})
+        json!({"title":"Build","subtitle":null,"body":"Done.","topic":"42","message":null,"question":false,"alert":null,"badge":3})
     );
     let hidden: serde_json::Value =
         serde_json::from_str(&payload(false, &notice("Done."))).unwrap();
