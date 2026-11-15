@@ -154,7 +154,8 @@ fn add_in(
     );
     let text = clean_text(text)?;
     let mut named: Vec<String> = Vec::new();
-    for name in mentions {
+    // Mentioning oneself does nothing.
+    for name in mentions.iter().filter(|name| *name != from) {
         if !named.contains(name) {
             named.push(name.clone());
         }
@@ -375,6 +376,10 @@ mod tests {
         assert!(refused("ana", "hi", &["eve"]).starts_with("not_in_chat"));
         assert_eq!(
             refused("ana", "hi", &[]),
+            "A note mentions at least one person"
+        );
+        assert_eq!(
+            refused("ana", "hi", &["ana"]),
             "A note mentions at least one person"
         );
         assert_eq!(refused("ana", "  ", &["bob"]), "A note needs text");
