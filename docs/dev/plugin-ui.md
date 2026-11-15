@@ -169,11 +169,8 @@ page without lanes leads with the header's subtitle and puts the header's button
 bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
 switch, and `ask` a confirmation dialog. Settings → Connections opens every `connections`
 page while it shows; New project lists each `new_project` source; People links each
-`people` contribution per person. iOS draws no `usage` yet. A page without lanes draws as a document (`DiffViews.swift`, the kit's
-`DiffUI.swift`): one lazy stack down to each line, each file a section whose header stays
-at the top, the system's segmented control, hunks unified under 700 points and side by
-side from there; a line's number marks it, a second in its hunk makes a range, and the
-drafts sit in a tray over the page's foot until sent.
+`people` contribution per person. iOS draws no `usage` yet. A page without lanes draws as a document
+(`plugin-ui-diffs.md`).
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the
