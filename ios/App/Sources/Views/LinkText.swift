@@ -56,6 +56,10 @@ private struct ReferenceKey: EnvironmentKey {
     static let defaultValue: (@MainActor (Reference, [WireRef]?) -> Void)? = nil
 }
 
+private struct PluginPageKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (String, String) -> Void)? = nil
+}
+
 extension EnvironmentValues {
     var messageInk: MessageInk {
         get { self[MessageInkKey.self] }
@@ -79,6 +83,13 @@ extension EnvironmentValues {
     var openPageLink: (@MainActor (URL) -> Bool)? {
         get { self[PageLinkKey.self] }
         set { self[PageLinkKey.self] = newValue }
+    }
+
+    /// Opens a plugin's page, as a `muxscope://page/PLUGIN/PAGE` link or a
+    /// message's page marks name it; nil where no page can open.
+    var openPluginPage: (@MainActor (String, String) -> Void)? {
+        get { self[PluginPageKey.self] }
+        set { self[PluginPageKey.self] = newValue }
     }
 
     /// Opens a reference link in the chat it was tapped in, with the linking

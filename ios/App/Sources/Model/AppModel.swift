@@ -77,7 +77,8 @@ enum Route: Hashable {
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
             guard rest.count == 3, !rest.contains(where: \.isEmpty) else { return nil }
             self = .providerItems(plugin: rest[0], page: rest[1], node: rest[2])
-        case "p" where parts.count == 2:
+        // `p/…` as the app keeps it, `page/…` as chats link it (`muxscope://page/PLUGIN/PAGE`).
+        case "p" where parts.count == 2, "page" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
             guard rest.count == 2, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
             self = .plugin(plugin: rest[0], page: rest[1])
@@ -322,6 +323,9 @@ final class AppModel {
     @ObservationIgnored var uiAsked: [String: String] = [:]
     /// What this device narrowed each page to, search included.
     var uiFilters: [String: UiFilter] = [:]
+    /// The owner's marks drafted on each page and the words to send them with,
+    /// by `plugin/page`, kept on this device until Muxscope takes them.
+    var uiMarks: [String: PageMarkDrafts] = [:]
     /// A new agent asked for by a page or a plugin's reply.
     var newAgentAsk: NewAgentAsk?
     /// When the home list last read its project colours.
@@ -1052,6 +1056,29 @@ final class AppModel {
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: Self.sendTimeout)
                 self?.settleSend(clientId, .uncertain("Muxscope did not confirm it in time. Check the chat before sending again."))
+            }
+        }
+    }
+
+    /// Sends the owner's marks on a plugin page to its chat, with their words,
+    /// and waits until Muxscope takes or refuses them.
+    func send(pageMarks: [WirePageMark], shown: [WirePageMarkShown], text: String, topic: String) async -> SendOutcome {
+        let clientId = UUID().uuidString
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await withCheckedContinuation { continuation in
+            sendWaiters[clientId] = continuation
+            change { $0.addOutgoing(clientId: clientId, topic: topic, text: words, pageMarks: shown) }
+            var frame: [String: JSON] = [
+                "type": "send", "client_id": .string(clientId), "topic": .string(topic), "page_marks": PageMarks.json(pageMarks),
+            ]
+            if !words.isEmpty { frame["text"] = .string(words) }
+            Haptics.send()
+            holdAwake(clientId)
+            sendOwned(.object(frame), clientId: clientId)
+            scheduleSave()
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: Self.sendTimeout)
+                self?.settleSend(clientId, .uncertain("Muxscope did not confirm the marks in time. Check the chat before sending again."))
             }
         }
     }

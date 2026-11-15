@@ -155,6 +155,9 @@ struct PluginPageScreen: View {
                     if data.first("lanes") != nil {
                         // Lanes fill the screen and scroll on their own.
                         UiNodeView(key: data.root, scope: scope)
+                    } else if UiDocumentKind.applies(data) {
+                        // Code changes: a document that draws only what nears the screen.
+                        UiDocumentView(scope: scope, split: width >= 700)
                     } else {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 0) {
@@ -322,6 +325,8 @@ struct UiNodeView: View {
         case "agent": UiAgent(key: key, node: node, scope: scope)
         case "provider": UiProviderView(key: key, node: node, scope: scope)
         case "toggle_row": UiToggleRowView(key: key, node: node, scope: scope)
+        case "segmented": UiSegmented(node: node, scope: scope)
+        case "thread": UiThread(key: key, node: node)
         // The header sits in the navigation bar; this app has no usage summary to draw yet.
         default: EmptyView()
         }
