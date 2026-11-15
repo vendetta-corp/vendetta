@@ -399,6 +399,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         await MainActor.run { self.handle(frame) }
     }
 
+    /// The server's `lanes` frame: the Overview's counts, a starting agent
+    /// working, as the mock's Overview counts it.
+    func lanesFrame() -> JSON {
+        let states = (snapshot()["topics"].array ?? []).compactMap { $0["state"].string }
+        return [
+            "type": "lanes",
+            "asking": .number(Double(states.filter { $0 == "question" }.count)),
+            "approvals": .number(Double(states.filter { $0 == "approval" }.count)),
+            "working": .number(Double(states.filter { $0 == "running" || $0 == "starting" }.count)),
+        ]
+    }
+
     private func handle(_ frame: JSON) {
         if MockSharing.shared.handle(frame, self) { return }
         if handleDiffUi(frame) { return }
@@ -415,11 +427,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     "features": snapshot()["features"],
                 ])
                 push(uiFrame())
+                push(lanesFrame())
                 return
             }
             if frame["token"].string == MockServer.token {
                 push(snapshot())
                 push(uiFrame())
+                push(lanesFrame())
                 ringLater()
                 MockSharing.shared.scheduleLaunchEvents(self)
             } else {
