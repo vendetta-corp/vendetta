@@ -1,5 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { type UiPage, URL_MAX, applyPatch, chatOf, drawable, follows, homeOf, hunkLines, keptPageMarks, keptUiFilter, knownOn, markOf, markRange, markWhere, narrows, needsUpdate, pageLink, pageMarksOf, pageMarksProblem, parseContributions, showsFor, slotted, splitRows, treeRows, visible } from "./ui";
+import {
+  type UiPage,
+  URL_MAX,
+  applyPatch,
+  chatOf,
+  drawable,
+  filtered,
+  follows,
+  homeOf,
+  hunkLines,
+  isLazy,
+  keptPageMarks,
+  keptUiFilter,
+  knownOn,
+  markOf,
+  markRange,
+  markWhere,
+  narrows,
+  needsUpdate,
+  nodeActions,
+  pageLink,
+  pageMarksOf,
+  pageMarksProblem,
+  parseContributions,
+  segmentOptions,
+  showsFor,
+  slotted,
+  splitRows,
+  treeEntries,
+  treeFiles,
+  treeRows,
+  visible,
+} from "./ui";
 
 const page = (nodes: UiPage["nodes"], root = "top"): UiPage => ({ rev: 1, title: "T", root, nodes });
 
@@ -140,6 +172,65 @@ describe("plugin UI", () => {
     expect(pageMarksProblem([{ ...drafts[1], note: " " }])).toBe("Write a note for mark 1");
     expect(pageMarksProblem([{ ...drafts[1], note: "x".repeat(1001) }])).toBeDefined();
     expect(keptPageMarks([{ id: "a", node: "n", line: 1, endLine: 3, note: "x" }, { node: "lost" }, "junk"])).toEqual([{ id: "a", node: "n", line: 1, endLine: 3, note: "x" }]);
+  });
+
+  it("adds a patch's new nodes to a big page without copying it through the kit", () => {
+    const held = page({ top: { kind: "stack", children: ["f"] }, f: { kind: "diff_file", lazy: true, children: [] }, other: { kind: "text", text: "x" } });
+    const next = applyPatch(held, { rev: 2, set: { f: { kind: "diff_file", children: ["h:0"] }, "h:0": { kind: "diff_hunk", lines: [["+", "a"]] } } });
+    expect(next.nodes.f).toEqual({ kind: "diff_file", children: ["h:0"] });
+    expect(next.nodes["h:0"].lines).toEqual([["+", "a"]]);
+    expect(next.nodes.other).toBe(held.nodes.other);
+    expect(next.nodes.top).toBe(held.nodes.top);
+    // What the filter reads keeps only its fields, every key there.
+    const thin = filtered(page({ a: { kind: "diff_hunk", lines: [["+", "x"]] }, l: { kind: "lane", count: "visible", children: ["a"], title: "L" }, r: { kind: "row", facets: { p: ["x"] }, search: ["s"], title: "R" } }));
+    expect(thin.nodes).toEqual({ a: { kind: "diff_hunk" }, l: { kind: "lane", count: "visible", children: ["a"] }, r: { kind: "row", facets: { p: ["x"] }, search: ["s"] } });
+  });
+
+  it("draws a segmented node's selected option and the views it can open", () => {
+    expect(drawable({ kind: "segmented" })).toBe(true);
+    const options = segmentOptions({
+      kind: "segmented",
+      options: [
+        { label: "Branch vs main", selected: true },
+        { label: "Commits", count: 14, on: { page: "commits-c1" } },
+        { label: "Later", on: { hologram: true } },
+        { label: "Uncommitted", count: -1, on: { page: "work-c1" } },
+        { count: 2, on: { page: "x" } },
+      ],
+    });
+    expect(options).toEqual([
+      { item: 0, label: "Branch vs main", selected: true },
+      { item: 1, label: "Commits", count: 14, selected: false, on: { page: "commits-c1" } },
+      { item: 3, label: "Uncommitted", selected: false, on: { page: "work-c1" } },
+    ]);
+  });
+
+  it("reads a file tree's parts as one list, each part once, in order", () => {
+    const held = page({
+      tree: { kind: "file_tree", entries: [{ path: "a/one.ts", status: "modified", add: 1, del: 0, node: "f:0" }], parts: ["tree:1", "tree:2", "tree:1", "missing", "other"] },
+      "tree:1": { kind: "file_tree", entries: [{ path: "a/two.ts", status: "staged", add: 2, del: 1, node: "f:1" }] },
+      "tree:2": { kind: "file_tree", entries: [{ path: "b/three.ts", status: "untracked", add: 3, del: 0, node: "f:2" }] },
+      other: { kind: "text", entries: [{ path: "no.ts" }] },
+    });
+    const files = treeFiles(treeEntries(held, held.nodes.tree));
+    expect(files.map((f) => [f.path, f.status])).toEqual([
+      ["a/one.ts", "modified"],
+      ["a/two.ts", "staged"],
+      ["b/three.ts", "untracked"],
+    ]);
+    expect(treeRows(files).map((r) => r.name)).toEqual(["a", "one.ts", "two.ts", "b", "three.ts"]);
+    expect(treeEntries(held, { kind: "file_tree" })).toEqual([]);
+  });
+
+  it("knows a lazy file and the actions it can call, by index", () => {
+    const file = { kind: "diff_file", lazy: true, actions: [{ label: "Load diff", on: { action: "load", args: { path: "a" } } }, { label: "Nope", on: { dance: 1 } }, { label: "Open", on: { page: "file-1" } }] };
+    expect(isLazy(file)).toBe(true);
+    expect(isLazy({ kind: "diff_file" })).toBe(false);
+    expect(nodeActions(file)).toEqual([
+      { label: "Load diff", on: { action: "load" }, item: 0 },
+      { label: "Open", on: { page: "file-1" }, item: 2 },
+    ]);
+    expect(nodeActions(undefined)).toEqual([]);
   });
 
   it("reads a page's chat and page links", () => {
