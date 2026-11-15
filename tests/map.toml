@@ -345,10 +345,17 @@ note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it t
 
 [[test]]
 run = "cd web && bun run e2e e2e/diff.spec.ts --project=chrome"
-paths = ["web/src/ui/plugin/**", "web/src/kit/ui.ts", "web/src/ui/PageMarksReply.tsx", "web/mock/diff.ts", "web/e2e/diff.spec.ts"]
+paths = ["web/src/ui/plugin/**", "web/src/kit/ui.ts", "web/src/ui/PageMarksReply.tsx", "web/mock/diff.ts", "web/mock/diffBig.ts", "web/e2e/diff.spec.ts"]
 before = ["web"]
 needs = "Chrome"
 note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it too."
+
+[[test]]
+run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
+paths = ["web/src/ui/plugin/**", "web/src/kit/ui.ts", "web/src/styles/plugin.css", "web/mock/diff.ts", "web/mock/diffBig.ts", "web/e2e/diff-perf.spec.ts"]
+before = ["web"]
+needs = "Chrome"
+note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=1 measures it sent with every hunk on the page. On its own ports."
 
 [[test]]
 run = "ios/scripts/kit-test.sh"
