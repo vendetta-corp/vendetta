@@ -547,12 +547,6 @@ pub struct Message {
 pub struct Note {
     pub by: NotePerson,
     pub mentions: Vec<NotePerson>,
-    /// This person wrote it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub mine: bool,
-    /// It mentions this person.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub mentions_me: bool,
 }
 
 /// A person of a shared chat: their name on this computer, what a note's
@@ -562,6 +556,9 @@ pub struct Note {
 pub struct NotePerson {
     pub name: String,
     pub display_name: String,
+    /// This person, on a note's `by` or `mentions`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub me: bool,
 }
 
 /// A spoken note on a marked send, or its spoken text.

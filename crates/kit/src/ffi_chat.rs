@@ -74,7 +74,7 @@ pub struct KitTimer {
 }
 
 /// A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
-/// `origin`, `marks`, `spoken`, `page_marks`, and `mentions` as their JSON.
+/// `origin`, `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON.
 #[derive(uniffi::Record)]
 pub struct KitMessage {
     pub id: String,
@@ -119,6 +119,7 @@ pub struct KitMessage {
     pub spoken: Option<String>,
     pub page_marks: Option<String>,
     pub mentions: Option<String>,
+    pub note: Option<String>,
     pub rev: u64,
 }
 
@@ -126,7 +127,7 @@ pub struct KitMessage {
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
 /// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
-/// `marks`, `spoken`, `page_marks`, and `mentions` as their JSON. After `rev`, what the kit works
+/// `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
 /// `may_be_spoken`, and `is_thinking` and `step` (a shown response's).
 /// MuxscopeKit's `Pack` reads it.
@@ -255,6 +256,7 @@ impl Pack {
         self.json(m.spoken.as_ref());
         self.json(m.page_marks.as_ref());
         self.json(m.mentions.as_ref());
+        self.json(m.note.as_ref());
         self.0.extend_from_slice(&m.rev.to_le_bytes());
         // What the kit works out of it.
         self.bool(m.is_own());
@@ -996,6 +998,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         spoken: parsed(&m.spoken),
         page_marks: parsed(&m.page_marks),
         mentions: parsed(&m.mentions),
+        note: parsed(&m.note),
         id: m.id,
         topic: m.topic,
         ts: m.ts,

@@ -1651,7 +1651,7 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     assert_eq!(shown[0]["history"], true);
     assert_eq!(shown[0]["from"], "owner");
     assert_eq!(shown[0]["note"]["by"], person("bob"));
-    assert_eq!(shown[0]["note"]["mentions_me"], true);
+    assert_eq!(shown[0]["note"]["mentions"][0]["me"], true);
     assert!(receiver.try_recv().is_err());
 
     let now = chrono::Utc::now().timestamp_millis();
@@ -1669,7 +1669,7 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     assert_eq!(shown.len(), 3, "{shown:?}");
     assert_eq!(shown[1]["text"], "Look at the build @Ana");
     assert!(shown[1].get("history").is_none());
-    assert_eq!(shown[2]["note"]["mine"], true);
+    assert_eq!(shown[2]["note"]["by"]["me"], true);
     // Only the note that mentions Ana, by someone else, pushes.
     let pushed = receiver.try_recv().unwrap();
     assert_eq!(pushed.body, "BOB: Look at the build @Ana");

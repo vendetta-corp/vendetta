@@ -3963,11 +3963,13 @@ impl Transport for App {
             note.text.clone(),
         );
         message.history = !live;
+        let person = |person: &wire::NotePerson| wire::NotePerson {
+            me: person.name == me,
+            ..person.clone()
+        };
         message.note = Some(wire::Note {
-            by: note.from.clone(),
-            mentions: note.mentions.clone(),
-            mine: note.from.name == me,
-            mentions_me: note.for_me(me),
+            by: person(&note.from),
+            mentions: note.mentions.iter().map(person).collect(),
         });
         message.same = vec![format!("note:{}", note.id)];
         if live && note.for_me(me) {
