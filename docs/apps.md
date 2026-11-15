@@ -69,7 +69,8 @@ away; it never turns into Read. On Telegram a dropped message's 👍 turns 👎,
 [muted agents](messaging.md#talking-to-agents)); `/mute` and `/unmute` in the chat do
 the same. A struck-through bell marks it in the list, the chat header, and the
 overview. Its chat still updates and counts unread, but it notifies nothing
-and leaves the app badge and the browser tab's count; its alerts still sound. Agents
+and leaves the app badge and the browser tab's count; its alerts still sound. The
+Overview, the home screen's counts, and the status Live Activity still count it. Agents
 a manager starts begin muted, and the manager relays what you need.
 
 On iPhone, Muxscope is in the share sheet of Photos and other apps. Share photos, videos,
@@ -234,7 +235,9 @@ The same port serves the web client: open
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background. Push notifications, also in
 Settings, reach it with no tab open, as the iPhone app's pushes do, and a click opens
-the chat; on an iPhone the web client must be added to the Home Screen first.
+the chat; on an iPhone the web client must be added to the Home Screen first. Reading
+a chat, on any device, or answering its question removes its notifications on every
+device and updates each one's badge.
 It keeps attachments not yet sent and voice notes Muxscope has not accepted apart
 from downloaded files, of which it keeps the most recently used 256 MiB, and videos and
 audio files played once apart again, up to 1 GiB; it asks the browser not to evict its storage.

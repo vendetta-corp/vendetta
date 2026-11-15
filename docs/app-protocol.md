@@ -1215,7 +1215,27 @@ Live pushes never sound. A token APNs disowns is dropped.
 What pushes, on APNs and Web Push alike, and what clients notify of themselves: a
 turn's final reply, a question, an approval, an alert or a timer that rings, and the
 pictures, audio, and video an agent sends. A turn's in-between responses (its
-`progress` copy and the responses it carries) never do.
+`progress` copy and the responses it carries) never do. A muted chat pushes only
+its agent's alerts; the Overview, the status Live Activity, and the home screen's
+counts still count its agent.
+
+One rule makes them agree:
+
+- A notice is titled as the apps title the chat, its project beneath (APNs
+  `alert.subtitle`), and names its chat and message (`topic`, `message`).
+- `badge` is what the apps count as unread: an agent's messages past a chat's read
+  marker, not history copies, in agent chats that are not muted (a timer from its
+  start); never the root chat.
+- A read (from any device, Mark all as read included) and an answered question or
+  approval send every device a **clear**: APNs `{aps: {badge, content-available: 1},
+  clear}` (push type `alert`, priority 5), Web Push `{clear, badge}`. `clear` lists
+  `{topic, upto}` (that chat's notices up to that message) or `{topic, message}` (that
+  one). The badge updates as it lands; the app or service worker removes those notices.
+- The home screen counts the Overview's lanes: the `lanes {asking, approvals,
+  working}` frame comes after a connection's snapshot or welcome and on each change,
+  counted as the status Live Activity counts them.
+- After a notice, the status Live Activity's next change skips its 20 s gap, so it
+  agrees with the notice as it lands.
 
 Browsers get the pushes APNs gives the iPhone app: the same notices, at the same
 moments, worded the same (`[plugins.messaging.app.web_push] preview`, on by default,
@@ -1231,6 +1251,7 @@ revoking the device remove it, and so does the push service answering 404 or 410
 Each push is one `aes128gcm` record (RFC 8291) signed by the key (RFC 8292, `sub`
 from `subject` or the `public_url`'s origin), `TTL` a day, `Urgency: high` for
 questions and alerts. It is never retried. Its plaintext is JSON:
-`{title, body, topic, question, alert, badge}`, `topic` the chat (`null` the root
-chat) and `alert` the alert's sound or `null`.
+`{title, subtitle, body, topic, message, question, alert, badge}`, `topic` the chat
+(`null` the root chat), `message` its message, and `alert` the alert's sound or
+`null`; a clear's is `{clear, badge}`.
 
