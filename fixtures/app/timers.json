@@ -1,0 +1,133 @@
+{
+  "description": "A timer is unread from the moment it starts, as the server's badge counts it, and ringing does not count it twice.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "from": "agent",
+          "history": false,
+          "id": "401",
+          "text": "Start set 4"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "402",
+          "text": "Logged set 3"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "idle",
+        "title": "Coach"
+      }
+    ],
+    "unread": {
+      "t1": 2
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "reload_pending": false,
+          "state": "idle",
+          "title": "Coach"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "401",
+        "kind": "text",
+        "same": [
+          "47d3803e5f8b1ec7"
+        ],
+        "text": "Start set 4",
+        "timer": {
+          "ends_ms": 90000,
+          "id": "7",
+          "state": "running"
+        },
+        "topic": "t1",
+        "ts": 1700000000401
+      },
+      "seq": 2,
+      "type": "message"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "402",
+        "kind": "text",
+        "same": [
+          "d31cb7fee61e7b9a"
+        ],
+        "text": "Logged set 3",
+        "topic": "t1",
+        "ts": 1700000000402
+      },
+      "seq": 3,
+      "type": "message"
+    },
+    {
+      "message": {
+        "alert": "bell",
+        "format": "markdown",
+        "from": "agent",
+        "id": "401",
+        "kind": "text",
+        "same": [
+          "47d3803e5f8b1ec7"
+        ],
+        "text": "Start set 4",
+        "timer": {
+          "ends_ms": 90000,
+          "id": "7",
+          "state": "done"
+        },
+        "topic": "t1",
+        "ts": 1700000000401
+      },
+      "seq": 4,
+      "type": "edit"
+    }
+  ]
+}

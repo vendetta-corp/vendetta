@@ -1939,9 +1939,9 @@ impl State {
 
     /// Unread across the chats that notify, for the app icon badge, by the
     /// apps' own rule (the kit's `unread`, over `ChatState.totalUnread`): an
-    /// agent's messages past the chat's read marker, not history copies, a
-    /// timer once it rings, in agent chats that are not muted. The root chat
-    /// is not one: the apps show no unread for it.
+    /// agent's messages past the chat's read marker, not history copies, in
+    /// agent chats that are not muted. The root chat is not one: the apps show
+    /// no unread for it.
     pub(crate) fn unread(&self) -> usize {
         self.messages
             .iter()
@@ -2643,15 +2643,11 @@ fn content(payload: &Value) -> Result<Content> {
     })
 }
 
-/// Whether a message counts as unread once past its chat's read marker: an
-/// agent's, not a history copy, and a timer only once it rings.
+/// Whether a message counts as unread once past its chat's read marker, as
+/// the apps count it: an agent's, not a history copy. A timer is news as it
+/// starts, as the apps show it.
 fn counts_unread(message: &wire::Message) -> bool {
-    message.from == Sender::Agent
-        && !message.history
-        && message
-            .timer
-            .as_ref()
-            .is_none_or(|timer| timer.state == wire::TimerState::Done)
+    message.from == Sender::Agent && !message.history
 }
 
 /// Whether a message may push: never a turn's in-between work, its running
@@ -2721,8 +2717,11 @@ fn notify(state: &mut State, message: &wire::Message) {
         _ => message.text.clone(),
     };
     let question = message.format == TextFormat::Question || message.has_buttons();
-    // What is unread once this message lands, as the apps will count it.
-    let badge = state.unread() + usize::from(!muted && topic.is_some() && counts_unread(message));
+    // What is unread once this message lands, as the apps will count it: a
+    // new one adds itself, an edit (a timer ringing) is already counted.
+    let landing = state.message(&topic, &message.id).is_none();
+    let badge = state.unread()
+        + usize::from(landing && !muted && topic.is_some() && counts_unread(message));
     let notice = crate::apns::Notice {
         title,
         body,

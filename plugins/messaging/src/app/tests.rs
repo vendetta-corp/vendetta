@@ -1675,7 +1675,8 @@ fn timers_show_once_and_are_found_by_their_alert() {
         json!({"id": "41", "ends_ms": 1_800_000_090_000_i64, "state": "running"})
     );
     assert!(receiver.try_recv().is_err());
-    assert_eq!(hub.lock().unread(), 0);
+    // Quiet, but news as it starts, as the apps count it.
+    assert_eq!(hub.lock().unread(), 1);
     // A deleted chat's timer starts in the root chat; unknown ones stop as nothing.
     app.timer_cancelled(None, 99).unwrap();
     app.delete_topic(&destination).unwrap();

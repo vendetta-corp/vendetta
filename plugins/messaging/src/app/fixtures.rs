@@ -838,6 +838,59 @@ fn backfill() -> Value {
     })
 }
 
+fn timers() -> Value {
+    let chat = topic("t1", "✓ muxscope / Coach", Some("g1"), 0);
+    let timer = |state| {
+        let mut message = message("401", Some("t1"), Sender::Agent, "Start set 4");
+        message.timer = Some(wire::Timer {
+            id: "7".into(),
+            ends_ms: 90_000,
+            state,
+        });
+        message
+    };
+    let mut rung = timer(wire::TimerState::Done);
+    rung.alert = Some(wire::AlertSound::Bell);
+    let frames = vec![
+        snapshot("a", 1, vec![chat], vec![]),
+        // Counting down: news at once, as the apps show it, so unread from the start.
+        event(
+            2,
+            json!({"type": "message", "message": timer(wire::TimerState::Running)}),
+        ),
+        event(
+            3,
+            json!({"type": "message", "message": message("402", Some("t1"), Sender::Agent, "Logged set 3")}),
+        ),
+        event(4, json!({"type": "edit", "message": rung})),
+    ];
+    json!({
+        "description": "A timer is unread from the moment it starts, as the server's badge counts it, and ringing does not count it twice.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Coach", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "401", "from": "agent", "text": "Start set 4", "history": false},
+                    {"id": "402", "from": "agent", "text": "Logged set 3", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 2},
+        },
+    })
+}
+
+fn timers_running() -> Value {
+    let mut fixture = timers();
+    let frames = fixture["frames"].as_array_mut().unwrap();
+    frames.pop();
+    fixture["description"] =
+        json!("A timer still counting down is already unread, with the reply beside it.");
+    fixture["expect"]["unread"] = json!({"t1": 2});
+    fixture
+}
+
 fn catch_up() -> Value {
     let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
     let mut ready = chat.clone();
@@ -1291,6 +1344,8 @@ fn client_fixtures_are_current() {
         ("sync", sync()),
         ("history", history_matching()),
         ("backfill", backfill()),
+        ("timers", timers()),
+        ("timers-running", timers_running()),
         ("media", media_without_lone()),
         ("media-history", media_history()),
         ("media-voice", media_voice()),

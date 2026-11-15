@@ -1808,7 +1808,8 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     assert!(shown.iter().all(|timer| timer.get("alert").is_none()));
     assert_eq!(shown[1]["timer"]["id"], "6");
     assert!(receiver.try_recv().is_err(), "no push");
-    assert_eq!(hub.lock().unread(), 0, "not unread");
+    // Quiet, but each is news as it starts, as the apps count it.
+    assert_eq!(hub.lock().unread(), 2, "unread as the apps count it");
 
     // When due, the timer rings in place; a cancelled one stops silently.
     changed(vec![
@@ -1833,8 +1834,10 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     let bodies: Vec<&str> = pushes.iter().map(|notice| notice.body.as_str()).collect();
     assert_eq!(bodies, ["Earlier", "Soon", "Rest over"]);
     assert!(pushes.iter().all(|notice| notice.sound.is_some()));
-    assert_eq!(pushes[2].badge, 3, "a rung timer counts once");
-    assert_eq!(hub.lock().unread(), 3);
+    // Every timer counted from its start, the cancelled one too, as the apps
+    // count them; one that rings is not counted again.
+    assert_eq!(pushes[2].badge, 4, "a rung timer counts once");
+    assert_eq!(hub.lock().unread(), 4);
     // Each change is handed on once.
     inbox.push(muxscope_protocol::Event::Alerts);
     router.tick().unwrap();
