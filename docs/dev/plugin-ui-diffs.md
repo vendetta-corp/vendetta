@@ -15,8 +15,9 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
 
 | Kind | Fields |
 |---|---|
-| `file_tree` | `entries: [{path, status, add, del, node}]` (`status` as `diff_file`'s): folders folded to their common path, counts per file; a click scrolls to `node` |
-| `diff_file` | `path`, `old_path?`, `status` (`added`, `modified`, `deleted`, `renamed`, `binary`), `add`, `del`, `collapsed?`, `reason?` (`lockfile`, `generated`, `large`, `binary`: why it starts collapsed), `children` (its `diff_hunk` and `thread` nodes), `on?` (opens what is not inline, such as a page of its own), `mark?` |
+| `segmented` | `label`, `options: [{label, count?, selected?, on?}]`: a segmented control whose options open other views, such as pages (`on: {page}`); the `selected` one is this page's and has no `on` |
+| `file_tree` | `entries: [{path, status, add, del, node}]` (`status` as `diff_file`'s, or `staged`, `unstaged`, `untracked`), `parts?` (keys of further `file_tree` nodes whose `entries` continue the list, drawn only through this one, so no node passes 16 KiB): folders folded to their common path, counts per file; a click scrolls to `node` |
+| `diff_file` | `path`, `old_path?`, `status` (`added`, `modified`, `deleted`, `renamed`, `binary`), `add`, `del`, `collapsed?`, `reason?` (`lockfile`, `generated`, `large`, `binary`: why it starts collapsed), `lazy?`, `children` (its `diff_hunk` and `thread` nodes), `actions?: [{label, on}]`, `on?` (opens what is not inline, such as a page of its own), `mark?` |
 | `diff_hunk` | `header?`, `old_start`, `new_start`, `lines: [[op, text]]` (`op` `" "`, `"+"`, `"-"`; numbers counted from the starts), `mark?` |
 | `thread` | `anchor {node, line?}` (a `diff_hunk` and a line index, or a `diff_file`), `number?`, `state` (`open`, `addressed`, `outdated`), `kicker?`, `items: [{who: "owner"\|"agent", text, time?}]` |
 
@@ -26,6 +27,11 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
   highlighting. A hunk over 16 KiB comes as consecutive `diff_hunk` nodes, the later
   without `header`. A `thread` draws under its anchor line, or under its file's header;
   `outdated` dimmed, its `kicker` saying where it was ("on r2").
+- **Hunks on request.** A `lazy` `diff_file` has no hunks on the page yet: expanding it calls
+  its first action (`ui_action` with `item: 0`), and its hunks arrive by patch, as nodes
+  added to its `children`, while the file shows it is loading. Only those nodes travel.
+  The apps draw a hunk's lines once it nears the screen, so a long diff scrolls without
+  drawing what is far away.
 - **Marks on page nodes.** A node with `mark {item, labels?}` can be marked by the owner, as
   photos and videos are: a line or range of a node's `lines` (`labels` words each line,
   such as `new 42` or `old 17`), or the node itself without a line. Drafts stay on the
@@ -46,3 +52,8 @@ A plugin's `ui_set_contributions` may name `on_demand` page id prefixes (`["chan
 plugin for it (`ui_wanted {plugin, page}`); the open waits up to 8 s for it, else it is
 gone. The plugin keeps at most 32 such pages, besides its 8 others, and removes the
 least recently wanted itself; the worker refuses more.
+
+`fresh` names prefixes among those whose pages are built again each time one is read
+whole (opened, not patched): the worker asks the plugin as above and waits up to 8 s for
+it to publish the page again, changed or not, then serves what it has. A view of
+something that is not watched, such as a work tree's uncommitted changes, is `fresh`.
