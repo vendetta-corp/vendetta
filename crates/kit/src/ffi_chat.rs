@@ -1041,18 +1041,28 @@ mod tests {
     #[test]
     fn page_marks_travel_in_the_pack() {
         let engine = ChatEngine::new();
-        let frame = json(&serde_json::json!({"type": "message", "seq": 1, "message": {
+        let frame = json(
+            &serde_json::json!({"type": "message", "seq": 1, "message": {
             "id": "1793959200123", "topic": "42", "from": "owner", "ts": 1, "kind": "text", "text": "A few things.",
             "format": "plain", "page_marks": [
                 {"number": 1, "plugin": "diff", "page": "change-c7f3a", "item": "change c7f3a · src/auth.rs",
                  "where": "new 42 to new 44", "note": "Read this from the config"},
                 {"number": 2, "plugin": "diff", "page": "change-c7f3a", "item": "change c7f3a · src/auth.rs",
-                 "note": "Split this file"}]}}));
+                 "note": "Split this file"}]}}),
+        );
         let report = engine.apply(frame);
-        let packed: Vec<u8> = report.chats.iter().flat_map(|c| c.changed.clone()).collect();
+        let packed: Vec<u8> = report
+            .chats
+            .iter()
+            .flat_map(|c| c.changed.clone())
+            .collect();
         let text = String::from_utf8_lossy(&packed);
-        let start = text.find("[{\"number\":1,\"plugin\"").expect("page marks packed");
-        let shown: Vec<wire::PageMarkShown> = serde_json::from_str(&text[start..start + text[start..].find("}]").unwrap() + 2]).unwrap();
+        let start = text
+            .find("[{\"number\":1,\"plugin\"")
+            .expect("page marks packed");
+        let shown: Vec<wire::PageMarkShown> =
+            serde_json::from_str(&text[start..start + text[start..].find("}]").unwrap() + 2])
+                .unwrap();
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].r#where.as_deref(), Some("new 42 to new 44"));
         assert_eq!(shown[1].r#where, None);
