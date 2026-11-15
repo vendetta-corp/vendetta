@@ -282,6 +282,12 @@ paths = ["plugins/messaging/src/app_media.rs", "plugins/messaging/src/app_media/
 before = ["release"]
 
 [[test]]
+run = "python3 tests/app_person_notes.py"
+paths = ["plugins/messaging/src/person_notes.rs", "plugins/messaging/src/app_server/notes.rs", "plugins/messaging/src/apns.rs"]
+before = ["release"]
+needs = "bun"
+
+[[test]]
 run = "python3 tests/app_jobs.py"
 paths = ["plugins/messaging/src/app_server.rs", "crates/app-wire/**"]
 before = ["release"]
