@@ -167,10 +167,11 @@ as its card; `nav` in the home dock with its badge, and wide, the `home` page as
 detail when nothing is open; `chat_menu` in a chat's row and header menus. On a phone, a
 page without lanes leads with the header's subtitle and puts the header's buttons in the
 bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
-switch, and `ask` a confirmation dialog. Settings → Connections opens every `connections`
-page while it shows; New project lists each `new_project` source; People links each
-`people` contribution per person. iOS draws no `usage` yet. A page without lanes draws as a document
-(`plugin-ui-diffs.md`).
+switch (a spinner while `busy`, `confirm_off` asked before off), and `ask` a confirmation
+dialog. Settings → Connections opens every `connections` page while it shows; New project
+lists each `new_project` source; People draws each `inline` `people` contribution's page
+in the person's card, opened while People shows, and links each other per person. iOS
+draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`).
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the

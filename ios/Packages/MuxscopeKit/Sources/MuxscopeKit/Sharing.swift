@@ -84,8 +84,8 @@ extension WireJob {
         }
     }
 
-    /// What the job does, as its row says: "Adding Ana", "Creating groceries".
-    public var title: String { sharingJobTitle(kind: kind.rawValue, target: target) }
+    /// What its kind does to its target: "Adding Ana", "Creating groceries".
+    public var kindTitle: String { sharingJobTitle(kind: kind.rawValue, target: target) }
 
     public var running: Bool { state == .running }
 }
@@ -93,14 +93,24 @@ extension WireJob {
 /// The jobs as the server last sent them, newest first.
 public struct Jobs: Equatable, Sendable {
     public var all: [WireJob] = []
+    /// The `title` a job carries, by ID: what it does, as whoever started it put it.
+    public var titles: [String: String] = [:]
 
-    public init(_ jobs: [WireJob] = []) {
+    public init(_ jobs: [WireJob] = [], titles: [String: String] = [:]) {
         all = jobs.sorted { $0.started_ms > $1.started_ms }
+        self.titles = titles
     }
 
     public init(json: JSON) {
-        self.init(ChatState.each(json["jobs"], WireJob.self))
+        var titles: [String: String] = [:]
+        for job in json["jobs"].array ?? [] {
+            if let id = job["id"].string, let title = job["title"].string, !title.isEmpty { titles[id] = title }
+        }
+        self.init(ChatState.each(json["jobs"], WireJob.self), titles: titles)
     }
+
+    /// A job's row: its own title ("Turn on Claude for Ana"), else what its kind does.
+    public func title(_ job: WireJob) -> String { titles[job.id] ?? job.kindTitle }
 
     public subscript(id: String) -> WireJob? { all.first { $0.id == id } }
 
@@ -155,15 +165,15 @@ extension WireInstance {
         sharingInstanceStatus(workerRunning: worker_running, linked: link == .linked, current: current, state: state)
     }
 
-    /// The instances, each with only the providers this app can read: one a
-    /// newer worker sends malformed is left out, not the person with it.
+    /// The instances as `people` `instances` lists them.
     public static func list(_ value: JSON) -> [WireInstance] {
-        let readable: [JSON] = (value["instances"].array ?? []).map { instance in
-            guard case .object(var fields) = instance, let providers = fields["providers"]?.array else { return instance }
-            fields["providers"] = .array(providers.compactMap(WireProvider.readable))
+        // `instances` carries no providers: the worker's `people` page shows them.
+        let read: [JSON] = (value["instances"].array ?? []).map { instance in
+            guard case .object(var fields) = instance else { return instance }
+            fields["providers"] = []
             return .object(fields)
         }
-        return ChatState.each(.array(readable), WireInstance.self)
+        return ChatState.each(.array(read), WireInstance.self)
     }
 
     /// The name the admin's own container projects take in place of a person's.
@@ -333,8 +343,6 @@ public enum SharingRequest: Equatable, Sendable {
     case addPerson(name: String, displayName: String?)
     case pair(name: String)
     case update(name: String?)
-    /// Turns a provider the admin gives on or off for a person: a job.
-    case shareProvider(name: String, provider: String, on: Bool)
     case removePersonPlan(name: String)
     case removePerson(plan: String)
     case rename(name: String, displayName: String)
@@ -379,8 +387,6 @@ public enum SharingRequest: Equatable, Sendable {
             return frame("people", "add", args)
         case .pair(let name): return frame("people", "pair", ["name": .string(name)])
         case .update(let name): return frame("people", "update", name.map { ["name": .string($0)] } ?? [:])
-        case .shareProvider(let name, let provider, let on):
-            return frame("people", "share", ["name": .string(name), "provider": .string(provider), "on": .bool(on)])
         case .removePersonPlan(let name): return frame("people", "remove_plan", ["name": .string(name)])
         case .removePerson(let plan): return frame("people", "remove", ["plan": .string(plan)])
         case .rename(let name, let displayName):

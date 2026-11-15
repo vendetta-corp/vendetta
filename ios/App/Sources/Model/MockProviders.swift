@@ -247,27 +247,121 @@ final class MockProviders: @unchecked Sendable {
             "updated_ms": .number(now - minutes * minute), "clone_url": .string(url),
         ]
     }
+}
 
-    // MARK: People
+/// The worker's People switches, as plugin `muxscope` publishes them
+/// (docs/dev/plugin-ui-providers.md, "The worker's People switches"): its
+/// `given` contribution and `people-NAME` for each person (empty for
+/// `_machines`): a switch per capability with its note, busy while an update
+/// job for them runs, the Master's asking before off, then their own
+/// providers' lines. `share` starts an update job with a title. On the
+/// admin's People only.
+final class MockGiven: @unchecked Sendable {
+    nonisolated(unsafe) static let shared = MockGiven()
+    static let prefix = "people"
 
-    /// What the admin gives a person, as People lists it, then their own.
-    static func peopleProviders(model: Bool = true, git: Bool = true, gitApplied: Bool = true, own: String? = nil) -> JSON {
-        var list: [JSON] = [
-            .object(provider(
-                "relay", "Relay", symbol: "sparkles", description: "Your model login, through the proxy", origin: "admin",
-                status: model ? "shared" : "off", actions: [model ? "unshare" : "share"])),
-            .object(provider(
-                "conduit", "Conduit", symbol: "git", description: "Your git login for your git hosts", origin: "admin",
-                status: git ? "shared" : "off", detail: gitApplied ? nil : "Pending update", actions: [git ? "unshare" : "share"])),
-            .object(provider(
-                "chorus", "Chorus", symbol: "server", description: "Your shared services, such as transcription and narration", origin: "admin",
-                status: "shared", detail: "Not set up on your side", actions: ["unshare"])),
+    struct Capability {
+        var id: String
+        var name: String
+        var description: String
+        var confirmOff: String?
+    }
+
+    static let capabilities: [Capability] = [
+        Capability(id: "claude-login", name: "Relay", description: "Your model login, through the proxy"),
+        Capability(id: "git-proxy", name: "Conduit", description: "Your git login for your git hosts"),
+        Capability(id: "services", name: "Chorus", description: "Your shared services, such as transcription and narration"),
+        Capability(
+            id: "master", name: "Master", description: "Their own Master, at the top of their chats",
+            confirmOff: "Their Master stops and goes from their chats. Its machine is kept for it, stopped, not deleted, and hidden from them; turning it on again starts a new Master there."),
+    ]
+
+    /// What each person takes, by capability.
+    var taken: [String: Set<String>] = [:]
+    /// A note under a switch, by person and capability.
+    var notes: [String: [String: String]] = [:]
+    /// Their own providers' lines, and whether each says something is wrong.
+    let own: [String: [(text: String, alarm: Bool)]] = [
+        "ana": [("Lantern: connected as ana-lee", false), ("Quill: Token expired", true)],
+    ]
+
+    init() { reset() }
+
+    func reset() {
+        taken = ["ana": ["claude-login", "git-proxy", "services", "master"], "boris": ["git-proxy", "services", "master"]]
+        notes = ["ana": ["git-proxy": "Pending update", "services": "Not set up on your side"]]
+    }
+
+    /// A person just added takes everything.
+    func added(_ name: String) {
+        taken[name] = Set(Self.capabilities.map(\.id))
+    }
+
+    var contribution: JSON {
+        [
+            "plugin": .string(MockProviders.core), "id": "given", "slot": "people", "label": "Takes from you", "inline": true,
+            "icon": ["symbol": "person"], "order": -1, "on": ["page": .string(Self.prefix)],
         ]
-        if let own {
-            list.append(.object(provider("lantern", "Lantern", symbol: "code", description: nil, status: "connected", account: own, actions: [])))
-            list.append(.object(provider("quill", "Quill", symbol: "key", description: nil, status: "error", detail: "Token expired", actions: [])))
+    }
+
+    /// `people-NAME`: nil for any other page or a person nobody knows.
+    func page(_ plugin: String, _ page: String) -> MockSocket.MockPage? {
+        guard MockSharedItems.on, plugin == MockProviders.core, page.hasPrefix(Self.prefix + "-") else { return nil }
+        let person = String(page.dropFirst(Self.prefix.count + 1))
+        if person == WireInstance.machines {
+            return MockSocket.MockPage(title: "Takes from you", root: "top", nodes: ["top": ["kind": "stack", "axis": "column", "children": []]])
         }
-        return .array(list)
+        guard let instance = MockSharing.shared.instance(person) else { return nil }
+        let display = instance["display_name"]?.string ?? person
+        let busy = MockSharing.shared.jobs.contains {
+            $0["kind"]?.string == "instance_update" && $0["target"]?.string == person && $0["state"]?.string == "running"
+        }
+        var nodes: [String: JSON] = ["caption": ["kind": "text", "text": "Takes from you", "style": "caption"]]
+        var children: [JSON] = ["caption"]
+        for capability in Self.capabilities {
+            let on = taken[person]?.contains(capability.id) == true
+            var node: [String: JSON] = [
+                "kind": "toggle_row", "title": .string(capability.name), "detail": .string(capability.description), "value": .bool(on),
+                "on": ["action": "share", "args": ["capability": .string(capability.id), "on": .bool(!on)]],
+            ]
+            if let note = notes[person]?[capability.id] { node["status"] = .string(note) }
+            if busy { node["busy"] = true }
+            if let confirm = capability.confirmOff { node["confirm_off"] = .string("\(confirm)") }
+            node["label"] = .string("\(capability.name) for \(display)")
+            nodes[capability.id] = .object(node)
+            children.append(.string(capability.id))
+        }
+        for (index, line) in (own[person] ?? []).enumerated() {
+            var node: [String: JSON] = ["kind": "text", "text": .string(line.text), "style": "caption"]
+            if line.alarm { node["tone"] = "alarm" }
+            nodes["own:\(index)"] = .object(node)
+            children.append(.string("own:\(index)"))
+        }
+        nodes["top"] = ["kind": "stack", "axis": "column", "children": .array(children)]
+        return MockSocket.MockPage(title: "Takes from you", root: "top", nodes: nodes)
+    }
+
+    /// `share {capability, on}` on `people-NAME`: an update job, titled, answered at once; nil when not this page's.
+    func call(plugin: String, page: String?, on: JSON, socket: MockSocket) -> Result<JSON, MockSharedItems.Refusal>? {
+        guard plugin == MockProviders.core, let page, page.hasPrefix(Self.prefix + "-") else { return nil }
+        let person = String(page.dropFirst(Self.prefix.count + 1))
+        guard on["action"].string == "share", let id = on["args"]["capability"].string,
+            let capability = Self.capabilities.first(where: { $0.id == id })
+        else { return .failure(.init(message: "No such action.")) }
+        guard let instance = MockSharing.shared.instance(person) else { return .failure(.init(message: "No such person.")) }
+        let display = instance["display_name"]?.string ?? person
+        if MockSharing.option("-UITestShareRefuse", "MUX_SHARE_REFUSE") != nil {
+            return .failure(.init(message: "\(display)'s Muxscope is not reachable."))
+        }
+        let value = on["args"]["on"].bool ?? true
+        let title = "Turn \(value ? "on" : "off") \(capability.name) for \(display)"
+        let job = MockSharing.shared.startJob(
+            socket, kind: "instance_update", instance: nil, target: person, steps: MockSharing.updateSteps, title: title
+        ) {
+            if value { self.taken[person, default: []].insert(id) } else { self.taken[person, default: []].remove(id) }
+            self.notes[person]?[id] = nil
+        }
+        return .success(["job": .string(job)])
     }
 }
 

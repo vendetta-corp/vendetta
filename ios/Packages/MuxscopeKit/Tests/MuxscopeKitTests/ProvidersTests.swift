@@ -23,21 +23,6 @@ final class ProvidersTests: XCTestCase {
 
     func provider(_ json: JSON) throws -> UiProvider { try XCTUnwrap(UiProvider(json)) }
 
-    /// A provider as `instances` lists it for People.
-    func wireProvider(
-        _ id: String, status: String = "not_connected", origin: String = "own", actions: [JSON] = ["connect"],
-        state: [String: JSON] = [:]
-    ) -> JSON {
-        var stateFields: [String: JSON] = ["status": .string(status)]
-        for (key, value) in state { stateFields[key] = value }
-        return [
-            "id": .string(id), "name": .string(id.capitalized), "icon": ["symbol": "code"], "origin": .string(origin),
-            "state": .object(stateFields), "actions": .array(actions), "offers": [],
-        ]
-    }
-
-    func decoded(_ json: JSON) throws -> WireProvider { try json.decode(WireProvider.self) }
-
     // MARK: The element
 
     /// Unknown actions, statuses, and symbols read; a node without a name is no provider.
@@ -219,90 +204,5 @@ final class ProvidersTests: XCTestCase {
         var state = ChatState()
         XCTAssertEqual(state.apply(["type": "providers", "seq": 1, "version": 1, "providers": []]), [])
         XCTAssertFalse(RequestRetry.isRead(kind: "providers", action: "list"))
-    }
-
-    // MARK: People
-
-    func instances(_ providers: [JSON]) -> [WireInstance] {
-        WireInstance.list([
-            "instances": [
-                [
-                    "name": "ana", "display_name": "Ana", "port": 8744, "web_url": "https://desk:8744",
-                    "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
-                    "projects": [], "providers": .array(providers),
-                ]
-            ]
-        ])
-    }
-
-    /// The admin's providers are switches (on while shared, the detail their
-    /// hint); the person's own are status lines; one unreadable is left out,
-    /// never the person.
-    func testPeopleSwitchesComeFromProviders() throws {
-        let list = instances([
-            wireProvider("lantern", status: "shared", origin: "admin", actions: ["unshare"], state: ["detail": "Pending update"]),
-            wireProvider("kettle", status: "off", origin: "admin", actions: ["share"], state: ["detail": "Not set up on your side"]),
-            ["id": "broken"],
-            wireProvider("compass", status: "connected", actions: [], state: ["account": "ana"]),
-        ])
-        let ana = try XCTUnwrap(list.first)
-        XCTAssertEqual(ana.givenProviders.map(\.id), ["lantern", "kettle"])
-        XCTAssertEqual(ana.givenProviders.map(\.switchOn), [true, false])
-        XCTAssertEqual(ana.givenProviders.map(\.state.detail), ["Pending update", "Not set up on your side"])
-        XCTAssertEqual(ana.otherProviders.map(\.personLine), ["Compass: connected as ana"])
-    }
-
-    func testShareSendsTheProviderAndTheSwitch() {
-        XCTAssertEqual(
-            SharingRequest.shareProvider(name: "ana", provider: "kettle", on: false).fields,
-            ["type": "people", "action": "share", "args": ["name": "ana", "provider": "kettle", "on": false]])
-        XCTAssertFalse(RequestRetry.isRead(SharingRequest.shareProvider(name: "ana", provider: "kettle", on: true).fields))
-        XCTAssertEqual(
-            ProviderShare(instance: "ana", provider: "kettle", name: "Kettle", on: false).title("Ana"), "Turning Kettle off for Ana")
-    }
-
-    func shareJob(_ id: String, _ state: WireJobState) -> WireJob {
-        WireJob(
-            id: id, kind: .instanceUpdate, instance: nil, target: "ana", step: state == .running ? "folder" : "machines",
-            steps: ["image", "units", "folder", "restart", "machines"], labels: nil, step_label: nil, state: state, error: nil, started_ms: 1, ended_ms: nil, pairing: nil)
-    }
-
-    /// The switch shows what was asked while the request is out and its job
-    /// runs; once the job ends, the registry as `instances` says, never a guess.
-    func testASwitchFollowsItsJobThenTheRegistry() throws {
-        let kettle = try decoded(wireProvider("kettle", status: "shared", origin: "admin", actions: ["unshare"]))
-        let off = ProviderShare(instance: "ana", provider: "kettle", name: "Kettle", on: false)
-        var switches = ProviderSwitches()
-        XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: Jobs()), .init(on: true, busy: false))
-
-        switches.asked(off)
-        XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: Jobs()), .init(on: false, busy: true))
-        XCTAssertEqual(switches.shown(kettle, instance: "ben", jobs: Jobs()), .init(on: true, busy: false))
-
-        switches.began(off, job: "j1")
-        XCTAssertEqual(switches.started["j1"], off)
-        let running = Jobs([shareJob("j1", .running)])
-        XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: running), .init(on: false, busy: true))
-        switches.reread(jobs: running)
-        XCTAssertNotNil(switches.pending[.init("ana", "kettle")])
-
-        let failed = Jobs([shareJob("j1", .failed)])
-        XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: failed), .init(on: true, busy: true))
-        switches.reread(jobs: failed)
-        XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: failed), .init(on: true, busy: false))
-        let turnedOff = try decoded(wireProvider("kettle", status: "off", origin: "admin", actions: ["share"]))
-        XCTAssertEqual(switches.shown(turnedOff, instance: "ana", jobs: failed), .init(on: false, busy: false))
-    }
-
-    func testARefusalLeavesTheSwitchAsTheRegistrySays() throws {
-        let kettle = try decoded(wireProvider("kettle", status: "shared", origin: "admin", actions: ["unshare"]))
-        let off = ProviderShare(instance: "ana", provider: "kettle", name: "Kettle", on: false)
-        var switches = ProviderSwitches()
-        switches.asked(off)
-        switches.refused(off, "Only the admin can do that.")
-        XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: Jobs()), .init(on: true, busy: false))
-        XCTAssertEqual(switches.refusals["ana"], "Only the admin can do that.")
-        switches.asked(off)
-        XCTAssertNil(switches.refusals["ana"])
     }
 }

@@ -117,7 +117,6 @@ extension AppModel {
         case .done(let value):
             instances = WireInstance.list(value)
             instancesError = nil
-            providerSwitches.reread(jobs: jobs)
         case .refused(let message, _), .uncertain(let message):
             instancesError = message
         }

@@ -117,7 +117,6 @@
 		DAF3049952395651A1243EF1 /* CueSendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CBF48B30DCCEB621F244AE0 /* CueSendTests.swift */; };
 		DC932C8D68E15D79DCC14455 /* SharingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C0BD81C0D7D448521DAC78 /* SharingViews.swift */; };
 		DF5244845C745AA805EB3BFF /* alert-ping.wav in Resources */ = {isa = PBXBuildFile; fileRef = D7EFD773BF5C22DF9DC8A732 /* alert-ping.wav */; };
-		DFF507429896C4AB26ABAB73 /* ProvidersModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72429AF14979D8878A8B9E2F /* ProvidersModel.swift */; };
 		E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86769D60DE221BCED5C0FAB /* MediaViews.swift */; };
 		E12CF184B37A49E5D0777D75 /* PeopleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6F702C901ABF0683173548 /* PeopleViews.swift */; };
 		E14E7494BF96AA253CE713AC /* MuxscopeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */; };
@@ -240,7 +239,6 @@
 		6DFBD43BFEBF2BD9A40CFFC0 /* ComposerFieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerFieldTests.swift; sourceTree = "<group>"; };
 		711F5313FAAAE9AB776AF261 /* LiveActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivities.swift; sourceTree = "<group>"; };
 		7214FC4E6001CAF749F77DB9 /* MockProjectFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockProjectFiles.swift; sourceTree = "<group>"; };
-		72429AF14979D8878A8B9E2F /* ProvidersModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProvidersModel.swift; sourceTree = "<group>"; };
 		7619BBC13DF275CD7A67DF02 /* LiveActivityGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityGallery.swift; sourceTree = "<group>"; };
 		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		77DFBD4447C464AE7B8B7C46 /* count.mp4 */ = {isa = PBXFileReference; path = count.mp4; sourceTree = "<group>"; };
@@ -573,7 +571,6 @@
 				210D7FC664E964826929DF06 /* PagesModel.swift */,
 				B93A7A731DA44C11EB3EE4DE /* PluginUIModel.swift */,
 				BD315BD5944B51C6C12ABBB1 /* ProjectColorsModel.swift */,
-				72429AF14979D8878A8B9E2F /* ProvidersModel.swift */,
 				68AFE3FAA297C04021975D22 /* SchedulesModel.swift */,
 				1995938FBFD5653E13027930 /* Shares.swift */,
 				0BB3B8D321E4C26BBA1B2BB7 /* SharingModel.swift */,
@@ -849,7 +846,6 @@
 				236CEE8341F583336C0ACF4A /* ProjectColorsModel.swift in Sources */,
 				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,
 				09B000C0F381CC3B20EC660F /* ProviderViews.swift in Sources */,
-				DFF507429896C4AB26ABAB73 /* ProvidersModel.swift in Sources */,
 				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
 				965C70DEB44EB0AE5CA7CDA9 /* Quiet.swift in Sources */,
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,

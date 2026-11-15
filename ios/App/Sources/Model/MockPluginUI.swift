@@ -7,7 +7,7 @@ import MuxscopeKit
 
 /// The dashboard plugin's Overview page and its nav entry, built from the
 /// mock's overview as `plugins/dashboard/src/page.rs` builds it from the
-/// worker's; the providers' pages and slots (`MockProviders`,
+/// worker's; the providers' pages and slots (`MockProviders`, `MockGiven`,
 /// `MockSharedItems`); and their patches as messaging sends them.
 extension MockSocket {
     /// A page as a mock plugin builds it.
@@ -35,7 +35,7 @@ extension MockSocket {
              "home": true, "modes": ["advanced"], "order": 0, "badge": .number(Double(needs)), "on": ["page": "overview"]],
         ]
         if MockProviders.on { list += MockProviders.shared.contributions }
-        if MockSharedItems.on { list.append(MockSharedItems.shared.contribution) }
+        if MockSharedItems.on { list += [MockGiven.shared.contribution, MockSharedItems.shared.contribution] }
         return list + diffContributions
     }
 
@@ -55,7 +55,7 @@ extension MockSocket {
         if MockProviders.on, let found = MockProviders.shared.page(plugin, page) ?? MockSharedItems.shared.mine(plugin, page) {
             return found
         }
-        return MockSharedItems.shared.page(plugin, page)
+        return MockGiven.shared.page(plugin, page) ?? MockSharedItems.shared.page(plugin, page)
     }
 
     /// `ui_open`, `ui_close`, and `ui_action`; true when it was one.
@@ -122,6 +122,7 @@ extension MockSocket {
         }
         guard on["action"].string != nil else { return answer(.failure(.init(message: "Nothing to run there."))) }
         if let result = MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])
+            ?? MockGiven.shared.call(plugin: plugin, page: page, on: on, socket: self)
             ?? MockSharedItems.shared.call(plugin: plugin, page: page, on: on)
         {
             return answer(result)
