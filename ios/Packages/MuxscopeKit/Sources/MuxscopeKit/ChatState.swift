@@ -39,8 +39,6 @@ public enum Effect: Equatable, Sendable {
     case people(People)
     case shares(WireShares)
     case jobs(Jobs)
-    /// This person's providers, pushed whole after each change.
-    case providers(Providers)
 }
 
 /// The reply to a schedule or task request.
@@ -194,9 +192,6 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var projectFiles = ProjectFiles()
     /// This device's person is the admin, whose devices manage people.
     public var admin = false
-    /// The providers layer's version; 0 when the server has none, and the
-    /// provider screens hide.
-    public var providersVersion = 0
     /// The project the Master runs in: the lists show it as no project, as
     /// the Master's own row stands for it. Nil without a Master.
     public var masterProject: String?
@@ -214,7 +209,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.droppedQueues == b.droppedQueues && a.projectFiles == b.projectFiles && a.admin == b.admin
-            && a.providersVersion == b.providersVersion && a.masterProject == b.masterProject
+            && a.masterProject == b.masterProject
             && a.awaitingCopies == b.awaitingCopies
     }
 

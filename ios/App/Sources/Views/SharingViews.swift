@@ -780,8 +780,8 @@ struct NewContainerProjectSheet: View {
     @State private var starting = false
     /// Why the worker refused the last Create, shown under the fields until something changes.
     @State private var refused: String?
-    /// A provider's project source whose items are being picked from.
-    @State private var picking: ProviderSource?
+    /// A `new_project` source whose projects are being picked from.
+    @State private var picking: UiContribution?
 
     var body: some View {
         NavigationStack {
@@ -820,12 +820,11 @@ struct NewContainerProjectSheet: View {
             }
             .onChange(of: [name, url, path, instance, source.rawValue]) { refused = nil }
             .task { if model.state.admin { await model.refreshPeople() } }
-            .task { if model.providers == nil { await model.refreshProviders() } }
             .sheet(item: $picking) { offer in
-                ProviderItemsPicker(source: offer) { item in
+                SourceItemsPicker(source: offer) { item in
                     // As the URL path does: a clone named after its URL.
                     source = .clone
-                    url = item.clone_url
+                    url = item.cloneURL
                     name = ""
                     create(item.source, makeGit: false)
                 }
@@ -909,13 +908,14 @@ struct NewContainerProjectSheet: View {
                 }
             }
         }
-        // Each connected provider's project source, beside the URL: this person's own projects only.
-        if folder == nil, instance.isEmpty, source != .existing, let sources = model.providers?.projectSources, !sources.isEmpty {
+        // Each `new_project` source, beside the URL: this person's own projects only.
+        let sources = model.uiSlot("new_project").filter { if case .action = $0.on { true } else { false } }
+        if folder == nil, instance.isEmpty, source != .existing, !sources.isEmpty {
             Section {
-                ForEach(sources) { provider in
-                    ProjectSourceButton(source: provider) {
+                ForEach(sources) { contribution in
+                    ProjectSourceButton(source: contribution) {
                         Haptics.select()
-                        picking = provider
+                        picking = contribution
                     }
                 }
             }

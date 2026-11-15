@@ -3,59 +3,71 @@ import MuxscopeKit
 
 #if DEBUG
 
-/// The mock's providers, made up so the app is seen to know none: Lantern
-/// connects with a device code and offers New project its repositories;
-/// Quill takes a secret ("bad" is refused); Orbit connects by a flow this app
-/// does not know and offers a kind it skips; Beacon is connected, with an
-/// unknown symbol and a second project source; Relay and Chorus the admin
-/// gives; Tide has a status this app does not know.
+/// The mock's providers, made up so the app is seen to know none, each a
+/// plugin with a `connections` page whose root is a `provider` node
+/// (docs/dev/plans/plugin-providers.md): Lantern connects with a device code
+/// and, connected, offers New project its repositories; Quill takes a secret
+/// ("bad" is refused); Orbit connects by a flow this app does not know and
+/// has an action it skips; Beacon is connected, with an unknown symbol and a
+/// second project source; Relay and Chorus the admin gives (plugin
+/// `muxscope`, as the worker publishes them); Tide has a status this app does
+/// not know.
 /// Off unless `-UITestProviders` (or MUX_PROVIDERS) is given, so the other
 /// fixtures stay as they are. MUX_PROVIDERS=connecting starts Lantern showing
 /// its code; `-UITestProviderConnectAfter 8` (MUX_PROVIDER_CONNECT_AFTER, 0
 /// for never) is how long a code waits before it reads connected.
 final class MockProviders: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockProviders()
+    /// Tests turn the mock's providers on without a launch argument.
+    nonisolated(unsafe) static var testing = false
 
     static var on: Bool {
-        ProcessInfo.processInfo.arguments.contains("-UITestProviders") || ProcessInfo.processInfo.environment["MUX_PROVIDERS"] != nil
+        testing || ProcessInfo.processInfo.arguments.contains("-UITestProviders") || ProcessInfo.processInfo.environment["MUX_PROVIDERS"] != nil
     }
 
     static var connectAfter: Double {
         MockSharing.option("-UITestProviderConnectAfter", "MUX_PROVIDER_CONNECT_AFTER").flatMap(Double.init) ?? 8
     }
 
+    /// The plugin that publishes what the admin gives, as the worker does.
+    static let core = "muxscope"
+
     var providers: [[String: JSON]] = []
     /// Bumped on each connect, so a cancelled code never completes later.
     var attempt = 0
-    /// Lantern shows its code from launch; it completes once the app first lists.
+    /// Lantern shows its code from launch; it completes once the contributions are first sent.
     var launchCode = false
+    /// The `ui_action`s answered, newest last: what tests read.
+    var calls: [JSON] = []
 
-    init() {
+    init() { reset() }
+
+    func reset() {
+        attempt += 1
+        calls = []
+        launchCode = false
         providers = [
             Self.provider(
                 "lantern", "Lantern", symbol: "code", description: "Your Lantern account, for your projects",
-                status: "not_connected", actions: ["connect"],
-                offers: [["kind": "project_source", "label": "Copy from Lantern"], ["kind": "git_host", "hosts": ["lantern.example"]]]),
+                status: "not_connected", actions: ["connect"], source: "Copy from Lantern"),
             Self.provider(
                 "quill", "Quill", symbol: "key", description: "Notes and drafts, with a token you make on Quill",
-                status: "not_connected", actions: ["connect"], offers: []),
+                status: "not_connected", actions: ["connect"]),
             Self.provider(
                 "orbit", "Orbit", symbol: "cloud", description: "Storage that a newer app connects",
-                status: "not_connected", actions: ["connect", "teleport"], offers: [["kind": "weather_station", "label": "Forecasts"]]),
+                status: "not_connected", actions: ["connect", "teleport"]),
             Self.provider(
                 "beacon", "Beacon", symbol: "rocket", description: "Your Beacon workspace",
-                status: "connected", account: "georgi", actions: ["disconnect"],
-                offers: [["kind": "project_source", "label": "Copy from Beacon"], ["kind": "issues"]]),
+                status: "connected", account: "georgi", actions: ["disconnect"], source: "Copy from Beacon"),
             Self.provider(
                 "relay", "Relay", symbol: "sparkles", description: "A model login the admin shares", origin: "admin",
-                status: "shared", detail: "From the admin", actions: [], offers: []),
+                status: "shared", detail: "From the admin", actions: []),
             Self.provider(
                 "chorus", "Chorus", symbol: "server", description: "The admin's shared services, such as transcription and narration", origin: "admin",
-                status: "off", actions: [], offers: []),
+                status: "off", actions: []),
             Self.provider(
                 "tide", "Tide", symbol: "server", description: nil,
-                status: "dormant", detail: "Waiting for its plugin to start", actions: [], offers: []),
-            MockSharedItems.shared.mine,
+                status: "dormant", detail: "Waiting for its plugin to start", actions: []),
         ]
         if ProcessInfo.processInfo.environment["MUX_PROVIDERS"] == "connecting" {
             startCode("lantern")
@@ -65,35 +77,76 @@ final class MockProviders: @unchecked Sendable {
 
     static func provider(
         _ id: String, _ name: String, symbol: String, description: String?, origin: String = "own", status: String,
-        account: String? = nil, detail: String? = nil, actions: [JSON], offers: [JSON]
+        account: String? = nil, detail: String? = nil, actions: [String], source: String? = nil
     ) -> [String: JSON] {
         var state: [String: JSON] = ["status": .string(status)]
         if let account { state["account"] = .string(account) }
         if let detail { state["detail"] = .string(detail) }
         var fields: [String: JSON] = [
             "id": .string(id), "name": .string(name), "icon": ["symbol": .string(symbol)], "origin": .string(origin),
-            "state": .object(state), "actions": .array(actions), "offers": .array(offers),
+            "state": .object(state), "actions": .array(actions.map(JSON.string)), "offers": [],
         ]
         if let description { fields["description"] = .string(description) }
+        if let source { fields["source"] = .string(source) }
         return fields
     }
 
-    var list: JSON { ["version": 1, "providers": .array(providers.map(JSON.object))] }
-
-    func announce(_ socket: MockSocket) {
-        guard case .object(var frame) = list else { return }
-        frame["type"] = "providers"
-        socket.event(.object(frame))
+    /// Its plugin: its own, or the worker's for what the admin gives.
+    static func plugin(_ provider: [String: JSON]) -> String {
+        provider["origin"]?.string == "admin" ? core : provider["id"]?.string ?? ""
     }
 
-    private func set(_ id: String, status: String, account: String? = nil, detail: String? = nil, flow: JSON? = nil, actions: [JSON]) {
+    // MARK: Slots and pages
+
+    /// Each provider's `connections` entry, then each connected one's `new_project` source.
+    var contributions: [JSON] {
+        if launchCode {
+            launchCode = false
+            complete("lantern")
+        }
+        var list: [JSON] = []
+        for (order, provider) in providers.enumerated() {
+            let id = provider["id"] ?? ""
+            list.append([
+                "plugin": .string(Self.plugin(provider)), "id": id, "slot": "connections", "label": provider["name"] ?? "",
+                "icon": provider["icon"] ?? [:], "order": .number(Double(order)), "on": ["page": id],
+            ])
+            if let source = provider["source"], provider["state"]?["status"] == "connected" {
+                list.append([
+                    "plugin": .string(Self.plugin(provider)), "id": .string("\(id.string ?? "")-source"), "slot": "new_project",
+                    "label": source, "icon": provider["icon"] ?? [:], "order": .number(Double(order)), "on": ["action": "list"],
+                ])
+            }
+        }
+        if MockSharedItems.mineOn {
+            list.append([
+                "plugin": .string(Self.core), "id": "shared-tools", "slot": "connections", "label": "Shared by Georgi",
+                "icon": ["symbol": "box"], "order": .number(Double(providers.count)), "on": ["page": "shared-tools"],
+            ])
+        }
+        return list
+    }
+
+    /// A provider's page: its `provider` node alone.
+    func page(_ plugin: String, _ page: String) -> MockSocket.MockPage? {
+        guard let provider = providers.first(where: { $0["id"]?.string == page && Self.plugin($0) == plugin }) else { return nil }
+        var node: [String: JSON] = [
+            "kind": "provider", "name": provider["name"] ?? "", "icon": provider["icon"] ?? [:], "origin": provider["origin"] ?? "own",
+            "state": provider["state"] ?? [:],
+            "actions": .array((provider["actions"]?.array ?? []).map { ["id": $0, "on": ["action": $0]] }),
+        ]
+        if let description = provider["description"] { node["description"] = description }
+        return MockSocket.MockPage(title: provider["name"]?.string ?? "", root: "provider", nodes: ["provider": .object(node)])
+    }
+
+    private func set(_ id: String, status: String, account: String? = nil, detail: String? = nil, flow: JSON? = nil, actions: [String]) {
         guard let index = providers.firstIndex(where: { $0["id"]?.string == id }) else { return }
         var state: [String: JSON] = ["status": .string(status)]
         if let account { state["account"] = .string(account) }
         if let detail { state["detail"] = .string(detail) }
         if let flow { state["flow"] = flow }
         providers[index]["state"] = .object(state)
-        providers[index]["actions"] = .array(actions)
+        providers[index]["actions"] = .array(actions.map(JSON.string))
     }
 
     private func startCode(_ id: String) {
@@ -104,94 +157,57 @@ final class MockProviders: @unchecked Sendable {
             actions: ["cancel"])
     }
 
-    // MARK: Requests
+    // MARK: Calls
 
-    /// Answers `providers`; false for any other frame.
-    func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
-        guard frame["type"].string == "providers" else { return false }
-        let action = frame["action"].string ?? ""
-        func reply(_ body: [String: JSON]) {
-            var out: [String: JSON] = ["type": "providers_result", "request": frame["request"], "action": .string(action)]
-            for (key, value) in body { out[key] = value }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                socket.push(.object(out))
+    /// A `ui_action` for one of these plugins: a provider's action (`on` as
+    /// the node published it) or a source's list; nil when it is not theirs.
+    func call(plugin: String, page: String?, on: JSON, context: JSON) -> Result<JSON, MockSharedItems.Refusal>? {
+        let action = on["action"].string ?? ""
+        if page == nil {
+            guard let provider = providers.first(where: { Self.plugin($0) == plugin && $0["source"] != nil }),
+                let id = provider["id"]?.string
+            else { return nil }
+            guard action == "list" else { return .failure(.init(message: "\(id) cannot \(action).")) }
+            calls.append(["plugin": .string(plugin), "action": "list", "context": context])
+            guard provider["state"]?["status"] == "connected", let items = Self.items[id] else {
+                return .failure(.init(message: "Connect \(provider["name"]?.string ?? id) first."))
             }
-        }
-        func ok(_ value: JSON = [:]) { reply(["ok": true, "value": value]) }
-        func fail(_ message: String) { reply(["ok": false, "message": .string(message)]) }
-        switch action {
-        case "list":
-            ok(list)
-            if launchCode {
-                launchCode = false
-                complete("lantern", socket)
-            }
-        case "call":
-            let args = frame["args"]
-            let id = args["provider"].string ?? ""
-            guard providers.contains(where: { $0["id"]?.string == id }) else {
-                fail("No provider \(id) here.")
-                return true
-            }
-            call(id, args["action"].string ?? "", args["args"], ok, fail, socket)
-        default:
-            fail("Unsupported providers action")
-        }
-        return true
-    }
-
-    private func call(
-        _ id: String, _ action: String, _ args: JSON, _ ok: (JSON) -> Void, _ fail: (String) -> Void, _ socket: MockSocket
-    ) {
-        switch (id, action) {
-        case (_, "list"):
-            guard let items = Self.items[id] else { return fail("\(id) offers no project source.") }
-            let query = (args["query"].string ?? "").lowercased()
+            let query = (context["query"].string ?? "").lowercased()
             let found = items.filter { query.isEmpty || ($0["title"]?.string ?? "").lowercased().contains(query) }
-            ok(["items": .array(found.map(JSON.object))])
+            return .success(["items": .array(found.map(JSON.object))])
+        }
+        guard let id = page, providers.contains(where: { $0["id"]?.string == id && Self.plugin($0) == plugin }) else { return nil }
+        calls.append(["plugin": .string(plugin), "page": .string(id), "action": .string(action)])
+        switch (id, action) {
         case ("lantern", "connect"):
             startCode(id)
-            ok([:])
-            announce(socket)
-            complete(id, socket)
+            complete(id)
         case ("quill", "connect"):
             set(
                 id, status: "connecting",
                 flow: ["kind": "secret", "label": "API token", "placeholder": "qk_…", "help_url": "https://quill.example/settings/tokens"],
                 actions: ["cancel", "submit"])
-            ok([:])
-            announce(socket)
         case ("quill", "submit"):
-            guard status(id) == "connecting" else { return fail("Quill is not waiting for a token.") }
-            if args["secret"].string == "bad" { return fail("Quill refused that token.") }
+            guard status(id) == "connecting" else { return .failure(.init(message: "Quill is not waiting for a token.")) }
+            if context["secret"].string == "bad" { return .failure(.init(message: "Quill refused that token.")) }
             set(id, status: "connected", account: "georgi", detail: "Token expires in 90 days", actions: ["disconnect"])
-            ok([:])
-            announce(socket)
         case ("orbit", "connect"):
             set(id, status: "connecting", flow: ["kind": "hologram", "beam": "east"], actions: ["cancel"])
-            ok([:])
-            announce(socket)
         case (_, "cancel"):
             attempt += 1
             set(id, status: "not_connected", actions: ["connect"])
-            ok([:])
-            announce(socket)
         case (_, "disconnect"):
             set(id, status: "not_connected", detail: id == "beacon" ? "Beacon keeps its grant until you revoke it there" : nil, actions: ["connect"])
-            ok([:])
-            announce(socket)
         case ("beacon", "connect"):
             set(id, status: "connected", account: "georgi", actions: ["disconnect"])
-            ok([:])
-            announce(socket)
         default:
-            fail("\(id) cannot \(action).")
+            return .failure(.init(message: "\(id) cannot \(action)."))
         }
+        return .success([:])
     }
 
     /// The code is entered elsewhere after a while: connected, unless cancelled meanwhile.
-    private func complete(_ id: String, _ socket: MockSocket) {
+    private func complete(_ id: String) {
         attempt += 1
         let mine = attempt
         let after = Self.connectAfter
@@ -200,7 +216,7 @@ final class MockProviders: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
             guard self.attempt == mine, self.status(id) == "connecting" else { return }
             self.set(id, status: "connected", account: "ana-lee", actions: ["disconnect"])
-            self.announce(MockSocket.live ?? socket)
+            MockSocket.uiOwner?.refreshUi()
         }
     }
 
@@ -239,32 +255,39 @@ final class MockProviders: @unchecked Sendable {
         var list: [JSON] = [
             .object(provider(
                 "relay", "Relay", symbol: "sparkles", description: "Your model login, through the proxy", origin: "admin",
-                status: model ? "shared" : "off", actions: [model ? "unshare" : "share"], offers: [])),
+                status: model ? "shared" : "off", actions: [model ? "unshare" : "share"])),
             .object(provider(
                 "conduit", "Conduit", symbol: "git", description: "Your git login for your git hosts", origin: "admin",
-                status: git ? "shared" : "off", detail: gitApplied ? nil : "Pending update", actions: [git ? "unshare" : "share"], offers: [])),
+                status: git ? "shared" : "off", detail: gitApplied ? nil : "Pending update", actions: [git ? "unshare" : "share"])),
             .object(provider(
                 "chorus", "Chorus", symbol: "server", description: "Your shared services, such as transcription and narration", origin: "admin",
-                status: "shared", detail: "Not set up on your side", actions: ["unshare"], offers: [])),
+                status: "shared", detail: "Not set up on your side", actions: ["unshare"])),
         ]
         if let own {
-            list.append(.object(provider("lantern", "Lantern", symbol: "code", description: nil, status: "connected", account: own, actions: [], offers: [])))
-            list.append(.object(provider("quill", "Quill", symbol: "key", description: nil, status: "error", detail: "Token expired", actions: [], offers: [])))
+            list.append(.object(provider("lantern", "Lantern", symbol: "code", description: nil, status: "connected", account: own, actions: [])))
+            list.append(.object(provider("quill", "Quill", symbol: "key", description: nil, status: "error", detail: "Token expired", actions: [])))
         }
         return .array(list)
     }
 }
 
-/// The mock's picker of the admin's made-up tools, as People's `instances`
-/// carries it for each person and for the admin's container projects
-/// (`machines_shared`), and as a person's Connections shows what they have.
-/// Rows cover every case: off, on, for everyone (locked on), theirs winning,
-/// picked then unavailable, unavailable, an unknown status and action, rows
-/// with no subtitle and a subtitle this app does not know, and one malformed.
+/// The mock's picker of the admin's made-up tools: the `claude-proxy`
+/// plugin's `people` contribution and its page for each person and for the
+/// admin's container projects (`share-NAME`), and, on a person's
+/// Connections, what the admin shares with them (the worker's
+/// `shared-tools` page, read-only). Rows cover every case: off, on, for
+/// everyone (locked on), theirs winning, picked then unavailable,
+/// unavailable, an unknown status, and rows with no subtitle.
 final class MockSharedItems: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockSharedItems()
-    static let provider = "workbench"
+    static let plugin = "claude-proxy"
+    static let prefix = "share"
     static let machines = "_machines"
+
+    /// The admin's People: each person's picker.
+    static var on: Bool { MockSharing.on && MockSharing.shared.admin }
+    /// A person's Connections: what the admin shares with them.
+    static var mineOn: Bool { MockProviders.on }
 
     struct Refusal: Error {
         var message: String
@@ -308,60 +331,200 @@ final class MockSharedItems: @unchecked Sendable {
     /// Running conversations that predate what is shared, by person.
     var stale: [String: Int] = ["ana": 2]
 
-    func provider(_ person: String) -> JSON {
-        let own = picked[person] ?? []
-        var rows: [JSON] = []
-        var on = 0
-        for item in Self.catalog {
-            let forEveryone = person != Self.machines && everyone.contains(item.id)
-            let isPicked = own.contains(item.id) || forEveryone
-            let status: String
-            let detail: String
-            if let unknown = item.unknown {
-                status = unknown.status
-                detail = unknown.detail
-            } else if let why = item.unavailable {
-                status = "unavailable"
-                detail = why
-            } else if isPicked && theirs[person]?.contains(item.id) == true {
-                status = "own"
-                detail = "They have their own of this name, which wins"
-            } else {
-                status = isPicked ? "shared" : "off"
-                detail = item.description.isEmpty ? "Runs as you: they can use it as you can" : item.description
-            }
-            if status == "shared" { on += 1 }
-            var actions: [JSON] = []
-            if item.unknown != nil {
-                actions = ["teleport"]
-            } else if item.unavailable == nil || own.contains(item.id) {
-                if forEveryone {
-                    actions = ["unshare_all"]
-                } else {
-                    actions = [own.contains(item.id) ? "unshare" : "share"]
-                    if person != Self.machines && item.unavailable == nil { actions.append("share_all") }
-                }
-            }
-            var row: [String: JSON] = [
-                "id": .string(item.id), "title": .string(item.title), "status": .string(status), "detail": .string(detail),
-                "everyone": .bool(forEveryone), "actions": .array(actions),
-            ]
-            // As the worker: servers reach running conversations only after a reload.
-            if item.subtitle == "MCP server" { row["reload"] = true }
-            if let subtitle = item.subtitle { row["subtitle"] = .string(subtitle) }
-            rows.append(.object(row))
+    func reset() {
+        picked = Self.picked
+        everyone = ["skill:garden-calendar"]
+        stale = ["ana": 2]
+    }
+
+    static let picked: [String: Set<String>] = [
+        "ana": ["mcp:ledger", "skill:meal-planner", "skill:tax-notes", "skill:receipt-reader"],
+        "boris": ["skill:trip-packer"],
+        machines: ["mcp:weather-desk"],
+    ]
+
+    /// The `people` contribution.
+    var contribution: JSON {
+        [
+            "plugin": .string(Self.plugin), "id": "shared-tools", "slot": "people", "label": "Skills and MCP servers",
+            "icon": ["symbol": "box"], "on": ["page": .string(Self.prefix)],
+        ]
+    }
+
+    /// Who a page is for: a person's display name, or the container projects.
+    func whom(_ person: String) -> String {
+        person == Self.machines ? "your container projects" : MockSharing.shared.instance(person)?["display_name"]?.string ?? person
+    }
+
+    /// One item's state for a person.
+    func row(_ item: Item, _ person: String) -> (status: String, detail: String, value: Bool, everyone: Bool) {
+        let forEveryone = person != Self.machines && everyone.contains(item.id)
+        let isPicked = (picked[person] ?? []).contains(item.id) || forEveryone
+        if let unknown = item.unknown { return (unknown.status, unknown.detail, false, false) }
+        if let why = item.unavailable { return ("unavailable", why, isPicked, forEveryone) }
+        if isPicked && theirs[person]?.contains(item.id) == true {
+            return ("own", "They have their own of this name, which wins", true, forEveryone)
         }
-        // A row a newer worker sends that this app cannot read: left out.
-        rows.append(["id": "broken:row", "subtitle": "Skill"])
+        let detail = item.description.isEmpty ? "Runs as you: they can use it as you can" : item.description
+        return (isPicked ? "shared" : "off", detail, isPicked, forEveryone)
+    }
+
+    /// The picker's line: how many are shared, and whether a reload is due.
+    func detail(_ person: String) -> String {
+        let on = Self.catalog.filter { row($0, person).status == "shared" }.count
         let stale = stale[person] ?? 0
         var detail = on == 0 ? "Nothing shared. Pick each one to share it" : "\(on) shared"
         if stale > 0 { detail += " · \(stale) running conversation\(stale == 1 ? "" : "s") get new tools after a reload" }
-        return [
-            "id": .string(Self.provider), "name": "Workbench", "description": "Yours, one by one: nothing is shared until you pick it",
-            "icon": ["symbol": "box"], "origin": "admin",
-            "state": ["status": .string(on > 0 ? "shared" : "off"), "detail": .string(detail)],
-            "actions": stale > 0 ? ["reload"] : [], "offers": [], "items": .array(rows),
+        return detail
+    }
+
+    /// `share-NAME`, as `plugins/claude-proxy/src/people.rs` builds it: a
+    /// header with whom and the picker's line, search, and Reload when due;
+    /// a section per kind with a switch per item, and Everyone beside it.
+    func page(_ plugin: String, _ page: String) -> MockSocket.MockPage? {
+        guard Self.on, plugin == Self.plugin, page.hasPrefix(Self.prefix + "-") else { return nil }
+        let person = String(page.dropFirst(Self.prefix.count + 1))
+        guard person == Self.machines || MockSharing.shared.instance(person) != nil else { return nil }
+        let machines = person == Self.machines
+        let their = machines ? "Your container projects’" : "Their"
+        let note = "Each reloads once idle; nothing working, asking, or waiting for approval is interrupted."
+        var nodes: [String: JSON] = [:]
+        var header: [String: JSON] = [
+            "kind": "header", "title": "Skills and MCP servers", "subtitle": .string("For \(whom(person)) · \(detail(person))"),
+            "search": true, "search_label": "Search skills and servers", "trailing": [],
         ]
+        if (stale[person] ?? 0) > 0 {
+            header["trailing"] = ["reload"]
+            nodes["reload"] = [
+                "kind": "button", "label": "Reload their sessions", "icon": ["symbol": "list"], "style": "secondary",
+                "ask": [
+                    "title": "Reload their sessions",
+                    "text": .string("\(their) running conversations get what you share after a reload. Reload them now?"),
+                    "note": .string(note), "cancel": "Later",
+                    "choices": [["label": "Reload now", "style": "primary", "on": ["action": "reload"]]],
+                ],
+            ]
+        }
+        nodes["head"] = .object(header)
+        var groups: [(title: String, keys: [JSON])] = []
+        for item in Self.catalog {
+            let state = row(item, person)
+            let key = "item:\(item.id)"
+            let words: (String, String) =
+                switch state.status {
+                case "shared": ("On", "ok")
+                case "off": ("Off", "muted")
+                case "own": ("Theirs wins", "muted")
+                default: ("Unavailable", "muted")
+                }
+            var node: [String: JSON] = [
+                "kind": "toggle_row", "title": .string(item.title), "status": .string(words.0), "tone": .string(words.1),
+                "value": .bool(state.value), "detail": .string(state.detail),
+                "search": [.string(item.title), .string(item.subtitle ?? ""), .string(state.detail)],
+            ]
+            if state.everyone { node["locked"] = true }
+            // A switch where it can be turned: available, or picked before it went.
+            if state.everyone || (item.unknown == nil && (item.unavailable == nil || state.value)) {
+                let flip = { (reload: Bool) -> JSON in
+                    var args: [String: JSON] = ["item": .string(item.id), "on": .bool(!state.value)]
+                    if reload { args["reload"] = true }
+                    return ["action": "share", "args": .object(args)]
+                }
+                node["on"] = flip(false)
+                // Servers reach running conversations only after a reload.
+                if !state.value, item.subtitle == "MCP server" {
+                    node["ask"] = [
+                        "title": .string("Share \(item.title)"),
+                        "text": .string("\(their) running conversations get it after a reload. Reload them now?"), "note": .string(note),
+                        "choices": [["label": "Later", "on": flip(false)], ["label": "Reload now", "style": "primary", "on": flip(true)]],
+                    ]
+                }
+            }
+            if !machines, item.unavailable == nil, item.unknown == nil {
+                let on = state.everyone
+                let everyone = { (to: Bool) -> JSON in ["action": "everyone", "args": ["item": .string(item.id), "on": .bool(to)]] }
+                let ask: JSON = on
+                    ? ["title": .string("Stop sharing \(item.title) with everyone?"),
+                       "text": "Each person keeps it only where you turned it on for them.",
+                       "choices": [["label": "Stop sharing with everyone", "style": "primary", "on": everyone(false)]]]
+                    : ["title": .string("Share \(item.title) with everyone?"),
+                       "text": "Everyone has it, now and people you add later, until you stop it here.",
+                       "choices": [["label": "Share with everyone", "style": "primary", "on": everyone(true)]]]
+                node["actions"] = [[
+                    "label": "Everyone", "icon": ["symbol": "team"], "pressed": .bool(on),
+                    "aria": .string("Share \(item.title) with everyone"), "on": everyone(!on), "ask": ask,
+                ]]
+            }
+            nodes[key] = .object(node)
+            let kind = item.subtitle ?? ""
+            if let at = groups.firstIndex(where: { $0.title == kind }) { groups[at].keys.append(.string(key)) } else { groups.append((kind, [.string(key)])) }
+        }
+        var sections: [JSON] = []
+        for (index, group) in groups.enumerated() {
+            nodes["group:\(index)"] = ["kind": "section", "title": .string(group.title), "children": .array(group.keys)]
+            sections.append(.string("group:\(index)"))
+        }
+        nodes["groups"] = ["kind": "sections", "children": .array(sections)]
+        nodes["top"] = ["kind": "stack", "axis": "column", "children": ["head", "groups"]]
+        return MockSocket.MockPage(title: "Skills and MCP servers", root: "top", nodes: nodes)
+    }
+
+    /// A person's Connections: what the admin shares with them, read-only.
+    func mine(_ plugin: String, _ page: String) -> MockSocket.MockPage? {
+        guard Self.mineOn, plugin == MockProviders.core, page == "shared-tools" else { return nil }
+        let items: [JSON] = Self.catalog.compactMap { item in
+            let state = row(item, "ana")
+            guard state.status == "shared" || state.status == "own" else { return nil }
+            var row: [String: JSON] = [
+                "id": .string(item.id), "title": .string(item.title), "status": .string(state.status),
+                "detail": .string(state.status == "own" ? "Yours of this name wins" : state.detail),
+            ]
+            if let subtitle = item.subtitle { row["subtitle"] = .string(subtitle) }
+            return .object(row)
+        }
+        let node: JSON = [
+            "kind": "provider", "name": "Shared by Georgi", "description": "Skills and servers Georgi shares with you",
+            "icon": ["symbol": "box"], "origin": "admin",
+            "state": ["status": "shared", "detail": "1 running conversation gets new tools once it restarts"],
+            "actions": [], "items": .array(items),
+        ]
+        return MockSocket.MockPage(title: "Shared by Georgi", root: "provider", nodes: ["provider": node])
+    }
+
+    /// A picker's `ui_action`: a switch, Everyone, or Reload, for the page's
+    /// person; nil when it is not the picker's.
+    func call(plugin: String, page: String?, on: JSON) -> Result<JSON, Refusal>? {
+        guard plugin == Self.plugin, let page, page.hasPrefix(Self.prefix + "-") else { return nil }
+        let person = String(page.dropFirst(Self.prefix.count + 1))
+        let args = on["args"]
+        switch on["action"].string {
+        case "share":
+            var all = args.object ?? [:]
+            all["name"] = .string(person)
+            return share(.object(all)).map { value in
+                value["reloads"].array?.first.map { ["notice": .string(Self.summary($0))] } ?? [:]
+            }
+        case "everyone":
+            var all = args.object ?? [:]
+            all["everyone"] = true
+            return share(.object(all)).map { _ in [:] }
+        case "reload":
+            if MockSharing.shared.instance(person)?["link"]?.string == "unreachable" {
+                return .failure(Refusal(message: "Their Muxscope is not reachable."))
+            }
+            return .success(["notice": .string(Self.summary(reload(person)))])
+        default:
+            return .failure(Refusal(message: "No such action."))
+        }
+    }
+
+    /// A reload's sessions in words, as the plugin's notice says them.
+    static func summary(_ reload: JSON) -> String {
+        let states = (reload["sessions"].array ?? []).compactMap { $0["state"].string }
+        let done = states.filter { $0 == "reloaded" }.count
+        let pending = states.filter { $0 == "pending" }.count
+        return [done > 0 ? "\(done) reloaded" : nil, pending > 0 ? "\(pending) \(pending == 1 ? "reloads" : "reload") when idle" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// `share` with an item: for a person, `_machines`, or everyone; at once.
@@ -393,22 +556,6 @@ final class MockSharedItems: @unchecked Sendable {
         return ["name": .string(name), "sessions": .array(sessions)]
     }
 
-    /// A person's Connections: what the admin shares with them, without actions.
-    var mine: [String: JSON] {
-        guard case .object(var fields) = provider("ana") else { return [:] }
-        fields["name"] = "Shared by Georgi"
-        fields["description"] = "Skills and servers Georgi shares with you"
-        fields["actions"] = []
-        fields["state"] = ["status": "shared", "detail": "1 running conversation gets new tools once it restarts"]
-        fields["items"] = .array((fields["items"]?.array ?? []).compactMap { row -> JSON? in
-            guard case .object(var row) = row, row["status"]?.string == "shared" || row["status"]?.string == "own" else { return nil }
-            row["actions"] = []
-            row.removeValue(forKey: "everyone")
-            if row["status"]?.string == "own" { row["detail"] = "Yours of this name wins" }
-            return .object(row)
-        })
-        return fields
-    }
 }
 
 #endif

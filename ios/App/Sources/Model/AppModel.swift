@@ -29,9 +29,8 @@ enum Route: Hashable {
     case claudeLogin
     /// What this person can connect or is given.
     case connections
-    /// A provider's rows: `owner` a person, `_machines` for the admin's
-    /// container projects (both from People), or "" for this person's own (Connections).
-    case providerItems(provider: String, owner: String)
+    /// A `provider` element's read-only rows, on its plugin's page.
+    case providerItems(plugin: String, page: String, node: String)
     /// A plugin's page, such as the dashboard plugin's Overview.
     case plugin(plugin: String, page: String)
 
@@ -52,7 +51,7 @@ enum Route: Hashable {
         case .sharing: return "sharing"
         case .claudeLogin: return "claude-login"
         case .connections: return "connections"
-        case .providerItems(let provider, let owner): return owner.isEmpty ? "items/\(provider)" : "items/\(provider)/\(owner)"
+        case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
         }
     }
@@ -74,9 +73,10 @@ enum Route: Hashable {
         case "sharing": self = .sharing
         case "claude-login": self = .claudeLogin
         case "connections": self = .connections
-        case "items" where parts.count == 2 && !parts[1].isEmpty:
-            let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
-            self = .providerItems(provider: rest[0], owner: rest.count == 2 ? rest[1] : "")
+        case "items" where parts.count == 2:
+            let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
+            guard rest.count == 3, !rest.contains(where: \.isEmpty) else { return nil }
+            self = .providerItems(plugin: rest[0], page: rest[1], node: rest[2])
         case "p" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
             guard rest.count == 2, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
@@ -340,16 +340,7 @@ final class AppModel {
     var instancesError: String?
     /// The People screen's provider switches being switched, their jobs, and refusals.
     var providerSwitches = ProviderSwitches()
-    /// What the admin's own container projects are given (`machines_shared`), as `instances` last said.
-    var machinesShared: WireProvider?
-    /// Rows' switches (a skill or MCP server, for a person or everyone) while their request is out.
-    var itemSwitches = ProviderEntrySwitches()
-    /// People whose reload is on its way, by name.
-    var reloading: Set<String> = []
-    /// This person's providers, as last read or pushed; nil until read.
-    var providers: Providers?
-    var providersError: String?
-    /// Providers with a call on its way, by ID.
+    /// Plugin page nodes with a call on its way, by `busyKey`.
     var providerBusy: Set<String> = []
     /// Container projects by person: "" for this person's own.
     var containerProjects: [String: [WireContainerProject]] = [:]
@@ -918,7 +909,6 @@ final class AppModel {
                 Task { await refreshProjectFiles() }
                 reopenUiPages()
                 Task { [weak self] in await self?.refreshSharing() }
-                Task { [weak self] in await self?.refreshProviders() }
                 // The server's config may have changed: options read before are read again.
                 if launchOptions != nil { Task { await refreshLaunchOptions() } }
             case .resynced:
@@ -935,7 +925,6 @@ final class AppModel {
                 if leftShares.isEmpty && toast?.text != text { toast = Toast(text: text, isWarning: true) }
             case .people(let people): adoptSharing(people: people)
             case .shares(let shares): adoptSharing(shares: shares)
-            case .providers(let providers): if providers != self.providers { self.providers = providers }
             case .jobs(let jobs):
                 // Container projects are reread as a job to make, remove, or recreate one starts and ends,
                 // so home shows a new one building, then ready.

@@ -1,9 +1,10 @@
 import Foundation
 
-// Providers (docs/app-protocol.md, "Providers"): what this person can connect
-// or is given, rendered from the data alone. Nothing here names a provider;
-// kinds, actions, flows, and statuses this app does not know are skipped or
-// shown by their `detail`, never refused.
+// Providers, rendered from the data alone: the plugin UI's `provider` element
+// (docs/dev/plans/plugin-providers.md) and the capabilities People shows for
+// each person (`instances`). Nothing here names a provider; actions, flows,
+// and statuses this app does not know are skipped or shown by their
+// `detail`, never refused.
 
 /// The fixed icon symbols every app draws; any other is drawn as `box`.
 public enum ProviderSymbol: String, CaseIterable, Sendable {
@@ -52,11 +53,9 @@ public enum ProviderStatus: Equatable, Sendable {
     }
 }
 
-/// The actions this app has buttons or switches for; any other is skipped.
+/// A `provider` element's actions (`actions[].id`) this app has buttons for; any other is skipped.
 public enum ProviderAction: String, Equatable, Sendable {
-    case connect, disconnect, cancel, submit, share, unshare
-    /// The admin's: the person's running sessions reload to pick up what is shared.
-    case reload
+    case connect, disconnect, cancel, submit
 
     /// The button's title.
     public var title: String {
@@ -65,39 +64,39 @@ public enum ProviderAction: String, Equatable, Sendable {
         case .disconnect: "Disconnect"
         case .cancel: "Cancel"
         case .submit: "Submit"
-        case .share: "Turn on"
-        case .unshare: "Turn off"
-        case .reload: "Reload their sessions"
         }
     }
 }
 
 /// How to connect while `connecting`. A known kind missing what it needs, or
 /// a kind this app does not know, is `unknown`: "Update the app to connect this".
+/// Its addresses are taken only when https, or http to this device (`UiLink`).
 public enum ProviderFlow: Equatable, Sendable {
     /// Show `code` with Copy, open `url`, and wait for the state to change.
     case deviceCode(code: String, url: URL, expiresMs: Int64?)
     /// Open `url`, and wait.
     case openURL(url: URL, expiresMs: Int64?)
-    /// A password field labelled `label`, sent with `submit {secret}`.
+    /// A password field labelled `label`, sent with `submit`'s `context.secret`.
     case secret(label: String, placeholder: String?, helpURL: URL?)
     case unknown(String)
 
-    public init(_ flow: WireProviderFlow) {
+    /// A `provider` element's `state.flow`.
+    public init(_ flow: JSON) {
+        let kind = flow["kind"].string ?? ""
         let read = providerFlow(
             flow: KitFlow(
-                kind: flow.kind, code: flow.code, url: flow.url, expiresMs: flow.expires_ms, label: flow.label,
-                placeholder: flow.placeholder, helpUrl: flow.help_url))
-        let url = read.url.flatMap(URL.init(string:))
+                kind: kind, code: flow["code"].string, url: flow["url"].string, expiresMs: flow["expires_ms"].number.map { Int64($0) },
+                label: flow["label"].string, placeholder: flow["placeholder"].string, helpUrl: flow["help_url"].string))
+        let url = UiLink.url(read.url)
         switch read.kind {
         case "device_code":
-            if let code = read.code, let url { self = .deviceCode(code: code, url: url, expiresMs: read.expiresMs) } else { self = .unknown(flow.kind) }
+            if let code = read.code, let url { self = .deviceCode(code: code, url: url, expiresMs: read.expiresMs) } else { self = .unknown(kind) }
         case "open_url":
-            if let url { self = .openURL(url: url, expiresMs: read.expiresMs) } else { self = .unknown(flow.kind) }
+            if let url { self = .openURL(url: url, expiresMs: read.expiresMs) } else { self = .unknown(kind) }
         case "secret":
-            self = .secret(label: read.label ?? "Secret", placeholder: read.placeholder, helpURL: read.helpUrl.flatMap(URL.init(string:)))
+            self = .secret(label: read.label ?? "Secret", placeholder: read.placeholder, helpURL: UiLink.url(read.helpUrl))
         default:
-            self = .unknown(flow.kind)
+            self = .unknown(kind)
         }
     }
 
@@ -112,194 +111,31 @@ public enum ProviderFlow: Equatable, Sendable {
     }
 }
 
-/// One `project_source` a connected provider offers New project.
-public struct ProviderSource: Equatable, Hashable, Sendable, Identifiable {
-    public var provider: String
-    public var label: String
-    public var icon: WireProviderIcon
-    public var id: String { provider }
-}
-
-extension WireProviderIcon: Hashable {
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(symbol)
-        hasher.combine(image)
-    }
-}
-
-extension WireProviderIcon {
-    public var drawn: ProviderSymbol { ProviderSymbol(symbol) }
-
-    /// A PNG data URL's bytes; nil for none, or for an SVG, which draws its symbol.
-    public var pngData: Data? {
-        guard let image, image.hasPrefix("data:image/png;base64,") else { return nil }
-        return Data(base64Encoded: String(image.dropFirst("data:image/png;base64,".count)))
-    }
-}
-
 extension WireProvider {
     public var status: ProviderStatus { ProviderStatus(state.status) }
-    /// Given by the admin: shown, never changed, on this person's devices.
-    public var fromAdmin: Bool { origin == "admin" }
-
-    /// The actions this app knows, in the order given, each once.
-    public var knownActions: [ProviderAction] {
-        providerKnownActions(actions: actions).compactMap(ProviderAction.init(rawValue:))
-    }
-
-    /// The flow to show while connecting.
-    public var flow: ProviderFlow? {
-        guard status == .connecting, let flow = state.flow else { return nil }
-        return ProviderFlow(flow)
-    }
-
-    /// The buttons beside it: connect, disconnect, and cancel; a flow shown
-    /// carries its own Cancel. Providers from the admin have none.
-    public var buttons: [ProviderAction] {
-        let showing = flow != nil
-        return Memo.buttons([showing ? "flow" : nil, origin] + actions) { _ in
-            providerButtons(origin: origin, actions: actions, showingFlow: showing).compactMap(ProviderAction.init(rawValue:))
-        }
-    }
-
-    /// Its status in words, with `detail` after it; an unknown status is its
-    /// `detail`, else "Unavailable".
-    public var statusLine: String {
-        Memo.statusLine([state.status, state.account, state.detail]) { _ in
-            providerStatusLine(status: state.status, account: state.account, detail: state.detail)
-        }
-    }
-
-    /// Whether the status line says something is wrong.
-    public var troubled: Bool { status == .error }
+    public var drawnIcon: UiIcon { UiIcon(symbol: icon.symbol, image: icon.image) }
 
     /// The admin's People screen line for a person's own provider: "Name: connected as octo".
     public var personLine: String {
-        Memo.personLine([name, state.status, state.account, state.detail]) { _ in
+        ProviderMemo.personLine([name, state.status, state.account, state.detail]) { _ in
             providerPersonLine(name: name, status: state.status, account: state.account, detail: state.detail)
         }
     }
 
+    /// Whether its line says something is wrong.
+    public var troubled: Bool { status == .error }
+
     /// A switch the admin turns for a person: present when its actions say
     /// `share` or `unshare`; on while it is `shared`.
     public var switchOn: Bool? {
-        Memo.switchOn([state.status] + actions) { _ in providerSwitchOn(actions: actions, status: state.status) }
+        ProviderMemo.switchOn([state.status] + actions) { _ in providerSwitchOn(actions: actions, status: state.status) }
     }
 
-    /// The `project_source` it offers, while connected.
-    public var projectSource: ProviderSource? {
-        Memo.projectSource([state.status, name] + offers.flatMap { [$0.kind, $0.label] }) { _ in
-            providerProjectSource(status: state.status, name: name, kinds: offers.map(\.kind), labels: offers.map(\.label))
-        }
-        .map { ProviderSource(provider: id, label: $0, icon: icon) }
-    }
-
-    /// The providers in a list, each decoded on its own: one this app cannot
-    /// read is left out, never the list.
-    public static func list(_ json: JSON) -> [WireProvider] {
-        (json.array ?? []).compactMap(read)
-    }
-
-    /// One provider, its `items` cut to the rows this app can read: a
-    /// malformed row is left out, never the provider; `items` that is not a
-    /// list reads as none.
-    public static func read(_ json: JSON) -> WireProvider? {
-        readable(json).flatMap { try? $0.decode(WireProvider.self) }
-    }
-
-    /// A provider's JSON with only the rows this app can read; nil when the
-    /// provider itself cannot be read.
+    /// A provider's JSON when it can be read; nil when it cannot.
     static func readable(_ json: JSON) -> JSON? {
-        guard case .object(var fields) = json else { return nil }
-        if let items = fields["items"] {
-            fields["items"] = items.array.map { rows in .array(rows.filter { (try? $0.decode(WireProviderEntry.self)) != nil }) }
-        }
-        let cleaned = JSON.object(fields)
         // JSON takes `nil` as `.null`: say which nil is meant.
-        guard (try? cleaned.decode(WireProvider.self)) != nil else { return Optional<JSON>.none }
-        return cleaned
-    }
-
-    /// Its rows, as given; none when it has none.
-    public var rows: [WireProviderEntry] { items ?? [] }
-
-    /// The provider's `reload` action: the person's sessions reload on request.
-    public var reloads: Bool { knownActions.contains(.reload) }
-}
-
-/// This person's providers, from `providers` `list` or the `providers` event.
-public struct Providers: Equatable, Sendable {
-    public var version: Int
-    public var all: [WireProvider]
-
-    public init(version: Int = 1, _ all: [WireProvider] = []) {
-        self.version = version
-        self.all = all
-    }
-
-    public init(json: JSON) {
-        self.init(version: json["version"].number.map { Int($0) } ?? 1, WireProvider.list(json["providers"]))
-    }
-
-    public subscript(id: String) -> WireProvider? { all.first { $0.id == id } }
-
-    /// New project's sources: each connected provider's `project_source`.
-    public var projectSources: [ProviderSource] { all.compactMap(\.projectSource) }
-}
-
-/// One project source's items, from `call` with action `list`.
-public struct ProviderItems: Equatable, Sendable {
-    public var items: [WireProviderItem]
-    public var cursor: String?
-
-    public init(_ value: JSON) {
-        items = ChatState.each(value["items"], WireProviderItem.self).filter { !$0.clone_url.isEmpty }
-        cursor = value["cursor"].string
-    }
-}
-
-extension WireProviderItem {
-    /// The project it makes, cloned from `clone_url`, named as the worker names a clone.
-    public var source: ProjectSource { .clone(clone_url, name: nil) }
-}
-
-// MARK: Requests
-
-/// One `providers` request's fields, without its `request` ID.
-public enum ProviderRequest: Equatable, Sendable {
-    case list
-    case call(provider: String, action: String, args: [String: JSON] = [:])
-
-    public static func connect(_ provider: String) -> Self { .call(provider: provider, action: ProviderAction.connect.rawValue) }
-    public static func disconnect(_ provider: String) -> Self { .call(provider: provider, action: ProviderAction.disconnect.rawValue) }
-    public static func cancel(_ provider: String) -> Self { .call(provider: provider, action: ProviderAction.cancel.rawValue) }
-    /// A `secret` flow's answer, passed to the provider and kept nowhere.
-    public static func submit(_ provider: String, secret: String) -> Self {
-        .call(provider: provider, action: ProviderAction.submit.rawValue, args: ["secret": .string(secret)])
-    }
-    /// A project source's items, `query` as typed.
-    public static func items(_ provider: String, query: String = "", cursor: String? = nil) -> Self {
-        var args: [String: JSON] = ["offer": "project_source"]
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty { args["query"] = .string(query) }
-        if let cursor { args["cursor"] = .string(cursor) }
-        return .call(provider: provider, action: "list", args: args)
-    }
-
-    public var fields: [String: JSON] {
-        switch self {
-        case .list: return ["type": "providers", "action": "list"]
-        case .call(let provider, let action, let args):
-            var call: [String: JSON] = ["provider": .string(provider), "action": .string(action)]
-            if !args.isEmpty { call["args"] = .object(args) }
-            return ["type": "providers", "action": "call", "args": .object(call)]
-        }
-    }
-
-    /// The worker waits 30 s for a `list`, 10 s for the rest.
-    public var timeout: Double {
-        if case .call(_, "list", _) = self { return 35 }
-        return 15
+        guard (try? json.decode(WireProvider.self)) != nil else { return Optional<JSON>.none }
+        return json
     }
 }
 
@@ -330,9 +166,9 @@ public struct ProviderShare: Equatable, Hashable, Sendable {
 
 extension WireInstance {
     /// What the admin gives them, each a switch.
-    public var givenProviders: [WireProvider] { providers.filter { $0.switchOn != nil && $0.items == nil } }
-    /// Everything else but providers with rows: their own providers' status lines.
-    public var otherProviders: [WireProvider] { providers.filter { $0.switchOn == nil && $0.items == nil } }
+    public var givenProviders: [WireProvider] { providers.filter { $0.switchOn != nil } }
+    /// Everything else: their own providers' status lines.
+    public var otherProviders: [WireProvider] { providers.filter { $0.switchOn == nil } }
 }
 
 /// The People screen's provider switches while one is being switched: the
@@ -406,158 +242,12 @@ public struct ProviderSwitches: Equatable, Sendable {
     }
 }
 
-// MARK: Rows beneath a provider
-
-/// The actions a row has a control for; any other is skipped.
-public enum ProviderEntryAction: String, Equatable, Sendable {
-    case share, unshare
-    case shareAll = "share_all"
-    case unshareAll = "unshare_all"
-}
-
-extension WireProviderEntry {
-    /// Its status read: one this app does not know is `other`.
-    public var state: ProviderStatus { ProviderStatus(status) }
-
-    public var knownActions: [ProviderEntryAction] { actions.compactMap(ProviderEntryAction.init(rawValue:)) }
-
-    /// Shared with everyone: its switch shows on and is locked.
-    public var forEveryone: Bool { everyone == true }
-
-    /// Its switch, from `share` (off) or `unshare` (on); locked on while it is
-    /// shared with everyone. Nil: no switch.
-    public var switchOn: Bool? {
-        Memo.entrySwitch([forEveryone ? "everyone" : nil] + actions) { _ in
-            providerEntrySwitch(actions: actions, everyone: forEveryone)
-        }
-    }
-
-    /// The switch cannot be turned: everyone has it.
-    public var locked: Bool { forEveryone }
-
-    /// "Share with everyone", from `share_all` (off) or `unshare_all` (on); nil without either.
-    public var everyoneOn: Bool? {
-        Memo.entryEveryone(actions) { providerEntryEveryone(actions: $0) }
-    }
-
-    /// Its status in words; nil for one this app does not know, which its detail stands for.
-    public var statusLabel: String? {
-        Memo.entryStatus(status) { providerEntryStatus(status: $0) }
-    }
-
-    /// The line under its title: `detail`, and for an unknown status its detail
-    /// alone, or "Unavailable" with none.
-    public var detailLine: String? {
-        Memo.entryDetail([status, detail]) { _ in providerEntryDetail(status: status, detail: detail) }
-    }
-
-    /// Turning it on asks whether to reload the person's sessions now: the row
-    /// says (`reload`) it reaches running conversations only after a reload.
-    public var asksReload: Bool { reload == true }
-
-    public func matches(_ query: String) -> Bool {
-        !providerEntryGroups(titles: [title], subtitles: [subtitle], details: [detail], query: query).isEmpty
-    }
-}
-
-/// A provider's rows grouped by `subtitle`, groups in the order they first
-/// appear; rows without one form a group with no title.
-public struct ProviderEntryGroup: Equatable, Sendable, Identifiable {
-    public var title: String?
-    public var rows: [WireProviderEntry]
-    public var id: String { title ?? "" }
-
-    /// A search box shows once there are more than this many rows.
-    public static let searchAbove = 8
-
-    public static func groups(_ rows: [WireProviderEntry], query: String = "") -> [ProviderEntryGroup] {
-        providerEntryGroups(
-            titles: rows.map(\.title), subtitles: rows.map(\.subtitle), details: rows.map(\.detail), query: query
-        ).map { ProviderEntryGroup(title: $0.title, rows: $0.rows.map { rows[Int($0)] }) }
-    }
-}
-
-/// A row's switch the admin turned: for one person (or the admin's own
-/// container projects), or for everyone.
-public struct ProviderEntryShare: Equatable, Hashable, Sendable {
-    /// The person, `WireInstance.machines`, or nil for everyone.
-    public var instance: String?
-    public var provider: String
-    public var item: String
-    public var on: Bool
-    /// Their running sessions reload too, each once idle.
-    public var reload: Bool
-
-    public init(instance: String?, provider: String, item: String, on: Bool, reload: Bool = false) {
-        self.instance = instance
-        self.provider = provider
-        self.item = item
-        self.on = on
-        self.reload = reload
-    }
-
-    public var request: SharingRequest {
-        if let instance { return .shareItem(name: instance, provider: provider, item: item, on: on, reload: reload) }
-        return .shareItemEveryone(provider: provider, item: item, on: on)
-    }
-}
-
-/// Rows' switches while their request is out: the value asked for, then
-/// `instances` as read once it was answered. Nothing is retried.
-public struct ProviderEntrySwitches: Equatable, Sendable {
-    public struct Key: Hashable, Sendable {
-        /// The person, `WireInstance.machines`, or nil for everyone.
-        public var instance: String?
-        public var provider: String
-        public var item: String
-
-        public init(_ instance: String?, _ provider: String, _ item: String) {
-            self.instance = instance
-            self.provider = provider
-            self.item = item
-        }
-    }
-
-    public private(set) var pending: [Key: Bool] = [:]
-
-    public init() {}
-
-    public mutating func asked(_ share: ProviderEntryShare) {
-        pending[Key(share.instance, share.provider, share.item)] = share.on
-    }
-
-    /// Answered (or refused) and `instances` read again: the switch shows it.
-    public mutating func settled(_ share: ProviderEntryShare) {
-        pending[Key(share.instance, share.provider, share.item)] = nil
-    }
-
-    /// The person's switch: the value asked for while out, else the row's.
-    public func shown(_ row: WireProviderEntry, instance: String, provider: String) -> (on: Bool, busy: Bool) {
-        if let on = pending[Key(instance, provider, row.id)] { return (on, true) }
-        return (row.switchOn ?? false, pending[Key(nil, provider, row.id)] != nil)
-    }
-
-    /// "Share with everyone": the value asked for while out, else the row's.
-    public func shownEveryone(_ row: WireProviderEntry, provider: String) -> (on: Bool, busy: Bool) {
-        if let on = pending[Key(nil, provider, row.id)] { return (on, true) }
-        return (row.everyoneOn ?? false, false)
-    }
-}
-
-/// `reload`'s answer in words: "2 reloaded · 1 reloads when idle".
-public func reloadSummary(_ value: JSON) -> String {
-    providerReloadSummary(states: (value["sessions"].array ?? []).map { $0["state"].string ?? "" })
-}
-
-/// The kit's answers for provider and entry rows, by what each reads.
-private enum Memo {
+/// The kit's answers for provider rows, by what each reads.
+enum ProviderMemo {
     static let buttons = KitMemo<[String?], [ProviderAction]>()
     static let statusLine = KitMemo<[String?], String>()
     static let personLine = KitMemo<[String?], String>()
     static let switchOn = KitMemo<[String?], Bool?>()
-    static let projectSource = KitMemo<[String?], String?>()
-    static let entrySwitch = KitMemo<[String?], Bool?>()
-    static let entryEveryone = KitMemo<[String], Bool?>()
     static let entryStatus = KitMemo<String, String?>()
     static let entryDetail = KitMemo<[String?], String?>()
 }

@@ -164,8 +164,12 @@ navigation bar (title, subtitle, search, trailing buttons; on a phone the search
 and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
 pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
 as its card; `nav` in the home dock with its badge, and wide, the `home` page as the
-detail when nothing is open; `chat_menu` in a chat's row and header menus. iOS draws no
-`usage` yet.
+detail when nothing is open; `chat_menu` in a chat's row and header menus. On a phone, a
+page without lanes leads with the header's subtitle and puts the header's buttons in the
+bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
+switch, and `ask` a confirmation dialog. Settings → Connections opens every `connections`
+page while it shows; New project lists each `new_project` source; People links each
+`people` contribution per person. iOS draws no `usage` yet.
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the

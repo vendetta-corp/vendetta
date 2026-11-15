@@ -473,10 +473,6 @@ extension MockSocket {
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         })
         snapshot["seq"] = .number(Double(seq))
-        if MockProviders.on, case .object(var features) = snapshot["features"] {
-            features["providers"] = 1
-            snapshot["features"] = .object(features)
-        }
         if MockSharing.on, case .object(var features) = snapshot["features"] {
             features["admin"] = .bool(MockSharing.shared.admin)
             snapshot["features"] = .object(features)

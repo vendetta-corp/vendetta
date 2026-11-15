@@ -166,20 +166,8 @@ extension WireInstance {
         return ChatState.each(.array(readable), WireInstance.self)
     }
 
-    /// The name `machines_shared`'s requests take in place of a person's.
+    /// The name the admin's own container projects take in place of a person's.
     public static let machines = "_machines"
-
-    /// The providers with rows: drawn as a section of their own, not a switch or a line.
-    public var itemProviders: [WireProvider] { providers.filter { $0.items != nil } }
-}
-
-extension WireInstancesResult {
-    /// The `instances` answer, read row by row: a person or provider (or a
-    /// provider's item) this app cannot read is left out, never the rest;
-    /// `machines_shared` is nil without it or when it cannot be read.
-    public static func read(_ value: JSON) -> WireInstancesResult {
-        WireInstancesResult(instances: WireInstance.list(value), machines_shared: WireProvider.read(value["machines_shared"]))
-    }
 }
 
 extension WireInstanceAddress {
@@ -347,13 +335,6 @@ public enum SharingRequest: Equatable, Sendable {
     case update(name: String?)
     /// Turns a provider the admin gives on or off for a person: a job.
     case shareProvider(name: String, provider: String, on: Bool)
-    /// One row of a provider (a skill or MCP server) on or off for a person,
-    /// or `WireInstance.machines`, at once; `reload` reloads their sessions too.
-    case shareItem(name: String, provider: String, item: String, on: Bool, reload: Bool)
-    /// One row for everyone: current and future people.
-    case shareItemEveryone(provider: String, item: String, on: Bool)
-    /// A person's sessions that predate what is shared reload, each once idle.
-    case reload(name: String)
     case removePersonPlan(name: String)
     case removePerson(plan: String)
     case rename(name: String, displayName: String)
@@ -400,13 +381,6 @@ public enum SharingRequest: Equatable, Sendable {
         case .update(let name): return frame("people", "update", name.map { ["name": .string($0)] } ?? [:])
         case .shareProvider(let name, let provider, let on):
             return frame("people", "share", ["name": .string(name), "provider": .string(provider), "on": .bool(on)])
-        case .shareItem(let name, let provider, let item, let on, let reload):
-            var args: [String: JSON] = ["name": .string(name), "provider": .string(provider), "item": .string(item), "on": .bool(on)]
-            if reload { args["reload"] = true }
-            return frame("people", "share", args)
-        case .shareItemEveryone(let provider, let item, let on):
-            return frame("people", "share", ["provider": .string(provider), "item": .string(item), "everyone": true, "on": .bool(on)])
-        case .reload(let name): return frame("people", "reload", ["name": .string(name)])
         case .removePersonPlan(let name): return frame("people", "remove_plan", ["name": .string(name)])
         case .removePerson(let plan): return frame("people", "remove", ["plan": .string(plan)])
         case .rename(let name, let displayName):

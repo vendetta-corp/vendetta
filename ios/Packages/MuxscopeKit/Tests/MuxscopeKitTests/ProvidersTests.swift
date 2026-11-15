@@ -3,68 +3,79 @@ import XCTest
 
 @testable import MuxscopeKit
 
-/// Providers (docs/app-protocol.md, "Providers"), rendered from data alone.
+/// Providers rendered from data alone: the plugin UI's `provider` element
+/// (docs/dev/plans/plugin-providers.md) and People's capability switches.
 final class ProvidersTests: XCTestCase {
-    func provider(
-        _ id: String, status: String = "not_connected", origin: String = "own", actions: [JSON] = ["connect"],
-        offers: [JSON] = [], icon: JSON = ["symbol": "code"], extra: [String: JSON] = [:], state: [String: JSON] = [:]
+    /// A `provider` node; `actions` are ids, each with an action `on`.
+    func node(
+        _ name: String = "Lantern", status: String = "not_connected", origin: String = "own", actions: [String] = ["connect"],
+        icon: JSON = ["symbol": "code"], state: [String: JSON] = [:], extra: [String: JSON] = [:]
     ) -> JSON {
         var stateFields: [String: JSON] = ["status": .string(status)]
         for (key, value) in state { stateFields[key] = value }
         var fields: [String: JSON] = [
-            "id": .string(id), "name": .string(id.capitalized), "icon": icon, "origin": .string(origin),
-            "state": .object(stateFields), "actions": .array(actions), "offers": .array(offers),
+            "kind": "provider", "name": .string(name), "icon": icon, "origin": .string(origin), "state": .object(stateFields),
+            "actions": .array(actions.map { ["id": .string($0), "on": ["action": .string($0)]] }),
         ]
         for (key, value) in extra { fields[key] = value }
         return .object(fields)
     }
 
-    func decoded(_ json: JSON) throws -> WireProvider { try json.decode(WireProvider.self) }
+    func provider(_ json: JSON) throws -> UiProvider { try XCTUnwrap(UiProvider(json)) }
 
-    // MARK: Decoding
-
-    /// Unknown kinds, actions, statuses, and symbols decode; a provider that
-    /// cannot be read is left out, never the list.
-    func testUnknownValuesDecodeAndAnUnreadableProviderIsLeftOut() {
-        let list = Providers(json: [
-            "version": 1,
-            "providers": [
-                provider(
-                    "alpha", status: "hibernating", actions: ["connect", "teleport"],
-                    offers: [["kind": "weather", "label": "Rain"], ["kind": "project_source", "label": "Copy from Alpha"]],
-                    icon: ["symbol": "rocket"], state: ["flow": ["kind": "carrier_pigeon"]]),
-                ["id": "broken"],
-                provider("beta"),
-            ],
-        ])
-        XCTAssertEqual(list.all.map(\.id), ["alpha", "beta"])
-        let alpha = list.all[0]
-        XCTAssertEqual(alpha.status, .other("hibernating"))
-        XCTAssertEqual(alpha.knownActions, [.connect])
-        XCTAssertEqual(alpha.icon.drawn, .box)
-        // Not connecting, so no flow, whatever the state carries.
-        XCTAssertNil(alpha.flow)
-        // Not connected: it offers New project nothing yet.
-        XCTAssertNil(alpha.projectSource)
+    /// A provider as `instances` lists it for People.
+    func wireProvider(
+        _ id: String, status: String = "not_connected", origin: String = "own", actions: [JSON] = ["connect"],
+        state: [String: JSON] = [:]
+    ) -> JSON {
+        var stateFields: [String: JSON] = ["status": .string(status)]
+        for (key, value) in state { stateFields[key] = value }
+        return [
+            "id": .string(id), "name": .string(id.capitalized), "icon": ["symbol": "code"], "origin": .string(origin),
+            "state": .object(stateFields), "actions": .array(actions), "offers": [],
+        ]
     }
 
-    func testSymbolsMapAndUnknownOnesDrawAsBox() {
+    func decoded(_ json: JSON) throws -> WireProvider { try json.decode(WireProvider.self) }
+
+    // MARK: The element
+
+    /// Unknown actions, statuses, and symbols read; a node without a name is no provider.
+    func testUnknownValuesReadAndANamelessNodeIsNone() throws {
+        let alpha = try provider(
+            node(status: "hibernating", actions: ["connect", "teleport", "connect"], icon: ["symbol": "rocket"], state: ["flow": ["kind": "carrier_pigeon"]]))
+        XCTAssertEqual(alpha.state, .other("hibernating"))
+        XCTAssertEqual(alpha.actions, [.connect: 0], "an unknown id is skipped, a repeated one taken once")
+        XCTAssertEqual(alpha.icon.drawn, .box)
+        XCTAssertNil(alpha.flow, "not connecting, so no flow, whatever the state carries")
+        XCTAssertNil(UiProvider(["kind": "provider", "origin": "own"]))
+        XCTAssertNil(UiProvider(["kind": "row", "name": "Lantern"]))
+        // An action without a click this app can follow has no button.
+        let odd = try provider(node(extra: ["actions": [["id": "connect", "on": ["navigate": ["elsewhere": [:]]]]]]))
+        XCTAssertEqual(odd.buttons, [])
+        XCTAssertEqual(try provider(node(actions: ["teleport", "connect"])).item(.connect), 1, "its place among all the actions")
+    }
+
+    func testSymbolsMapAndOnlyPNGOrSVGPicturesAreKept() {
         XCTAssertEqual(ProviderSymbol("git"), .git)
         XCTAssertEqual(ProviderSymbol("server").systemName, "server.rack")
         XCTAssertEqual(ProviderSymbol("nope"), .box)
         XCTAssertEqual(ProviderSymbol(nil), .box)
         for symbol in ProviderSymbol.allCases { XCTAssertFalse(symbol.systemName.isEmpty) }
-        let png = WireProviderIcon(symbol: nil, image: "data:image/png;base64,iVBORw0KGgo=")
+        let png = UiIcon(symbol: nil, image: "data:image/png;base64,iVBORw0KGgo=")
         XCTAssertEqual(png.pngData, Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
         XCTAssertEqual(png.drawn, .box)
-        XCTAssertNil(WireProviderIcon(symbol: "key", image: "data:image/svg+xml;base64,PHN2Zy8+").pngData)
+        let svg = UiIcon(["symbol": "key", "image": "data:image/svg+xml;base64,PHN2Zy8+"])
+        XCTAssertNotNil(svg.image)
+        XCTAssertNil(svg.pngData, "an SVG draws its symbol")
+        XCTAssertEqual(svg.drawn, .key)
+        XCTAssertNil(UiIcon(symbol: "key", image: "https://example.test/logo.png").image, "only data URLs")
+        XCTAssertNil(UiIcon(symbol: "key", image: "data:text/html;base64,PGI+").image)
     }
-
-    // MARK: Status lines
 
     func testStatusLinesAndAnUnknownStatusShowsItsDetail() throws {
         func line(_ status: String, _ state: [String: JSON] = [:]) throws -> String {
-            try decoded(provider("p", status: status, state: state)).statusLine
+            try provider(node(status: status, state: state)).statusLine
         }
         XCTAssertEqual(try line("not_connected"), "Not connected")
         XCTAssertEqual(try line("connected", ["account": "octo"]), "Connected as octo")
@@ -76,50 +87,52 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(try line("unavailable", ["detail": "Georgi has none set up"]), "Unavailable · Georgi has none set up")
         XCTAssertEqual(try line("somewhere_new", ["detail": "Waiting for the moon"]), "Waiting for the moon")
         XCTAssertEqual(try line("somewhere_new"), "Unavailable")
-        XCTAssertEqual(
-            try decoded(provider("lantern", status: "connected", state: ["account": "ana"])).personLine, "Lantern: connected as ana")
+        XCTAssertTrue(try provider(node(origin: "admin")).fromAdmin)
+        XCTAssertFalse(try provider(node(extra: ["origin": .null])).fromAdmin, "without an origin it is the person's own")
     }
 
-    // MARK: Buttons and flows
-
     func testButtonsAreTheKnownActionsAndAFlowCarriesItsOwnCancel() throws {
-        let idle = try decoded(provider("p", actions: ["connect", "connect", "share", "dance"]))
-        XCTAssertEqual(idle.buttons, [.connect])
-        let connected = try decoded(provider("p", status: "connected", actions: ["disconnect"]))
-        XCTAssertEqual(connected.buttons, [.disconnect])
-        let connecting = try decoded(
-            provider(
-                "p", status: "connecting", actions: ["cancel"],
+        XCTAssertEqual(try provider(node(actions: ["connect", "submit", "dance"])).buttons, [.connect])
+        XCTAssertEqual(try provider(node(status: "connected", actions: ["disconnect"])).buttons, [.disconnect])
+        let connecting = try provider(
+            node(
+                status: "connecting", actions: ["cancel"],
                 state: ["flow": ["kind": "device_code", "code": "WXYZ-1234", "url": "https://example.test/device", "expires_ms": 1000]]))
         XCTAssertEqual(connecting.buttons, [])
         XCTAssertEqual(
             connecting.flow, .deviceCode(code: "WXYZ-1234", url: URL(string: "https://example.test/device")!, expiresMs: 1000))
+        XCTAssertEqual(connecting.item(.cancel), 0)
         // No flow to show: Cancel stands alone.
-        let bare = try decoded(provider("p", status: "connecting", actions: ["cancel"]))
-        XCTAssertEqual(bare.buttons, [.cancel])
+        XCTAssertEqual(try provider(node(status: "connecting", actions: ["cancel"])).buttons, [.cancel])
         // The admin's: status only.
-        let given = try decoded(provider("p", status: "shared", origin: "admin", actions: ["connect", "share"]))
-        XCTAssertEqual(given.buttons, [])
+        XCTAssertEqual(try provider(node(status: "shared", origin: "admin", actions: ["connect"])).buttons, [])
     }
 
-    func testFlowsAndAnUnknownOneAsksForAnUpdate() {
-        func flow(_ fields: [String: JSON]) -> ProviderFlow {
-            var all: [String: JSON] = ["kind": .null]
-            for (key, value) in fields { all[key] = value }
-            return ProviderFlow(try! JSON.object(all).decode(WireProviderFlow.self))
-        }
+    func testFlowsTakeOnlyWebAddressesAndAnUnknownOneAsksForAnUpdate() {
+        func flow(_ fields: [String: JSON]) -> ProviderFlow { ProviderFlow(.object(fields)) }
         XCTAssertEqual(
             flow(["kind": "open_url", "url": "https://example.test/authorize", "expires_ms": 5]),
             .openURL(url: URL(string: "https://example.test/authorize")!, expiresMs: 5))
         XCTAssertEqual(
+            flow(["kind": "open_url", "url": "http://127.0.0.1:8123/login"]),
+            .openURL(url: URL(string: "http://127.0.0.1:8123/login")!, expiresMs: nil), "loopback http is this device")
+        XCTAssertEqual(
+            flow(["kind": "open_url", "url": "http://localhost:9/x"]), .openURL(url: URL(string: "http://localhost:9/x")!, expiresMs: nil))
+        XCTAssertEqual(flow(["kind": "open_url", "url": "http://example.test/authorize"]), .unknown("open_url"), "plain http elsewhere")
+        XCTAssertEqual(flow(["kind": "device_code", "code": "C", "url": "http://10.0.0.2/device"]), .unknown("device_code"))
+        XCTAssertEqual(
             flow(["kind": "secret", "label": "API key", "placeholder": "sk-…", "help_url": "https://example.test/keys"]),
             .secret(label: "API key", placeholder: "sk-…", helpURL: URL(string: "https://example.test/keys")))
-        XCTAssertEqual(flow(["kind": "secret"]), .secret(label: "Secret", placeholder: nil, helpURL: nil))
+        XCTAssertEqual(
+            flow(["kind": "secret", "help_url": "http://example.test/keys"]), .secret(label: "Secret", placeholder: nil, helpURL: nil),
+            "a help page that is not https is left out")
         XCTAssertEqual(flow(["kind": "telepathy"]), .unknown("telepathy"))
-        // A known kind without what it needs, or with an address that is not the web's.
         XCTAssertEqual(flow(["kind": "device_code", "url": "https://example.test"]), .unknown("device_code"))
         XCTAssertEqual(flow(["kind": "open_url", "url": "javascript:alert(1)"]), .unknown("open_url"))
         XCTAssertEqual(Kit.constants.updateNote, "Update the app to connect this")
+        XCTAssertNil(UiLink.url("https://exa mple.test"))
+        XCTAssertNil(UiLink.url("ftp://example.test"))
+        XCTAssertEqual(UiLink.url("HTTPS://example.test/a"), URL(string: "HTTPS://example.test/a"))
     }
 
     func testExpiryCountsDown() {
@@ -130,94 +143,82 @@ final class ProvidersTests: XCTestCase {
         XCTAssertNil(ProviderFlow.secret(label: "K", placeholder: nil, helpURL: nil).expiry())
     }
 
-    // MARK: Project sources
+    // MARK: Read-only rows
 
-    func testProjectSourcesAreTheConnectedOnesOffers() throws {
-        let list = Providers(json: [
-            "version": 1,
-            "providers": [
-                provider(
-                    "alpha", status: "connected", actions: ["disconnect"],
-                    offers: [["kind": "git_host", "hosts": ["alpha.test"]], ["kind": "project_source", "label": "Copy from Alpha"]]),
-                provider("beta", status: "not_connected", offers: [["kind": "project_source", "label": "Copy from Beta"]]),
-                provider("gamma", status: "connected", offers: [["kind": "project_source"]]),
-                provider("delta", status: "connected", offers: [["kind": "git_host", "hosts": []]]),
-            ],
-        ])
-        XCTAssertEqual(list.projectSources.map(\.provider), ["alpha", "gamma"])
-        XCTAssertEqual(list.projectSources.map(\.label), ["Copy from Alpha", "Gamma"])
+    func row(_ id: String, _ title: String, subtitle: String? = "Kind A", status: String = "shared", detail: String? = nil) -> JSON {
+        var fields: [String: JSON] = ["id": .string(id), "title": .string(title), "status": .string(status)]
+        if let subtitle { fields["subtitle"] = .string(subtitle) }
+        if let detail { fields["detail"] = .string(detail) }
+        return .object(fields)
+    }
 
-        let items = ProviderItems([
+    func testMalformedRowsAreLeftOutNeverTheProvider() throws {
+        let picker = try provider(node(origin: "admin", actions: [], extra: ["items": [
+            row("a:1", "one"), ["id": "a:2"], row("a:3", "three", status: "hibernating", detail: "Asleep"), "not a row",
+        ]]))
+        XCTAssertEqual(picker.items?.map(\.id), ["a:1", "a:3"])
+        XCTAssertNil(try provider(node()).items)
+        XCTAssertNil(try provider(node(extra: ["items": "not a list"])).items)
+        let unknown = try XCTUnwrap(picker.items?[1])
+        XCTAssertNil(unknown.statusLabel, "an unknown status is its detail, with no status word")
+        XCTAssertEqual(unknown.detailLine, "Asleep")
+        XCTAssertEqual(picker.items?[0].statusLabel, "On")
+        let dormant = try provider(node(extra: ["items": [row("x", "x", status: "dormant")]]))
+        XCTAssertEqual(dormant.items?.first?.detailLine, "Unavailable")
+        let theirs = try provider(node(extra: ["items": [row("e", "e", status: "own")]]))
+        XCTAssertEqual(theirs.items?.first?.statusLabel, "Theirs wins")
+    }
+
+    func testGroupsFollowSubtitlesInOrderAndSearchFilters() throws {
+        let rows = try XCTUnwrap(provider(node(extra: ["items": [
+            row("x:a", "alpha", subtitle: "Second kind", detail: "Runs things"),
+            row("s:b", "bravo", subtitle: "First kind", detail: "Writes notes"),
+            row("mcp:c", "charlie", subtitle: "Second kind"),
+            row("x:d", "delta", subtitle: nil),
+        ]])).items)
+        let groups = UiProvider.Group.groups(rows)
+        XCTAssertEqual(groups.map(\.title), ["Second kind", "First kind", nil])
+        XCTAssertEqual(groups[0].rows.map(\.title), ["alpha", "charlie"])
+        XCTAssertEqual(UiProvider.Group.groups(rows, query: "NOTES").flatMap(\.rows).map(\.title), ["bravo"])
+        XCTAssertEqual(UiProvider.Group.groups(rows, query: "second").flatMap(\.rows).map(\.title), ["alpha", "charlie"])
+        XCTAssertTrue(UiProvider.Group.groups(rows, query: "zulu").isEmpty)
+        XCTAssertEqual(UiProvider.Group.searchAbove, 8)
+    }
+
+    // MARK: New project's sources
+
+    func testSourceItemsNeedACloneURLAndTheContextIsTheQueryAndCursor() {
+        let items = UiSourceItems([
             "items": [
                 ["id": "1", "title": "garden", "subtitle": "ana/garden", "private": true, "updated_ms": 5, "clone_url": "https://alpha.test/ana/garden.git"],
                 ["id": "2", "title": "no url"],
                 ["id": "3", "title": "blank", "clone_url": ""],
+                ["title": "no id", "clone_url": "https://alpha.test/x.git"],
             ],
             "cursor": "next",
         ])
         XCTAssertEqual(items.items.map(\.id), ["1"])
         XCTAssertEqual(items.cursor, "next")
+        XCTAssertTrue(items.items[0].private)
+        XCTAssertEqual(items.items[0].updatedMs, 5)
         XCTAssertEqual(items.items[0].source, .clone("https://alpha.test/ana/garden.git", name: nil))
         XCTAssertEqual(items.items[0].source.name, "garden")
+        XCTAssertNil(UiSourceItems(["items": [], "cursor": ""]).cursor)
+        XCTAssertEqual(UiSourceItems.context(query: "  gar "), ["query": "gar"])
+        XCTAssertEqual(UiSourceItems.context(query: "", cursor: "c2"), ["cursor": "c2"])
+        XCTAssertEqual(UiSourceItems.context(query: " "), [:])
+        let more = items.appending(UiSourceItems(["items": [
+            ["id": "1", "title": "garden", "clone_url": "https://alpha.test/ana/garden.git"],
+            ["id": "4", "title": "pond", "clone_url": "https://alpha.test/ana/pond.git"],
+        ]]))
+        XCTAssertEqual(more.items.map(\.id), ["1", "4"], "a row already listed is not listed twice")
+        XCTAssertNil(more.cursor)
     }
 
-    // MARK: Requests
-
-    func testRequests() {
-        XCTAssertEqual(ProviderRequest.list.fields, ["type": "providers", "action": "list"])
-        XCTAssertEqual(
-            ProviderRequest.connect("alpha").fields,
-            ["type": "providers", "action": "call", "args": ["provider": "alpha", "action": "connect"]])
-        XCTAssertEqual(
-            ProviderRequest.submit("alpha", secret: "s3cret").fields["args"],
-            ["provider": "alpha", "action": "submit", "args": ["secret": "s3cret"]])
-        XCTAssertEqual(
-            ProviderRequest.items("alpha", query: "  gar ").fields["args"],
-            ["provider": "alpha", "action": "list", "args": ["offer": "project_source", "query": "gar"]])
-        XCTAssertEqual(
-            ProviderRequest.items("alpha").fields["args"], ["provider": "alpha", "action": "list", "args": ["offer": "project_source"]])
-        XCTAssertEqual(ProviderRequest.items("alpha").timeout, 35)
-        XCTAssertEqual(ProviderRequest.cancel("alpha").timeout, 15)
-        XCTAssertTrue(RequestRetry.isRead(ProviderRequest.list.fields))
-        // A call is never asked again, a list of items included.
-        XCTAssertFalse(RequestRetry.isRead(ProviderRequest.items("alpha").fields))
-        XCTAssertFalse(RequestRetry.isRead(ProviderRequest.connect("alpha").fields))
-    }
-
-    // MARK: State and events
-
-    func testTheFeatureAndTheEventFollowSequence() {
+    func testTheProvidersFramesAreGone() {
         var state = ChatState()
-        func features(_ providers: JSON) -> JSON {
-            ["personal_hub": false, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900, "providers": providers]
-        }
-        _ = state.apply(["type": "welcome", "epoch": "e", "seq": 0, "device": "d", "features": features(1)])
-        XCTAssertEqual(state.providersVersion, 1)
-        _ = state.apply(["type": "welcome", "epoch": "e", "seq": 0, "device": "d", "features": features(.null)])
-        XCTAssertEqual(state.providersVersion, 0, "a server without the layer hides it")
-
-        let first: JSON = ["type": "providers", "seq": 5, "version": 1, "providers": [provider("alpha", status: "connecting")]]
-        guard case .providers(let list) = state.apply(first).first else { return XCTFail("no providers") }
-        XCTAssertEqual(list.all.map(\.status), [.connecting])
-        XCTAssertEqual(list.version, 1)
-        // A replayed one is ignored by its seq.
-        XCTAssertEqual(state.apply(first), [])
-        XCTAssertEqual(
-            state.apply(["type": "providers", "seq": 4, "version": 1, "providers": [provider("alpha", status: "connected")]]), [])
-        guard
-            case .providers(let next) = state.apply(
-                ["type": "providers", "seq": 6, "version": 1, "providers": [provider("alpha", status: "connected")]]
-            ).first
-        else { return XCTFail("no providers") }
-        XCTAssertEqual(next["alpha"]?.status, .connected)
-    }
-
-    func testTheResultIsARequestResult() {
-        var state = ChatState()
-        let effects = state.apply([
-            "type": "providers_result", "request": "r1", "action": "call", "ok": false, "message": "Busy connecting already",
-        ])
-        XCTAssertEqual(effects, [.result(RequestResult(request: "r1", ok: false, message: "Busy connecting already"))])
+        XCTAssertEqual(state.apply(["type": "providers", "seq": 1, "version": 1, "providers": []]), [])
+        XCTAssertFalse(RequestRetry.isRead(kind: "providers", action: "list"))
     }
 
     // MARK: People
@@ -239,10 +240,10 @@ final class ProvidersTests: XCTestCase {
     /// never the person.
     func testPeopleSwitchesComeFromProviders() throws {
         let list = instances([
-            provider("lantern", status: "shared", origin: "admin", actions: ["unshare"], state: ["detail": "Pending update"]),
-            provider("kettle", status: "off", origin: "admin", actions: ["share"], state: ["detail": "Not set up on your side"]),
+            wireProvider("lantern", status: "shared", origin: "admin", actions: ["unshare"], state: ["detail": "Pending update"]),
+            wireProvider("kettle", status: "off", origin: "admin", actions: ["share"], state: ["detail": "Not set up on your side"]),
             ["id": "broken"],
-            provider("compass", status: "connected", actions: [], state: ["account": "ana"]),
+            wireProvider("compass", status: "connected", actions: [], state: ["account": "ana"]),
         ])
         let ana = try XCTUnwrap(list.first)
         XCTAssertEqual(ana.givenProviders.map(\.id), ["lantern", "kettle"])
@@ -269,7 +270,7 @@ final class ProvidersTests: XCTestCase {
     /// The switch shows what was asked while the request is out and its job
     /// runs; once the job ends, the registry as `instances` says, never a guess.
     func testASwitchFollowsItsJobThenTheRegistry() throws {
-        let kettle = try decoded(provider("kettle", status: "shared", origin: "admin", actions: ["unshare"]))
+        let kettle = try decoded(wireProvider("kettle", status: "shared", origin: "admin", actions: ["unshare"]))
         let off = ProviderShare(instance: "ana", provider: "kettle", name: "Kettle", on: false)
         var switches = ProviderSwitches()
         XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: Jobs()), .init(on: true, busy: false))
@@ -289,12 +290,12 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: failed), .init(on: true, busy: true))
         switches.reread(jobs: failed)
         XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: failed), .init(on: true, busy: false))
-        let turnedOff = try decoded(provider("kettle", status: "off", origin: "admin", actions: ["share"]))
+        let turnedOff = try decoded(wireProvider("kettle", status: "off", origin: "admin", actions: ["share"]))
         XCTAssertEqual(switches.shown(turnedOff, instance: "ana", jobs: failed), .init(on: false, busy: false))
     }
 
     func testARefusalLeavesTheSwitchAsTheRegistrySays() throws {
-        let kettle = try decoded(provider("kettle", status: "shared", origin: "admin", actions: ["unshare"]))
+        let kettle = try decoded(wireProvider("kettle", status: "shared", origin: "admin", actions: ["unshare"]))
         let off = ProviderShare(instance: "ana", provider: "kettle", name: "Kettle", on: false)
         var switches = ProviderSwitches()
         switches.asked(off)
