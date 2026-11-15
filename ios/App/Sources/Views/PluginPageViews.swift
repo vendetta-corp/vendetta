@@ -147,6 +147,8 @@ struct PluginPageScreen: View {
                 model.closeUiPage(plugin, old)
                 model.openUiPage(plugin, new)
             }
+            // The page as one element holding its own, so its identifier stays its and not its first control's.
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("plugin-page-\(plugin)-\(page)")
     }
 

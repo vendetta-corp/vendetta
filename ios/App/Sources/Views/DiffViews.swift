@@ -548,6 +548,16 @@ struct UiSegmented: View {
             }
         }
         .pickerStyle(.segmented)
+        // Each segment's place, named for tests to touch: the system's segments carry no identifiers.
+        .overlay {
+            HStack(spacing: 0) {
+                ForEach(options) { option in
+                    Color.white.opacity(0.001).accessibilityIdentifier("ui-segment-\(option.item)")
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
         .padding(.horizontal, 16)
         .accessibilityIdentifier("diff-views")
     }
