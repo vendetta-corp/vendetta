@@ -20,6 +20,7 @@ pub mod marks;
 pub mod mentions;
 pub mod models;
 pub mod names;
+pub mod page_marks;
 pub mod pages;
 pub mod photo_edit;
 pub mod providers;
