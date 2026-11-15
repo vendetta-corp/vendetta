@@ -532,6 +532,114 @@ fn the_focus_walks_rows_and_lines_folds_files_and_follows_the_tree() {
     assert_eq!(spot(&view), (Some("f:1"), None));
 }
 
+/// A change's Branch view at its latest of three revisions, as the plugin
+/// sends it: the views with a short label, then the revision picker.
+fn revisions() -> Page {
+    let nodes = json!({
+        "top": {"kind": "stack", "axis": "column", "children": ["head", "views", "revisions", "tree"]},
+        "head": {"kind": "header", "title": "Retry logins", "subtitle": "retry → main · Open"},
+        "views": {"kind": "segmented", "label": "Views", "options": [
+            {"label": "Branch vs main", "short": "Branch", "selected": true},
+            {"label": "Commits", "count": 3, "on": {"page": "commits-1-r3"}},
+            {"label": "Uncommitted", "count": 2, "on": {"page": "work-1"}}]},
+        "revisions": {"kind": "picker", "label": "Revision", "options": [
+            {"label": "Revision 3 · latest", "selected": true,
+                "spans": [{"text": "3 commits", "faint": true}, {"text": "+9 −2", "mono": true}]},
+            {"label": "Revision 2", "spans": [{"text": "2 commits", "faint": true}], "on": {"page": "change-1-r2"}},
+            {"label": "Revision 1", "spans": [{"text": "1 commit", "faint": true}], "on": {"page": "change-1-r1"}}]},
+        "tree": {"kind": "file_tree", "entries": [
+            {"path": "src/auth.rs", "status": "modified", "add": 2, "del": 1}]},
+    });
+    Page {
+        rev: 1,
+        title: "Retry logins".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    }
+}
+
+#[test]
+fn the_views_read_short_where_their_full_labels_do_not_fit() {
+    let view = View::new(revisions(), Filter::default());
+    let wide = screen(&view, 120, 20);
+    assert!(
+        wide.contains(" Branch vs main │ Commits 3 │ Uncommitted 2 "),
+        "{wide}"
+    );
+    let narrow = screen(&view, 44, 20);
+    assert!(
+        narrow.contains(" Branch │ Commits 3 │ Uncommitted 2 "),
+        "{narrow}"
+    );
+    assert!(!narrow.contains("Branch vs"), "{narrow}");
+}
+
+#[test]
+fn a_picker_opens_its_options_and_enter_picks_one_in_the_page_s_place() {
+    let mut view = View::new(revisions(), Filter::default());
+    let closed = screen(&view, 120, 20);
+    assert!(
+        closed.contains("Revision  Revision 3 · latest ▾"),
+        "{closed}"
+    );
+    assert!(
+        !closed.contains("Revision 2"),
+        "closed, it shows only the chosen one\n{closed}"
+    );
+    view.focus = None;
+    // The views' options, then the picker.
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("views"), Some(1)));
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("revisions"), None));
+    // Enter opens it on the chosen one; each option is a row with its spans.
+    assert_eq!(view.activate(), None);
+    assert_eq!(spot(&view), (Some("revisions"), Some(0)));
+    let open = screen(&view, 120, 20);
+    for expected in [
+        "Revision 3 · latest ▴",
+        "✓ Revision 3 · latest  3 commits +9 −2",
+        "  Revision 2  2 commits",
+        "  Revision 1  1 commit",
+    ] {
+        assert!(open.contains(expected), "{expected}\n{open}");
+    }
+    let lines: Vec<&str> = open.lines().collect();
+    let at = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+    assert!(at("✓ Revision 3") < at("Revision 2") && at("Revision 2") < at("Revision 1  1"));
+    // Down to Revision 2; Enter opens its page in this one's place.
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("revisions"), Some(1)));
+    assert_eq!(view.activate(), Some(Act::Swap("change-1-r2".into())));
+    assert_eq!(spot(&view), (Some("revisions"), None));
+    assert!(screen(&view, 120, 20).contains("Revision 3 · latest ▾"));
+    // Enter on the chosen one only closes the list.
+    view.activate();
+    screen(&view, 120, 20);
+    assert_eq!(spot(&view), (Some("revisions"), Some(0)));
+    assert_eq!(view.activate(), None);
+    assert!(!screen(&view, 120, 20).contains("Revision 2"));
+}
+
+#[test]
+fn a_way_back_is_left_out_since_esc_goes_back() {
+    let mut page = revisions();
+    let nodes = &mut page.nodes;
+    nodes.insert(
+        "back".into(),
+        json!({"kind": "button", "label": "Back to commits", "style": "ghost", "back": true,
+            "on": {"page": "commits-1"}}),
+    );
+    nodes.insert(
+        "other".into(),
+        json!({"kind": "button", "label": "Show more", "on": {"action": "more"}}),
+    );
+    nodes.get_mut("top").unwrap()["children"] = json!(["head", "back", "other", "tree"]);
+    let shown = screen(&View::new(page, Filter::default()), 120, 20);
+    assert!(!shown.contains("Back to commits"), "{shown}");
+    assert!(shown.contains("Show more"), "{shown}");
+}
+
 #[test]
 fn a_long_page_scrolls_with_its_file_header_on_top() {
     let mut view = View::new(change(), Filter::default());

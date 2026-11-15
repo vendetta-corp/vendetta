@@ -6,7 +6,8 @@ the plugin's Changes item, which opens the agent's changes; the change draws
 as a document: its file tree, its files' unified lines with their numbers,
 and the lockfile folded until Enter opens it; a line marked with `m` and a
 note, sent with `M` and a message, reaches the agent as the apps' marks do;
-Esc goes back through the pages opened. Screens go to --shots when given.
+a new commit's revision is picked from the revision picker in the page's
+place; Esc goes back through the pages opened. Screens go to --shots when given.
 
 Usage, after cargo build --release --locked: tests/tmux_diff_pages.py [--shots DIR]
 """
@@ -360,10 +361,37 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
             wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'let tries = 4;' not in screen(),
                      'Esc did not come back from Uncommitted')
             print('PASS the views: Commits and a commit, Uncommitted, and a lazy file loading as it opens')
+
+            # A new commit is revision 2: the page shown, revision 1's, says so and has the
+            # revision picker, which opens from the keyboard and picks in this page's place.
+            git(project, 'commit', '-qam', 'Four tries')
+            wait_for(lambda: 'r2 is newer' in screen() and 'Revision  Revision 1 ▾' in screen(),
+                     'revision 2 did not reach the change and its picker')
+            show('revision-picker-closed')
+            key('Home')  # Commits, then down to the picker.
+            for _ in range(6):
+                if 'Revision 1 ▾' in selected():
+                    break
+                key('Down')
+            assert 'Revision  Revision 1 ▾' in selected(), screen()
+            key('Enter')
+            wait_for(lambda: 'Revision 1 ▴' in screen() and 'Revision 2 · latest' in screen(),
+                     'Enter did not open the picker')
+            assert '✓ Revision 1' in selected(), 'it opens on the revision shown\n' + screen()
+            shown = screen()
+            assert shown.index('Revision 2 · latest') < shown.index('✓ Revision 1'), 'newest first\n' + shown
+            show('revision-picker')
+            key('Up')
+            assert 'Revision 2 · latest' in selected(), screen()
+            key('Enter')
+            wait_for(lambda: 'Revision  Revision 2 · latest ▾' in screen() and 'is newer' not in screen(),
+                     'picking revision 2 did not open it')
+            show('revision-2')
+            print("PASS a new commit is revision 2; its picker opens from the keyboard and picks it in the page's place")
         else:
             print('SKIP the views: this diff plugin has no Commits or Uncommitted yet')
 
-        # Esc goes back through the pages opened, then leaves.
+        # Esc goes back through the pages opened, past those picked in their place, then leaves.
         key('Escape')
         wait_for(lambda: "Login fixer's changes" in screen(), 'Esc did not go back to the changes')
         key('Escape')

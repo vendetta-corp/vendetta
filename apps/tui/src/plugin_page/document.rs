@@ -310,7 +310,8 @@ impl View {
                     }
                 }
             }
-            "segmented" => out.push(self.segmented_row(key, node)),
+            "segmented" => out.push(self.segmented_row(key, node, width)),
+            "picker" => self.picker_rows(key, node, width, look, out),
             "file_tree" => self.tree_rows(key, node, width, out),
             "diff_file" => self.file_rows(key, node, width, look, out),
             "diff_hunk" => {
@@ -468,8 +469,17 @@ impl View {
         out.push(Row::default());
     }
 
-    /// A segmented control: its options in a row, the page's own selected.
-    fn segmented_row(&self, key: &str, node: &Value) -> Row {
+    /// A segmented control: its options in a row, the page's own selected;
+    /// each option's `short` label when the row is too narrow for its full ones.
+    fn segmented_row(&self, key: &str, node: &Value, width: u16) -> Row {
+        let full = self.segmented_line(key, node, false);
+        if full.line.width() <= usize::from(width) {
+            return full;
+        }
+        self.segmented_line(key, node, true)
+    }
+
+    fn segmented_line(&self, key: &str, node: &Value, short: bool) -> Row {
         let mut row = Row::default();
         let mut x = 0u16;
         let push = |row: &mut Row, span: Span<'static>, x: &mut u16| {
@@ -496,7 +506,11 @@ impl View {
                 .as_u64()
                 .map(|count| format!(" {count}"))
                 .unwrap_or_default();
-            let words = format!(" {}{count} ", text(&option["label"]));
+            let label = match text(&option["short"]) {
+                short_label if short && !short_label.is_empty() => short_label,
+                _ => text(&option["label"]),
+            };
+            let words = format!(" {label}{count} ");
             let selected = option["selected"] == true;
             let style = if selected {
                 Style::default().fg(BLUE).bold().underlined()
@@ -516,6 +530,69 @@ impl View {
             }
         }
         row
+    }
+
+    /// A picker: closed, a line of its label and the chosen option's, which
+    /// Enter opens; open, a row for each option under it, its label and its
+    /// spans, the chosen one marked.
+    fn picker_rows(&self, key: &str, node: &Value, width: u16, look: &Look, out: &mut Vec<Row>) {
+        let options: Vec<&Value> = node["options"].as_array().into_iter().flatten().collect();
+        let Some(chosen) = options
+            .iter()
+            .find(|option| option["selected"] == true)
+            .or(options.first())
+        else {
+            return;
+        };
+        let open = self.opened.get(key).copied().unwrap_or(false);
+        let label = text(&node["label"]);
+        let mut spans = vec![Span::raw(" ")];
+        if !label.is_empty() {
+            spans.push(Span::styled(
+                format!("{label}  "),
+                Style::default().fg(MUTED),
+            ));
+        }
+        spans.push(Span::styled(
+            format!(
+                "{} {}",
+                dialog::one_line(text(&chosen["label"])),
+                if open { "▴" } else { "▾" }
+            ),
+            Style::default().fg(BLUE).bold(),
+        ));
+        out.push(focusable(Line::from(spans), key, None, width));
+        if !open {
+            return;
+        }
+        for (index, option) in options.iter().enumerate() {
+            let selected = option["selected"] == true;
+            if !selected && on(&option["on"]).is_none() {
+                continue;
+            }
+            let mut spans = vec![
+                Span::raw("   "),
+                Span::styled(
+                    if selected { "✓ " } else { "  " },
+                    Style::default().fg(BLUE),
+                ),
+                Span::styled(
+                    format!("{}  ", dialog::one_line(text(&option["label"]))),
+                    if selected {
+                        Style::default().fg(BLUE).bold()
+                    } else {
+                        Style::default().fg(FG)
+                    },
+                ),
+            ];
+            for (at, part) in self.spans(option, look).into_iter().enumerate() {
+                if at > 0 {
+                    spans.push(Span::raw(" "));
+                }
+                spans.push(part);
+            }
+            out.push(focusable(Line::from(spans), key, Some(index), width));
+        }
     }
 
     /// A file tree's entries, with those of its parts.
@@ -1220,6 +1297,28 @@ impl View {
             ("segmented", Some(index)) => {
                 let option = node["options"].get(index)?;
                 Some(Act::Follow(on(&option["on"])?, key, None))
+            }
+            // A picker opens on its chosen option, and closes on it again.
+            ("picker", None) => {
+                let open = !self.opened.get(&key).copied().unwrap_or(false);
+                self.opened.insert(key.clone(), open);
+                self.changed();
+                if open {
+                    let options = node["options"].as_array()?;
+                    let chosen = options.iter().position(|o| o["selected"] == true);
+                    self.set_spot(key, chosen.or(Some(0)));
+                }
+                None
+            }
+            ("picker", Some(index)) => {
+                let option = node["options"].get(index)?.clone();
+                self.opened.insert(key.clone(), false);
+                self.changed();
+                self.set_spot(key, None);
+                match on(&option["on"]) {
+                    Some(On::Page(page)) if option["selected"] != true => Some(Act::Swap(page)),
+                    _ => None,
+                }
             }
             ("diff_hunk", Some(_)) => Some(Act::Mark),
             _ => self.activate_node(),
