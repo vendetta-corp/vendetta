@@ -175,3 +175,13 @@ fn the_engine_words_what_its_chats_show() {
         Some("Ready")
     );
 }
+
+#[test]
+fn request_results_pass_to_the_app() {
+    let mut chat = Chat::new();
+    // Each result carries no chat state: the app settles its request with it.
+    for kind in ["shares_result", "notes_result", "people_result"] {
+        let effects = chat.apply(&json!({"type": kind, "request": "r1", "ok": true, "value": {}}));
+        assert!(matches!(effects.as_slice(), [Effect::Pass(None)]), "{kind}");
+    }
+}
