@@ -131,6 +131,29 @@ struct Caller {
     cwd: Option<String>,
     #[serde(default)]
     owner: bool,
+    /// An agent in this machine: its work tree's top and branch, as the
+    /// machine claims them and its host checked them.
+    #[serde(default)]
+    machine: Option<String>,
+    #[serde(default)]
+    top: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+}
+
+impl Caller {
+    /// Where the caller works. A machine's work tree is read from files
+    /// alone: nothing runs in a container's clone.
+    fn place(&self, cwd: &str) -> Result<git::Place> {
+        if self.machine.is_none() {
+            return git::place(Path::new(cwd));
+        }
+        let top = self
+            .top
+            .as_deref()
+            .context("The machine did not say where its work tree is")?;
+        git::place_from_files(Path::new(top), self.branch.clone())
+    }
 }
 
 struct Plugin {
@@ -360,16 +383,40 @@ impl Plugin {
         Ok(())
     }
 
+    /// Where an agent works. A machine's agent: its machine says, and the
+    /// work tree must be inside that machine's clone, read from files alone;
+    /// its pid is the container's, never read here.
+    fn agent_place(&self, key: &str, live: &Live) -> Option<git::Place> {
+        if let Some((machine, _)) = muxscope_protocol::machine_identity(key) {
+            let said = self
+                .client
+                .call_timeout("agent_place", json!({"id": live.id}), CALL_TIME)
+                .ok()?;
+            let top = PathBuf::from(said["top"].as_str()?);
+            let clone = muxscope_protocol::state_directory()
+                .join("machines")
+                .join(machine)
+                .join(machine);
+            if !top.starts_with(&clone)
+                || top
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return None;
+            }
+            return git::place_from_files(&top, said["branch"].as_str().map(str::to_owned)).ok();
+        }
+        let cwd = std::fs::read_link(format!("/proc/{}/cwd", live.pid)).ok()?;
+        git::place(&cwd).ok()
+    }
+
     /// An agent ended its turn: commits on its branch in none of its open
     /// changes are noted on its pages, and it is told once per tip.
     fn turn_ended(&mut self, key: &str) -> Result<()> {
         let Some(live) = self.live.get(key).cloned() else {
             return Ok(());
         };
-        let Ok(cwd) = std::fs::read_link(format!("/proc/{}/cwd", live.pid)) else {
-            return Ok(());
-        };
-        let Ok(place) = git::place(&cwd) else {
+        let Some(place) = self.agent_place(key, &live) else {
             self.context.uncovered.remove(key);
             return Ok(());
         };
@@ -742,10 +789,7 @@ impl Plugin {
             .conversation_key
             .as_deref()
             .context("Name the change")?;
-        let place = caller
-            .cwd
-            .as_deref()
-            .and_then(|cwd| git::place(Path::new(cwd)).ok());
+        let place = caller.cwd.as_deref().and_then(|cwd| caller.place(cwd).ok());
         let mine: Vec<&Change> = self
             .store
             .changes
@@ -936,7 +980,7 @@ impl Plugin {
             .filter(|_| caller.owner)
             .or(caller.cwd.as_deref())
             .context("No working directory")?;
-        let place = git::place(Path::new(cwd))?;
+        let place = caller.place(cwd)?;
         self.mirror(&place.common)?.fetch(&place.common)?;
         self.stamps
             .insert(place.common.clone(), git::refs_stamp(&place.common));
@@ -1001,6 +1045,7 @@ impl Plugin {
                 common: place.common.clone(),
                 top: place.top.clone(),
                 remote: git::origin_url(&place.common),
+                machine: caller.machine.clone(),
             },
             branch,
             base,

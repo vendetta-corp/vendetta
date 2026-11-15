@@ -5,7 +5,7 @@
 # install's when the hashes match.
 set -eu
 cd "$(dirname "$0")/../.."
-for path in src crates plugins/host-tmux integrations fixtures config.example.toml \
+for path in src crates plugins/host-tmux plugins/diff integrations fixtures config.example.toml \
     Cargo.toml Cargo.lock .dockerignore; do
     printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path")"
 done | sha256sum | cut -c1-64

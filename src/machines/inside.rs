@@ -155,60 +155,6 @@ pub fn page(page: &str) -> Result<String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn png() -> Vec<u8> {
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder
-            .write_header()
-            .unwrap()
-            .write_image_data(&[0, 0, 0, 255])
-            .unwrap();
-        bytes
-    }
-
-    #[test]
-    fn references_load_as_messaging_would() {
-        let dir = crate::test_support::tempdir().unwrap();
-        std::fs::write(dir.path().join("plot.png"), png()).unwrap();
-        std::fs::write(dir.path().join("fake.png"), b"not an image").unwrap();
-        let cwd = dir.path().to_str().unwrap();
-        let loaded = load_references(
-            &["plot.png".into(), format!("{cwd}/plot.png")],
-            &[],
-            cwd,
-            None,
-        )
-        .unwrap();
-        assert_eq!(loaded.len(), 1, "the same image twice is attached once");
-        assert_eq!(loaded[0].mime_type, "image/png");
-        assert!(load_references(&["fake.png".into()], &[], cwd, None).is_err());
-        assert!(load_references(&["plot.png".into()], &[], "relative", None).is_err());
-        let ten: Vec<MessageImage> = (0..10).map(|_| loaded[0].clone()).collect();
-        assert!(load_references(&["plot.png".into()], &ten, cwd, None).is_err());
-        assert!(file_image("plot.png").is_err());
-        assert_eq!(
-            file_image(&format!("{cwd}/plot.png")).unwrap().mime_type,
-            "image/png"
-        );
-    }
-
-    #[test]
-    fn page_names_are_single_file_names() {
-        for good in ["2026-11-05-plan", "a b"] {
-            assert!(valid_page(good), "{good}");
-        }
-        for bad in ["", ".hidden", "a/b", "../x", "a\nb", "a\\b"] {
-            assert!(!valid_page(bad), "{bad}");
-        }
-    }
-}
-
 /// A plugin command's caller, as the host is told: its work tree's top and
 /// branch, read here, where the machine's own git may run; the host runs
 /// nothing in the clone and treats both as claims.
@@ -271,4 +217,58 @@ pub fn with_place(mut caller: serde_json::Value) -> serde_json::Value {
         }
     }
     caller
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[0, 0, 0, 255])
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn references_load_as_messaging_would() {
+        let dir = crate::test_support::tempdir().unwrap();
+        std::fs::write(dir.path().join("plot.png"), png()).unwrap();
+        std::fs::write(dir.path().join("fake.png"), b"not an image").unwrap();
+        let cwd = dir.path().to_str().unwrap();
+        let loaded = load_references(
+            &["plot.png".into(), format!("{cwd}/plot.png")],
+            &[],
+            cwd,
+            None,
+        )
+        .unwrap();
+        assert_eq!(loaded.len(), 1, "the same image twice is attached once");
+        assert_eq!(loaded[0].mime_type, "image/png");
+        assert!(load_references(&["fake.png".into()], &[], cwd, None).is_err());
+        assert!(load_references(&["plot.png".into()], &[], "relative", None).is_err());
+        let ten: Vec<MessageImage> = (0..10).map(|_| loaded[0].clone()).collect();
+        assert!(load_references(&["plot.png".into()], &ten, cwd, None).is_err());
+        assert!(file_image("plot.png").is_err());
+        assert_eq!(
+            file_image(&format!("{cwd}/plot.png")).unwrap().mime_type,
+            "image/png"
+        );
+    }
+
+    #[test]
+    fn page_names_are_single_file_names() {
+        for good in ["2026-11-05-plan", "a b"] {
+            assert!(valid_page(good), "{good}");
+        }
+        for bad in ["", ".hidden", "a/b", "../x", "a\nb", "a\\b"] {
+            assert!(!valid_page(bad), "{bad}");
+        }
+    }
 }
