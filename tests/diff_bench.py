@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""The diff plugin's costs, measured on an owned worker with the real plugin.
+
+Repos: a clone of this repo (its branch 200 commits past its base, with
+uncommitted edits), and a synthetic one: 5,000 files, a 2,000-commit branch,
+a ~50,000-line diff, a 60,000-line lockfile, and binaries.
+
+For each it measures: opening the change (plugin_call open: the mirror's first
+fetch and the first revision), the Changes list, a change's first screen (cold,
+built on request, and warm), time to first hunk, each view (Branch, Commits,
+one commit, Uncommitted) where the plugin has it, a new commit's update (fetch
+and revision) and the patch it sends, bytes per page and patch, and while
+idle the plugin's CPU time and context switches. It ends with the plugin's RSS.
+
+Usage, after cargo build --release --locked:
+    python3 tests/diff_bench.py [--out FILE.json] [--only self|synthetic] [--idle SECONDS]
+Prints a table; --out keeps the numbers to compare a later run with.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+from app_transport import wait_for  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / 'target/release/muxscope'
+GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
+
+
+def git(repo, *args, **kw):
+    return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Bench', '-c', 'user.email=b@example.invalid',
+                           '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True,
+                          env=GIT_ENV, **kw).stdout.decode().strip()
+
+
+def synthetic(path):
+    """5,000 files on main; a 2,000-commit branch whose tip changes ~50,000 lines,
+    a 60,000-line lockfile, and binaries; built with fast-import."""
+    path.mkdir()
+    git(path, 'init', '-q', '-b', 'main')
+    rand = random.Random(7)
+    out = []
+    mark = [0]
+
+    def blob(data):
+        mark[0] += 1
+        out.append(b'blob\nmark :%d\ndata %d\n' % (mark[0], len(data)) + data + b'\n')
+        return mark[0]
+
+    def commit(branch, message, files, parent=None, when=[1_700_000_000]):
+        when[0] += 60
+        mark[0] += 1
+        msg = message.encode()
+        head = b'commit refs/heads/%s\nmark :%d\nauthor Bench <b@example.invalid> %d +0000\n' \
+               b'committer Bench <b@example.invalid> %d +0000\ndata %d\n%s\n' % (
+                   branch.encode(), mark[0], when[0], when[0], len(msg), msg)
+        if parent:
+            head += b'from :%d\n' % parent
+        lines = [head]
+        for name, ref in files:
+            lines.append(b'M 100644 :%d %s\n' % (ref, name.encode()))
+        out.append(b''.join(lines) + b'\n')
+        return mark[0]
+
+    def text(n, salt):
+        return ''.join(f'line {i} of {salt} {rand.randrange(1 << 30):x}\n' for i in range(n)).encode()
+
+    names = [f'src/mod{i // 100:02}/file{i:04}.rs' for i in range(5000)]
+    files = [(name, blob(text(40, name))) for name in names]
+    lock = blob(text(60_000, 'lock'))
+    base = commit('main', 'Start', files + [('Cargo.lock', lock)])
+    tip = base
+    for n in range(2000):
+        name = names[n % 1000]
+        tip = commit('feature', f'Change {n}', [(name, blob(text(40, f'{name} {n}')))], tip)
+    # The last commits: a new lockfile, binaries, and 1,000 files rewritten.
+    tip = commit('feature', 'New lockfile', [('Cargo.lock', blob(text(60_000, 'lock2')))], tip)
+    tip = commit('feature', 'Binaries', [(f'assets/image{i}.png', blob(rand.randbytes(512 * 1024))) for i in range(4)], tip)
+    subprocess.run(['git', '-C', str(path), 'fast-import', '--quiet'], input=b''.join(out), check=True, env=GIT_ENV)
+    git(path, 'checkout', '-q', 'feature')
+    return 'main'
+
+
+DEPTH = 200
+
+
+def self_clone(path):
+    """This repo, its branch `bench` DEPTH commits past its base, with edits not committed."""
+    git(Path('/'), 'clone', '-q', '--no-hardlinks', str(ROOT), str(path))
+    git(path, 'branch', '-q', 'bench-base', f'HEAD~{DEPTH}')
+    git(path, 'checkout', '-q', '-b', 'bench')
+    for name in ('README.md', 'src/main.rs', 'web/src/ui/Composer.tsx'):
+        if (path / name).exists():
+            (path / name).write_text((path / name).read_text() + '\n// an edit not committed\n')
+    git(path, 'add', 'README.md')
+    (path / 'notes-untracked.txt').write_text('not tracked yet\n' * 50)
+    return 'bench-base'
+
+
+class Plugin:
+    """The supervised plugin's process, for its CPU, switches, and memory."""
+
+    def __init__(self, env):
+        self.pid = int(wait_for(lambda: next((p.name for p in Path('/proc').iterdir() if p.name.isdigit()
+                                              and self.owned(p, env)), None), 'the diff plugin', timeout=60))
+
+    @staticmethod
+    def owned(proc, env):
+        try:
+            if not (proc / 'cmdline').read_bytes().split(b'\0')[0].endswith(b'muxscope-diff'):
+                return False
+            return env['XDG_STATE_HOME'].encode() in (proc / 'environ').read_bytes()
+        except OSError:
+            return False
+
+    def cpu(self):
+        fields = Path(f'/proc/{self.pid}/stat').read_text().rsplit(')', 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+
+    def switches(self):
+        total = 0
+        for task in Path(f'/proc/{self.pid}/task').iterdir():
+            for line in (task / 'status').read_text().splitlines():
+                if line.startswith(('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')):
+                    total += int(line.split()[1])
+        return total
+
+    def memory(self):
+        status = dict(line.split(':', 1) for line in Path(f'/proc/{self.pid}/status').read_text().splitlines())
+        return {key: int(status[key].split()[0]) // 1024 for key in ('VmRSS', 'VmHWM')}
+
+
+def timed(call):
+    start = time.perf_counter()
+    value = call()
+    return value, (time.perf_counter() - start) * 1000
+
+
+def attempt(numbers, key, call):
+    """Times `call` into `numbers[key]`; a failure is recorded as its error."""
+    try:
+        value, numbers[f'{key}_ms'] = timed(call)
+        numbers[f'{key}_bytes'] = size(value)
+        return value
+    except AssertionError as error:
+        numbers[f'{key}_ms'] = None
+        numbers[f'{key}_error'] = str(error)[-160:]
+        return None
+
+
+def size(value):
+    return len(json.dumps(value, separators=(',', ':')))
+
+
+def measure(control, plugin, repo, base, name, idle):
+    numbers = {}
+    opened, numbers['open_ms'] = timed(lambda: control.call('plugin_call', {'plugin': 'diff', 'action': 'open', 'args': {
+        'title': f'Bench {name}', 'agent': f'bench-{name}', 'cwd': str(repo), 'base': base}}, timeout=300))
+    change = opened['id']
+    listing, numbers['changes_ms'] = timed(lambda: control.call('ui_page', {'plugin': 'diff', 'page': 'changes'}))
+    numbers['changes_bytes'] = size(listing)
+    page_id = f'change-{change}'
+    page = attempt(numbers, 'change_cold', lambda: control.call('ui_page', {'plugin': 'diff', 'page': page_id}, timeout=60))
+    if page:
+        numbers['change_nodes'] = len(page['nodes'])
+        numbers['first_hunk_ms'] = numbers['change_cold_ms'] if any(
+            n.get('kind') == 'diff_hunk' for n in page['nodes'].values()) else None
+        attempt(numbers, 'change_warm', lambda: control.call('ui_page', {'plugin': 'diff', 'page': page_id}))
+    commits = attempt(numbers, 'commits', lambda: control.call('ui_page', {'plugin': 'diff', 'page': f'commits-{change}'}, timeout=60))
+    if commits:
+        first = next((n['on']['page'] for n in commits['nodes'].values()
+                      if isinstance(n.get('on'), dict) and str(n['on'].get('page', '')).startswith('commit-')), None)
+        if first:
+            attempt(numbers, 'commit', lambda: control.call('ui_page', {'plugin': 'diff', 'page': first}, timeout=60))
+    attempt(numbers, 'uncommitted', lambda: control.call('ui_page', {'plugin': 'diff', 'page': f'work-{change}'}, timeout=60))
+    # A new commit on the branch: fetch, the next revision, and the patch it sends.
+    (repo / 'bench-new.txt').write_text(f'new {time.time()}\n')
+    git(repo, 'add', 'bench-new.txt')
+    git(repo, 'commit', '-q', '-m', 'Bench commit')
+    attempt(numbers, 'update', lambda: control.call('plugin_call', {'plugin': 'diff', 'action': 'update',
+                                                                   'args': {'id': change}}, timeout=300))
+    if page:
+        try:
+            patched = wait_for(lambda: (lambda got: got.get('patches') and got)(
+                control.call('ui_page', {'plugin': 'diff', 'page': page_id, 'since': page['rev']})), 'the patch', timeout=60)
+            numbers['patch_bytes'] = size(patched)
+            numbers['patch_nodes'] = sum(len(p['set']) for p in patched['patches'])
+        except AssertionError as error:
+            numbers['patch_error'] = str(error)[-160:]
+    # Idle: nothing moves.
+    time.sleep(3)
+    cpu, switches = plugin.cpu(), plugin.switches()
+    time.sleep(idle)
+    numbers['idle_cpu_ms_per_min'] = (plugin.cpu() - cpu) * 1000 * 60 / idle
+    numbers['idle_switches_per_min'] = (plugin.switches() - switches) * 60 / idle
+    numbers.update({f'{k.lower()}_mb': v for k, v in plugin.memory().items()})
+    return numbers
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--out')
+    parser.add_argument('--only', choices=['self', 'synthetic'])
+    parser.add_argument('--idle', type=float, default=30)
+    parser.add_argument('--depth', type=int, default=200, help="how far this repo's branch is past its base")
+    args = parser.parse_args()
+    global DEPTH
+    DEPTH = args.depth
+    assert BINARY.exists() and (BINARY.parent / 'muxscope-diff').exists(), 'Build first: cargo build --release --locked'
+    results = {}
+    with tempfile.TemporaryDirectory(prefix='muxscope-diff-bench-', dir=Path.home() / '.cache') as temporary:
+        root = Path(temporary)
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'MUXSCOPE'))}
+        for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):
+            directory = root / variable.lower()
+            directory.mkdir(mode=0o700)
+            env[variable] = str(directory)
+        # Sockets need a short path; nothing large goes there.
+        runtime = tempfile.mkdtemp(prefix='mdb-', dir='/tmp')
+        os.chmod(runtime, 0o700)
+        env['XDG_RUNTIME_DIR'] = runtime
+        tmux = Path(runtime) / 'tmux.sock'
+        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "bench-master"\n[plugins.diff]\nnudge = false\n')
+        repos = []
+        if args.only in (None, 'self'):
+            repos.append(('self', root / 'self', self_clone))
+        if args.only in (None, 'synthetic'):
+            repos.append(('synthetic', root / 'synthetic', synthetic))
+        made = {}
+        for name, path, make in repos:
+            start = time.perf_counter()
+            made[name] = make(path)
+            print(f'{name}: made in {time.perf_counter() - start:.1f}s', file=sys.stderr)
+        command = [str(BINARY), '--socket', str(tmux), 'notify']
+        log = (root / 'worker.log').open('w')
+        worker = subprocess.Popen(command + ['run'], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            wait_for(lambda: 'diff=running' in subprocess.run(command + ['status'], env=env, capture_output=True,
+                                                               text=True, timeout=20).stdout, 'the plugin', timeout=60)
+            control = owned_worker.Control(env, 'diff-bench')
+            plugin = Plugin(env)
+            for name, path, _ in repos:
+                results[name] = measure(control, plugin, path, made[name], name, args.idle)
+            control.close()
+        except BaseException:
+            log.flush()
+            print((root / 'worker.log').read_text()[-3000:], file=sys.stderr)
+            raise
+        finally:
+            subprocess.run(command + ['stop'], env=env, capture_output=True, timeout=30)
+            try:
+                worker.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+            log.close()
+    keys = sorted({k for numbers in results.values() for k in numbers})
+    print(f'{"":28}' + ''.join(f'{name:>14}' for name in results))
+    for key in [k for k in keys if not k.endswith('_error')]:
+        cells = []
+        for numbers in results.values():
+            value = numbers.get(key)
+            cells.append(f'{"-" if value is None else (f"{value:.1f}" if isinstance(value, float) else value):>14}')
+        print(f'{key:28}' + ''.join(cells))
+    for name, numbers in results.items():
+        for key, value in numbers.items():
+            if key.endswith('_error'):
+                print(f'{name} {key}: {value}')
+    if args.out:
+        Path(args.out).write_text(json.dumps(results, indent=2))
+
+
+if __name__ == '__main__':
+    main()
