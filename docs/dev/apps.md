@@ -75,8 +75,10 @@ MuxscopeKit's `swift test` with the swift.org toolchain in `~/.local/share/swift
 
 App changes (`ios/App`, `ios/Share`, `ios/Widgets`, the kit, the project) also run `ios/scripts/linux-check.sh`, which builds
 the unmodified MuxscopeKit, app, share and widget extensions, and MuxscopeTests for arm64-apple-ios against Apple's SDK and
-links the app, the extensions, and the test bundle; `--isim` then runs MuxscopeTests in isim,
-less the media classes that crash isim. It needs, on this machine:
+links the app, the extensions, and the test bundle; `--isim` then runs MuxscopeTests in isim
+(`scripts/isim-tests.py`): built once, then one test per process under `systemd-run --user --scope
+-p MemoryMax=8G`, since isim keeps each AppModel's memory until its process ends; `--isim
+MuxscopeTests/Class/testName` runs only that. It needs, on this machine:
 - `~/.local/share/muxscope-ios/xcode/current`: the iPhoneOS SDK, the iPhoneOS platform's XCTest,
   and Xcode's `usr/lib/swift` and `usr/lib/clang`, as the Mac runner's Xcode has them
   (`XCODE_PIECES` names another). Never commit them.

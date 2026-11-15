@@ -3,7 +3,10 @@
 #   scripts/linux-check.sh          MuxscopeKit, the app, its share and widget extensions, and MuxscopeTests
 #                                   for arm64-apple-ios, linked with the Rust kit into the app and
 #                                   its test bundle
-#   scripts/linux-check.sh --isim   also runs MuxscopeTests in isim
+#   scripts/linux-check.sh --isim [SELECTOR ...]
+#                                   also runs MuxscopeTests in isim, one test per process
+#                                   (scripts/isim-tests.py); a SELECTOR such as
+#                                   MuxscopeTests/AppModelTests/testName runs only those
 # Needs XCODE_PIECES (the SDK and Swift runtime from Xcode, see docs/dev/apps.md), the
 # Swift toolchain matching that Xcode at IOS_SWIFT, LLVM 23's ld64.lld (IOS_LD), and
 # rustup's aarch64-apple-ios. Exits 2 when one is missing.
@@ -136,17 +139,12 @@ fi
 
 if [ "${1:-}" = --isim ]; then
   step "MuxscopeTests in isim"
-  # Media playback crashes isim's runtime; these classes run only on a device or Apple's simulator.
-  isim_crashes="AudioFileTests EditorPlayerTests MarkedFrameTests VideoCacheTests"
   tools=$share/tools
   [ -x "$HOME/.local/bin/isim" ] && [ -e "$tools/isim_shim.py" ] || missing "isim and $tools"
   kitdir=$("$tools/isim_kit.sh" "$root") || fail "isim kit"
   ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-app" || fail "isim shim"
-  # The whole suite runs near isim's 900 s default on a busy machine.
-  (cd "$out/isim-app" && ISIM_TEST_TIMEOUT=${ISIM_TEST_TIMEOUT:-1800} ISIM_SWIFT_TOOLCHAIN=$HOME/.local/share/swift-toolchains/swift-6.2.4 \
-    LD_LIBRARY_PATH=$HOME/.local/share/swift-toolchains/compat "$HOME/.local/bin/isim" test \
-    -project Muxscope.xcodeproj -scheme Muxscope -only-testing:MuxscopeTests \
-    $(printf -- '-skip-testing:MuxscopeTests/%s ' $isim_crashes)) \
+  # One test per process, each capped at 8 GB: isim keeps every AppModel's memory until its process ends.
+  python3 "$ios/scripts/isim-tests.py" "$out/isim-app" "${@:2}" \
     || fail "isim tests"
 fi
 
