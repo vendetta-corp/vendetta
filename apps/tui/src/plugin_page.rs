@@ -49,6 +49,7 @@ const KINDS: &[&str] = &[
     "agent",
     "usage",
     "segmented",
+    "picker",
     "file_tree",
     "diff_file",
     "diff_hunk",
@@ -316,6 +317,9 @@ pub(crate) enum Act {
     Open(String),
     /// Follow a node's `on`: the node, and the item of its `actions`.
     Follow(On, String, Option<usize>),
+    /// Open a page in this one's place, as a picker's choice does: Esc
+    /// goes back past it to where this one came from.
+    Swap(String),
     /// Ask first, then follow.
     Confirm(String, On, String),
     /// Mark the focused line: start picking, or write the note.
@@ -345,7 +349,7 @@ pub(crate) struct View {
     /// In a document, the focused node's item: a hunk's line, a tree's
     /// file, a control's option.
     pub cursor: Option<usize>,
-    /// The files folded or opened here.
+    /// The files folded or opened here, and the pickers open.
     opened: HashMap<String, bool>,
     /// The lazy files whose lines were asked for.
     pub loading: HashSet<String>,
@@ -423,7 +427,8 @@ impl View {
     }
 
     /// Whether a node draws: a known kind and route, at this width, through
-    /// the filter.
+    /// the filter. A button back to the page this one came from (`back`)
+    /// does not: Esc goes back.
     fn shown(&self, key: &str, look: &Look) -> Option<&Value> {
         let node = self.page.nodes.get(key)?;
         let at = match text(&node["show"]) {
@@ -431,8 +436,13 @@ impl View {
             "narrow" => self.narrow.get(),
             _ => true,
         };
-        (drawable(node) && at && !self.hidden.contains(key) && !look.answered.contains(key))
-            .then_some(node)
+        let back = node["kind"] == "button" && node["back"] == true;
+        (drawable(node)
+            && at
+            && !back
+            && !self.hidden.contains(key)
+            && !look.answered.contains(key))
+        .then_some(node)
     }
 
     fn children(&self, node: &Value, field: &str, look: &Look) -> Vec<String> {
@@ -991,11 +1001,14 @@ impl View {
         }
         let mut parts = self.spans(node, look);
         if listed && !parts.is_empty() {
-            // The first part leads, in the row's tone.
+            // The first part leads, in the row's tone; a faint one, such as
+            // a change's branch or a commit's hash, stays faint.
             let lead = parts.remove(0);
+            let faint = node["spans"][0]["faint"] == true;
+            let color = tone(&node["tone"]).unwrap_or(if faint { MUTED } else { FG });
             spans.push(Span::styled(
                 format!("{} ", lead.content),
-                lead.style.fg(tone(&node["tone"]).unwrap_or(FG)),
+                lead.style.fg(color),
             ));
         }
         let title = text(&node["title"]);

@@ -1137,6 +1137,10 @@ impl Screen {
         match act {
             Act::Open(_) => self.act(Action::Confirm),
             Act::Follow(on, node, item) => self.follow(&plugin, on, &node, item),
+            Act::Swap(page) => {
+                self.show(&plugin, &page);
+                Outcome::Stay
+            }
             Act::Confirm(question, on, node) => {
                 self.confirm = Some((question, on, node));
                 Outcome::Stay
