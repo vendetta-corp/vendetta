@@ -23,6 +23,7 @@ import {
   pageMarksOf,
   pageMarksProblem,
   parseContributions,
+  pickerOptions,
   segmentOptions,
   showsFor,
   slotted,
@@ -200,17 +201,38 @@ describe("plugin UI", () => {
     const options = segmentOptions({
       kind: "segmented",
       options: [
-        { label: "Branch vs main", selected: true },
-        { label: "Commits", count: 14, on: { page: "commits-c1" } },
+        { label: "Branch vs main", short: "Branch", selected: true },
+        { label: "Commits", short: "Commits", count: 14, on: { page: "commits-c1" } },
         { label: "Later", on: { hologram: true } },
         { label: "Uncommitted", count: -1, on: { page: "work-c1" } },
         { count: 2, on: { page: "x" } },
       ],
     });
     expect(options).toEqual([
-      { item: 0, label: "Branch vs main", selected: true },
+      { item: 0, label: "Branch vs main", short: "Branch", selected: true },
       { item: 1, label: "Commits", count: 14, selected: false, on: { page: "commits-c1" } },
       { item: 3, label: "Uncommitted", selected: false, on: { page: "work-c1" } },
+    ]);
+  });
+
+  it("draws a picker's selected option and the others it can open, each with its spans", () => {
+    expect(drawable({ kind: "picker" })).toBe(true);
+    const spans = [{ text: "3 commits", faint: true }, { text: "+38 −12", mono: true }, { time: 5, style: "age" }];
+    const options = pickerOptions({
+      kind: "picker",
+      label: "Revision",
+      options: [
+        { label: "Revision 3 · latest", spans, selected: true, on: { page: "ignored" } },
+        { label: "Revision 2", spans: [{ text: "2 commits" }, "junk", null], on: { page: "change-c1-r2" } },
+        { label: "Revision 1.5", on: { hologram: true } },
+        { label: "", on: { page: "x" } },
+        { label: "Revision 1", on: { page: "change-c1-r1" } },
+      ],
+    });
+    expect(options).toEqual([
+      { item: 0, label: "Revision 3 · latest", spans, selected: true },
+      { item: 1, label: "Revision 2", spans: [{ text: "2 commits" }], selected: false, on: { page: "change-c1-r2" } },
+      { item: 4, label: "Revision 1", spans: [], selected: false, on: { page: "change-c1-r1" } },
     ]);
   });
 

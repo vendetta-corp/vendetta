@@ -2,11 +2,11 @@
 // server sends (docs/dev/plugin-ui.md): layouts, elements, and agent cards,
 // narrowed by this device's filter, kept current by patches. A node of a kind
 // or route this client does not know is skipped with its subtree.
-import { ListFilter } from "lucide-react";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, ChevronDown, ListFilter } from "lucide-react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, segmentOptions, showsAt, visible } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, pickerOptions, segmentOptions, showsAt, visible } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { pageKey, targetOf } from "../../model/slices/ui";
@@ -65,7 +65,8 @@ interface PageContext {
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
-  follow: (on: UiOn, node: string, item?: number, choice?: number) => void;
+  /** Follows a node's `on`; `inPlace` opens a page in this one's place, as a picker's choice does. */
+  follow: (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean) => void;
   openFilters: () => void;
   search: React.RefObject<HTMLInputElement | null>;
 }
@@ -169,11 +170,20 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(
-    (on: UiOn, node: string, item?: number, choice?: number) =>
-      followOn(plugin, pageId, on, node, item, choice, {
-        filter: (facets) => setFilter((f) => ({ ...f, facets: { ...f.facets, ...facets } })),
-        newAgent: (project) => setNewAgent({ project }),
-      }),
+    (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean) =>
+      followOn(
+        plugin,
+        pageId,
+        on,
+        node,
+        item,
+        choice,
+        {
+          filter: (facets) => setFilter((f) => ({ ...f, facets: { ...f.facets, ...facets } })),
+          newAgent: (project) => setNewAgent({ project }),
+        },
+        inPlace,
+      ),
     [plugin, pageId],
   );
 
@@ -303,13 +313,25 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   );
 }
 
-/** Follows a click's `on` from a page's node: a web link, the page's filter, the plugin's action (its `item` and `choice`), or an app page. */
-function followOn(plugin: string, pageId: string, on: UiOn, node: string, item: number | undefined, choice: number | undefined, here: { filter: (facets: Record<string, string[]>) => void; newAgent: (project?: string) => void }) {
+/**
+ * Follows a click's `on` from a page's node: a web link, the page's filter, the plugin's action (its `item` and `choice`),
+ * or an app page, in this one's place with `inPlace`.
+ */
+function followOn(
+  plugin: string,
+  pageId: string,
+  on: UiOn,
+  node: string,
+  item: number | undefined,
+  choice: number | undefined,
+  here: { filter: (facets: Record<string, string[]>) => void; newAgent: (project?: string) => void },
+  inPlace = false,
+) {
   if ("url" in on) return openUrl(on.url);
   if ("filter" in on) return here.filter(on.filter);
   if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice });
   const target = targetOf(plugin, on);
-  if (target?.kind === "route") store.show(target.route);
+  if (target?.kind === "route") store.show(target.route, inPlace);
   else if (target?.kind === "terminal") store.inspect(target.topic);
   else if (target?.kind === "new_agent") here.newAgent(target.project);
 }
@@ -341,7 +363,7 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
       onFocus: () => {},
       onConfirm: setConfirm,
       onAnswered: () => {},
-      follow: (on, node, item, choice) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, newAgent: (project) => setNewAgent({ project }) }),
+      follow: (on, node, item, choice, inPlace) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, newAgent: (project) => setNewAgent({ project }) }, inPlace),
       openFilters: () => {},
       search,
     };
@@ -472,6 +494,8 @@ function Node({ k }: { k: string }) {
       return <UsagePart />;
     case "segmented":
       return <SegmentedNode k={k} node={node} />;
+    case "picker":
+      return <PickerNode k={k} node={node} />;
     case "file_tree":
       return <FileTreeNode node={node} />;
     case "diff_file":
@@ -591,6 +615,8 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
     );
   }
   const ask = askOf(node.ask);
+  // A way back (`back`): the web has no back of its own to the page this one came from, so it draws it, with an arrow.
+  const icon = node.icon ? <UiIcon icon={node.icon as { symbol?: string }} size={15} /> : node.back === true ? <ArrowLeft size={15} aria-hidden /> : undefined;
   const busy = useApp((s) => s.uiBusy.has(uiBusyKey(c.plugin, k, { page: c.pageId })));
   const [asking, setAsking] = useState<UiAsk>();
   const run = () => {
@@ -601,7 +627,7 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
   };
   return (
     <>
-      <Button size="sm" variant={style} busy={busy} icon={node.icon ? <UiIcon icon={node.icon as { symbol?: string }} size={15} /> : undefined} onClick={run}>
+      <Button size="sm" variant={style} busy={busy} icon={icon} onClick={run}>
         {label}
       </Button>
       {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice) => c.follow(choice.on!, k, undefined, choice.index)} />}
@@ -762,12 +788,119 @@ function SegmentedNode({ k, node }: { k: string; node: UiNode }) {
             }}
             onKeyDown={move}
           >
-            <span>{o.label}</span>
+            {o.short ? (
+              <>
+                <span className="segmented__full">{o.label}</span>
+                <span className="segmented__short">{o.short}</span>
+              </>
+            ) : (
+              <span>{o.label}</span>
+            )}
             {o.count !== undefined && <span className="segmented__count num">{o.count.toLocaleString()}</span>}
           </button>
         ))}
       </div>
     </nav>
+  );
+}
+
+/**
+ * One choice among many of the same view, such as a change's revisions: closed, a button
+ * with the chosen one's label; open, a list of whole rows, each its label over its spans,
+ * the chosen one checked. Another opens its page in this one's place. The arrows, Home
+ * and End move through the list, Enter picks, Escape and Tab close it.
+ */
+function PickerNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const options = useMemo(() => pickerOptions(node), [node]);
+  const chosen = options.find((o) => o.selected) ?? options[0];
+  const label = text(node.label) || "Choose";
+
+  // Opened, the chosen row takes the focus; a press outside closes it.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const rows = [...(list.current?.querySelectorAll<HTMLButtonElement>(".ui-picker__option") ?? [])];
+    (rows.find((r) => r.getAttribute("aria-selected") === "true") ?? rows[0])?.focus();
+    const away = (event: PointerEvent) => {
+      if (!wrap.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", away, true);
+    return () => window.removeEventListener("pointerdown", away, true);
+  }, [open]);
+
+  if (!chosen) return null;
+  const close = (focus: boolean) => {
+    setOpen(false);
+    if (focus) button.current?.focus();
+  };
+  const pick = (o: (typeof options)[number]) => {
+    if (!o.on) return close(true);
+    setOpen(false);
+    openingAs(c.plugin, o.on, c.page.title);
+    c.follow(o.on, k, o.item, undefined, true);
+  };
+  const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const rows = [...(list.current?.querySelectorAll<HTMLButtonElement>(".ui-picker__option") ?? [])];
+    const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : undefined;
+    if (to !== undefined && rows.length) {
+      e.preventDefault();
+      rows[Math.max(0, Math.min(rows.length - 1, to))].focus();
+    } else if (e.key === "Escape") {
+      // The list's Escape, never also the page's.
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "Tab") close(false);
+  };
+  return (
+    <div ref={wrap} className={cx("ui-picker", c.narrow && "is-narrow", open && "is-open")}>
+      <button
+        ref={button}
+        type="button"
+        className="ui-picker__button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-list` : undefined}
+        aria-label={`${label}: ${chosen.label}`}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <span className="ui-picker__chosen">{chosen.label}</span>
+        <ChevronDown size={16} aria-hidden className="ui-picker__chevron" />
+      </button>
+      {open && (
+        <div ref={list} id={`${id}-list`} className="ui-picker__list" role="listbox" aria-label={label} onKeyDown={keys}>
+          {options.map((o) => (
+            <button key={o.item} type="button" role="option" aria-selected={o.selected} className={cx("ui-picker__option", o.selected && "is-on")} onClick={() => pick(o)}>
+              <span className="ui-picker__check" aria-hidden>
+                {o.selected && <Check size={15} />}
+              </span>
+              <span className="ui-picker__text">
+                <span className="ui-picker__label">{o.label}</span>
+                {o.spans.length > 0 && (
+                  <span className="ui-picker__spans">
+                    {o.spans.map((span, i) => (
+                      <Span key={i} span={span} strip={false} />
+                    ))}
+                  </span>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

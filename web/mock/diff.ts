@@ -4,7 +4,9 @@
 // server does and drawn back on the page as threads. A change has three views,
 // joined by a segmented control: the branch against its base (`change-ID`), its
 // commits (`commits-ID`, each `commit-ID-SHA12`), and what is not committed yet
-// in its work tree (`work-ID`). Big files come collapsed, their hunks on request.
+// in its work tree (`work-ID`); a revision picker opens an earlier revision's
+// Branch or Commits (`change-ID-rN`, `commits-ID-rN`). Big files come collapsed,
+// their hunks on request. Pages read as plugins/diff's do.
 import { type J, minute, now } from "./base";
 import { type BigCommit, bigChange, shaOf } from "./diffBig";
 import { emit, later, out } from "./engine";
@@ -287,7 +289,7 @@ const SESSION = "web/src/model/session.ts";
 
 function changes(): Change[] {
   const big = bigChange(now);
-  return [
+  const list: Change[] = [
     {
       id: "c7f3a",
       title: "Reconnect the app link with backoff",
@@ -627,6 +629,16 @@ function changes(): Change[] {
       work: { path: "/home/owner/projects/acme-api", read: now - 2 * minute, files: [], threads: [] },
     },
   ];
+  // The link change has three revisions: r2 its first two commits of the latest's three.
+  const link = list[0];
+  const latest = link.revisions[1];
+  latest.n = 3;
+  link.revisions.splice(1, 0, {
+    n: 2,
+    commits: latest.commits.slice(0, 2),
+    files: latest.files.filter((f) => f.path !== "docs/app-protocol.md").map((f) => (f.path === LINK ? { ...f, hunks: [LINK_RS_1, LINK_RS_1B] } : f)),
+  });
+  return list;
 }
 
 const bigCommit = (c: BigCommit): Commit => ({ sha: c.sha, subject: c.subject, author: c.author, time: c.time });
@@ -636,7 +648,7 @@ let world = changes();
 export const pageMarkSends: J[] = [];
 /** Files whose hunks a device asked for, as `PAGE|NODE`. */
 const loaded = new Set<string>();
-/** Commits each change's Commits view lists, after Show more. */
+/** Commits each Commits page lists, after Show more. */
 const shownCommits = new Map<string, number>();
 /** `inline`: the big change as an older plugin sent it, every hunk on the page and its tree in one node, to measure against. */
 export const diffWorld = { inline: false };
@@ -652,7 +664,8 @@ export function resetDiff() {
 }
 
 const AGE = (ms: number) => ({ time: ms, style: "age" });
-const STATE_TONE = { open: "ok", merged: "ok", closed: "muted" } as const;
+/** A change's state as its row and header say it, as the plugin words it. */
+const STATE = { open: { text: "Open", tone: "accent" }, merged: { text: "Merged", tone: "ok" }, closed: { text: "Closed", tone: "muted" } } as const;
 const openComments = (c: Change) => c.threads.filter((t) => t.state === "open").length;
 const titleOf = (topic: string) => topics[topic]?.title ?? topic;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
@@ -665,8 +678,10 @@ const counts = (f: File): [number, number] => {
   return [add, del];
 };
 const sum = (files: File[]): [number, number] => files.reduce<[number, number]>(([a, d], f) => [a + counts(f)[0], d + counts(f)[1]], [0, 0]);
-/** Newest first, as the Commits view lists them. */
-const commitsOf = (c: Change) => [...latest(c).commits].reverse();
+/** A revision's commits newest first, as the Commits view lists them; the latest's by default. */
+const commitsOf = (c: Change, rev = latest(c)) => [...rev.commits].reverse();
+/** A commit of any of the change's revisions, by its first 12 digits. */
+const findCommit = (c: Change, sha: string) => c.revisions.flatMap((r) => r.commits).find((m) => sha12(m.sha) === sha);
 const sha12 = (sha: string) => sha.slice(0, 12);
 /** A commit's files: its own, else its revision's first. */
 const commitFiles = (c: Change, m: Commit): File[] => m.files ?? [latest(c).files[1] ?? latest(c).files[0]];
@@ -675,22 +690,15 @@ const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 /** The nav badge: changes with open comments. */
 export const changesBadge = () => world.filter((c) => !c.hidden && c.state === "open" && openComments(c) > 0).length;
 
+/** A change's row: its title over branch, state, counts, open comments, and age, as the plugin's. */
 function changeRow(c: Change): J {
   const [add, del] = sum(latest(c).files);
   const open = openComments(c);
   return {
     kind: "row",
-    kicker: `${c.project} / ${c.branch}`,
     title: c.title,
     project: { name: c.project },
-    spans: [
-      { text: c.state, tone: STATE_TONE[c.state] },
-      { text: plural(latest(c).commits.length, "commit"), faint: true },
-      { text: `+${add}`, mono: true, tone: "ok" },
-      { text: `−${del}`, mono: true, tone: "alarm" },
-      ...(open ? [{ text: plural(open, "comment"), tone: "ask" }] : []),
-      AGE(c.updated),
-    ],
+    spans: [{ text: c.branch, faint: true }, STATE[c.state], { text: `+${add} −${del}`, mono: true }, ...(open ? [{ text: plural(open, "comment"), tone: "ask" }] : []), AGE(c.updated)],
     facets: { project: [c.project], agent: [c.topic], state: [c.state] },
     search: [c.title, c.branch, c.project, titleOf(c.topic)],
     on: { page: `change-${c.id}` },
@@ -742,19 +750,46 @@ function labels(hunk: Hunk): string[] {
 
 type View = "branch" | "commits" | "work";
 
-/** The control joining a change's three views; this page's is selected, without a way to open it again. */
-function views(c: Change, selected: View): J {
-  const option = (view: View, label: string, page: string, count?: number) => ({ label, ...(count !== undefined ? { count } : {}), ...(view === selected ? { selected: true } : { on: { page } }) });
+/**
+ * The control joining a change's three views; this page's is selected, without a way to open it again.
+ * At a revision named (`n`), Branch and Commits open that revision's; `commits` is what the view counts.
+ */
+function views(c: Change, selected: View, n: number | undefined, commits: number): J {
+  const at = n === undefined ? "" : `-r${n}`;
+  const option = (view: View, label: string, short: string | undefined, page: string, count?: number) => ({
+    label,
+    ...(short ? { short } : {}),
+    ...(count !== undefined ? { count } : {}),
+    ...(view === selected ? { selected: true } : { on: { page } }),
+  });
   return {
     kind: "segmented",
     label: "Views",
     options: [
-      option("branch", `Branch vs ${c.base}`, `change-${c.id}`),
-      option("commits", "Commits", `commits-${c.id}`, latest(c).commits.length),
-      option("work", "Uncommitted", `work-${c.id}`, c.work.machine ? undefined : c.work.files.length),
+      option("branch", `Branch vs ${c.base}`, "Branch", `change-${c.id}${at}`),
+      option("commits", "Commits", undefined, `commits-${c.id}${at}`, commits),
+      option("work", "Uncommitted", undefined, `work-${c.id}`, c.work.machine ? undefined : c.work.files.length),
     ],
   };
 }
+
+/** The revisions to pick from, newest first, the one shown selected; none for a change of one revision. Each opens the same view of its revision. */
+function revisionPicker(c: Change, n: number, view: "branch" | "commits"): J | undefined {
+  if (c.revisions.length < 2) return undefined;
+  const newest = latest(c).n;
+  const options = [...c.revisions].reverse().map((r) => {
+    const [add, del] = sum(r.files);
+    return {
+      label: `Revision ${r.n}${r.n === newest ? " · latest" : ""}`,
+      spans: [{ text: plural(r.commits.length, "commit"), faint: true }, { text: `+${add} −${del}`, mono: true }, AGE(r.commits.at(-1)!.time)],
+      ...(r.n === n ? { selected: true } : { on: { page: `${view === "commits" ? "commits" : "change"}-${c.id}-r${r.n}` } }),
+    };
+  });
+  return { kind: "picker", label: "Revision", options };
+}
+
+/** A change's state in its header: `branch → base · State`. */
+const where = (c: Change) => `${c.branch} → ${c.base} · ${STATE[c.state].text}`;
 
 /** The most a node may weigh: a tree's entries go on in parts past it. */
 const NODE_BUDGET = 15_500;
@@ -840,30 +875,29 @@ function changePage(c: Change, n?: number): J | undefined {
   const frozen = n !== undefined;
   const page = frozen ? `change-${c.id}-r${rev.n}` : `change-${c.id}`;
   const nodes: Record<string, J> = {};
-  const head = rev.commits.at(-1)!;
-  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "links", "revs", "files"] };
-  const behind = c.behind ? `${c.base} is ${plural(c.behind, "commit")} ahead` : `up to date with ${c.base}`;
-  nodes.head = { kind: "header", title: c.title, subtitle: `${c.branch} → ${c.base} · ${behind}${c.state === "open" ? "" : ` · ${c.state}`}${frozen ? ` · r${rev.n}` : ""}` };
-  nodes.views = views(c, "branch");
-  const links: string[] = [];
+  // As the plugin's: the header, the views, the revision picker, what the revision says first, then the files.
+  const top = ["head", "views"];
+  const behind = c.behind ? ` · ${c.base} is ${c.behind} ahead` : "";
+  nodes.head = { kind: "header", title: c.title, subtitle: `${where(c)}${behind}`, trailing: [] };
   if (c.pr) {
-    nodes["link:pr"] = { kind: "button", label: `Pull request #${c.pr}`, icon: { symbol: "git" }, style: "secondary", on: { url: `${c.remote}/pulls/${c.pr}` } };
-    links.push("link:pr");
+    nodes.pr = { kind: "button", label: `PR #${c.pr}`, icon: { symbol: "git" }, style: "secondary", on: { url: `${c.remote}/pulls/${c.pr}` } };
+    nodes.head.trailing = ["pr"];
   }
-  nodes["link:commit"] = { kind: "button", label: `Commit ${head.sha.slice(0, 7)}`, icon: { symbol: "code" }, style: "ghost", on: { url: `${c.remote}/commit/${head.sha}` } };
-  nodes["link:chat"] = { kind: "button", label: "Open chat", icon: { symbol: "list" }, style: "ghost", on: { navigate: { chat: { topic: c.topic } } } };
-  links.push("link:commit", "link:chat");
-  nodes.links = { kind: "stack", axis: "row", children: links };
-  nodes.revs = { kind: "list", title: "Revisions", children: [...c.revisions].reverse().map((r) => `rev:${r.n}`) };
-  for (const r of c.revisions) {
-    const showing = r.n === rev.n;
-    nodes[`rev:${r.n}`] = {
-      kind: "row",
-      title: `r${r.n} · ${plural(r.commits.length, "commit")}${r.n === latest(c).n ? ", latest" : ""}`,
-      spans: [...(showing ? [{ text: "Showing", tone: "accent" }] : []), { text: r.commits.at(-1)!.sha.slice(0, 7), mono: true, faint: true }, AGE(r.commits.at(-1)!.time)],
-      ...(showing ? {} : { on: { page: r.n === latest(c).n ? `change-${c.id}` : `change-${c.id}-r${r.n}` } }),
-    };
+  nodes.views = views(c, "branch", n, rev.commits.length);
+  const picker = revisionPicker(c, rev.n, "branch");
+  if (picker) {
+    nodes.revisions = picker;
+    top.push("revisions");
   }
+  if (rev.n < latest(c).n) {
+    nodes.newer = { kind: "notice", kicker: `r${latest(c).n} is newer`, tone: "accent", text: "This is an earlier revision of the change", on: { page: `change-${c.id}-r${latest(c).n}` } };
+    top.push("newer");
+  }
+  if (c.state === "merged") {
+    nodes.merged = { kind: "notice", kicker: "Merged", tone: "ok", text: `Merged into ${c.base}` };
+    top.push("merged");
+  }
+  nodes.top = { kind: "stack", chat: c.topic, children: [...top, "files"] };
   // A thread from a later revision is not on an earlier one; one outdated on the latest shows in place on its own.
   const threads = c.threads.map((t) => (frozen && rev.n !== latest(c).n && t.state !== "outdated" ? { ...t, file: -1 } : t));
   const files = filesInto(nodes, page, rev.files, threads, (path) => `change ${c.id} r${rev.n} · ${path}`);
@@ -874,53 +908,58 @@ function changePage(c: Change, n?: number): J | undefined {
 /** How many commits a Commits view lists at first, and adds on each Show more. */
 const COMMITS_STEP = 200;
 
-function commitsPage(c: Change): J {
-  const all = commitsOf(c);
-  const shown = Math.min(all.length, shownCommits.get(c.id) ?? COMMITS_STEP);
+function commitsPage(c: Change, n?: number): J | undefined {
+  const rev = n === undefined ? latest(c) : c.revisions.find((r) => r.n === n);
+  if (!rev) return undefined;
+  const page = n === undefined ? `commits-${c.id}` : `commits-${c.id}-r${n}`;
+  const all = commitsOf(c, rev);
+  const shown = Math.min(all.length, shownCommits.get(page) ?? COMMITS_STEP);
   const nodes: Record<string, J> = {};
-  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "list"] };
-  nodes.head = { kind: "header", title: c.title, subtitle: `${plural(all.length, "commit")} on ${c.branch}, newest first` };
-  nodes.views = views(c, "commits");
+  const top = ["head", "views"];
+  nodes.head = { kind: "header", title: c.title, search: true, search_label: "Search commits", subtitle: where(c) };
+  nodes.views = views(c, "commits", n, all.length);
+  const picker = revisionPicker(c, rev.n, "commits");
+  if (picker) {
+    nodes.revisions = picker;
+    top.push("revisions");
+  }
   const rows: string[] = [];
   for (const m of all.slice(0, shown)) {
     const key = `commit:${sha12(m.sha)}`;
     const [add, del] = bigStats.get(m.sha) ?? sum(commitFiles(c, m));
     nodes[key] = {
       kind: "row",
-      kicker: m.sha.slice(0, 7),
       title: m.subject,
-      spans: [{ text: m.author ?? "Agent", faint: true }, { text: `+${add}`, mono: true, tone: "ok" }, { text: `−${del}`, mono: true, tone: "alarm" }, AGE(m.time)],
-      search: [m.subject, m.sha],
+      spans: [{ text: m.sha.slice(0, 8), mono: true, faint: true }, { text: `+${add} −${del}`, mono: true }, AGE(m.time)],
+      search: [m.subject, m.author ?? "", m.sha],
       on: { page: `commit-${c.id}-${sha12(m.sha)}` },
     };
     rows.push(key);
   }
+  nodes.list = { kind: "list", title: `${plural(all.length, "commit")}, newest first`, children: rows, empty: "No commits" };
+  top.push("list");
   if (shown < all.length) {
     nodes.more = { kind: "button", label: `Show ${Math.min(COMMITS_STEP, all.length - shown)} more`, style: "secondary", on: { action: "more" } };
-    rows.push("more");
+    top.push("more");
   }
-  nodes.list = { kind: "list", children: rows, empty: "No commits on this branch yet" };
+  nodes.top = { kind: "stack", chat: c.topic, children: top };
   return { title: `Commits · ${c.title}`, root: "top", nodes };
 }
 
 /** The big change's commits' counts, which they carry without files. */
 const bigStats = new Map<string, [number, number]>(bigChange(now).commits.map((c) => [c.sha, [c.add, c.del]]));
 
+/** One commit's own diff: a page of its own, reached from Commits, without the views' control; its way back is marked `back`. */
 function commitPage(c: Change, sha: string): J | undefined {
-  const all = commitsOf(c);
-  const index = all.findIndex((m) => sha12(m.sha) === sha);
-  if (index < 0) return undefined;
-  const m = all[index];
+  const m = findCommit(c, sha);
+  if (!m) return undefined;
   const page = `commit-${c.id}-${sha}`;
   const files = commitFiles(c, m);
-  const [add, del] = sum(files);
+  const [add, del] = bigStats.get(m.sha) ?? sum(files);
   const nodes: Record<string, J> = {};
-  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "links", "files"] };
-  nodes.head = { kind: "header", title: m.subject, subtitle: `${m.sha.slice(0, 7)} · ${m.author ?? "Agent"} · ${index + 1} of ${all.length} on ${c.branch} · +${add} −${del}` };
-  nodes.views = views(c, "commits");
-  nodes.back = { kind: "button", label: "Back to commits", style: "secondary", on: { page: `commits-${c.id}` } };
-  nodes["link:commit"] = { kind: "button", label: `Commit ${m.sha.slice(0, 7)}`, icon: { symbol: "code" }, style: "ghost", on: { url: `${c.remote}/commit/${m.sha}` } };
-  nodes.links = { kind: "stack", axis: "row", children: ["back", "link:commit"] };
+  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "back", "files"] };
+  nodes.head = { kind: "header", title: m.subject, subtitle: `${m.sha.slice(0, 8)} · ${m.author ?? "Agent"} · +${add} −${del}`, trailing: [] };
+  nodes.back = { kind: "button", label: "Back to commits", style: "ghost", back: true, on: { page: `commits-${c.id}` } };
   const keys = filesInto(nodes, page, files, m.threads ?? [], (path) => `commit ${m.sha.slice(0, 7)} · ${path}`);
   nodes.files = { kind: "section", title: `${plural(files.length, "file")} changed`, children: keys };
   return { title: m.subject, root: "top", nodes };
@@ -932,7 +971,7 @@ function workPage(c: Change): J {
   const nodes: Record<string, J> = {};
   nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "notice"] };
   nodes.head = { kind: "header", title: c.title, subtitle: w.machine ? `Uncommitted on ${w.machine}` : `Uncommitted in ${w.path}` };
-  nodes.views = views(c, "work");
+  nodes.views = views(c, "work", undefined, latest(c).commits.length);
   if (w.machine) {
     nodes.notice = { kind: "notice", kicker: `On ${w.machine}`, tone: "muted", text: `This work tree is on the machine ${w.machine}, not on this computer, so its uncommitted changes can't be read here.` };
     return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
@@ -949,7 +988,7 @@ function workPage(c: Change): J {
   return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
 }
 
-/** A page of the plugin by id: `changes`, `agent-TOPIC`, `change-ID[-rN]`, `commits-ID`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
+/** A page of the plugin by id: `changes`, `agent-TOPIC`, `change-ID[-rN]`, `commits-ID[-rN]`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
 export function diffPage(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
   if (page === "changes") return listPage();
   const agent = /^agent-(.+)$/.exec(page);
@@ -960,10 +999,10 @@ export function diffPage(page: string): { title: string; root: string; nodes: Re
     const c = find(change[1]);
     return c && changePage(c, change[2] ? Number(change[2]) : undefined);
   }
-  const list = /^commits-([a-z0-9]+)$/.exec(page);
+  const list = /^commits-([a-z0-9]+)(?:-r(\d+))?$/.exec(page);
   if (list) {
     const c = find(list[1]);
-    return c && commitsPage(c);
+    return c && commitsPage(c, list[2] ? Number(list[2]) : undefined);
   }
   const one = /^commit-([a-z0-9]+)-([0-9a-f]{12})$/.exec(page);
   if (one) {
@@ -1010,9 +1049,8 @@ export function diffAction(frame: J): J {
     return { ok: true };
   }
   if (on?.action === "more") {
-    const id = /^commits-([a-z0-9]+)$/.exec(page)?.[1];
-    if (!id) return { ok: false, message: "No such action" };
-    shownCommits.set(id, (shownCommits.get(id) ?? COMMITS_STEP) + COMMITS_STEP);
+    if (!/^commits-([a-z0-9]+)(?:-r\d+)?$/.test(page)) return { ok: false, message: "No such action" };
+    shownCommits.set(page, (shownCommits.get(page) ?? COMMITS_STEP) + COMMITS_STEP);
     diffHooks.changed();
     return { ok: true };
   }
@@ -1058,7 +1096,7 @@ function threadsOf(page: string): { c: Change; threads: Thread[] } | undefined {
   if (!c) return undefined;
   if (match[1] === "work") return { c, threads: c.work.threads };
   if (match[1] === "commit") {
-    const m = commitsOf(c).find((x) => sha12(x.sha) === match[3]);
+    const m = findCommit(c, match[3]);
     return m ? { c, threads: (m.threads ??= []) } : undefined;
   }
   return { c, threads: c.threads };
