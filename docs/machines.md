@@ -68,6 +68,7 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 | `[machines] prefix` | `"muxscope-"` | Prefix of container and volume names. |
 | `[machines] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
 | `[machines] checkouts` | `"~/projects"` | Where new and cloned container projects are made. |
+| `[machines] instructions` | `""` | Instructions every agent in your container projects and people's follows, as Claude's managed `CLAUDE.md` (read-only at `/etc/claude-code`). A change reaches each machine's next session, people's after `muxscope instance update`. A machine made before this setting existed needs `recreate` once. A person's Master gets none. |
 
 A name is typed as you like: capitals, spaces, and other characters fold into the
 machine's name, `a-z 0-9 _ . -`, lowercase, with one `-` for each run of anything else,

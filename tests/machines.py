@@ -273,6 +273,7 @@ image = "muxscope-test-machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
+instructions = "Pull before you start."
 
 [plugins.diff]
 
@@ -308,6 +309,15 @@ listen = "{relay_socket}"
         assert TOKEN not in environment
         assert run([*inside, 'sh', '-c', 'test -e "$CLAUDE_CONFIG_DIR/.credentials.json"'],
                    check=False).returncode != 0
+        # [machines] instructions: Claude's managed CLAUDE.md, read-only to agents.
+        managed = [*inside, 'cat', '/etc/claude-code/CLAUDE.md']
+        assert run(managed).stdout == 'Pull before you start.\n'
+        assert run([runtime, 'exec', '-u', 'agent', container, 'sh', '-c',
+                    'echo x > /etc/claude-code/CLAUDE.md'], check=False).returncode != 0
+        config.write_text(config.read_text().replace('Pull before you start.', 'Push when done.'))
+        wait(lambda: run(managed, check=False).stdout == 'Push when done.\n', 'the changed instructions',
+             timeout=60)
+        print('PASS instructions reach the machine read-only, and a change reaches it')
         # The clone's config is the container's: a host git that read it would touch MARKER.
         run([*inside, 'git', '-C', str(clone), 'config', 'core.fsmonitor', f'touch {marker}'])
         for hook in ('post-receive', 'pre-receive', 'post-update', 'reference-transaction', 'post-checkout'):
@@ -993,6 +1003,7 @@ image = "muxscope-test-machine"
 registry = ""
 prefix = "muxscope-test-{pid}-"
 memory = "1g"
+instructions = "Pull before you start."
 
 [people]
 memory = "1g"
@@ -1126,6 +1137,11 @@ listen = "{relay_socket}"
         mounts = run([runtime, 'exec', f'muxscope.{ana}.demo', 'ls', '/run/muxscope-claude']).stdout.split()
         assert 'claude.sock' in mounts, mounts
         print('PASS inside a machine: its own proxy socket only; no link, control, or other person\'s socket')
+        managed = run([runtime, 'exec', f'muxscope.{ana}.demo', 'cat', '/etc/claude-code/CLAUDE.md']).stdout
+        assert managed == 'Pull before you start.\n', managed
+        assert run([runtime, 'exec', f'muxscope.{ana}.master', 'test', '-e', '/etc/claude-code/CLAUDE.md'],
+                   check=False).returncode != 0, 'the Master got project instructions'
+        print('PASS the admin\'s instructions reach a person\'s project machine, not their Master')
 
         # Claude's requests count against the target they came on.
         def requests(target_id):

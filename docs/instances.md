@@ -44,7 +44,7 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
 - A config you own (`people/ana/config/muxscope/config.toml`): the next free app port
   from 8744 and a `public_url` on your tailnet host (this machine's, as the Tailscale
   plugin reports it, else your own app address's, or `--tailnet-host`), their machines' names
-  (`muxscope.ana.PROJECT`), limits, and image. `update` writes these tables again; any
+  (`muxscope.ana.PROJECT`), limits, image, and your `[machines] instructions`. `update` writes these tables again; any
   other table you add (their `[plugins.ntfy]`, say) stays.
 - Their Master: an agent in their `master` container project, alone there. Their apps
   show it as the Master's row only, never as a project, and it is not shared.

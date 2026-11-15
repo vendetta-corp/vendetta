@@ -33,6 +33,9 @@ pub const ATTACH_ENV: &str = "MUXSCOPE_ATTACH";
 pub const TMUX_NAME: &str = "muxscope";
 /// The image's user and its home, which the volumes mount under.
 pub const HOME: &str = "/home/agent";
+/// Where Claude reads its managed `CLAUDE.md`: `[machines] instructions`,
+/// mounted read-only, so no agent changes it.
+pub const INSTRUCTIONS_MOUNT: &str = "/etc/claude-code";
 pub const LABEL_MACHINE: &str = "dev.muxscope.machine";
 pub const LABEL_INSTANCE: &str = "dev.muxscope.instance";
 /// A person's machines also carry their name.
@@ -57,6 +60,9 @@ pub struct Settings {
     pub claude_proxy: ProxyMode,
     /// Where new and cloned container projects are made.
     pub checkouts: PathBuf,
+    /// What every agent in these machines reads first, as Claude's managed
+    /// `CLAUDE.md` (`/etc/claude-code`); empty for none.
+    pub instructions: String,
     /// The container projects, from the worker's state (`projects.json`),
     /// never the configuration.
     #[serde(skip)]
@@ -96,6 +102,7 @@ impl Default for Settings {
             prefix: "muxscope-".into(),
             claude_proxy: ProxyMode::Socket,
             checkouts: "~/projects".into(),
+            instructions: String::new(),
             projects: BTreeMap::new(),
         }
     }
@@ -283,6 +290,38 @@ impl Machine {
         })
     }
 
+    /// The folder mounted at `INSTRUCTIONS_MOUNT`.
+    pub fn instructions_dir(&self) -> PathBuf {
+        self.directory.join("instructions")
+    }
+
+    /// Writes `[machines] instructions` where the machine reads it, only when
+    /// it changed; empty removes it. Claude reads it at each session's start.
+    /// A person's Master's machine gets none: they are for project work.
+    pub fn write_instructions(&self, text: &str) -> Result<()> {
+        let dir = self.instructions_dir();
+        let file = dir.join("CLAUDE.md");
+        let master = crate::person::is_person() && self.name == crate::instances::setup::MASTER;
+        let text = if master { "" } else { text.trim() };
+        if text.is_empty() {
+            if file.exists() {
+                std::fs::remove_file(&file)
+                    .with_context(|| format!("Removing {}", file.display()))?;
+            }
+            std::fs::create_dir_all(&dir).with_context(|| format!("Making {}", dir.display()))?;
+            return Ok(());
+        }
+        let text = format!("{text}\n");
+        if std::fs::read_to_string(&file).is_ok_and(|current| current == text) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir).with_context(|| format!("Making {}", dir.display()))?;
+        let partial = dir.join(".CLAUDE.md.partial");
+        std::fs::write(&partial, &text)
+            .and_then(|()| std::fs::rename(&partial, &file))
+            .with_context(|| format!("Writing {}", file.display()))
+    }
+
     /// The host's last copy of the machine's history, for when it is stopped.
     pub fn history_cache(&self) -> PathBuf {
         self.directory.join("history.json")
@@ -414,6 +453,35 @@ mod tests {
         assert!(refuse_clone(state.join("machines/g/g/../g/src").to_str().unwrap()).is_err());
         assert!(refuse_clone(state.to_str().unwrap()).is_ok());
         assert!(refuse_clone("/tmp").is_ok());
+    }
+
+    #[test]
+    fn instructions_are_written_only_when_changed_and_removed_when_empty() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.projects.insert(
+            "groceries".into(),
+            Project {
+                repo: "/home/me/projects/groceries".into(),
+                memory: None,
+            },
+        );
+        let machine = Machine::new(&settings, "groceries", folder.path()).unwrap();
+        let file = machine.instructions_dir().join("CLAUDE.md");
+        machine.write_instructions("  Pull first.\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Pull first.\n");
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        machine.write_instructions("Pull first.").unwrap();
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            written
+        );
+        machine.write_instructions("").unwrap();
+        assert!(!file.exists());
+        assert!(
+            machine.instructions_dir().is_dir(),
+            "the mount's source stays"
+        );
     }
 
     #[test]

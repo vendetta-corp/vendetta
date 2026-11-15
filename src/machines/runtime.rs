@@ -369,6 +369,11 @@ impl Runtime {
             format!("--volume={}:{HOME}/.local/share", machine.tools_volume),
             format!("--volume={clone}:{clone}"),
             format!("--volume={inbox}:{inbox}:ro"),
+            format!(
+                "--volume={}:{}:ro",
+                machine.instructions_dir().display(),
+                super::INSTRUCTIONS_MOUNT
+            ),
             format!("--workdir={clone}"),
             format!("--env=MUXSCOPE_PROJECT_DIR={clone}"),
             format!("--env={}={}", super::INSIDE_ENV, machine.name),
@@ -626,6 +631,7 @@ mod tests {
                 "--volume=muxscope-groceries-tools:/home/agent/.local/share",
                 "--volume=/state/machines/groceries/groceries:/state/machines/groceries/groceries",
                 "--volume=/state/machines/groceries/inbox:/state/machines/groceries/inbox:ro",
+                "--volume=/state/machines/groceries/instructions:/etc/claude-code:ro",
                 "--workdir=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_PROJECT_DIR=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_MACHINE=groceries",
