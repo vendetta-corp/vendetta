@@ -38,6 +38,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'muxscope', key: 'skills' }),
       set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'skills' }, value, { ifVersion: version }),
     },
+    loop: {
+      get: () => $.state.get({ plugin: 'muxscope', key: 'loop' }),
+      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'loop' }, value, { ifVersion: version }),
+    },
   };
 }
 

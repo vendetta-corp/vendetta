@@ -420,6 +420,12 @@ before = ["release"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_idle_reload.py"
+paths = ["integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "integrations/claude/hooks/host.js", "src/claude_bridge.rs", "tests/claude_idle_reload.py"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_upgrade.py"
 paths = ["src/claude_bridge.rs", "src/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
 before = ["release"]

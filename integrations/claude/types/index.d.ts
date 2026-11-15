@@ -4,6 +4,7 @@ declare module 'claude-code' {
       held: { id: string; text: string }[];
       titled: string;
       skills: { name: string; description: string }[];
+      loop: { session: string; root: string; state: 'idle' | 'running'; turns: number };
     }
   }
 }

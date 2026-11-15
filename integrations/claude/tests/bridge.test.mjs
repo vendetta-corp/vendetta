@@ -1591,3 +1591,59 @@ test('a reminder names the shared skills that came, changed, or went, and nothin
   assert.match(text, /No longer available:\n- shared:gone/);
   assert.doesNotMatch(text, /shared:notes/);
 });
+
+test('a reloaded Mod takes up the idle loop the one before it kept, in the same process, with nothing since', async () => {
+  const kept = { value: undefined, version: 0 };
+  let turns = 3;
+  const api = {
+    session: { turns: async () => turns },
+    loop: {
+      get: async () => ({ value: kept.value, version: kept.version }),
+      set: async (value, version) => {
+        if (version !== kept.version) return { isSet: false };
+        kept.value = value; kept.version++; return { isSet: true };
+      },
+    },
+  };
+  const instance = (root = '42:100') => {
+    const bridge = new NativeBridge();
+    bridge.session = 'session'; bridge.root = root;
+    return bridge;
+  };
+  // The first instance settles idle, and keeps it.
+  const before = instance(); before.state = 'idle';
+  await before.rememberLoop(api);
+  assert.deepEqual(kept.value, { session: 'session', root: '42:100', state: 'idle', turns: 3 });
+  // Kept once per change, not every heartbeat.
+  const version = kept.version;
+  await before.rememberLoop(api);
+  assert.equal(kept.version, version);
+  // The next instance in the same process, untouched, reads idle at once.
+  const after = instance();
+  assert.equal(after.state, 'unknown');
+  await after.restoreLoop(api);
+  assert.equal(after.state, 'idle');
+  // Never another process (a startup or a resume), a turn since, or anything already under way.
+  const cases = [
+    ['another process', b => { b.root = '43:200'; }],
+    ['a turn since', () => { turns = 4; }],
+    ['activity since', b => { b.activity = 1; }],
+    ['a tool in flight', b => { b.tools.set('t', { tool: 'Bash' }); }],
+    ['suspended', b => { b.suspended = true; }],
+    ['a prompt going in', b => { b.pending = { id: 'x' }; }],
+  ];
+  for (const [what, change] of cases) {
+    turns = 3;
+    const bridge = instance();
+    change(bridge);
+    await bridge.restoreLoop(api);
+    assert.equal(bridge.state, 'unknown', what);
+  }
+  // A running loop kept is not idle.
+  turns = 3;
+  const running = instance(); running.state = 'running'; running.currentTurn = 't';
+  await running.rememberLoop(api);
+  const next = instance();
+  await next.restoreLoop(api);
+  assert.equal(next.state, 'unknown');
+});
