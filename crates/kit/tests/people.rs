@@ -90,11 +90,6 @@ fn providers_read_as_on_ios() {
             strs(&case["buttons"]),
             "{p}"
         );
-        assert_eq!(
-            providers::switch_on(&actions, status),
-            case["switch_on"].as_bool(),
-            "{p}"
-        );
     }
     for case in cases["entries"].as_array().unwrap() {
         let e = &case["entry"];

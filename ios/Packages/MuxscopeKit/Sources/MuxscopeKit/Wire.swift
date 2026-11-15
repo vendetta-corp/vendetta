@@ -1104,34 +1104,6 @@ public struct WireProviderState: Codable, Equatable, Sendable {
 	}
 }
 
-/// What a person is given by the admin, or connected, as People shows it
-/// (docs/app-protocol.md, "People"). Clients skip actions they do not know,
-/// and show an unknown status as its `detail`.
-public struct WireProvider: Codable, Equatable, Sendable {
-	public let id: String
-	public let name: String
-	public let description: String?
-	public let icon: WireProviderIcon
-	/// `own`: this person connects it; `admin`: the admin gives it.
-	public let origin: String
-	public let state: WireProviderState
-	/// What a device may do now: `share`, `unshare`, or ones a newer client knows.
-	public let actions: [String]
-	/// Turning it off (`unshare`) asks first, with this sentence.
-	public let confirm_off: String?
-
-	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], confirm_off: String?) {
-		self.id = id
-		self.name = name
-		self.description = description
-		self.icon = icon
-		self.origin = origin
-		self.state = state
-		self.actions = actions
-		self.confirm_off = confirm_off
-	}
-}
-
 /// One item of a `new_project` source, from its `ui_action` reply.
 public struct WireProviderItem: Codable, Equatable, Sendable {
 	public let id: String

@@ -375,27 +375,12 @@ pub fn provider_status_line(
     providers::status_line(status, account.as_deref(), detail.as_deref())
 }
 
-#[wasm_bindgen(js_name = providerPersonLine)]
-pub fn provider_person_line(
-    name: &str,
-    status: &str,
-    account: Option<String>,
-    detail: Option<String>,
-) -> String {
-    providers::person_line(name, status, account.as_deref(), detail.as_deref())
-}
-
 #[wasm_bindgen(js_name = providerButtons)]
 pub fn provider_buttons(origin: &str, actions: Vec<String>, showing_flow: bool) -> Vec<String> {
     providers::buttons(origin, &strs(&actions), showing_flow)
         .into_iter()
         .map(str::to_owned)
         .collect()
-}
-
-#[wasm_bindgen(js_name = providerSwitchOn)]
-pub fn provider_switch_on(actions: Vec<String>, status: &str) -> Option<bool> {
-    providers::switch_on(&strs(&actions), status)
 }
 
 /// `[kind, code, url, label, placeholder, help_url]`, empty strings for none.

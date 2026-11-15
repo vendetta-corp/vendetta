@@ -786,19 +786,9 @@ RustBuffer uniffi_muxscope_kit_fn_func_provider_expiry(RustBuffer expires_ms, do
 RustBuffer uniffi_muxscope_kit_fn_func_provider_flow(RustBuffer flow, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_PERSON_LINE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_PERSON_LINE
-RustBuffer uniffi_muxscope_kit_fn_func_provider_person_line(RustBuffer name, RustBuffer status, RustBuffer account, RustBuffer detail, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_STATUS_LINE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_STATUS_LINE
 RustBuffer uniffi_muxscope_kit_fn_func_provider_status_line(RustBuffer status, RustBuffer account, RustBuffer detail, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_SWITCH_ON
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_SWITCH_ON
-RustBuffer uniffi_muxscope_kit_fn_func_provider_switch_on(RustBuffer actions, RustBuffer status, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SCHEDULE_RUN_LABEL
@@ -1919,21 +1909,9 @@ uint16_t uniffi_muxscope_kit_checksum_func_provider_flow(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_PERSON_LINE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_PERSON_LINE
-uint16_t uniffi_muxscope_kit_checksum_func_provider_person_line(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_STATUS_LINE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_STATUS_LINE
 uint16_t uniffi_muxscope_kit_checksum_func_provider_status_line(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_SWITCH_ON
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_SWITCH_ON
-uint16_t uniffi_muxscope_kit_checksum_func_provider_switch_on(void
     
 );
 #endif

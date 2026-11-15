@@ -976,27 +976,6 @@ pub struct Instance {
     pub address: Option<InstanceAddress>,
 }
 
-/// What a person is given by the admin, or connected, as People shows it
-/// (docs/app-protocol.md, "People"). Clients skip actions they do not know,
-/// and show an unknown status as its `detail`.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Provider {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    pub icon: ProviderIcon,
-    /// `own`: this person connects it; `admin`: the admin gives it.
-    pub origin: String,
-    pub state: ProviderState,
-    /// What a device may do now: `share`, `unshare`, or ones a newer client knows.
-    pub actions: Vec<String>,
-    /// Turning it off (`unshare`) asks first, with this sentence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirm_off: Option<String>,
-}
-
 /// A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,
 /// `sparkles`, `server`, `person`, `box`; any other is drawn as `box`), or a
 /// small PNG or SVG data URL.

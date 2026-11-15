@@ -480,9 +480,9 @@ pub(crate) fn share_capability(name: &str, capability: &str, on: bool) -> Result
     ];
     let mut job = jobs::begin(Kind::InstanceUpdate, None, &name, &UPDATE_STEPS)?;
     let title = format!(
-        "Turn {} {} for {display}",
-        if on { "on" } else { "off" },
-        capability.shown().0
+        "Turning {} {} for {display}",
+        capability.shown().0,
+        if on { "on" } else { "off" }
     );
     jobs::update(&job.id, |job| job.title = Some(title.clone()));
     job.title = Some(title);

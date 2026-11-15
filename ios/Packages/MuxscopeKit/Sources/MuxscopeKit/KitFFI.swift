@@ -9023,30 +9023,12 @@ public func providerFlow(flow: KitFlow) -> KitFlow  {
     )
 })
 }
-public func providerPersonLine(name: String, status: String, account: String?, detail: String?) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_person_line(
-        FfiConverterString.lower(name),
-        FfiConverterString.lower(status),
-        FfiConverterOptionString.lower(account),
-        FfiConverterOptionString.lower(detail),$0
-    )
-})
-}
 public func providerStatusLine(status: String, account: String?, detail: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_provider_status_line(
         FfiConverterString.lower(status),
         FfiConverterOptionString.lower(account),
         FfiConverterOptionString.lower(detail),$0
-    )
-})
-}
-public func providerSwitchOn(actions: [String], status: String) -> Bool?  {
-    return try!  FfiConverterOptionBool.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_switch_on(
-        FfiConverterSequenceString.lower(actions),
-        FfiConverterString.lower(status),$0
     )
 })
 }
@@ -9956,13 +9938,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_provider_flow() != 40271) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_muxscope_kit_checksum_func_provider_person_line() != 13857) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_muxscope_kit_checksum_func_provider_status_line() != 10169) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_provider_switch_on() != 39519) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_schedule_run_label() != 32748) {

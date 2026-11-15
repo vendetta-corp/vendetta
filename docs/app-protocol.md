@@ -789,7 +789,7 @@ linked again): read the container projects shown again.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
 steps, labels, step_label, state, error?, started_ms, ended_ms?, title?, pairing?}]`: show
-`title` ("Turn on Claude for Ana") in place of the kind's words when present, each
+`title` ("Turning Claude on for Ana") in place of the kind's words when present, each
 step by its `labels` entry (the words for that step in this kind of job) and the current
 one by `step_label` ("Starting" before the first), the failing one's
 `error`, and offer Retry, the same request again. A job with no `instance` acts on the

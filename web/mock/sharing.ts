@@ -897,7 +897,7 @@ export function createSharing(d: SharingDeps) {
         return { ok: false, message: `${instance.name} is not a person Muxscope added` };
       }
       Object.assign(capability, { on: args.on, applied: false });
-      const title = `Turn ${args.on ? "on" : "off"} ${GIVEN[capability.name].name} for ${instance.display_name}`;
+      const title = `Turning ${GIVEN[capability.name].name} ${args.on ? "on" : "off"} for ${instance.display_name}`;
       startJob("instance_update", undefined, instance.name, UPDATE_STEPS, () => Object.assign(capability, { applied: true }), title);
       return { ok: true };
     },

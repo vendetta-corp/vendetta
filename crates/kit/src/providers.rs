@@ -80,15 +80,6 @@ pub fn buttons<'a>(origin: &str, actions: &[&'a str], showing_flow: bool) -> Vec
         .collect()
 }
 
-/// A switch the admin turns for a person: present when its actions say
-/// `share` or `unshare`; on while it is `shared`.
-pub fn switch_on(actions: &[&str], status: &str) -> Option<bool> {
-    actions
-        .iter()
-        .any(|a| *a == "share" || *a == "unshare")
-        .then_some(status == "shared")
-}
-
 /// Only web addresses are opened: a provider's data names no other scheme.
 pub fn web_url(text: &str) -> Option<&str> {
     let (scheme, rest) = text.split_once("://")?;

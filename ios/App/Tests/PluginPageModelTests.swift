@@ -344,7 +344,7 @@ extension AppModelTests {
         _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["busy"] == true }
         _ = await wait { model.jobs.all.contains { $0.kind == .instanceUpdate && $0.target == "ana" } }
         let job = try XCTUnwrap(model.jobs.all.first { $0.kind == .instanceUpdate && $0.target == "ana" })
-        XCTAssertEqual(model.jobs.title(job), "Turn off Master for Ana")
+        XCTAssertEqual(model.jobs.title(job), "Turning Master off for Ana")
         _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["value"] == false }
         XCTAssertFalse(model.uiPages[key]?.data?.nodes["master"]?["busy"] == true, "not busy once the job ended")
         model.closeUiPage("muxscope", "people-ana")
