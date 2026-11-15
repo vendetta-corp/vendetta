@@ -695,6 +695,8 @@ final class VideoCache {
     let cap: Int64
     private let fetch: Fetch
     private var downloads: [String: Task<URL?, Never>] = [:]
+    /// Which download of a blob is current, so a finished one forgets only itself.
+    private var downloadTokens: [String: UUID] = [:]
     /// Downloads begun, by blob: tests read it.
     private(set) var fetches: [String: Int] = [:]
     /// Copies open in a player, by blob, with how many: never evicted.
@@ -821,7 +823,7 @@ final class VideoCache {
         let target = target(blob)
         let part = part(blob)
         let generation = generation
-        let task = Task { [weak self] () -> URL? in
+        let work: @MainActor () async -> URL? = { [weak self] in
             guard let self else { return nil }
             var url = url
             var failures = 0
@@ -863,11 +865,19 @@ final class VideoCache {
             self.trim(keeping: blob.id)
             return target
         }
-        downloads[blob.id] = task
-        Task { [weak self] in
-            _ = await task.value
-            self?.downloads[blob.id] = nil
+        // Forgotten before anyone awaiting it hears how it ended, so a keep right after a failed
+        // one starts afresh; the token spares a newer download of the same blob.
+        let token = UUID()
+        let task = Task { [weak self] () -> URL? in
+            let kept = await work()
+            if self?.downloadTokens[blob.id] == token {
+                self?.downloads[blob.id] = nil
+                self?.downloadTokens[blob.id] = nil
+            }
+            return kept
         }
+        downloads[blob.id] = task
+        downloadTokens[blob.id] = token
         return task
     }
 
