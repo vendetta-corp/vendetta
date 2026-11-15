@@ -186,6 +186,10 @@ struct Composer: View {
             // A kept draft may already name someone.
             if text.contains("@") { askPeople() }
         }
+        // A chat opened before its state arrived learns only then that it is shared.
+        .onChange(of: model.isSharedChat(topic)) { _, shared in
+            if shared && text.contains("@") { askPeople() }
+        }
         .onChange(of: attachments) { _, attachments in model.setDraftAttachments(attachments, for: topic) }
         .editsPhotos($attachments, editing: $editing)
         .onChange(of: text) { _, text in
