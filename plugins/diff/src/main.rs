@@ -22,6 +22,7 @@ mod diff;
 mod git;
 mod pages;
 mod store;
+mod work;
 
 use pages::{Context as PageContext, Rendered, Who};
 use store::{Change, CommentState, State, Store};
