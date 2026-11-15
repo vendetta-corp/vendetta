@@ -156,6 +156,12 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
         git(project, 'checkout', '-q', '-b', 'retry')
         commit(project, 'app.rs', 'fn main() {\n    let tries = 3;\n    run(tries);\n}\n', 'Retry three times')
         commit(project, 'Cargo.lock', 'version = 4\n' * 30, 'Lock')
+        # More files than a view's first diffs: with views, the last load lazily.
+        (project / 'many').mkdir()
+        for n in range(45):
+            (project / 'many' / f'f{n:02}.txt').write_text(f'many line {n}\n')
+        git(project, 'add', 'many')
+        git(project, 'commit', '-q', '-m', 'Many files')
 
         agent_script = temp / 'agent.py'
         agent_script.write_text(AGENT)
@@ -242,11 +248,21 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
                 break
             key('Down')
         key('Enter')
-        wait_for(lambda: 'app.rs' in screen() and 'let tries = 3;' in screen() and 'Lockfile' in screen(),
-                 'the change did not draw its files')
+        wait_for(lambda: 'Retry the run' in screen() and '3 commits' in screen() and 'many/' in screen(),
+                 'the change did not draw its commits and tree')
+        show('change-top')
+        # ] goes from file to file; the lockfile starts folded, app.rs shows its lines.
+        for _ in range(60):
+            if 'Cargo.lock' in selected():
+                break
+            key(']')
+        assert '▸ A Cargo.lock  Lockfile' in selected(), screen()
+        assert 'version = 4' not in screen(), 'the lockfile starts folded\n' + screen()
+        key(']')
+        assert 'app.rs' in selected(), screen()
+        wait_for(lambda: 'let tries = 3;' in screen(), 'app.rs did not show its lines')
         shown = screen()
-        assert '▸ M Cargo.lock' in shown or '▸ A Cargo.lock' in shown, shown
-        assert 'version = 4' not in shown, 'the lockfile starts folded\n' + shown
+        assert shown.splitlines()[1].lstrip('▌ ').startswith('▾ M app.rs'), 'the file came on top\n' + shown
         added = next(line for line in shown.splitlines() if 'let tries = 3;' in line)
         assert added.split('let tries')[0].split() == ['2', '+'], added
         show('change')
@@ -254,6 +270,10 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
 
         # m on a line, then m again, writes its note.
         key('Home')
+        for _ in range(60):
+            if 'app.rs' in selected():
+                break
+            key(']')
         for _ in range(30):
             if 'let tries = 3;' in selected():
                 break
@@ -296,6 +316,45 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
         assert '· app.rs", new 2' in got and '+     let tries = 3;' in got, got
         assert 'M send' not in screen(), 'the sent marks left the page'
         print('PASS M sends the marks with a message; the agent gets the block the apps send')
+
+        # The change's views, when the plugin has them: Commits and one commit,
+        # Uncommitted, and a file past the first diffs loading as it opens.
+        if 'Views' in screen():
+            key('Home')
+            for _ in range(60):
+                if 'many/f44.txt' in selected():
+                    break
+                key(']')
+            assert 'many/f44.txt' in selected(), screen()
+            key('Enter')
+            wait_for(lambda: 'many line 44' in screen(), 'a lazy file did not load as it opened')
+            show('lazy-file')
+            key('Home')  # The first option that opens a view: Commits.
+            key('Enter')
+            wait_for(lambda: 'Retry three times' in screen() and 'Many files' in screen()
+                     and 'let tries' not in screen(), 'the Commits view did not open')
+            show('commits')
+            for _ in range(10):
+                if 'Retry three times' in selected():
+                    break
+                key('Down')
+            key('Enter')
+            wait_for(lambda: 'let tries = 3;' in screen() and 'Cargo.lock' not in screen(),
+                     'a commit did not open its own diff')
+            key('Escape')
+            key('Escape')
+            wait_for(lambda: 'Views' in screen() and 'Lockfile' in screen(), 'Esc did not come back to the change')
+            (project / 'app.rs').write_text('fn main() {\n    let tries = 4;\n    run(tries);\n}\n')
+            key('Home')
+            key('Right')  # Uncommitted.
+            key('Enter')
+            wait_for(lambda: 'let tries = 4;' in screen(), 'the Uncommitted view did not show the work tree')
+            show('uncommitted')
+            key('Escape')
+            wait_for(lambda: 'Lockfile' in screen(), 'Esc did not come back from Uncommitted')
+            print('PASS the views: Commits and a commit, Uncommitted, and a lazy file loading as it opens')
+        else:
+            print('SKIP the views: this diff plugin has no Commits or Uncommitted yet')
 
         # Esc goes back through the pages opened, then leaves.
         key('Escape')
