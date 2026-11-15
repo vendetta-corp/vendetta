@@ -12,6 +12,7 @@ public enum RequestRetry {
         "task": ["list"],
         "people": ["list", "instances"],
         "shares": ["list"],
+        "notes": ["people"],
         "projects": ["list"],
         "jobs": ["list"],
         "page": ["open", "load"],

@@ -205,7 +205,7 @@ extension ChatState {
             // A page's saved state, or a pin; `data` is absent when nothing was saved.
             return result(value: frame["data"])
         case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
-            "jobs_result", "claude_login_result":
+            "jobs_result", "claude_login_result", "notes_result":
             return result(value: frame["value"], uncertain: frame["uncertain"].bool == true)
         case "jobs": return [.jobs(Jobs(json: frame))]
         case "shares": return [.shares(WireShares(json: frame))]
@@ -289,7 +289,7 @@ extension Message {
             refs: refs.flatMap(encoded), origin: origin.flatMap(encoded),
             marks: marks.map { JSON.array($0.map(\.json)).serialized() }, marked: marked.map { $0.map(\.kit) },
             spoken: spoken.map { JSON.array($0.map(\.wire)).serialized() }, pageMarks: pageMarks.flatMap(encoded),
-            mentions: mentions.flatMap(encoded),
+            mentions: mentions.flatMap(encoded), note: note.flatMap(encoded),
             rev: rev ?? 0)
     }
 }
@@ -490,6 +490,7 @@ struct Pack {
         message.spoken = decoded(ostr(), as: [WireSpoken].self).map { $0.map(Spoken.init(wire:)) }
         message.pageMarks = decoded(ostr(), as: [WirePageMarkShown].self).flatMap { $0.isEmpty ? nil : $0 }
         message.mentions = decoded(ostr())
+        message.note = decoded(ostr())
         let rev = u64()
         message.rev = rev == 0 ? nil : rev
         message.isOwn = bool()
