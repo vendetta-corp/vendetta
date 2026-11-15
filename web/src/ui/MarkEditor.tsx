@@ -220,9 +220,12 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
       const frame = 1 / Math.max(fps, 1);
       for (let attempt = 0; attempt <= 3; attempt++) {
         const t = Math.max(0, at - attempt * frame);
-        if (!(await seekExact(el, t)) || token !== reading.current) continue;
+        const sought = await seekExact(el, t);
+        // A later read took over: this one stops, rather than seek the shared element to earlier frames.
+        if (token !== reading.current) return;
+        if (!sought) continue;
         const image = still(el);
-        if (!image || token !== reading.current) continue;
+        if (!image) continue;
         setFrameProblem(undefined);
         const shown = Math.round(t * 1000);
         // A frame read just before the one asked is where the editor stands.
