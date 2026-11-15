@@ -3382,7 +3382,7 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 
 /**
  * A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
- * `origin`, `marks`, `spoken`, and `mentions` as their JSON.
+ * `origin`, `marks`, `spoken`, `page_marks`, and `mentions` as their JSON.
  */
 public struct KitMessage {
     public var id: String
@@ -3425,12 +3425,13 @@ public struct KitMessage {
     public var marks: String?
     public var marked: [KitBlob]?
     public var spoken: String?
+    public var pageMarks: String?
     public var mentions: String?
     public var rev: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, mentions: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3471,6 +3472,7 @@ public struct KitMessage {
         self.marks = marks
         self.marked = marked
         self.spoken = spoken
+        self.pageMarks = pageMarks
         self.mentions = mentions
         self.rev = rev
     }
@@ -3603,6 +3605,9 @@ extension KitMessage: Equatable, Hashable {
         if lhs.spoken != rhs.spoken {
             return false
         }
+        if lhs.pageMarks != rhs.pageMarks {
+            return false
+        }
         if lhs.mentions != rhs.mentions {
             return false
         }
@@ -3653,6 +3658,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(marks)
         hasher.combine(marked)
         hasher.combine(spoken)
+        hasher.combine(pageMarks)
         hasher.combine(mentions)
         hasher.combine(rev)
     }
@@ -3707,6 +3713,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 marks: FfiConverterOptionString.read(from: &buf), 
                 marked: FfiConverterOptionSequenceTypeKitBlob.read(from: &buf), 
                 spoken: FfiConverterOptionString.read(from: &buf), 
+                pageMarks: FfiConverterOptionString.read(from: &buf), 
                 mentions: FfiConverterOptionString.read(from: &buf), 
                 rev: FfiConverterUInt64.read(from: &buf)
         )
@@ -3753,6 +3760,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.marks, into: &buf)
         FfiConverterOptionSequenceTypeKitBlob.write(value.marked, into: &buf)
         FfiConverterOptionString.write(value.spoken, into: &buf)
+        FfiConverterOptionString.write(value.pageMarks, into: &buf)
         FfiConverterOptionString.write(value.mentions, into: &buf)
         FfiConverterUInt64.write(value.rev, into: &buf)
     }

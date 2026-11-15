@@ -74,7 +74,7 @@ pub struct KitTimer {
 }
 
 /// A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
-/// `origin`, `marks`, `spoken`, and `mentions` as their JSON.
+/// `origin`, `marks`, `spoken`, `page_marks`, and `mentions` as their JSON.
 #[derive(uniffi::Record)]
 pub struct KitMessage {
     pub id: String,
@@ -117,6 +117,7 @@ pub struct KitMessage {
     pub marks: Option<String>,
     pub marked: Option<Vec<KitBlob>>,
     pub spoken: Option<String>,
+    pub page_marks: Option<String>,
     pub mentions: Option<String>,
     pub rev: u64,
 }
@@ -125,7 +126,7 @@ pub struct KitMessage {
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
 /// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
-/// `marks`, `spoken`, and `mentions` as their JSON. After `rev`, what the kit works
+/// `marks`, `spoken`, `page_marks`, and `mentions` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
 /// `may_be_spoken`, and `is_thinking` and `step` (a shown response's).
 /// MuxscopeKit's `Pack` reads it.
@@ -252,6 +253,7 @@ impl Pack {
         self.json(m.marks.as_ref());
         self.opt(m.marked.as_ref(), |p, list| p.list(list, |p, b| p.blob(b)));
         self.json(m.spoken.as_ref());
+        self.json(m.page_marks.as_ref());
         self.json(m.mentions.as_ref());
         self.0.extend_from_slice(&m.rev.to_le_bytes());
         // What the kit works out of it.
@@ -992,8 +994,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
             .marked
             .map(|list| list.into_iter().map(wire_blob).collect()),
         spoken: parsed(&m.spoken),
-        // The app does not draw page marks yet.
-        page_marks: None,
+        page_marks: parsed(&m.page_marks),
         mentions: parsed(&m.mentions),
         id: m.id,
         topic: m.topic,
@@ -1029,5 +1030,34 @@ impl ChatEngine {
             chat.upsert_all(messages);
             report(chat, vec![], false)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A message's page marks reach the app in the pack, as their JSON, after `spoken`.
+    #[test]
+    fn page_marks_travel_in_the_pack() {
+        let engine = ChatEngine::new();
+        let frame = json(&serde_json::json!({"type": "message", "seq": 1, "message": {
+            "id": "1793959200123", "topic": "42", "from": "owner", "ts": 1, "kind": "text", "text": "A few things.",
+            "format": "plain", "page_marks": [
+                {"number": 1, "plugin": "diff", "page": "change-c7f3a", "item": "change c7f3a · src/auth.rs",
+                 "where": "new 42 to new 44", "note": "Read this from the config"},
+                {"number": 2, "plugin": "diff", "page": "change-c7f3a", "item": "change c7f3a · src/auth.rs",
+                 "note": "Split this file"}]}}));
+        let report = engine.apply(frame);
+        let packed: Vec<u8> = report.chats.iter().flat_map(|c| c.changed.clone()).collect();
+        let text = String::from_utf8_lossy(&packed);
+        let start = text.find("[{\"number\":1,\"plugin\"").expect("page marks packed");
+        let shown: Vec<wire::PageMarkShown> = serde_json::from_str(&text[start..start + text[start..].find("}]").unwrap() + 2]).unwrap();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].r#where.as_deref(), Some("new 42 to new 44"));
+        assert_eq!(shown[1].r#where, None);
+        // And back from the app, as an upsert carries them.
+        let back: Option<Vec<wire::PageMarkShown>> = parsed(&Some(json(&shown)));
+        assert_eq!(back.as_deref(), Some(&shown[..]));
     }
 }
