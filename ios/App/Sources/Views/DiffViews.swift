@@ -1,5 +1,6 @@
 import MuxscopeKit
 import SwiftUI
+import UIKit
 
 // Plugin page elements for code changes (docs/dev/plugin-ui-diffs.md), drawn
 // as a document that scrolls: the views' segmented control, a file tree, files
@@ -272,6 +273,8 @@ struct UiDocumentView: View {
     var split: Bool
     @State private var doc: DiffDocument
 
+    static let noteBox = "page-note-box"
+
     init(scope: UiScope, split: Bool) {
         self.scope = scope
         self.split = split
@@ -305,6 +308,11 @@ struct UiDocumentView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+            // The note box, with its buttons, above the keyboard once it shows.
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                guard doc.editing != nil else { return }
+                withAnimation(.snappy) { proxy.scrollTo(Self.noteBox, anchor: .bottom) }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if marks, !drafts.marks.isEmpty {
@@ -1025,6 +1033,13 @@ private struct NoteComposer: View {
                         .padding(.vertical, 8)
                         .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
                         .focused($focused)
+                        // Return adds the mark, as the button does; a note is one paragraph.
+                        .submitLabel(.done)
+                        .onChange(of: doc.note) { _, note in
+                            guard note.contains("\n") else { return }
+                            doc.note = note.replacingOccurrences(of: "\n", with: " ")
+                            if !doc.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { doc.save(model: model) }
+                        }
                         .accessibilityIdentifier("page-note-field")
                     HStack(spacing: 12) {
                         if let id = place.id {
@@ -1048,6 +1063,7 @@ private struct NoteComposer: View {
             .onAppear { focused = true }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("page-note")
+            .id(UiDocumentView.noteBox)
         }
     }
 }
