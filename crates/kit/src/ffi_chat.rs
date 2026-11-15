@@ -4,6 +4,7 @@
 //! (a plan, a question, marks) travel as wire JSON, decoded only for those.
 use crate::chat::{self, Chat, ChatChange, Effect};
 use crate::models::{Message, Picture, Topic};
+use crate::rows;
 use muxscope_app_wire as wire;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -126,7 +127,8 @@ pub struct KitMessage {
 /// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
 /// `marks`, `spoken`, and `mentions` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
-/// `may_be_spoken`, and, for a running turn's, the last two of each message
+/// `may_be_spoken`, `is_thinking` and `step` (a shown response's), and, for a
+/// running turn's, `is_status` and `may_be_spoken` of each message
 /// `displayed` shows of it. MuxscopeKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
@@ -259,6 +261,8 @@ impl Pack {
         self.ostr(m.resend_text().as_deref());
         self.bool(m.is_status());
         self.bool(m.may_be_spoken());
+        self.bool(m.is_thinking);
+        self.bool(m.step);
         let parts = m.responses.as_ref().is_some_and(|list| !list.is_empty());
         self.opt(parts.then(|| m.shown_facts()), |p, list| {
             p.list(&list, |p, part| {
@@ -792,6 +796,118 @@ impl ChatEngine {
     /// running turn's response's `id~index`.
     pub fn spoken_text(&self, topic: Option<String>, id: String, tool_calls: bool) -> String {
         self.with(|chat| chat.spoken_text(topic.as_deref(), &id, tool_calls))
+    }
+}
+
+/// How the chat shows its messages, for `ChatEngine::rows`.
+#[derive(uniffi::Record)]
+pub struct KitRowsOptions {
+    pub rows: u32,
+    pub show_thinking: bool,
+    pub show_tool_calls: bool,
+    pub fold_responses: bool,
+    pub running: bool,
+}
+
+impl From<KitRowsOptions> for rows::RowsOptions {
+    fn from(o: KitRowsOptions) -> Self {
+        rows::RowsOptions {
+            rows: o.rows as usize,
+            show_thinking: o.show_thinking,
+            show_tool_calls: o.show_tool_calls,
+            fold_responses: o.fold_responses,
+            running: o.running,
+        }
+    }
+}
+
+/// A row: one shown message, or a folded run of them, by index.
+#[derive(uniffi::Record)]
+pub struct KitRow {
+    pub folded: bool,
+    pub id: String,
+    pub messages: Vec<u32>,
+}
+
+/// A question thread; its messages packed.
+#[derive(uniffi::Record)]
+pub struct KitQuestionThread {
+    pub id: String,
+    pub menus: Vec<u8>,
+    pub replies: Vec<u8>,
+    /// `answered`, `cancelled`, or `resolved`.
+    pub ending: String,
+    pub receipt: Option<Vec<u8>>,
+}
+
+/// What a chat draws (`rows::ChatRows`); messages packed.
+#[derive(uniffi::Record)]
+pub struct KitChatRows {
+    pub start: u32,
+    pub earlier: bool,
+    pub shown: Vec<u8>,
+    pub rows: Vec<KitRow>,
+    pub status: Option<Vec<u8>>,
+    pub threads: Vec<KitQuestionThread>,
+    pub interrupted: Vec<String>,
+    pub working: Option<u32>,
+}
+
+fn kit_rows(drawn: rows::ChatRows) -> KitChatRows {
+    KitChatRows {
+        start: drawn.start as u32,
+        earlier: drawn.earlier,
+        shown: pack(&drawn.shown),
+        rows: drawn
+            .rows
+            .into_iter()
+            .map(|r| KitRow {
+                folded: r.folded,
+                id: r.id,
+                messages: r.messages.into_iter().map(|i| i as u32).collect(),
+            })
+            .collect(),
+        status: drawn.status.as_ref().map(|m| pack([m])),
+        threads: drawn
+            .threads
+            .iter()
+            .map(|t| KitQuestionThread {
+                id: t.id.clone(),
+                menus: pack(t.menus()),
+                replies: pack(t.replies()),
+                ending: name(&t.ending),
+                receipt: t.receipt.as_ref().map(|m| pack([m])),
+            })
+            .collect(),
+        interrupted: drawn.interrupted,
+        working: drawn.working.map(|i| i as u32),
+    }
+}
+
+#[uniffi::export]
+impl ChatEngine {
+    /// What a chat draws of its messages: the window of its newest
+    /// `options.rows` rows, as `rows::chat_rows` works it out.
+    pub fn rows(&self, topic: Option<String>, options: KitRowsOptions) -> KitChatRows {
+        let options = options.into();
+        self.with(|chat| {
+            kit_rows(rows::chat_rows(
+                chat.list(&chat::key(topic.as_deref())),
+                &options,
+            ))
+        })
+    }
+
+    /// How many rows a chat's messages from `from` on draw.
+    pub fn row_count(&self, topic: Option<String>, from: u32, options: KitRowsOptions) -> u32 {
+        let options = options.into();
+        self.with(|chat| {
+            rows::row_count(
+                chat.list(&chat::key(topic.as_deref())),
+                from as usize,
+                &options,
+            ) as u32
+        })
     }
 }
 

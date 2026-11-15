@@ -332,9 +332,19 @@ RustBuffer uniffi_muxscope_kit_fn_method_chatengine_mark_read(void*_Nonnull ptr,
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_remove(void*_Nonnull ptr, RustBuffer topic, RustBuffer ids, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROW_COUNT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROW_COUNT
+uint32_t uniffi_muxscope_kit_fn_method_chatengine_row_count(void*_Nonnull ptr, RustBuffer topic, uint32_t from, RustBuffer options, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROW_PREVIEW
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROW_PREVIEW
 RustBuffer uniffi_muxscope_kit_fn_method_chatengine_row_preview(void*_Nonnull ptr, RustBuffer topic, RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROWS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_ROWS
+RustBuffer uniffi_muxscope_kit_fn_method_chatengine_rows(void*_Nonnull ptr, RustBuffer topic, RustBuffer options, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_METHOD_CHATENGINE_SAVE_CHAT
@@ -2479,9 +2489,21 @@ uint16_t uniffi_muxscope_kit_checksum_method_chatengine_remove(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROW_COUNT
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROW_COUNT
+uint16_t uniffi_muxscope_kit_checksum_method_chatengine_row_count(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROW_PREVIEW
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROW_PREVIEW
 uint16_t uniffi_muxscope_kit_checksum_method_chatengine_row_preview(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROWS
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_METHOD_CHATENGINE_ROWS
+uint16_t uniffi_muxscope_kit_checksum_method_chatengine_rows(void
     
 );
 #endif
