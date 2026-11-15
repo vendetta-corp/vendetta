@@ -3,62 +3,130 @@ import MuxscopeKit
 
 #if DEBUG
 
-// MARK: The dashboard plugin, as the mock serves it
+// MARK: The mock's plugins, as messaging serves them
 
 /// The dashboard plugin's Overview page and its nav entry, built from the
 /// mock's overview as `plugins/dashboard/src/page.rs` builds it from the
-/// worker's, and its patches as messaging sends them.
+/// worker's; the providers' pages and slots (`MockProviders`,
+/// `MockSharedItems`); and their patches as messaging sends them.
 extension MockSocket {
-    /// The page as each open one was last sent, by page id.
-    nonisolated(unsafe) static var uiSent: [String: (rev: Double, nodes: [String: JSON])] = [:]
-    nonisolated(unsafe) static var uiBadge: Int?
-    /// The socket the app reads now: only it gets the plugin's frames, so a
+    /// A page as a mock plugin builds it.
+    struct MockPage {
+        var title: String
+        var root: String
+        var nodes: [String: JSON]
+    }
+
+    /// The page as each open one was last sent, by `plugin/page`.
+    nonisolated(unsafe) static var uiSent: [String: (rev: Double, page: MockPage)] = [:]
+    /// The contributions as last sent.
+    nonisolated(unsafe) static var uiContributions: [JSON]?
+    /// The socket the app reads now: only it gets the plugins' frames, so a
     /// socket a finished test left behind piles up nothing.
     nonisolated(unsafe) static weak var uiOwner: MockSocket?
     /// A reread is waiting: events within half a second make one.
     nonisolated(unsafe) static var uiPending = false
 
-    /// The `ui` frame: the dashboard's nav entry with its badge.
+    /// Every contribution: the dashboard's nav entry with its badge, then the providers'.
+    func contributions() -> [JSON] {
+        let needs = overview()["attention"].array?.count ?? 0
+        var list: [JSON] = [
+            ["plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview", "icon": ["symbol": "grid"],
+             "home": true, "modes": ["advanced"], "order": 0, "badge": .number(Double(needs)), "on": ["page": "overview"]],
+        ]
+        if MockProviders.on { list += MockProviders.shared.contributions }
+        if MockSharedItems.on { list.append(MockSharedItems.shared.contribution) }
+        return list
+    }
+
+    /// The `ui` frame.
     func uiFrame() -> JSON {
         Self.uiOwner = self
-        let needs = overview()["attention"].array?.count ?? 0
-        Self.uiBadge = needs
-        return [
-            "type": "ui", "version": 1,
-            "contributions": [
-                ["plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview", "icon": ["symbol": "grid"],
-                 "home": true, "modes": ["advanced"], "order": 0, "badge": .number(Double(needs)), "on": ["page": "overview"]],
-            ],
-        ]
+        let list = contributions()
+        Self.uiContributions = list
+        return ["type": "ui", "version": 1, "contributions": .array(list)]
+    }
+
+    /// A plugin's page as it stands; nil when it has none of that name.
+    func mockPage(_ plugin: String, _ page: String) -> MockPage? {
+        if plugin == "dashboard", page == "overview" {
+            return MockPage(title: "Overview", root: "top", nodes: Self.dashboardPage(overview()))
+        }
+        if MockProviders.on, let found = MockProviders.shared.page(plugin, page) ?? MockSharedItems.shared.mine(plugin, page) {
+            return found
+        }
+        return MockSharedItems.shared.page(plugin, page)
     }
 
     /// `ui_open`, `ui_close`, and `ui_action`; true when it was one.
     func handleUi(_ frame: JSON) -> Bool {
+        let plugin = frame["plugin"].string ?? "", page = frame["page"].string
+        let key = "\(plugin)/\(page ?? "")"
         switch frame["type"].string {
         case "ui_open":
             Self.uiOwner = self
-            let page = frame["page"].string ?? ""
-            guard frame["plugin"] == "dashboard", page == "overview" else {
+            guard let built = mockPage(plugin, page ?? "") else {
                 push(["type": "ui_page", "request": frame["request"], "plugin": frame["plugin"], "page": frame["page"], "gone": true])
                 return true
             }
-            let rev = (Self.uiSent[page]?.rev ?? 0) + 1
-            let built = Self.dashboardPage(overview())
-            Self.uiSent[page] = (rev, built)
+            let rev = (Self.uiSent[key]?.rev ?? 0) + 1
+            Self.uiSent[key] = (rev, built)
             push([
-                "type": "ui_page", "request": frame["request"], "plugin": "dashboard", "page": "overview", "rev": .number(rev),
-                "title": "Overview", "root": "top", "nodes": .object(built),
+                "type": "ui_page", "request": frame["request"], "plugin": .string(plugin), "page": .string(page ?? ""), "rev": .number(rev),
+                "title": .string(built.title), "root": .string(built.root), "nodes": .object(built.nodes),
             ])
             return true
         case "ui_close":
-            Self.uiSent[frame["page"].string ?? ""] = nil
+            Self.uiSent[key] = nil
             return true
         case "ui_action":
-            push(["type": "ui_action_result", "request": frame["request"], "ok": false, "message": "The dashboard has no actions"])
+            Self.uiOwner = self
+            action(frame)
             return true
         default:
             return false
         }
+    }
+
+    /// A `ui_action`: the node's `on` (or its action's, or its ask's
+    /// choice's) as the plugin published it, run by the plugin that owns it;
+    /// its page's patch, then the answer.
+    private func action(_ frame: JSON) {
+        let plugin = frame["plugin"].string ?? "", page = frame["page"].string
+        let request = frame["request"]
+        func answer(_ result: Result<JSON, MockSharedItems.Refusal>) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                self.refreshUi()
+                switch result {
+                case .success(let value):
+                    var out: [String: JSON] = ["type": "ui_action_result", "request": request, "ok": true]
+                    for (key, field) in value.object ?? [:] { out[key] = field }
+                    self.push(.object(out))
+                case .failure(let refusal):
+                    self.push(["type": "ui_action_result", "request": request, "ok": false, "message": .string(refusal.message)])
+                }
+            }
+        }
+        let node = frame["node"].string ?? ""
+        var on: JSON = .null
+        if let page {
+            guard let built = mockPage(plugin, page), let found = built.nodes[node] else {
+                return answer(.failure(.init(message: "That is no longer on the page.")))
+            }
+            let item = frame["item"].int, choice = frame["choice"].int
+            let source = item.map { found["actions"][$0] } ?? found
+            on = choice.map { source["ask"]["choices"][$0]["on"] } ?? source["on"]
+        } else {
+            on = (Self.uiContributions ?? []).first { $0["plugin"].string == plugin && $0["id"].string == node }?["on"] ?? .null
+        }
+        guard on["action"].string != nil else { return answer(.failure(.init(message: "Nothing to run there."))) }
+        if let result = MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])
+            ?? MockSharedItems.shared.call(plugin: plugin, page: page, on: on)
+        {
+            return answer(result)
+        }
+        answer(.failure(.init(message: plugin == "dashboard" ? "The dashboard has no actions" : "No plugin answers that.")))
     }
 
     /// After an event: one reread for every event within half a second, as
@@ -73,22 +141,26 @@ extension MockSocket {
         }
     }
 
-    /// Each open page's patch, and the nav entry when its badge moved.
+    /// Each open page's patch, and the contributions when they changed.
     func refreshUi() {
         guard Self.uiOwner === self else { return }
-        let overview = overview()
-        if let sent = Self.uiSent["overview"] {
-            let built = Self.dashboardPage(overview)
+        for (key, sent) in Self.uiSent {
+            let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let built = mockPage(parts[0], parts[1]) else { continue }
             var set: [String: JSON] = [:]
-            for (key, node) in built where sent.nodes[key] != node { set[key] = node }
-            for key in sent.nodes.keys where built[key] == nil { set[key] = .null }
-            if !set.isEmpty {
-                let rev = sent.rev + 1
-                Self.uiSent["overview"] = (rev, built)
-                push(["type": "ui_patch", "plugin": "dashboard", "page": "overview", "rev": .number(rev), "set": .object(set)])
-            }
+            for (node, value) in built.nodes where sent.page.nodes[node] != value { set[node] = value }
+            for node in sent.page.nodes.keys where built.nodes[node] == nil { set[node] = .null }
+            guard !set.isEmpty || built.root != sent.page.root || built.title != sent.page.title else { continue }
+            let rev = sent.rev + 1
+            Self.uiSent[key] = (rev, built)
+            var patch: [String: JSON] = [
+                "type": "ui_patch", "plugin": .string(parts[0]), "page": .string(parts[1]), "rev": .number(rev), "set": .object(set),
+            ]
+            if built.root != sent.page.root { patch["root"] = .string(built.root) }
+            if built.title != sent.page.title { patch["title"] = .string(built.title) }
+            push(.object(patch))
         }
-        if Self.uiBadge != overview["attention"].array?.count { push(uiFrame()) }
+        if Self.uiContributions != contributions() { push(uiFrame()) }
     }
 
     // MARK: The page, as page.rs builds it

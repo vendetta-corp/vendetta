@@ -190,4 +190,128 @@ extension AppModelTests {
         first.setUiFilter("dashboard", "overview", UiFilter())
         XCTAssertEqual(second.uiFilter("dashboard", "overview"), UiFilter(), "cleared, it keeps nothing")
     }
+
+    // MARK: Providers on plugin UI slots
+
+    /// The mock's providers (and, with `sharing`, People's pickers) on, online.
+    func providersModel(sharing: Bool = false) async throws -> AppModel {
+        MockProviders.testing = true
+        MockProviders.shared.reset()
+        MockSharing.testing = sharing
+        MockSharedItems.shared.reset()
+        addTeardownBlock { @MainActor in
+            MockProviders.testing = false
+            MockSharing.testing = false
+            MockProviders.shared.reset()
+            MockSharedItems.shared.reset()
+            MockSocket.uiSent = [:]
+            MockSocket.uiOwner = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced && !model.uiSlot("connections").isEmpty }
+        return model
+    }
+
+    func provider(_ model: AppModel, _ plugin: String, _ page: String) -> UiProvider? {
+        model.uiPages[AppModel.uiKey(plugin, page)]?.data?.nodes["provider"].flatMap(UiProvider.init)
+    }
+
+    func testConnectionsAreEachContributionsPageAndActionsNameTheirItem() async throws {
+        let model = try await providersModel()
+        XCTAssertEqual(
+            model.uiSlot("connections").map(\.id),
+            ["lantern/lantern", "quill/quill", "orbit/orbit", "beacon/beacon", "muxscope/relay", "muxscope/chorus", "tide/tide",
+             "muxscope/shared-tools"])
+        model.openUiPage("quill", "quill")
+        _ = await wait { self.provider(model, "quill", "quill") != nil }
+        let quill = try XCTUnwrap(provider(model, "quill", "quill"))
+        XCTAssertEqual(quill.buttons, [.connect])
+        let connected = await model.providerAction(quill, .connect, plugin: "quill", page: "quill", key: "provider")
+        XCTAssertTrue(connected)
+        _ = await wait { self.provider(model, "quill", "quill")?.state == .connecting }
+        let asking = try XCTUnwrap(provider(model, "quill", "quill"))
+        XCTAssertEqual(asking.flow, .secret(label: "API token", placeholder: "qk_…", helpURL: URL(string: "https://quill.example/settings/tokens")))
+        XCTAssertEqual(asking.item(.submit), 1, "submit is the second action")
+        // The secret goes as `context.secret`: the mock refuses "bad".
+        let refused = await model.providerAction(asking, .submit, plugin: "quill", page: "quill", key: "provider", context: ["secret": "bad"])
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.text, "Quill refused that token.")
+        let taken = await model.providerAction(asking, .submit, plugin: "quill", page: "quill", key: "provider", context: ["secret": "qk_1"])
+        XCTAssertTrue(taken)
+        _ = await wait { self.provider(model, "quill", "quill")?.state == .connected }
+        XCTAssertEqual(provider(model, "quill", "quill")?.statusLine, "Connected as georgi · Token expires in 90 days")
+        XCTAssertTrue(model.providerBusy.isEmpty)
+        model.closeUiPage("quill", "quill")
+        XCTAssertNil(model.uiOpen[AppModel.uiKey("quill", "quill")], "the page closes with the screen")
+
+        // The admin's: status alone, from the worker's plugin.
+        model.openUiPage("muxscope", "relay")
+        _ = await wait { self.provider(model, "muxscope", "relay") != nil }
+        let relay = try XCTUnwrap(provider(model, "muxscope", "relay"))
+        XCTAssertTrue(relay.fromAdmin)
+        XCTAssertEqual(relay.buttons, [])
+    }
+
+    func testNewProjectSourcesListThroughTheirContribution() async throws {
+        let model = try await providersModel()
+        let sources = model.uiSlot("new_project")
+        XCTAssertEqual(sources.map(\.id), ["beacon/beacon-source"], "only connected providers offer a source")
+        XCTAssertEqual(sources.first?.label, "Copy from Beacon")
+        let source = try XCTUnwrap(sources.first)
+        let found = try await model.sourceItems(source, query: " work ").get()
+        XCTAssertEqual(found.items.map(\.title), ["workspace-notes"])
+        XCTAssertEqual(found.items.first?.source, .clone("https://beacon.example/georgi/workspace-notes.git", name: nil))
+        XCTAssertEqual(MockProviders.shared.calls.last?["context"], ["query": "work"])
+        let none = try await model.sourceItems(source, query: "zzz").get()
+        XCTAssertTrue(none.items.isEmpty)
+
+        // Lantern connects, and its source joins New project.
+        model.openUiPage("lantern", "lantern")
+        _ = await wait { self.provider(model, "lantern", "lantern") != nil }
+        MockProviders.shared.providers[0]["state"] = ["status": "connected", "account": "ana-lee"]
+        MockSocket.uiOwner?.refreshUi()
+        _ = await wait { model.uiSlot("new_project").count == 2 }
+        XCTAssertEqual(model.uiSlot("new_project").map(\.name), ["lantern-source", "beacon-source"])
+    }
+
+    func testThePeoplePickerTogglesThroughAsksAndRowActions() async throws {
+        let model = try await providersModel(sharing: true)
+        let people = model.peoplePages
+        XCTAssertEqual(people.map(\.contribution.id), ["claude-proxy/shared-tools"])
+        XCTAssertEqual(people.first?.prefix, "share")
+        let key = AppModel.uiKey("claude-proxy", "share-ana")
+        model.openUiPage("claude-proxy", "share-ana")
+        _ = await wait { model.uiPages[key]?.data != nil }
+        let page = try XCTUnwrap(model.uiPages[key]?.data)
+        XCTAssertEqual(page.first("header")?.node["trailing"], ["reload"])
+        let shelf = UiToggleRow(try XCTUnwrap(page.nodes["item:mcp:shelf-scanner"]))
+        XCTAssertFalse(shelf.value)
+        let ask = try XCTUnwrap(shelf.ask, "a server asks whether to reload")
+        XCTAssertEqual(ask.choices.map(\.label), ["Later", "Reload now"])
+        XCTAssertFalse(UiToggleRow(try XCTUnwrap(page.nodes["item:mcp:old-bridge"])).switchable, "unavailable: no switch")
+
+        // Reload now: the switch's ask's second choice.
+        let reloaded = await model.uiChoice(ask.choices[1], plugin: "claude-proxy", node: "item:mcp:shelf-scanner", page: "share-ana")
+        XCTAssertTrue(reloaded)
+        XCTAssertTrue(MockSharedItems.shared.picked["ana"]?.contains("mcp:shelf-scanner") == true)
+        XCTAssertEqual(MockSharedItems.shared.stale["ana"], 0, "reloaded with it")
+        _ = await wait { model.uiPages[key]?.data?.nodes["item:mcp:shelf-scanner"]?["value"] == true }
+
+        // Everyone: the row's first action, after its ask.
+        let meal = UiToggleRow(try XCTUnwrap(model.uiPages[key]?.data?.nodes["item:skill:meal-planner"]))
+        let everyone = try XCTUnwrap(meal.actions.first)
+        XCTAssertEqual(everyone.aria, "Share meal-planner with everyone")
+        let choice = try XCTUnwrap(everyone.ask?.choices.first)
+        let shared = await model.uiChoice(choice, plugin: "claude-proxy", node: "item:skill:meal-planner", page: "share-ana", item: everyone.item)
+        XCTAssertTrue(shared)
+        XCTAssertTrue(MockSharedItems.shared.everyone.contains("skill:meal-planner"))
+        _ = await wait { model.uiPages[key]?.data?.nodes["item:skill:meal-planner"]?["locked"] == true }
+
+        // A plain flip runs the row's own `on`.
+        let flipped = await model.uiAction("claude-proxy", node: "item:skill:trip-packer", page: "share-ana")
+        XCTAssertTrue(flipped)
+        XCTAssertTrue(MockSharedItems.shared.picked["ana"]?.contains("skill:trip-packer") == true)
+        model.closeUiPage("claude-proxy", "share-ana")
+    }
 }

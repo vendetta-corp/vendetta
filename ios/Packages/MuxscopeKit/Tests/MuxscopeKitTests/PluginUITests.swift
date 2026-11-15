@@ -98,4 +98,82 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(UiFilter(facets: ["project": ["web"]], query: "x").kept, UiFilter(facets: ["project": ["web"]]))
         XCTAssertFalse(UiFilter(query: "  ").narrows)
     }
+
+    // MARK: Providers' slots and elements
+
+    func testTheProvidersSlotsAndTheirIcons() throws {
+        let list = UiContribution.parse(try JSON.parse(
+            """
+            [
+              {"plugin": "github", "id": "github", "slot": "connections", "label": "GitHub", "order": 2, "on": {"page": "github"}},
+              {"plugin": "muxscope", "id": "claude-login", "slot": "connections", "label": "Claude", "order": 1,
+               "icon": {"symbol": "sparkles"}, "on": {"page": "claude-login"}},
+              {"plugin": "github", "id": "github-source", "slot": "new_project", "label": "Copy from GitHub",
+               "icon": {"symbol": "git", "image": "data:image/png;base64,iVBORw0KGgo="}, "on": {"action": "list"}},
+              {"plugin": "claude-proxy", "id": "shared-tools", "slot": "people", "label": "Skills and MCP servers",
+               "icon": {"symbol": "box", "image": "https://example.test/x.png"}, "on": {"page": "share"}}
+            ]
+            """))
+        XCTAssertEqual(UiContribution.slotted(list, slot: "connections", simple: true).map(\.name), ["claude-login", "github"])
+        let source = try XCTUnwrap(UiContribution.slotted(list, slot: "new_project", simple: false).first)
+        XCTAssertEqual(source.on, .action("list"))
+        XCTAssertEqual(source.symbol, "git")
+        XCTAssertNotNil(source.icon.pngData)
+        let people = try XCTUnwrap(UiContribution.slotted(list, slot: "people", simple: false).first)
+        XCTAssertEqual(people.on, .page("share"))
+        XCTAssertNil(people.icon.image, "a picture that is not a data URL is dropped")
+        XCTAssertTrue(UiPage.drawable(["kind": "provider", "name": "GitHub"]))
+        XCTAssertTrue(UiPage.drawable(["kind": "toggle_row", "title": "ledger", "value": true, "on": ["action": "share"]]))
+    }
+
+    func testAnAskReadsItsChoicesAndKeepsTheirPlaces() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "title": "Reload Ana's sessions?", "text": "Their running conversations get it after a reload.", "note": "None is interrupted.",
+            "choices": [
+                ["label": "Now", "on": ["action": "share"]],
+                ["label": "Odd", "on": ["navigate": ["elsewhere": [:]]]],
+                ["label": "Later", "style": "destructive", "on": ["action": "share"]],
+                ["label": "Not yet"],
+                ["style": "primary"],
+            ],
+        ]))
+        XCTAssertEqual(ask.title, "Reload Ana's sessions?")
+        XCTAssertEqual(ask.cancel, "Cancel")
+        XCTAssertEqual(ask.message, "Their running conversations get it after a reload.\n\nNone is interrupted.")
+        XCTAssertEqual(ask.choices.map(\.label), ["Now", "Later", "Not yet"], "a choice it cannot follow, or without a label, is left out")
+        XCTAssertEqual(ask.choices.map(\.index), [0, 2, 3], "each keeps the place `choice` names")
+        XCTAssertTrue(ask.choices[1].destructive)
+        XCTAssertNil(ask.choices[2].on, "a choice without `on` just closes")
+        XCTAssertEqual(UiAsk(["title": "T", "text": "x", "cancel": "Keep", "choices": []])?.cancel, "Keep")
+        XCTAssertNil(UiAsk(.null))
+    }
+
+    func testAToggleRowReadsItsSwitchActionsAndAsks() {
+        let row = UiToggleRow([
+            "kind": "toggle_row", "title": "ledger", "detail": "Runs as you", "status": "On", "tone": "ok", "value": true,
+            "on": ["action": "share"],
+            "ask": ["title": "Stop?", "text": "x", "choices": [["label": "Stop", "on": ["action": "share"]]]],
+            "actions": [
+                ["label": "Everyone", "pressed": true, "aria": "Share ledger with everyone", "icon": ["symbol": "team"], "on": ["action": "everyone"],
+                 "ask": ["title": "Stop sharing ledger with everyone?", "text": "y", "choices": [["label": "Stop", "on": ["action": "everyone"]]]]],
+                ["label": "Odd", "on": ["navigate": ["elsewhere": [:]]]],
+                ["label": "Info", "icon": ["symbol": "key"], "on": ["page": "info"]],
+            ],
+        ])
+        XCTAssertEqual(row.title, "ledger")
+        XCTAssertTrue(row.value)
+        XCTAssertFalse(row.locked)
+        XCTAssertTrue(row.switchable)
+        XCTAssertEqual(row.actions[0].aria, "Share ledger with everyone")
+        XCTAssertEqual(row.ask?.choices.first?.label, "Stop")
+        XCTAssertEqual(row.actions.map(\.label), ["Everyone", "Info"])
+        XCTAssertEqual(row.actions.map(\.item), [0, 2])
+        XCTAssertTrue(row.actions[0].pressed)
+        XCTAssertNotNil(row.actions[0].ask)
+        XCTAssertEqual(row.actions[1].symbol, "key")
+        XCTAssertTrue(UiToggleRow(["title": "x", "value": true, "locked": true, "on": ["action": "a"]]).locked)
+        let unavailable = UiToggleRow(["title": "x", "status": "Unavailable", "tone": "muted", "value": false])
+        XCTAssertFalse(unavailable.switchable, "without `on`, no switch")
+        XCTAssertFalse(unavailable.locked)
+    }
 }

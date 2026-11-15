@@ -46,10 +46,12 @@ struct PeopleView: View {
                     }
                 }
             }
-            if let machines = model.machinesShared {
+            let pages = model.peoplePages
+            if !pages.isEmpty {
                 Section {
-                    ProviderEntriesLink(provider: machines, owner: WireInstance.machines)
-                    if machines.reloads { ProviderReloadButton(owner: WireInstance.machines, whom: "your container projects") }
+                    ForEach(pages, id: \.contribution.id) { page in
+                        PeoplePageLink(contribution: page.contribution, prefix: page.prefix, owner: WireInstance.machines)
+                    }
                 } header: {
                     Text("Your container projects")
                 }
@@ -74,10 +76,9 @@ struct PeopleView: View {
                         ForEach(person.otherProviders, id: \.id) { provider in
                             ProviderStatusLine(person: person, provider: provider)
                         }
-                        // The admin's tools picked one by one: their own screen, with a reload when offered.
-                        ForEach(person.itemProviders, id: \.id) { provider in
-                            ProviderEntriesLink(provider: provider, owner: person.name)
-                            if provider.reloads { ProviderReloadButton(owner: person.name, whom: person.display_name) }
+                        // What plugins give them, such as the admin's tools picked one by one: each its own page.
+                        ForEach(pages, id: \.contribution.id) { page in
+                            PeoplePageLink(contribution: page.contribution, prefix: page.prefix, owner: person.name)
                         }
                         if let refusal = model.providerSwitches.refusals[person.name] {
                             Text(refusal)

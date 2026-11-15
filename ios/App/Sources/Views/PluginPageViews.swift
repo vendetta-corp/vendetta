@@ -90,6 +90,10 @@ struct PluginPageScreen: View {
                     ToolbarItem(placement: .topBarLeading) { WideTitle(header: header.node) }
                     ToolbarItem(placement: .topBarTrailing) { trailing(data, header.node) }
                 }
+                if let data, let header, !wide, !data.keys(header.node, "trailing").isEmpty {
+                    // A phone's bar: the header's buttons for it, such as Reload.
+                    ToolbarItem(placement: .topBarTrailing) { trailing(data, header.node, narrow: true) }
+                }
                 if !wide, bar != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -156,7 +160,21 @@ struct PluginPageScreen: View {
                         // Lanes fill the screen and scroll on their own.
                         UiNodeView(key: data.root, scope: scope)
                     } else {
-                        ScrollView { UiNodeView(key: data.root, scope: scope).padding(.bottom, 24) }
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                // A phone's bar has no room for the header's subtitle: it leads the page.
+                                if !wide, let subtitle = data.first("header")?.node["subtitle"].string, !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(Quiet.Fonts.rowSecondary)
+                                        .foregroundStyle(Quiet.ink2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.horizontal, Quiet.Metrics.gutter)
+                                        .padding(.top, 12)
+                                        .accessibilityIdentifier("plugin-page-subtitle")
+                                }
+                                UiNodeView(key: data.root, scope: scope).padding(.bottom, 24)
+                            }
+                        }
                     }
                 }
             }
@@ -170,15 +188,15 @@ struct PluginPageScreen: View {
         }
     }
 
-    /// The wide bar's search and the header's trailing buttons.
-    private func trailing(_ data: UiPage, _ header: JSON) -> some View {
+    /// The wide bar's search and the header's trailing buttons; a phone's, the buttons alone.
+    private func trailing(_ data: UiPage, _ header: JSON, narrow: Bool = false) -> some View {
         HStack(spacing: 12) {
-            if header["search"] == true {
+            if header["search"] == true, !narrow {
                 SearchField(prompt: header["search_label"].string ?? "Search", query: filter.query)
             }
             ForEach(data.keys(header, "trailing"), id: \.self) { key in
                 let node = data.nodes[key] ?? .null
-                if node["kind"] == "button", UiPage.drawable(node), node["show"] != "narrow" {
+                if node["kind"] == "button", UiPage.drawable(node), node["show"] != (narrow ? "wide" : "narrow") {
                     UiButton(node: node, key: key, plugin: plugin, page: page, bar: true) {
                         filter.wrappedValue = filter.wrappedValue.adding($0)
                     }
@@ -277,6 +295,8 @@ struct UiNodeView: View {
         case "filter_bar": UiFilterBar(node: node, scope: scope)
         case "empty": UiEmpty(node: node)
         case "agent": UiAgent(key: key, node: node, scope: scope)
+        case "provider": UiProviderView(key: key, node: node, scope: scope)
+        case "toggle_row": UiToggleRowView(key: key, node: node, scope: scope)
         // The header sits in the navigation bar; this app has no usage summary to draw yet.
         default: EmptyView()
         }
@@ -707,7 +727,7 @@ struct UiEmpty: View {
 }
 
 /// A plugin's button: an app page, a plugin page, its action (asked first
-/// with `confirm`), or a filter.
+/// with `ask`, or `confirm`), or a filter.
 struct UiButton: View {
     @Environment(AppModel.self) private var model
     var node: JSON
@@ -718,12 +738,15 @@ struct UiButton: View {
     var bar = false
     var filter: ([String: [String]]) -> Void = { _ in }
     @State private var confirming = false
+    @State private var asking: UiAsking?
 
     var body: some View {
         let label = node["label"].string ?? ""
         let style = node["style"].string ?? "secondary"
         Button {
-            if node["confirm"].string != nil {
+            if let ask = UiAsk(node["ask"]) {
+                asking = UiAsking(ask: ask)
+            } else if node["confirm"].string != nil {
                 confirming = true
             } else {
                 run()
@@ -750,6 +773,9 @@ struct UiButton: View {
         .accessibilityIdentifier("ui-button-\(key)")
         .confirmationDialog(node["confirm"].string ?? "", isPresented: $confirming, titleVisibility: .visible) {
             Button(label) { run() }
+        }
+        .uiAsk($asking) { choice, _ in
+            Task { await model.uiChoice(choice, plugin: plugin, node: key, page: page) }
         }
     }
 
@@ -1240,5 +1266,163 @@ struct PluginMenuItems: View {
             }
             if trailing { Divider() }
         }
+    }
+}
+
+// MARK: Asks
+
+/// An `ask` being shown, with the action (`item`) it is for.
+struct UiAsking: Identifiable {
+    let id = UUID()
+    var ask: UiAsk
+    var item: Int?
+}
+
+extension View {
+    /// Shows an `ask` as a dialog: its text and note, each choice, and Cancel;
+    /// `choose` runs a choice that has an `on`.
+    func uiAsk(_ asking: Binding<UiAsking?>, choose: @escaping (UiAsk.Choice, Int?) -> Void) -> some View {
+        let shown = asking.wrappedValue
+        return confirmationDialog(
+            shown?.ask.title ?? "", isPresented: Binding(get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }),
+            titleVisibility: (shown?.ask.title ?? "").isEmpty ? .hidden : .visible
+        ) {
+            if let shown {
+                ForEach(shown.ask.choices) { choice in
+                    Button(choice.label, role: choice.destructive ? .destructive : nil) {
+                        if choice.on != nil { choose(choice, shown.item) }
+                    }
+                    .accessibilityIdentifier("ui-ask-\(choice.index)")
+                }
+                Button(shown.ask.cancel, role: .cancel) {}
+            }
+        } message: {
+            if let message = shown?.ask.message, !message.isEmpty { Text(message) }
+        }
+    }
+}
+
+extension AppModel {
+    /// A choice of a node's `ask` (or of its action `item`'s): its action
+    /// runs as a `ui_action` with `choice`; a page or app page opens here.
+    @discardableResult
+    func uiChoice(_ choice: UiAsk.Choice, plugin: String, node: String, page: String?, item: Int? = nil) async -> Bool {
+        guard let on = choice.on else { return true }
+        Haptics.select()
+        if case .action = on {
+            return await uiAction(plugin, node: node, page: page, item: item, choice: choice.index)
+        }
+        return follow(on, plugin: plugin)
+    }
+}
+
+// MARK: Toggle rows
+
+/// A `toggle_row`: its title and status, its detail and small buttons
+/// beneath, and its switch. Flipping runs its `on` (after its `ask`), busy
+/// while the call runs; the page's next patch shows the result.
+struct UiToggleRowView: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var scope: UiScope
+    /// The value flipped to while its call runs.
+    @State private var flipped: Bool?
+    /// A row action's call on its way.
+    @State private var acting: Int?
+    @State private var asking: UiAsking?
+
+    var body: some View {
+        let row = UiToggleRow(node)
+        let busy = flipped != nil || acting != nil
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.title)
+                        .font(Quiet.Fonts.rowTitle)
+                        .foregroundStyle(row.switchable ? Quiet.ink : Quiet.muted)
+                        .lineLimit(1)
+                    if let status = row.status {
+                        Text(status)
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(UiTone.color(row.tone) ?? Quiet.faint)
+                            .accessibilityIdentifier("toggle-\(key)-status")
+                    }
+                    if busy { ProgressView().controlSize(.mini) }
+                }
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(Quiet.muted)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(row.actions) { action in
+                    Button {
+                        if let ask = action.ask { asking = UiAsking(ask: ask, item: action.item) } else { run(action) }
+                    } label: {
+                        // Pressed, it reads as on: a filled chip with a check.
+                        Label(action.label, systemImage: action.pressed ? "checkmark" : action.symbol.map(UiSymbol.system) ?? "circle")
+                            .font(Quiet.Fonts.chip)
+                            .foregroundStyle(action.pressed ? Quiet.ink : Quiet.muted)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 24)
+                            .background(action.pressed ? Quiet.paper3 : Color.clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(action.pressed ? Color.clear : Quiet.rule2))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(busy)
+                    .accessibilityLabel(action.aria ?? action.label)
+                    .accessibilityAddTraits(action.pressed ? .isSelected : [])
+                    .accessibilityIdentifier("toggle-\(key)-action-\(action.item)")
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 8)
+            if row.switchable {
+                Toggle(row.title, isOn: Binding(get: { flipped ?? row.value }, set: { flip(row, to: $0) }))
+                    .labelsHidden()
+                    .disabled(row.locked || busy)
+                    .accessibilityIdentifier("toggle-\(key)")
+            }
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Hairline() }
+        .uiAsk($asking) { choice, item in
+            Task { await call(item: item, choice: choice, value: item == nil ? !row.value : nil) }
+        }
+    }
+
+    private func flip(_ row: UiToggleRow, to value: Bool) {
+        Haptics.select()
+        if let ask = row.ask {
+            asking = UiAsking(ask: ask)
+        } else {
+            Task { await call(item: nil, choice: nil, value: value) }
+        }
+    }
+
+    private func run(_ action: UiToggleRow.Action) {
+        Haptics.select()
+        switch action.on {
+        case .action: Task { await call(item: action.item, choice: nil, value: nil) }
+        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        default: model.follow(action.on, plugin: scope.plugin)
+        }
+    }
+
+    /// The switch (no `item`) or a row action, with an ask's choice; the
+    /// switch shows `value` while it runs.
+    private func call(item: Int?, choice: UiAsk.Choice?, value: Bool?) async {
+        if let choice, choice.on.map({ if case .action = $0 { false } else { true } }) == true {
+            await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item)
+            return
+        }
+        if let item { acting = item } else { flipped = value }
+        defer {
+            flipped = nil
+            acting = nil
+        }
+        await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: item, choice: choice?.index)
     }
 }

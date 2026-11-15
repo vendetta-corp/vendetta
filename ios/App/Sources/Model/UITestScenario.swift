@@ -397,7 +397,6 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     private func handle(_ frame: JSON) {
         if MockSharing.shared.handle(frame, self) { return }
-        if MockProviders.shared.handle(frame, self) { return }
         if handleUi(frame) { return }
         switch frame["type"].string {
         case "hello":

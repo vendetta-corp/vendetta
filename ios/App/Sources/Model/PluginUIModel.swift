@@ -185,14 +185,13 @@ extension AppModel {
     }
 
     /// Calls a plugin's action through a contribution (by id) or a page's node
-    /// (by key); shows what its reply says and follows its `on`.
+    /// (by key; `item` an action of it, `choice` its ask's); shows what its
+    /// reply says and follows its `on`.
     @discardableResult
-    func uiAction(_ plugin: String, node: String, page: String? = nil, item: Int? = nil, context: [String: JSON]? = nil) async -> Bool {
-        var frame: [String: JSON] = ["type": "ui_action", "plugin": .string(plugin), "node": .string(node)]
-        if let page { frame["page"] = .string(page) }
-        if let item { frame["item"] = .number(Double(item)) }
-        if let context { frame["context"] = .object(context) }
-        switch await request(frame, timeout: 15) {
+    func uiAction(
+        _ plugin: String, node: String, page: String? = nil, item: Int? = nil, choice: Int? = nil, context: [String: JSON]? = nil
+    ) async -> Bool {
+        switch await uiCall(plugin, node: node, page: page, item: item, choice: choice, context: context) {
         case .done(let reply):
             if let notice = reply["notice"].string, !notice.isEmpty { toast = Toast(text: notice) }
             if let on = UiOn(reply["on"]) { follow(on, plugin: plugin) }
@@ -203,4 +202,33 @@ extension AppModel {
             return false
         }
     }
+
+    /// One `ui_action`, answered as `ui_action_result` (the whole frame on success).
+    func uiCall(
+        _ plugin: String, node: String, page: String? = nil, item: Int? = nil, choice: Int? = nil, context: [String: JSON]? = nil,
+        timeout: Double = 15
+    ) async -> RequestOutcome {
+        var frame: [String: JSON] = ["type": "ui_action", "plugin": .string(plugin), "node": .string(node)]
+        if let page { frame["page"] = .string(page) }
+        if let item { frame["item"] = .number(Double(item)) }
+        if let choice { frame["choice"] = .number(Double(choice)) }
+        if let context, !context.isEmpty { frame["context"] = .object(context) }
+        return await request(frame, timeout: timeout)
+    }
+
+    /// A `new_project` source's projects, `query` as typed, after `cursor`;
+    /// its plugin has 30 s to list them.
+    func sourceItems(_ source: UiContribution, query: String, cursor: String? = nil) async -> Result<UiSourceItems, SourceItemsError> {
+        switch await uiCall(source.plugin, node: source.name, context: UiSourceItems.context(query: query, cursor: cursor), timeout: 35) {
+        case .done(let reply): return .success(UiSourceItems(reply))
+        case .failed(let message), .uncertain(let message): return .failure(SourceItemsError(message: message))
+        }
+    }
+
+    /// A page's node's action with a call on its way, by plugin, page, and key.
+    static func busyKey(_ plugin: String, _ page: String, _ node: String) -> String { "\(plugin)/\(page)/\(node)" }
+}
+
+struct SourceItemsError: Error, Equatable {
+    var message: String
 }

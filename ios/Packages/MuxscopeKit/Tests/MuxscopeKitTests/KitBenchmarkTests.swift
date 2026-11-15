@@ -93,39 +93,32 @@ final class KitBenchmarkTests: XCTestCase {
     }
 
     func testBenchmarkKitLists() throws {
-        let providers: [WireProvider] = try (0..<30).map { i in
-            try JSON.object([
-                "id": .string("p\(i)"), "name": .string("Provider \(i)"), "icon": ["symbol": "code"], "origin": "own",
+        let providers: [UiProvider] = (0..<30).compactMap { i in
+            UiProvider([
+                "kind": "provider", "name": .string("Provider \(i)"), "icon": ["symbol": "code"], "origin": "own",
                 "state": ["status": i % 2 == 0 ? "connected" : "error", "account": "octo", "detail": "since Monday"],
-                "actions": ["connect", "disconnect", "share"], "offers": [["kind": "project_source", "label": "Copy"]],
-            ]).decode(WireProvider.self)
+                "actions": [["id": "connect", "on": ["action": "connect"]], ["id": "disconnect", "on": ["action": "disconnect"]]],
+            ])
         }
-        Bench.time("providers: 30 rows' statusLine, personLine, buttons, switchOn, projectSource") {
+        Bench.time("providers: 30 elements' statusLine and buttons") {
             for provider in providers {
                 keep(provider.statusLine)
-                keep(provider.personLine)
                 keep(provider.buttons)
-                keep(provider.switchOn)
-                keep(provider.projectSource)
             }
         }
         var words = Bench.Words()
-        let rows: [WireProviderEntry] = try (0..<200).map { i in
-            try JSON.object([
-                "id": .string("r\(i)"), "title": .string(words.sentence(3)), "subtitle": .string("Kind \(i % 4)"),
-                "status": i % 3 == 0 ? "shared" : "off", "detail": .string(words.sentence(5)),
-                "actions": ["share", "share_all"],
-            ]).decode(WireProviderEntry.self)
+        let rows: [UiProvider.Item] = (0..<200).map { i in
+            UiProvider.Item(
+                id: "r\(i)", title: words.sentence(3), subtitle: "Kind \(i % 4)", status: i % 3 == 0 ? "shared" : "off",
+                detail: words.sentence(5))
         }
-        Bench.time("provider entries: 200 rows grouped, per keystroke of 'deploy'") {
-            for query in ["", "d", "de", "dep", "depl", "deploy"] { keep(ProviderEntryGroup.groups(rows, query: query)) }
+        Bench.time("provider items: 200 rows grouped, per keystroke of 'deploy'") {
+            for query in ["", "d", "de", "dep", "depl", "deploy"] { keep(UiProvider.Group.groups(rows, query: query)) }
         }
-        Bench.time("provider entries: 200 rows' statusLabel, detailLine, switchOn, everyoneOn") {
+        Bench.time("provider items: 200 rows' statusLabel, detailLine") {
             for row in rows {
                 keep(row.statusLabel)
                 keep(row.detailLine)
-                keep(row.switchOn)
-                keep(row.everyoneOn)
             }
         }
         let shares = (0..<150).map { i in [WireShareTo(id: "u\(i)", name: "Person \(i)"), WireShareTo(id: "v\(i)", name: "Ana")] }

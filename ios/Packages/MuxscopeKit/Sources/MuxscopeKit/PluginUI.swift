@@ -46,7 +46,8 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
     public var name: String
     public var slot: String
     public var label: String
-    public var symbol: String?
+    public var icon: UiIcon
+    public var symbol: String? { icon.symbol }
     public var badge: Int
     public var home: Bool
     public var modes: [String]?
@@ -58,14 +59,14 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
     public var id: String { "\(plugin)/\(name)" }
 
     public init(
-        plugin: String, name: String, slot: String, label: String, symbol: String? = nil, badge: Int = 0, home: Bool = false,
-        modes: [String]? = nil, order: Double = 0, live: Bool? = nil, on: UiOn
+        plugin: String, name: String, slot: String, label: String, symbol: String? = nil, image: String? = nil, badge: Int = 0,
+        home: Bool = false, modes: [String]? = nil, order: Double = 0, live: Bool? = nil, on: UiOn
     ) {
         self.plugin = plugin
         self.name = name
         self.slot = slot
         self.label = label
-        self.symbol = symbol
+        self.icon = UiIcon(symbol: symbol, image: image)
         self.badge = badge
         self.home = home
         self.modes = modes
@@ -82,7 +83,7 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
             else { return nil }
             return UiContribution(
                 plugin: plugin, name: name, slot: slot, label: label, symbol: item["icon"]["symbol"].string,
-                badge: max(0, item["badge"].int ?? 0), home: item["home"].bool ?? false,
+                image: item["icon"]["image"].string, badge: max(0, item["badge"].int ?? 0), home: item["home"].bool ?? false,
                 modes: item["modes"].array.map { $0.compactMap(\.string) }, order: item["order"].number ?? 0,
                 live: item["when"]["live"].bool, on: on)
         }
@@ -186,7 +187,7 @@ public struct UiPage: Equatable, Sendable {
     /// Every kind this app draws; any other is skipped with its subtree.
     public static let kinds: Set<String> = [
         "stack", "lanes", "lane", "list", "grid", "sections", "section", "tabs", "tab", "header", "text", "badge", "button",
-        "row", "notice", "filter_bar", "empty", "agent", "usage",
+        "row", "notice", "filter_bar", "empty", "agent", "usage", "provider", "toggle_row",
     ]
 
     public init(rev: UInt64, title: String, root: String, nodes: [String: JSON]) {
@@ -293,5 +294,305 @@ extension JSON {
     public var object: [String: JSON]? {
         if case .object(let fields) = self { return fields }
         return nil
+    }
+}
+
+// MARK: Links and icons
+
+/// An address a plugin's data names that this app opens: https, or http to
+/// this device (loopback); any other is never opened.
+public enum UiLink {
+    public static func url(_ text: String?) -> URL? {
+        guard let text, !text.contains(where: { $0.isWhitespace || $0.isNewline }), let url = URL(string: text),
+            let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased(), !host.isEmpty
+        else { return nil }
+        if scheme == "https" { return url }
+        let loopback = host == "localhost" || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
+        return scheme == "http" && loopback ? url : nil
+    }
+}
+
+/// An icon as a plugin gives it: a symbol, and a small picture only when it
+/// is a PNG or SVG data URL (any other is dropped). An SVG draws its symbol.
+public struct UiIcon: Equatable, Hashable, Sendable {
+    public var symbol: String?
+    public var image: String?
+
+    public init(symbol: String? = nil, image: String? = nil) {
+        self.symbol = symbol
+        self.image = image.flatMap { $0.hasPrefix(Self.png) || $0.hasPrefix("data:image/svg+xml") ? $0 : nil }
+    }
+
+    public init(_ json: JSON) { self.init(symbol: json["symbol"].string, image: json["image"].string) }
+
+    static let png = "data:image/png;base64,"
+
+    public var drawn: ProviderSymbol { ProviderSymbol(symbol) }
+
+    /// A PNG's bytes; nil for none, or for an SVG.
+    public var pngData: Data? {
+        guard let image, image.hasPrefix(Self.png) else { return nil }
+        return Data(base64Encoded: String(image.dropFirst(Self.png.count)))
+    }
+}
+
+// MARK: Asks
+
+/// A dialog asked before a node's or action's `on` runs: its text, a note in
+/// small type, Cancel, and each choice. A choice runs its own `on` (a
+/// `ui_action` with `choice`); one without `on` just closes.
+public struct UiAsk: Equatable, Sendable {
+    public struct Choice: Equatable, Sendable, Identifiable {
+        /// Its place in `choices`, which `ui_action`'s `choice` names.
+        public var index: Int
+        public var label: String
+        public var style: String?
+        /// Nil: it closes the dialog.
+        public var on: UiOn?
+        public var id: Int { index }
+        public var destructive: Bool { style == "destructive" || style == "danger" }
+    }
+
+    public var title: String
+    public var text: String
+    public var note: String?
+    public var cancel: String
+    public var choices: [Choice]
+
+    /// What the dialog says beneath its title: the text, then the note.
+    public var message: String { [text, note ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n") }
+
+    /// A node's or action's `ask`; nil without one. A choice whose `on` this
+    /// app cannot follow is left out.
+    public init?(_ json: JSON) {
+        guard json.object != nil else { return nil }
+        title = json["title"].string ?? ""
+        text = json["text"].string ?? ""
+        note = json["note"].string.flatMap { $0.isEmpty ? nil : $0 }
+        cancel = json["cancel"].string.flatMap { $0.isEmpty ? nil : $0 } ?? "Cancel"
+        choices = (json["choices"].array ?? []).enumerated().compactMap { index, choice in
+            guard let label = choice["label"].string else { return nil }
+            let on = UiOn(choice["on"])
+            if on == nil, !choice["on"].isNull { return nil }
+            return Choice(index: index, label: label, style: choice["style"].string, on: on)
+        }
+    }
+}
+
+// MARK: Toggle rows
+
+/// A `toggle_row`: a row with a switch showing `value`; flipping it runs `on`
+/// (whose arguments the plugin published for the flip), after `ask` when
+/// present. Without `on` it has no switch; `locked` shows it disabled.
+/// `actions` are small buttons in the row.
+public struct UiToggleRow: Equatable, Sendable {
+    public struct Action: Equatable, Sendable, Identifiable {
+        /// Its place in `actions`, which `ui_action`'s `item` names.
+        public var item: Int
+        public var label: String
+        public var symbol: String?
+        public var pressed: Bool
+        public var on: UiOn
+        public var ask: UiAsk?
+        /// Its accessible name, when its label alone does not say it.
+        public var aria: String?
+        public var id: Int { item }
+    }
+
+    public var title: String
+    public var detail: String?
+    public var status: String?
+    public var tone: String?
+    public var value: Bool
+    /// Its switch, when it has one: an `on` this app can follow.
+    public var switchable: Bool
+    public var locked: Bool
+    public var ask: UiAsk?
+    public var actions: [Action]
+
+    public init(_ node: JSON) {
+        title = node["title"].string ?? ""
+        detail = node["detail"].string.flatMap { $0.isEmpty ? nil : $0 }
+        status = node["status"].string.flatMap { $0.isEmpty ? nil : $0 }
+        tone = node["tone"].string
+        value = node["value"] == true
+        switchable = UiOn(node["on"]) != nil
+        locked = node["locked"] == true
+        ask = UiAsk(node["ask"])
+        actions = (node["actions"].array ?? []).enumerated().compactMap { item, action in
+            guard let label = action["label"].string, let on = UiOn(action["on"]) else { return nil }
+            return Action(
+                item: item, label: label, symbol: action["icon"]["symbol"].string, pressed: action["pressed"] == true, on: on,
+                ask: UiAsk(action["ask"]), aria: action["aria"].string)
+        }
+    }
+}
+
+// MARK: Providers
+
+/// A `provider` element, drawn as Connections draws a provider: its status
+/// line, its buttons or the flow it connects with, and its read-only rows on
+/// their own screen. Labels and the Disconnect confirmation are the app's.
+public struct UiProvider: Equatable, Sendable {
+    /// One read-only row: a title, its status, and what it says beneath.
+    public struct Item: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var title: String
+        public var subtitle: String?
+        public var status: String
+        public var detail: String?
+
+        public var state: ProviderStatus { ProviderStatus(status) }
+
+        /// Its status in words; nil for one this app does not know, which its detail stands for.
+        public var statusLabel: String? {
+            ProviderMemo.entryStatus(status) { providerEntryStatus(status: $0) }
+        }
+
+        /// The line under its title: `detail`, and for an unknown status its
+        /// detail alone, or "Unavailable" with none.
+        public var detailLine: String? {
+            ProviderMemo.entryDetail([status, detail]) { _ in providerEntryDetail(status: status, detail: detail) }
+        }
+    }
+
+    /// Rows grouped by `subtitle`, groups in the order they first appear;
+    /// rows without one form a group with no title.
+    public struct Group: Equatable, Sendable, Identifiable {
+        public var title: String?
+        public var rows: [Item]
+        public var id: String { title ?? "" }
+
+        /// A search box shows once there are more than this many rows.
+        public static let searchAbove = 8
+
+        public static func groups(_ rows: [Item], query: String = "") -> [Group] {
+            providerEntryGroups(
+                titles: rows.map(\.title), subtitles: rows.map(\.subtitle), details: rows.map(\.detail), query: query
+            ).map { Group(title: $0.title, rows: $0.rows.map { rows[Int($0)] }) }
+        }
+    }
+
+    public var name: String
+    public var description: String?
+    public var icon: UiIcon
+    /// `own` or `admin`: Connections' "Yours" or "From the admin".
+    public var origin: String
+    public var status: String
+    public var account: String?
+    public var detail: String?
+    var flowJSON: JSON
+    /// Each action this app knows, by id, with its place in `actions`.
+    public var actions: [ProviderAction: Int]
+    /// Read-only rows; nil without `items`.
+    public var items: [Item]?
+
+    /// A `provider` node; nil without a name.
+    public init?(_ node: JSON) {
+        guard node["kind"] == "provider", let name = node["name"].string else { return nil }
+        self.name = name
+        description = node["description"].string.flatMap { $0.isEmpty ? nil : $0 }
+        icon = UiIcon(node["icon"])
+        origin = node["origin"].string ?? "own"
+        status = node["state"]["status"].string ?? ""
+        account = node["state"]["account"].string
+        detail = node["state"]["detail"].string
+        flowJSON = node["state"]["flow"]
+        var known: [ProviderAction: Int] = [:]
+        for (index, action) in (node["actions"].array ?? []).enumerated() {
+            guard let id = action["id"].string.flatMap(ProviderAction.init(rawValue:)), known[id] == nil, UiOn(action["on"]) != nil
+            else { continue }
+            known[id] = index
+        }
+        actions = known
+        items = node["items"].array.map { rows in
+            rows.compactMap { row in
+                guard let id = row["id"].string, let title = row["title"].string, let status = row["status"].string else { return nil }
+                return Item(id: id, title: title, subtitle: row["subtitle"].string, status: status, detail: row["detail"].string)
+            }
+        }
+    }
+
+    public var state: ProviderStatus { ProviderStatus(status) }
+    /// Given by the admin: shown, never changed, on this person's devices.
+    public var fromAdmin: Bool { origin == "admin" }
+
+    /// The flow to show while connecting.
+    public var flow: ProviderFlow? {
+        guard state == .connecting, flowJSON.object != nil else { return nil }
+        return ProviderFlow(flowJSON)
+    }
+
+    /// The buttons beside it: connect, disconnect, and cancel; a flow shown
+    /// carries its own Cancel. Providers from the admin have none.
+    public var buttons: [ProviderAction] {
+        let showing = flow != nil
+        let ids = actions.sorted { $0.value < $1.value }.map(\.key.rawValue)
+        return ProviderMemo.buttons([showing ? "flow" : nil, origin] + ids) { _ in
+            providerButtons(origin: origin, actions: ids, showingFlow: showing).compactMap(ProviderAction.init(rawValue:))
+        }
+    }
+
+    /// Its status in words, with `detail` after it; an unknown status is its
+    /// `detail`, else "Unavailable".
+    public var statusLine: String {
+        ProviderMemo.statusLine([status, account, detail]) { _ in
+            providerStatusLine(status: status, account: account, detail: detail)
+        }
+    }
+
+    /// The `item` a `ui_action` names for an action; nil when it has none.
+    public func item(_ action: ProviderAction) -> Int? { actions[action] }
+}
+
+// MARK: New project
+
+/// One project a `new_project` source lists; picking it clones `clone_url`.
+public struct UiSourceItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var subtitle: String?
+    public var `private`: Bool
+    public var updatedMs: Int64?
+    public var cloneURL: String
+
+    /// The project it makes, cloned from `clone_url`, named as the worker names a clone.
+    public var source: ProjectSource { .clone(cloneURL, name: nil) }
+}
+
+/// A `new_project` source's list call, as `ui_action_result` answers it:
+/// `items`, and `cursor` for more. A row without a `clone_url` is left out.
+public struct UiSourceItems: Equatable, Sendable {
+    public var items: [UiSourceItem]
+    public var cursor: String?
+
+    public init(items: [UiSourceItem] = [], cursor: String? = nil) {
+        self.items = items
+        self.cursor = cursor
+    }
+
+    public init(_ reply: JSON) {
+        items = (reply["items"].array ?? []).compactMap { item in
+            guard let id = item["id"].string, let title = item["title"].string, let url = item["clone_url"].string, !url.isEmpty
+            else { return nil }
+            return UiSourceItem(
+                id: id, title: title, subtitle: item["subtitle"].string, private: item["private"] == true,
+                updatedMs: item["updated_ms"].number.map { Int64($0) }, cloneURL: url)
+        }
+        cursor = reply["cursor"].string.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The `context` its call sends: `query` as typed, trimmed, and the cursor for the next page.
+    public static func context(query: String, cursor: String? = nil) -> [String: JSON] {
+        var context: [String: JSON] = [:]
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty { context["query"] = .string(query) }
+        if let cursor { context["cursor"] = .string(cursor) }
+        return context
+    }
+
+    /// The next page's items after these.
+    public func appending(_ next: UiSourceItems) -> UiSourceItems {
+        UiSourceItems(items: items + next.items.filter { item in !items.contains { $0.id == item.id } }, cursor: next.cursor)
     }
 }
