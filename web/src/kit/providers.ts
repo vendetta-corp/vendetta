@@ -77,7 +77,7 @@ export function parseProvider(value: unknown): Provider | undefined {
     origin: str(p.origin) === "own" ? "own" : "admin",
     state: parseState(p.state),
     actions,
-    offers: [],
+    ...(str(p.confirm_off) ? { confirm_off: str(p.confirm_off) } : {}),
   };
 }
 
