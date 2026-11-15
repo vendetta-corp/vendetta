@@ -133,11 +133,15 @@ def main():
                 print('PASS the agent gets the caption, the photo, and the document as private files, byte for byte, once')
 
                 # Its chat, once there, shows the owner's message with both, as a sent one looks.
-                chat = wait_for(lambda: next((topic for topic, binding in (
-                    (b['destination']['thread'], b) for path in Path(env['XDG_STATE_HOME']).rglob(
-                        'messaging-app-*.json') for b in json.loads(path.read_text()).get('topics', []))
-                    if binding['conversation_key'] == value['conversation_key']), None),
-                    'The new agent got no chat', timeout=60)
+                # The plugin records the agent's topic before its chat's thread: wait for the thread.
+                def chat_thread():
+                    for path in Path(env['XDG_STATE_HOME']).rglob('messaging-app-*.json'):
+                        for binding in json.loads(path.read_text()).get('topics', []):
+                            thread = (binding.get('destination') or {}).get('thread')
+                            if binding.get('conversation_key') == value['conversation_key'] and thread:
+                                return thread
+                    return None
+                chat = wait_for(chat_thread, 'The new agent got no chat', timeout=60)
                 shown = next((f['message'] for f in seen if f['type'] == 'message'
                               and f['message'].get('topic') == chat and f['message']['from'] == 'owner'), None) \
                     or client.until(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
