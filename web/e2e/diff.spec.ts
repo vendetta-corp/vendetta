@@ -340,6 +340,12 @@ test("on a phone the views read short, and the views, the picker, its rows, and 
   await expect(option(page, "Branch")).toHaveAccessibleName("Branch");
   await expect(option(page, "Branch").locator(".segmented__full")).toBeHidden();
   await expect(option(page, "Branch")).toHaveAttribute("aria-current", "page");
+  // The header's subtitle shows whole, on its own line under the title, as iOS draws it.
+  const subtitle = page.getByRole("main").locator(".dash-top .dash-verdict");
+  await expect(subtitle).toHaveText(/^link-backoff → main · Open/);
+  const [title, sub] = [(await page.getByRole("main").locator(".dash-top h1").boundingBox())!, (await subtitle.boundingBox())!];
+  expect(sub.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+  expect(await subtitle.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const height = async (locator: ReturnType<Page["locator"]>) => (await locator.boundingBox())!.height;
   for (const name of ["Branch", "Commits", "Uncommitted"]) expect(await height(option(page, name))).toBeGreaterThanOrEqual(44);
   expect(await height(picker(page))).toBeGreaterThanOrEqual(44);

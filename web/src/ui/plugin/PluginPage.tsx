@@ -589,10 +589,12 @@ function TabsNode({ node }: { node: UiNode }) {
 function HeaderNode({ node }: { node: UiNode }) {
   const c = usePage();
   const picked = Object.values(c.filter.facets).some((v) => v.length > 0);
+  // Narrow, a page of lanes has no room for it; any other page shows it whole under the title, as iOS does.
+  const subtitle = text(node.subtitle) && (!c.narrow || !Object.values(c.page.nodes).some((n) => n.kind === "lanes"));
   return (
     <header className="dash-top">
       <h1>{text(node.title)}</h1>
-      {!c.narrow && text(node.subtitle) && <p className="dash-verdict">{text(node.subtitle)}</p>}
+      {subtitle && <p className="dash-verdict">{text(node.subtitle)}</p>}
       {node.search === true && <SearchField query={c.filter.query} onChange={(query) => c.setFilter({ ...c.filter, query })} field={c.search} label={text(node.search_label) || "Search"} />}
       <Children node={node} field="trailing" />
       {c.narrow && c.facets.length > 0 && <Button size="sm" variant="ghost" icon={<ListFilter size={16} />} label="Filter" pressed={picked} onClick={c.openFilters} />}

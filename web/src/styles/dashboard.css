@@ -600,6 +600,13 @@
 .dash.is-phone .dash-top > .dash-search {
   flex: 1 1 160px;
 }
+/* Its subtitle on a line of its own under the title, wrapped whole. */
+.dash.is-phone .dash-top > .dash-verdict {
+  flex: 1 0 100%;
+  white-space: normal;
+  overflow: visible;
+  margin-top: -4px;
+}
 .dash-tabs {
   position: relative;
   display: grid;
