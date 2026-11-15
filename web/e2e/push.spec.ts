@@ -81,7 +81,7 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const shown = await worker.evaluate(async () => {
     const sw = self as unknown as ServiceWorkerGlobalScope;
-    const data = JSON.stringify({ title: "Build", body: "Done.", topic: "t1", question: false, alert: null, badge: 2 });
+    const data = JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message: "101", question: false, alert: null, badge: 2 });
     sw.dispatchEvent(new PushEvent("push", { data }));
     for (let i = 0; i < 50; i++) {
       const notifications = await sw.registration.getNotifications();
@@ -90,7 +90,7 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
     }
     return [];
   });
-  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "muxscope-t1", data: { topic: "t1" } }]);
+  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "muxscope-t1", data: { topic: "t1", message: "101" } }]);
 
   await worker.evaluate(async () => {
     const sw = self as unknown as ServiceWorkerGlobalScope;
