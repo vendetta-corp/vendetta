@@ -190,40 +190,38 @@ struct LiveProjectRows: View {
     }
 }
 
-/// The status activity's usage: one provider's weekly then 5-hour window, or
-/// several providers' weekly ones, each a thin bar of what is left, the
-/// percent left, and the window with its reset, the provider named once.
-/// Quiet unless under 20% left, then in the attention tone. Short of room it
-/// drops the later resets, then the bars, then the first reset, before it wraps.
+/// The status activity's usage, a row per window: one provider's weekly then
+/// 5-hour window, or several providers' weekly ones. Each row is the provider
+/// (named once), a thin bar of what is left, the percent left, and the window
+/// with its reset, in columns that line up. Quiet unless under 20% left, then
+/// in the attention tone. A reset far off shortens to its day when its time
+/// does not fit.
 struct LiveUsageLine: View {
     let usage: [LiveContent.Usage]
     let island: Bool
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            line(resets: usage.count, bars: true)
-            line(resets: 1, bars: true)
-            line(resets: 1, bars: false)
-            line(resets: 0, bars: true)
-            line(resets: 0, bars: false)
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(usage.enumerated()), id: \.offset) { index, shown in
-                    item(shown, named: true, resets: index == 0, bars: true)
+        Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 2) {
+            ForEach(Array(usage.enumerated()), id: \.offset) { index, shown in
+                GridRow {
+                    Text(index == 0 || usage[index - 1].name != shown.name ? shown.name : "")
+                        .foregroundStyle(faint)
+                    bar(shown)
+                    Text("\(shown.left)% left")
+                        .monospacedDigit()
+                        .fontWeight(shown.low ? .semibold : .regular)
+                        .foregroundStyle(shown.low ? tint(shown) : (island ? Color.white : Color.primary))
+                    ViewThatFits(in: .horizontal) {
+                        window(shown, time: true)
+                        window(shown, time: false)
+                        Text("· \(shown.window)")
+                    }
+                    .foregroundStyle(faint)
                 }
+                .lineLimit(1)
             }
         }
         .font(.footnote)
-    }
-
-    /// The first `resets` windows show when they reset.
-    private func line(resets: Int, bars: Bool) -> some View {
-        HStack(spacing: 14) {
-            ForEach(Array(usage.enumerated()), id: \.offset) { index, shown in
-                item(shown, named: index == 0 || usage[index - 1].name != shown.name,
-                     resets: index < resets, bars: bars)
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var faint: Color { island ? .white.opacity(0.6) : .secondary }
@@ -233,38 +231,27 @@ struct LiveUsageLine: View {
         return island ? .white.opacity(0.45) : Color.primary.opacity(0.4)
     }
 
-    private func item(_ usage: LiveContent.Usage, named: Bool, resets: Bool, bars: Bool) -> some View {
-        HStack(spacing: 6) {
-            if named {
-                Text(usage.name).foregroundStyle(faint)
+    private func bar(_ usage: LiveContent.Usage) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(island ? Color.white.opacity(0.16) : Color.primary.opacity(0.12))
+                Capsule().fill(tint(usage))
+                    .frame(width: proxy.size.width * min(max(Double(usage.left) / 100, 0), 1))
             }
-            if bars {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(island ? Color.white.opacity(0.16) : Color.primary.opacity(0.12))
-                        Capsule().fill(tint(usage))
-                            .frame(width: proxy.size.width * min(max(Double(usage.left) / 100, 0), 1))
-                    }
-                }
-                .frame(width: 28, height: 3)
-            }
-            Text("\(usage.left)% left")
-                .monospacedDigit()
-                .fontWeight(usage.low ? .semibold : .regular)
-                .foregroundStyle(usage.low ? tint(usage) : (island ? Color.white : Color.primary))
-            window(usage, resets: resets).foregroundStyle(faint)
         }
-        .lineLimit(1)
+        .frame(width: 28, height: 3)
     }
 
-    /// "· 5h resets 14:20", or "· wk resets Tue 09:00" past a day away.
-    private func window(_ usage: LiveContent.Usage, resets: Bool) -> Text {
+    /// "· 5h resets 14:20", or past a day away "· wk resets Tue 09:00", else "· wk resets Tue".
+    private func window(_ usage: LiveContent.Usage, time: Bool) -> Text {
         let now = Date()
-        guard resets, let at = usage.resets.map({ Date(timeIntervalSince1970: Double($0) / 1000) }), at > now else {
+        guard let at = usage.resets.map({ Date(timeIntervalSince1970: Double($0) / 1000) }), at > now else {
             return Text("· \(usage.window)")
         }
-        let format: Date.FormatStyle = at.timeIntervalSince(now) > 20 * 3600
-            ? .dateTime.weekday(.abbreviated).hour().minute() : .dateTime.hour().minute()
+        let far = at.timeIntervalSince(now) > 20 * 3600
+        let format: Date.FormatStyle = !far
+            ? .dateTime.hour().minute()
+            : time ? .dateTime.weekday(.abbreviated).hour().minute() : .dateTime.weekday(.abbreviated)
         return Text("· \(usage.window) resets \(at, format: format)").monospacedDigit()
     }
 }
@@ -415,7 +402,7 @@ public struct LiveLockScreenView: View {
 
     public var body: some View {
         let tint = LiveTone.color(presentation.tone)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: presentation.usage.isEmpty ? 12 : 8) {
             HStack(alignment: .center, spacing: 14) {
                 LiveFocus(presentation: presentation, size: 40, tint: tint)
                 Group {
@@ -440,7 +427,7 @@ public struct LiveLockScreenView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.vertical, presentation.usage.isEmpty ? 16 : 14)
     }
 }
 
