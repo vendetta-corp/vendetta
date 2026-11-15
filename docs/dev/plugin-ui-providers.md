@@ -8,14 +8,14 @@ What a person connects, and what the admin shares with people, as [plugin UI](pl
 |---|---|---|
 | `connections` | Settings → Connections (both modes): each contribution's page (`on: {page}`) drawn inline by `order`, under "Yours" or "From the admin" by its `provider` node's `origin` | `{secret}` from a secret flow's `submit` |
 | `new_project` | New project: a source per contribution; `on: {action}` lists it, the reply `{items: [{id, title, subtitle?, private?, updated_ms?, clone_url}], cursor?}` | `{query?, cursor?}` |
-| `people` | The admin's People: a row per contribution for each person and "Your container projects"; `on: {page: PREFIX}` opens `PREFIX-NAME` (`PREFIX-_machines`), built on request | none |
+| `people` | The admin's People: for each person and "Your container projects", each contribution's page `PREFIX-NAME` (`PREFIX-_machines`) of `on: {page: PREFIX}`, built on request: drawn in the person's card with `inline: true` (nothing when the page has no children), else a row (icon, label) opening it | none |
 
 ## Elements
 
 | Kind | Fields |
 |---|---|
 | `provider` | `name`, `description?`, `icon` (`{symbol}` or a PNG/SVG data URL `{image}`), `origin` (`own`, `admin`), `state {status, account?, detail?, flow?}`, `actions: [{id, on}]`, `items?`: a provider as Connections draws it ([app protocol](../app-protocol.md#providers)) |
-| `toggle_row` | `title`, `detail?`, `status?`, `tone?`, `value` (the switch), `locked?`, `on?` (what flipping runs; no switch without it), `ask?`, `actions?: [{label, icon?, pressed?, aria?, on, ask?}]` (small buttons in the row) |
+| `toggle_row` | `title`, `detail?`, `status?`, `tone?`, `value` (the switch), `locked?`, `busy?` (a spinner, the switch disabled: the plugin is still applying it), `on?` (what flipping runs; no switch without it), `ask?`, `confirm_off?` (a sentence asked before flipping it off: "Turn off TITLE?", Cancel, Turn off), `actions?: [{label, icon?, pressed?, aria?, on, ask?}]` (small buttons in the row) |
 
 ### Ask
 
@@ -36,6 +36,19 @@ given, built again every 2 s and published only when changed. The Claude proxy c
 search, and Reload (`ask`); a `section` per kind with a `toggle_row` per skill or server
 and its Everyone action (`ask`); it calls `instance_share_item` and `instance_reload`.
 `set_providers` keeps only a plugin's `git_host` and `inherit`.
+
+## The worker's People switches
+
+On the admin's worker, plugin `muxscope` contributes `given` (`people`, "Takes from you",
+`inline: true`, `{page: "people"}`) and builds `people-NAME` on request (empty for
+`_machines`): a `stack` of a `text` caption "Takes from you", a `toggle_row` per capability
+(`claude-login`, `git-proxy`, `services`, `master`: name, the description as `detail`, a
+note such as "Pending update" or "Not set up on your side" as `status`, `busy` while an
+update job for that person runs, `confirm_off` for the Master), and a `text` caption per
+provider of their own ("GitHub: connected as octocat"). Flipping runs `share {capability,
+on}`: the worker starts `instance update` as `instance_share` did, its job titled ("Turn
+on Claude for Ana"), and answers at once; the page shows the rest. The worker answers
+`ui_call`s on its own nodes itself, the owner's alone. `instances` carries no `providers`.
 
 ## Security
 
