@@ -620,3 +620,7 @@ actions = ["a", "Menu", "Shift+F10"] # the selected card's actions menu; right-c
 interrupt = [] # end the selected agent's running turn; also in its actions menu
 project_color = ["c"] # the selected card's project color
 filter = ["f"] # the page's filters
+mark = ["m"] # mark the selected diff line or file for its agent; again on a line, write the note
+send_marks = ["M"] # send the page's marks to its agent, with a message
+next_file = ["]"] # the next file of a diff
+previous_file = ["["] # the previous file of a diff

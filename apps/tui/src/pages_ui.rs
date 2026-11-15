@@ -12,7 +12,11 @@ use crate::{
 };
 use chrono::Utc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use muxscope_kit::ui::{Filter, Page, Patch};
+use muxscope_kit::{
+    diffs::{self, Draft},
+    page_marks,
+    ui::{Filter, Page, Patch},
+};
 use muxscope_ui_common::icons::IconSet;
 use muxscope_ui_common::team;
 use ratatui::{
@@ -99,6 +103,37 @@ fn navs(listed: &Value) -> Vec<Nav> {
         .collect()
 }
 
+/// A `chat_menu` contribution: a plugin's item in an agent's actions, for
+/// live agents, ended ones, or both.
+#[derive(Clone, Debug, PartialEq)]
+struct ChatItem {
+    plugin: String,
+    id: String,
+    label: String,
+    live: Option<bool>,
+}
+
+fn chat_items(listed: &Value) -> Vec<ChatItem> {
+    listed["contributions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["slot"] == "chat_menu")
+        .filter(|entry| {
+            entry["modes"]
+                .as_array()
+                .is_none_or(|modes| modes.iter().any(|mode| mode == "advanced"))
+        })
+        .filter(|entry| plugin_page::on(&entry["on"]).is_some())
+        .map(|entry| ChatItem {
+            plugin: text(&entry["plugin"]).to_owned(),
+            id: text(&entry["id"]).to_owned(),
+            label: text(&entry["label"]).to_owned(),
+            live: entry["when"]["live"].as_bool(),
+        })
+        .collect()
+}
+
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
@@ -168,6 +203,7 @@ impl Worker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chosen {
     key: String,
+    conversation_key: String,
     process_key: String,
     pid: u32,
     title: String,
@@ -235,6 +271,8 @@ const MENU: [(Action, &str); 9] = [
 enum Item {
     Own(Action),
     Plugin(usize, On),
+    /// A plugin's `chat_menu` item, by its place in the screen's list.
+    Chat(usize),
 }
 
 /// The actions menu for one card.
@@ -283,6 +321,29 @@ struct Filtering {
     selected: usize,
 }
 
+/// The note of a mark being written: on a node, a line or range of its lines
+/// or none (the node itself), new or a draft's.
+struct Composer {
+    node: String,
+    line: Option<usize>,
+    end_line: Option<usize>,
+    draft: Option<usize>,
+    /// Where it is, in words: its file and lines.
+    place: String,
+    text: String,
+}
+
+/// A page's marks on their way, with the owner's message.
+struct Sending {
+    shown: Shown,
+    text: String,
+    selected: usize,
+    sending: Option<mpsc::Receiver<Result<String, (String, bool)>>>,
+}
+
+/// The most pages Esc goes back through.
+const BACK: usize = 32;
+
 pub(crate) struct Screen {
     results: mpsc::Receiver<Read>,
     wanted: Arc<Mutex<Option<Shown>>>,
@@ -304,7 +365,15 @@ pub(crate) struct Screen {
     reading: Option<(String, mpsc::Receiver<Result<Answers, String>>)>,
     answering: Option<mpsc::Receiver<(String, Result<String, String>)>>,
     answered: HashMap<String, Instant>,
-    calls: Vec<mpsc::Receiver<Result<Value, String>>>,
+    /// The plugin calls waiting: whose, and their answer.
+    calls: Vec<(String, mpsc::Receiver<Result<Value, String>>)>,
+    chat_items: Vec<ChatItem>,
+    /// The pages opened from others, each as it was left, for Esc.
+    back: Vec<(Shown, Option<View>)>,
+    composer: Option<Composer>,
+    sending: Option<Sending>,
+    /// A chat's agent being found, from its topic.
+    routing: Option<mpsc::Receiver<Result<Entry, String>>>,
     prompt: Option<Prompt>,
     menu: Option<Menu>,
     menu_area: Cell<Rect>,
@@ -379,6 +448,11 @@ impl Screen {
             answering: None,
             answered: HashMap::new(),
             calls: Vec::new(),
+            chat_items: Vec::new(),
+            back: Vec::new(),
+            composer: None,
+            sending: None,
+            routing: None,
             prompt: None,
             menu: None,
             menu_area: Cell::default(),
@@ -402,6 +476,7 @@ impl Screen {
             self.error = read.error;
             if let Some(listed) = read.contributions {
                 self.navs = navs(&listed);
+                self.chat_items = chat_items(&listed);
                 if self.shown.is_none() || self.gone {
                     self.open_home();
                 }
@@ -433,9 +508,12 @@ impl Screen {
                             Some(view) => view.set_page(page),
                             None => {
                                 let filter = self.kept_filter(&shown);
-                                self.view = Some(View::new(page, filter));
+                                let mut view = View::new(page, filter);
+                                view.drafts = self.kept_drafts(&shown);
+                                self.view = Some(view);
                             }
                         }
+                        self.prune_drafts();
                     }
                     Ok(None) => {
                         self.gone = true;
@@ -516,29 +594,45 @@ impl Screen {
                 Err(error) => self.status = Some((error, true)),
             }
         }
+        if let Some(outcome) = self.poll_marks() {
+            return Some(outcome);
+        }
+        match self.routing.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(Ok(entry))) => {
+                self.routing = None;
+                return Some(Outcome::Open(entry));
+            }
+            Some(Ok(Err(error))) => {
+                self.routing = None;
+                self.status = Some((error, true));
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.routing = None,
+            _ => {}
+        }
+        self.load_wanted();
         let mut follow = None;
         let mut failures = Vec::new();
-        self.calls.retain(|receiver| match receiver.try_recv() {
-            Ok(Ok(reply)) => {
-                follow = Some(reply);
-                false
-            }
-            Ok(Err(error)) => {
-                failures.push(error);
-                false
-            }
-            Err(mpsc::TryRecvError::Empty) => true,
-            Err(mpsc::TryRecvError::Disconnected) => false,
-        });
+        self.calls
+            .retain(|(plugin, receiver)| match receiver.try_recv() {
+                Ok(Ok(reply)) => {
+                    follow = Some((plugin.clone(), reply));
+                    false
+                }
+                Ok(Err(error)) => {
+                    failures.push(error);
+                    false
+                }
+                Err(mpsc::TryRecvError::Empty) => true,
+                Err(mpsc::TryRecvError::Disconnected) => false,
+            });
         if let Some(error) = failures.pop() {
             self.status = Some((error, true));
         }
-        if let Some(reply) = follow {
+        if let Some((plugin, reply)) = follow {
             if let Some(notice) = reply["notice"].as_str() {
                 self.status = Some((notice.to_owned(), false));
             }
-            let plugin = self.shown.as_ref().map(|shown| shown.plugin.clone());
-            if let (Some(on), Some(plugin)) = (plugin_page::on(&reply["on"]), plugin)
+            if let Some(on) = plugin_page::on(&reply["on"])
                 && !matches!(on, On::Action)
             {
                 return Some(self.follow(&plugin, on, "", None));
@@ -552,6 +646,7 @@ impl Screen {
     /// The home page: the first `nav` entry a plugin made home, else the
     /// first with a page.
     fn open_home(&mut self) {
+        self.back.clear();
         let home = self
             .navs
             .iter()
@@ -652,6 +747,7 @@ impl Screen {
         let agent = view.agent(&key)?;
         Some(Chosen {
             key,
+            conversation_key: text(&agent["conversation_key"]).to_owned(),
             process_key: text(&agent["process_key"]).to_owned(),
             pid: agent_pid(agent),
             title: match text(&agent["title"]) {
@@ -776,6 +872,14 @@ impl Screen {
             self.prompt_key(key, action);
             return Outcome::Stay;
         }
+        if self.composer.is_some() {
+            self.composer_key(key, action);
+            return Outcome::Stay;
+        }
+        if self.sending.is_some() {
+            self.sending_key(key, action);
+            return Outcome::Stay;
+        }
         if self.picker.is_some() {
             self.picker_key(action);
             return Outcome::Stay;
@@ -803,6 +907,12 @@ impl Screen {
         }
         match action {
             Some(Action::Cancel) => {
+                if let Some(view) = &mut self.view
+                    && view.marking.take().is_some()
+                {
+                    view.changed();
+                    return Outcome::Stay;
+                }
                 if let Some(view) = &self.view
                     && !view.filter.query.is_empty()
                 {
@@ -811,7 +921,17 @@ impl Screen {
                     self.set_filter(filter);
                     return Outcome::Stay;
                 }
+                if self.go_back() {
+                    return Outcome::Stay;
+                }
                 return Outcome::Close;
+            }
+            Some(Action::Mark) => self.mark(),
+            Some(Action::SendMarks) => self.open_sending(),
+            Some(Action::NextFile | Action::PreviousFile) => {
+                if let Some(view) = &mut self.view {
+                    view.next_file(action == Some(Action::NextFile));
+                }
             }
             Some(Action::Quit | Action::Overview) => return Outcome::Close,
             Some(Action::Help) => self.help = true,
@@ -849,16 +969,8 @@ impl Screen {
                 self.with_view(icons, |view, look| view.end(last, look));
             }
             Some(Action::PageDown | Action::PageUp) => {
-                let direction = if action == Some(Action::PageDown) {
-                    Direction::Down
-                } else {
-                    Direction::Up
-                };
-                self.with_view(icons, |view, look| {
-                    for _ in 0..5 {
-                        view.step(direction, look);
-                    }
-                });
+                let down = action == Some(Action::PageDown);
+                self.with_view(icons, |view, look| view.page(down, look));
             }
             Some(Action::Confirm) => return self.activate(),
             Some(action) if MENU.iter().any(|(item, _)| *item == action) => {
@@ -991,7 +1103,12 @@ impl Screen {
     }
 
     fn run_nav(&mut self, nav: &Nav) -> Outcome {
+        self.back.clear();
         match plugin_page::on(&nav.on) {
+            Some(On::Page(page)) => {
+                self.show(&nav.plugin, &page);
+                Outcome::Stay
+            }
             Some(On::Action) => {
                 self.call(&nav.plugin, json!({"plugin": nav.plugin, "node": nav.id}));
                 Outcome::Stay
@@ -1019,6 +1136,10 @@ impl Screen {
                 self.confirm = Some((question, on, node));
                 Outcome::Stay
             }
+            Act::Mark => {
+                self.mark();
+                Outcome::Stay
+            }
         }
     }
 
@@ -1027,7 +1148,11 @@ impl Screen {
     fn follow(&mut self, plugin: &str, on: On, node: &str, item: Option<usize>) -> Outcome {
         match on {
             On::Page(page) => {
-                self.show(plugin, &page);
+                self.open_page(plugin, &page);
+                Outcome::Stay
+            }
+            On::Url(url) => {
+                self.status = Some((format!("Open it in a browser: {url}"), false));
                 Outcome::Stay
             }
             On::Filter(facets) => {
@@ -1060,29 +1185,502 @@ impl Screen {
                     self.open_home();
                     Outcome::Stay
                 }
+                Route::Chat(topic) | Route::Terminal(topic) => {
+                    self.find_chat(topic);
+                    Outcome::Stay
+                }
+                Route::Settings => {
+                    self.status = Some((
+                        "Settings are in the apps; here they are config.toml.".into(),
+                        false,
+                    ));
+                    Outcome::Stay
+                }
             },
         }
     }
 
-    fn call(&mut self, _plugin: &str, params: Value) {
+    fn call(&mut self, plugin: &str, params: Value) {
         let worker = self.worker.clone();
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = sender.send(worker.call("ui_call", params));
         });
-        self.calls.push(receiver);
+        self.calls.push((plugin.to_owned(), receiver));
+    }
+
+    /// A page opened from the one shown, which Esc comes back to as it was
+    /// left.
+    fn open_page(&mut self, plugin: &str, page: &str) {
+        if let Some(shown) = self.shown.clone()
+            && (shown.plugin != plugin || shown.page != page)
+            && !self.gone
+        {
+            self.back.push((shown, self.view.take()));
+            if self.back.len() > BACK {
+                self.back.remove(0);
+            }
+        }
+        self.show(plugin, page);
+    }
+
+    /// Back to the page this one was opened from; whether there was one.
+    fn go_back(&mut self) -> bool {
+        let Some((shown, view)) = self.back.pop() else {
+            return false;
+        };
+        self.shown = Some(shown.clone());
+        self.view = view;
+        self.gone = false;
+        self.answers = None;
+        self.answered.clear();
+        self.composer = None;
+        *self.wanted.lock().unwrap() = Some(shown);
+        let _ = self.refresh.try_send(());
+        true
+    }
+
+    /// The agent of the apps' chat `topic`, as the plugins that bind chats
+    /// say, to open it here.
+    fn find_chat(&mut self, topic: String) {
+        let worker = self.worker.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.status = Some(("Finding that chat's agent…".into(), false));
+        std::thread::spawn(move || {
+            let _ = sender.send(chat_agent(&worker, &topic));
+        });
+        self.routing = Some(receiver);
+    }
+
+    /// The lazy files in view that want their lines: each asked for once.
+    fn load_wanted(&mut self) {
+        let Some(shown) = self.shown.clone() else {
+            return;
+        };
+        let wanted: Vec<String> = match &self.view {
+            Some(view) => view.wanted.borrow_mut().drain(..).collect(),
+            None => return,
+        };
+        for key in wanted {
+            if self
+                .view
+                .as_mut()
+                .and_then(|view| view.load(&key))
+                .is_some()
+            {
+                self.call(
+                    &shown.plugin,
+                    json!({"plugin": shown.plugin, "page": shown.page, "node": key, "item": 0}),
+                );
+            }
+        }
+    }
+
+    // MARK: Marks
+
+    fn marks_key(shown: &Shown) -> String {
+        format!("page_marks:{}/{}", shown.plugin, shown.page)
+    }
+
+    /// This viewer's mark drafts on a page, as they were left.
+    fn kept_drafts(&self, shown: &Shown) -> Vec<Draft> {
+        if !self.remembers {
+            return Vec::new();
+        }
+        serde_json::from_value(crate::ui::remembered_value(&Self::marks_key(shown)))
+            .unwrap_or_default()
+    }
+
+    fn save_drafts(&mut self) {
+        let (Some(view), Some(shown)) = (&mut self.view, &self.shown) else {
+            return;
+        };
+        view.changed();
+        if self.remembers {
+            crate::ui::remember_value(
+                &Self::marks_key(shown),
+                if view.drafts.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::to_value(&view.drafts).unwrap_or_default()
+                },
+            );
+        }
+    }
+
+    /// Drafts whose place left the page go, with a word.
+    fn prune_drafts(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let before = view.drafts.len();
+        let nodes = &view.page.nodes;
+        view.drafts.retain(|draft| {
+            nodes.get(&draft.node).is_some_and(|node| {
+                diffs::mark_of(node).is_some()
+                    && draft.line.is_none_or(|line| {
+                        node["lines"]
+                            .as_array()
+                            .is_some_and(|lines| draft.end_line.unwrap_or(line) < lines.len())
+                    })
+            })
+        });
+        let gone = before - view.drafts.len();
+        if gone > 0 {
+            self.status = Some((
+                if gone == 1 {
+                    "A mark's place left the page.".into()
+                } else {
+                    "Some marks' places left the page.".into()
+                },
+                true,
+            ));
+            self.save_drafts();
+        }
+    }
+
+    /// Where a mark is, in words: its file and its lines, or the whole file.
+    fn place(view: &View, node: &str, line: Option<usize>, end_line: Option<usize>) -> String {
+        let Some(found) = view.node(node) else {
+            return node.to_owned();
+        };
+        let mark = diffs::mark_of(found);
+        let file = if found["kind"] == "diff_file" {
+            Some(found)
+        } else {
+            view.page.nodes.values().find(|other| {
+                other["kind"] == "diff_file"
+                    && other["children"]
+                        .as_array()
+                        .is_some_and(|children| children.iter().any(|child| child == node))
+            })
+        };
+        let named = file
+            .and_then(|file| file["path"].as_str())
+            .map(str::to_owned)
+            .or_else(|| mark.as_ref().map(|mark| mark.item.clone()))
+            .unwrap_or_else(|| node.to_owned());
+        let at = mark
+            .and_then(|mark| diffs::mark_where(&mark, line, end_line))
+            .unwrap_or_else(|| "whole file".into());
+        format!("{named} · {at}")
+    }
+
+    /// `m` or Enter on a line or a file: a line starts a pick and a second
+    /// press writes its note; a line or file with a draft edits it.
+    fn mark(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        if !takes_marks(&view.page) {
+            self.status = Some(("This page takes no marks.".into(), true));
+            return;
+        }
+        let Some((key, item)) = view.spot() else {
+            return;
+        };
+        let Some(node) = view.node(&key).cloned() else {
+            return;
+        };
+        if diffs::mark_of(&node).is_none() {
+            self.status = Some(("Select a diff line or a file to mark it.".into(), true));
+            return;
+        }
+        let (line, end_line) = match (text(&node["kind"]), item) {
+            ("diff_file", None) => (None, None),
+            ("diff_hunk", Some(line)) => match view.marking.take() {
+                Some((node, anchor)) if node == key => {
+                    let (line, end) = diffs::mark_range(anchor, line);
+                    (Some(line), end)
+                }
+                _ => {
+                    if let Some(index) = view
+                        .drafts
+                        .iter()
+                        .position(|draft| draft.node == key && draft.line == Some(line))
+                    {
+                        return self.edit_draft(index);
+                    }
+                    view.marking = Some((key, line));
+                    self.status = Some((
+                        "Move to take more lines, then m or Enter to write the note; Esc cancels."
+                            .into(),
+                        false,
+                    ));
+                    return;
+                }
+            },
+            _ => {
+                self.status = Some(("Select a diff line or a file to mark it.".into(), true));
+                return;
+            }
+        };
+        if line.is_none()
+            && let Some(index) = view
+                .drafts
+                .iter()
+                .position(|draft| draft.node == key && draft.line.is_none())
+        {
+            return self.edit_draft(index);
+        }
+        let place = Self::place(view, &key, line, end_line);
+        self.composer = Some(Composer {
+            node: key,
+            line,
+            end_line,
+            draft: None,
+            place,
+            text: String::new(),
+        });
+    }
+
+    fn edit_draft(&mut self, index: usize) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let Some(draft) = view.drafts.get(index) else {
+            return;
+        };
+        self.composer = Some(Composer {
+            node: draft.node.clone(),
+            line: draft.line,
+            end_line: draft.end_line,
+            draft: Some(index),
+            place: Self::place(view, &draft.node, draft.line, draft.end_line),
+            text: draft.note.clone(),
+        });
+    }
+
+    /// Typing the note; Enter keeps it (an edited one emptied goes), Esc
+    /// drops what was typed.
+    fn composer_key(&mut self, key: KeyEvent, action: Option<Action>) {
+        let Some(composer) = &mut self.composer else {
+            return;
+        };
+        if let KeyCode::Char(character) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            if composer.text.chars().count() < page_marks::MAX_NOTE {
+                composer.text.push(character);
+            }
+            return;
+        }
+        match action {
+            Some(Action::Cancel) => self.composer = None,
+            Some(Action::Backspace) => {
+                composer.text.pop();
+            }
+            Some(Action::ClearInput) => composer.text.clear(),
+            Some(Action::Confirm) => self.keep_note(),
+            _ => {}
+        }
+    }
+
+    fn keep_note(&mut self) {
+        let Some(composer) = self.composer.take() else {
+            return;
+        };
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let note = composer.text.trim().to_owned();
+        let words = match composer.draft {
+            Some(index) if note.is_empty() => {
+                if index < view.drafts.len() {
+                    view.drafts.remove(index);
+                }
+                format!("Mark {} deleted.", index + 1)
+            }
+            Some(index) => {
+                if let Some(draft) = view.drafts.get_mut(index) {
+                    draft.note = note;
+                }
+                format!("Mark {} kept.", index + 1)
+            }
+            None if note.is_empty() => {
+                self.composer = Some(composer);
+                self.status = Some(("Write a note for the agent first.".into(), true));
+                return;
+            }
+            None if view.drafts.len() >= page_marks::MAX_MARKS => {
+                self.status = Some((
+                    format!(
+                        "At most {} marks in one send; send these first.",
+                        page_marks::MAX_MARKS
+                    ),
+                    true,
+                ));
+                return;
+            }
+            None => {
+                view.drafts.push(Draft {
+                    node: composer.node,
+                    line: composer.line,
+                    end_line: composer.end_line,
+                    note,
+                });
+                format!("Mark {} kept.", view.drafts.len())
+            }
+        };
+        self.save_drafts();
+        self.status = Some((words, false));
+    }
+
+    fn open_sending(&mut self) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let Some(shown) = self.shown.clone() else {
+            return;
+        };
+        if view.drafts.is_empty() {
+            self.status = Some(("Mark a line or a file first.".into(), true));
+            return;
+        }
+        self.sending = Some(Sending {
+            shown,
+            text: String::new(),
+            selected: 0,
+            sending: None,
+        });
+    }
+
+    /// Typing the message, the arrows choosing a mark (Enter on it edits it,
+    /// Delete deletes it), Ctrl+s or Enter on the message sends them.
+    fn sending_key(&mut self, key: KeyEvent, action: Option<Action>) {
+        let count = self.view.as_ref().map_or(0, |view| view.drafts.len());
+        let Some(sending) = &mut self.sending else {
+            return;
+        };
+        if sending.sending.is_some() {
+            return;
+        }
+        // The message is row `count`, after the marks.
+        let on_message = sending.selected >= count;
+        if let KeyCode::Char(character) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            sending.selected = count;
+            sending.text.push(character);
+            return;
+        }
+        if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return self.send_marks();
+        }
+        if key.code == KeyCode::Delete && !on_message {
+            let index = sending.selected;
+            if let Some(view) = &mut self.view
+                && index < view.drafts.len()
+            {
+                view.drafts.remove(index);
+            }
+            self.save_drafts();
+            if count <= 1 {
+                self.sending = None;
+            }
+            return;
+        }
+        match action {
+            Some(Action::Cancel) => self.sending = None,
+            Some(Action::Up) => sending.selected = sending.selected.saturating_sub(1),
+            Some(Action::Down) => sending.selected = (sending.selected + 1).min(count),
+            Some(Action::Backspace) if on_message => {
+                sending.text.pop();
+            }
+            Some(Action::ClearInput) if on_message => sending.text.clear(),
+            Some(Action::Confirm) if on_message => self.send_marks(),
+            Some(Action::Confirm) => {
+                let index = sending.selected;
+                self.sending = None;
+                self.edit_draft(index);
+            }
+            _ => {}
+        }
+    }
+
+    fn send_marks(&mut self) {
+        let worker = self.worker.clone();
+        let Some(view) = &self.view else {
+            return;
+        };
+        if let Some(problem) = diffs::drafts_problem(&view.drafts) {
+            self.status = Some((format!("{problem}."), true));
+            return;
+        }
+        let drafts = view.drafts.clone();
+        let Some(sending) = &mut self.sending else {
+            return;
+        };
+        let (shown, message) = (sending.shown.clone(), sending.text.clone());
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(deliver_marks(
+                &worker,
+                &shown.plugin,
+                &shown.page,
+                &drafts,
+                &message,
+            ));
+        });
+        sending.sending = Some(receiver);
+    }
+
+    /// Marks sent go from this page; refused, they stay to send again.
+    fn poll_marks(&mut self) -> Option<Outcome> {
+        let result = self
+            .sending
+            .as_ref()
+            .and_then(|sending| sending.sending.as_ref())
+            .and_then(|receiver| receiver.try_recv().ok())?;
+        match result {
+            Ok(notice) => {
+                let sent = self.sending.take().map(|sending| sending.shown);
+                if let (Some(view), Some(sent)) = (&mut self.view, &sent)
+                    && self.shown.as_ref() == Some(sent)
+                {
+                    view.drafts.clear();
+                    view.marking = None;
+                }
+                if let Some(sent) = &sent
+                    && self.remembers
+                {
+                    crate::ui::remember_value(&Self::marks_key(sent), Value::Null);
+                }
+                self.save_drafts();
+                self.status = Some((notice, false));
+            }
+            Err((error, keep)) => {
+                if keep {
+                    if let Some(sending) = &mut self.sending {
+                        sending.sending = None;
+                    }
+                } else {
+                    self.sending = None;
+                }
+                self.status = Some((error, true));
+            }
+        }
+        None
     }
 
     fn open_menu(&mut self, at: Option<(u16, u16)>) {
-        let Some(agent) = self.chosen() else {
+        let Some(key) = self.focus() else {
             self.status = Some(("Select an agent for its actions.".into(), true));
             return;
         };
-        let mut items: Vec<(Item, String, bool)> = menu_items(&agent.state)
+        let agent = self.chosen();
+        let mut items: Vec<(Item, String, bool)> = agent
+            .as_ref()
+            .map(|agent| menu_items(&agent.state))
+            .unwrap_or_default()
             .into_iter()
             .map(|(action, label, enabled)| (Item::Own(action), label.to_owned(), enabled))
             .collect();
-        let node = self.view.as_ref().and_then(|view| view.node(&agent.key));
+        let node = self.view.as_ref().and_then(|view| view.node(&key));
         for (index, action) in node
             .map(|node| list(&node["actions"]))
             .unwrap_or_default()
@@ -1097,12 +1695,35 @@ impl Screen {
                 ));
             }
         }
+        // The plugins' items for an agent's chat, as in the apps' chat menu,
+        // before the card's own.
+        if let Some(agent) = &agent
+            && !agent.conversation_key.is_empty()
+        {
+            let live = agent.state != "exited";
+            let at = items
+                .iter()
+                .position(|(item, _, _)| matches!(item, Item::Plugin(..)))
+                .unwrap_or(items.len());
+            let chats: Vec<(Item, String, bool)> = self
+                .chat_items
+                .iter()
+                .enumerate()
+                .filter(|(_, chat)| chat.live.is_none_or(|wanted| wanted == live))
+                .map(|(index, chat)| (Item::Chat(index), chat.label.clone(), true))
+                .collect();
+            items.splice(at..at, chats);
+        }
+        if items.is_empty() {
+            self.status = Some(("Select an agent for its actions.".into(), true));
+            return;
+        }
         let selected = items
             .iter()
             .position(|(item, _, _)| *item == Item::Own(Action::Confirm))
             .unwrap_or_default();
         self.menu = Some(Menu {
-            key: agent.key,
+            key,
             items,
             selected,
             at,
@@ -1162,6 +1783,19 @@ impl Screen {
                     (Some(plugin), Some(key)) => self.follow(&plugin, on, &key, Some(index)),
                     _ => Outcome::Stay,
                 }
+            }
+            Item::Chat(index) => {
+                let (Some(chat), Some(agent)) =
+                    (self.chat_items.get(index).cloned(), self.chosen())
+                else {
+                    return Outcome::Stay;
+                };
+                self.call(
+                    &chat.plugin,
+                    json!({"plugin": chat.plugin, "node": chat.id,
+                        "context": {"conversation_key": agent.conversation_key}}),
+                );
+                Outcome::Stay
             }
         }
     }
@@ -1338,14 +1972,20 @@ impl Screen {
                     .map_err(|error| format!("The color was not saved: {error}")),
             );
         });
-        self.calls.push(receiver);
+        self.calls.push((String::new(), receiver));
         let _ = self.refresh.try_send(());
     }
 
     /// A click takes the focus and opens what it lands on; a right-click on
     /// a card opens its actions there; the wheel moves the focus.
     pub(crate) fn mouse(&mut self, mouse: MouseEvent, icons: &IconSet) -> Outcome {
-        if self.help || self.prompt.is_some() || self.picker.is_some() || self.confirm.is_some() {
+        if self.help
+            || self.prompt.is_some()
+            || self.picker.is_some()
+            || self.confirm.is_some()
+            || self.composer.is_some()
+            || self.sending.is_some()
+        {
             return Outcome::Stay;
         }
         if self.menu.is_some() {
@@ -1391,12 +2031,8 @@ impl Screen {
                 }
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let direction = if mouse.kind == MouseEventKind::ScrollDown {
-                    Direction::Down
-                } else {
-                    Direction::Up
-                };
-                self.with_view(icons, |view, look| view.step(direction, look));
+                let down = mouse.kind == MouseEventKind::ScrollDown;
+                self.with_view(icons, |view, look| view.wheel(down, look));
             }
             _ => {}
         }
@@ -1410,6 +2046,7 @@ impl Screen {
     pub(crate) fn settle(&mut self) {
         if let Some(view) = self.view.as_mut() {
             view.settle();
+            view.settle_top();
         }
     }
 
@@ -1421,12 +2058,20 @@ impl Screen {
         status: Option<(&str, bool)>,
     ) {
         let area = frame.area();
-        let [tabs, body, footer] = Layout::vertical([
+        let tray = self
+            .view
+            .as_ref()
+            .is_some_and(|view| !view.drafts.is_empty() && takes_marks(&view.page));
+        let [tabs, body, marks, footer] = Layout::vertical([
             Constraint::Length(u16::from(self.navs.len() > 1)),
             Constraint::Fill(1),
+            Constraint::Length(u16::from(tray)),
             Constraint::Length(1),
         ])
         .areas(area);
+        if tray && let Some(view) = &self.view {
+            draw_tray(frame, keys, marks.inner(Margin::new(1, 0)), view);
+        }
         self.draw_navs(frame, tabs);
         let body = body.inner(Margin::new(1, 0));
         self.page_area.set(body);
@@ -1467,8 +2112,25 @@ impl Screen {
         if let Some(prompt) = &self.prompt {
             draw_prompt(frame, keys, body, prompt);
         }
+        if let Some(composer) = &self.composer {
+            draw_composer(frame, keys, body, composer, self.view.as_ref());
+        }
+        if let (Some(sending), Some(view)) = (&self.sending, &self.view) {
+            draw_sending(frame, keys, sending, view);
+        }
         if let Some(menu) = &self.menu {
-            let title = self.chosen().map(|agent| agent.title).unwrap_or_default();
+            let title = self
+                .chosen()
+                .map(|agent| agent.title)
+                .or_else(|| {
+                    let view = self.view.as_ref()?;
+                    let node = view.node(&menu.key)?;
+                    Some(match text(&node["path"]) {
+                        "" => text(&node["label"]).to_owned(),
+                        path => path.to_owned(),
+                    })
+                })
+                .unwrap_or_default();
             self.menu_area.set(draw_menu(frame, keys, menu, &title));
         }
         if let Some(picker) = &self.picker {
@@ -1486,7 +2148,30 @@ impl Screen {
     }
 
     fn hints(&self) -> Vec<(Action, &'static str)> {
+        if let Some(view) = &self.view
+            && view.marking.is_some()
+        {
+            return vec![
+                (Action::Down, "more lines"),
+                (Action::Mark, "write the note"),
+                (Action::Cancel, "cancel"),
+            ];
+        }
+        let marks = self
+            .view
+            .as_ref()
+            .is_some_and(|view| takes_marks(&view.page));
         let mut hints = vec![(Action::Confirm, "open"), (Action::Search, "search")];
+        if marks {
+            hints.push((Action::Mark, "mark"));
+            if self
+                .view
+                .as_ref()
+                .is_some_and(|view| !view.drafts.is_empty())
+            {
+                hints.push((Action::SendMarks, "send marks"));
+            }
+        }
         if self
             .view
             .as_ref()
@@ -1721,8 +2406,14 @@ fn deliver(
 ) -> Result<String, (String, bool)> {
     let id = handle(worker, process, pid)
         .map_err(|_| (format!("{title} is gone; nothing was sent."), true))?;
+    send_text(worker, &id, text).map(|_| format!("Sent to {title}."))
+}
+
+/// Sends `text` to the live agent `id` once: a refusal says why and keeps
+/// it to send again; an unconfirmed send is never sent again.
+fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (String, bool)> {
     match worker.call("send_message", json!({"id": id, "text": text})) {
-        Ok(reply) if reply["submitted"] == true => Ok(format!("Sent to {title}.")),
+        Ok(reply) if reply["submitted"] == true => Ok(()),
         Ok(reply) => {
             let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
                 reply["reason"].clone(),
@@ -1970,6 +2661,347 @@ fn roster(call: &dyn Fn(&str, Value) -> Result<Value, String>) -> Option<team::R
     ))
 }
 
+/// Whether a page takes the owner's marks: its root names the agent's chat,
+/// and some node has `mark`.
+fn takes_marks(page: &Page) -> bool {
+    page.nodes
+        .get(&page.root)
+        .is_some_and(|root| !text(&root["chat_key"]).is_empty())
+        && page
+            .nodes
+            .values()
+            .any(|node| diffs::mark_of(node).is_some())
+}
+
+/// The live agent whose chat in the apps is `topic`, as the plugins that
+/// bind chats to conversations say.
+fn chat_agent(worker: &Worker, topic: &str) -> Result<Entry, String> {
+    let services = worker.call("services", json!({}))?;
+    let binders: Vec<String> = list(&services["services"])
+        .iter()
+        .filter(|service| {
+            list(&service["methods"]).iter().any(|method| {
+                method["name"] == muxscope_protocol::services::BOUND_TOPICS
+                    && list(&method["callers"])
+                        .iter()
+                        .any(|caller| caller == "owner")
+            })
+        })
+        .filter_map(|service| service["name"].as_str().map(str::to_owned))
+        .collect();
+    let agents = worker.call("list_agents", json!({}))?;
+    for agent in list(&agents["agents"]) {
+        let (conversation, process) = (
+            text(&agent["conversation_key"]),
+            text(&agent["process_key"]),
+        );
+        if conversation.is_empty() || process.is_empty() {
+            continue;
+        }
+        for service in &binders {
+            let Ok(answer) = worker.call(
+                "service_call",
+                json!({"service": service, "method": muxscope_protocol::services::BOUND_TOPICS,
+                    "args": {"conversation_key": conversation, "process_key": process}}),
+            ) else {
+                continue;
+            };
+            let topics = if answer["topics"].is_array() {
+                &answer["topics"]
+            } else {
+                &answer["result"]["topics"]
+            };
+            let bound = list(topics).iter().any(|bound| {
+                bound["destination"]["thread"] == topic
+                    && (bound["platform"] == "app" || bound["destination"]["channel"] == "app")
+            });
+            if bound {
+                return Ok(Entry::Agent {
+                    pid: agent_pid(agent),
+                    provider: text(&agent["provider"]).to_owned(),
+                    pane: text(&agent["pane"]).to_owned(),
+                    exited: false,
+                });
+            }
+        }
+    }
+    Err("That chat's agent isn't running here.".into())
+}
+
+/// Sends the page's marks to the agent its root names, worded against the
+/// page as the worker holds it now, as the apps' marks are.
+fn deliver_marks(
+    worker: &Worker,
+    plugin: &str,
+    page_id: &str,
+    drafts: &[Draft],
+    message: &str,
+) -> Result<String, (String, bool)> {
+    let page = page_from(
+        worker.call("ui_page", json!({"plugin": plugin, "page": page_id})),
+        None,
+    )
+    .map_err(|error| (format!("Nothing was sent: {error}"), true))?
+    .ok_or_else(|| {
+        (
+            "That page is gone; open it and mark it again.".to_owned(),
+            true,
+        )
+    })?;
+    let chat = page
+        .nodes
+        .get(&page.root)
+        .and_then(|root| root["chat_key"].as_str())
+        .filter(|chat| !chat.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            (
+                "This page names no agent for its marks; nothing was sent.".to_owned(),
+                true,
+            )
+        })?;
+    let marks = diffs::page_marks(plugin, page_id, drafts);
+    let resolved = page_marks::resolve(&marks, |_, _| Ok(page.clone()))
+        .map_err(|error| (format!("Not sent: {error}."), true))?;
+    let prompt = page_marks::prompt(Some(message), &resolved.block);
+    let listed = worker
+        .call("list_agents", json!({}))
+        .map_err(|error| (format!("Nothing was sent: {error}"), true))?;
+    let agent = list(&listed["agents"])
+        .iter()
+        .find(|agent| agent["conversation_key"] == chat.as_str())
+        .ok_or_else(|| {
+            (
+                "Its agent isn't running; resume it, then send the marks.".to_owned(),
+                true,
+            )
+        })?;
+    let title = match text(&agent["title"]) {
+        "" => "the agent",
+        title => title,
+    };
+    let count = drafts.len();
+    send_text(worker, text(&agent["id"]), &prompt).map(|_| {
+        format!(
+            "Sent {count} {} to {title}.",
+            if count == 1 { "mark" } else { "marks" }
+        )
+    })
+}
+
+/// The strip over the keys while marks wait: how many, where each is, and
+/// the key that sends them.
+fn draw_tray(frame: &mut Frame, keys: &Keys, area: Rect, view: &View) {
+    let mut spans = vec![Span::styled(
+        format!(
+            " {} {} ",
+            view.drafts.len(),
+            if view.drafts.len() == 1 {
+                "mark"
+            } else {
+                "marks"
+            }
+        ),
+        Style::default().fg(dialog::BG).bg(dialog::YELLOW).bold(),
+    )];
+    for (index, draft) in view.drafts.iter().enumerate() {
+        spans.push(Span::styled(
+            format!("  {} ", index + 1),
+            Style::default().fg(dialog::YELLOW).bold(),
+        ));
+        spans.push(Span::styled(
+            dialog::head(&dialog::one_line(&draft.note), 24),
+            Style::default().fg(FG),
+        ));
+    }
+    let hint = format!("  {} send", keys.label(Action::SendMarks));
+    let room = usize::from(area.width).saturating_sub(dialog::width(&hint));
+    let line = Line::from(spans);
+    let line = if line.width() > room {
+        Line::from(Span::styled(
+            dialog::head(&line.to_string(), room),
+            Style::default().fg(FG),
+        ))
+    } else {
+        line
+    };
+    frame.render_widget(Paragraph::new(line), area);
+    frame.render_widget(
+        Paragraph::new(Span::styled(hint, Style::default().fg(MUTED))).right_aligned(),
+        area,
+    );
+}
+
+/// The note being written, at the bottom: where it marks, then the note.
+fn draw_composer(
+    frame: &mut Frame,
+    keys: &Keys,
+    area: Rect,
+    composer: &Composer,
+    view: Option<&View>,
+) {
+    if area.height < 4 {
+        return;
+    }
+    let number = composer.draft.map_or_else(
+        || view.map_or(1, |view| view.drafts.len() + 1),
+        |index| index + 1,
+    );
+    let room = usize::from(area.width.saturating_sub(4));
+    let lines = plugin_page::wrap(&composer.text, room.max(8));
+    let height = (lines.len() as u16 + 3).min(area.height).max(4);
+    let rect = Rect {
+        y: area.bottom() - height,
+        height,
+        ..area
+    };
+    frame.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(dialog::YELLOW))
+        .title(Span::styled(
+            format!(
+                " Mark {number} · {} ",
+                dialog::head(&composer.place, room.saturating_sub(10))
+            ),
+            Style::default().fg(dialog::YELLOW).bold(),
+        ))
+        .title_bottom(
+            Line::from(Span::styled(
+                format!(
+                    " {} keep{} · {} cancel ",
+                    keys.typing_label(Action::Confirm),
+                    if composer.draft.is_some() {
+                        " (empty deletes it)"
+                    } else {
+                        ""
+                    },
+                    keys.typing_label(Action::Cancel)
+                ),
+                Style::default().fg(MUTED),
+            ))
+            .right_aligned(),
+        )
+        .style(Style::default().bg(dialog::BG).fg(FG));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let mut shown: Vec<Line> = if composer.text.is_empty() {
+        vec![Line::styled(
+            " Note for the agent",
+            Style::default().fg(MUTED),
+        )]
+    } else {
+        lines
+            .into_iter()
+            .map(|line| Line::styled(format!(" {line}"), Style::default().fg(FG)))
+            .collect()
+    };
+    if let Some(last) = shown.last_mut() {
+        if composer.text.is_empty() {
+            *last = Line::from(vec![
+                Span::styled(" █", Style::default().fg(BLUE)),
+                Span::styled("Note for the agent", Style::default().fg(MUTED)),
+            ]);
+        } else {
+            last.spans
+                .push(Span::styled("█", Style::default().fg(BLUE)));
+        }
+    }
+    let skip = shown.len().saturating_sub(usize::from(inner.height));
+    frame.render_widget(Paragraph::new(shown.split_off(skip)), inner);
+}
+
+/// The marks to send, numbered, and the owner's message with them.
+fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, view: &View) {
+    let screen = frame.area();
+    let width = dialog::width_for(screen.width, 96);
+    let room = usize::from(width.saturating_sub(8));
+    let mut lines = Vec::new();
+    for (index, draft) in view.drafts.iter().enumerate() {
+        let selected = sending.selected == index;
+        let marker = Span::styled(if selected { "▌" } else { " " }, Style::default().fg(BLUE));
+        let place = Screen::place(view, &draft.node, draft.line, draft.end_line);
+        let head = Line::from(vec![
+            marker.clone(),
+            Span::styled(
+                format!(" {} ", index + 1),
+                Style::default().fg(dialog::BG).bg(dialog::YELLOW).bold(),
+            ),
+            Span::styled(
+                format!(" {}", dialog::head(&place, room)),
+                Style::default().fg(MUTED),
+            ),
+        ]);
+        let note = Line::from(vec![
+            marker,
+            Span::styled(
+                format!("    {}", dialog::head(&dialog::one_line(&draft.note), room)),
+                Style::default().fg(FG),
+            ),
+        ]);
+        for line in [head, note] {
+            lines.push(if selected {
+                line.style(Style::default().bg(SURFACE))
+            } else {
+                line
+            });
+        }
+    }
+    lines.push(Line::default());
+    let on_message = sending.selected >= view.drafts.len();
+    let message = if sending.text.is_empty() && !on_message {
+        Span::styled("Message (optional)", Style::default().fg(MUTED))
+    } else {
+        Span::styled(
+            dialog::tail(&sending.text, room).to_owned(),
+            Style::default().fg(FG),
+        )
+    };
+    lines.push(Line::from(vec![
+        Span::styled(
+            if on_message { "▌" } else { " " },
+            Style::default().fg(BLUE),
+        ),
+        Span::styled(" Message ", Style::default().fg(MUTED)),
+        message,
+        Span::styled(
+            if on_message && sending.sending.is_none() {
+                "█"
+            } else {
+                ""
+            },
+            Style::default().fg(BLUE),
+        ),
+    ]));
+    let count = view.drafts.len();
+    let title = format!("Send {count} {}", if count == 1 { "mark" } else { "marks" });
+    let height = (lines.len() as u16 + 5).min(screen.height);
+    let inner = dialog::modal(frame, &title, width, height);
+    let [list_area, hints] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+    let at = (sending.selected.min(count) * 2) as u16;
+    let scroll = at.saturating_sub(list_area.height.saturating_sub(3));
+    frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), list_area);
+    let hint = if sending.sending.is_some() {
+        Line::styled("Sending…", Style::default().fg(MUTED))
+    } else if on_message {
+        dialog::hints(&[
+            (keys.typing_label(Action::Confirm), "send"),
+            (keys.label(Action::Up), "the marks"),
+            (keys.typing_label(Action::Cancel), "close"),
+        ])
+    } else {
+        dialog::hints(&[
+            (keys.typing_label(Action::Confirm), "edit"),
+            ("Delete".to_owned(), "delete"),
+            ("Ctrl+s".to_owned(), "send"),
+            (keys.typing_label(Action::Cancel), "close"),
+        ])
+    };
+    frame.render_widget(Paragraph::new(hint), hints);
+}
+
 /// The message box at the bottom of `area`.
 fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt) {
     if area.height < 3 {
@@ -2035,7 +3067,7 @@ fn draw_menu(frame: &mut Frame, keys: &Keys, menu: &Menu, title: &str) -> Rect {
         .iter()
         .map(|(item, _, _)| match item {
             Item::Own(action) => keys.label(*action),
-            Item::Plugin(..) => String::new(),
+            Item::Plugin(..) | Item::Chat(_) => String::new(),
         })
         .collect();
     let label_width = menu
@@ -2207,7 +3239,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
             [Action::Up, Action::Down, Action::Collapse, Action::Expand]
                 .map(|action| keys.label(action))
                 .join(" "),
-            "Move along a lane's cards and between lanes, or to what lies that way",
+            "Move along a lane's cards and between lanes, or to what lies that way; on a page without lanes, through its rows and a diff's lines",
         ),
         (
             keys.label(Action::Confirm),
@@ -2233,6 +3265,12 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         (keys.label(Action::Rename), "Rename the selected agent"),
         (keys.label(Action::Schedule), "Schedule it"),
         (keys.label(Action::Mute), "Mute or unmute it"),
+        (
+            [Action::Collapse, Action::Expand]
+                .map(|action| keys.label(action))
+                .join(" "),
+            "On a diff's file: fold it, open it",
+        ),
     ];
     for (title, actions) in keys.sections() {
         if title == "Overview" {

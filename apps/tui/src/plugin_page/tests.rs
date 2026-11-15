@@ -308,10 +308,24 @@ fn ons_and_routes_read_as_the_chooser_follows_them() {
             [("team".to_owned(), vec!["k".to_owned()])].into()
         ))
     );
+    // A chat or its terminal is its agent's pane here.
+    assert_eq!(
+        on(&json!({"navigate": {"chat": {"topic": "t"}}})),
+        Some(On::Navigate(Route::Chat("t".into())))
+    );
+    assert_eq!(
+        on(&json!({"navigate": {"settings": {}}})),
+        Some(On::Navigate(Route::Settings))
+    );
+    assert_eq!(
+        on(&json!({"url": "https://git.example/pr/1"})),
+        Some(On::Url("https://git.example/pr/1".into()))
+    );
+    assert_eq!(on(&json!({"url": "http://git.example"})), None);
     // An app page the chooser has not: the node is skipped.
-    assert_eq!(on(&json!({"navigate": {"chat": {"topic": "t"}}})), None);
+    assert_eq!(on(&json!({"navigate": {"people": {}}})), None);
     assert!(!drawable(
-        &json!({"kind": "row", "on": {"navigate": {"chat": {"topic": "t"}}}})
+        &json!({"kind": "row", "on": {"navigate": {"people": {}}}})
     ));
     assert!(drawable(&json!({"kind": "row"})));
     assert!(!drawable(&json!({"kind": "carousel"})));
