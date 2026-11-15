@@ -148,6 +148,8 @@ impl Router {
                 Event::PersonNotes { conversation_key } => {
                     self.person_notes.changed(conversation_key);
                 }
+                // A link came up or went: a note written meanwhile has no event here.
+                Event::People => self.person_notes.reread_all(),
                 Event::Transcript { process_key } => {
                     self.observed.current.remove(&process_key);
                     self.observed.written.insert(process_key.clone());
@@ -167,7 +169,6 @@ impl Router {
                 | Event::Actions
                 | Event::Machines
                 | Event::ProjectFiles
-                | Event::People
                 | Event::Jobs
                 | Event::ProxyTargets
                 | Event::ClaudeLogin
