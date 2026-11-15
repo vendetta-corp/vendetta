@@ -3,9 +3,10 @@
 // line, Connect or Disconnect (asked first), and while connecting its flow
 // with Cancel. Its rows open on their own screen. Each action is the node's
 // `actions[item]`, called through the plugin.
+import { KIT } from "../../kit/constants";
 import { Box, ChevronRight, Cloud, Code, Copy, Crown, ExternalLink, GitBranch, KeyRound, Mic, Server, Sparkles, UserRound } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
-import { type ButtonAction, type ConnectFlow, type ProviderNode, type ProviderSymbol, UPDATE_NOTE, buttons, entryGroups, expiry, flowOf, iconSymbol, statusLine, statusTone } from "../../kit/providers";
+import { type ButtonAction, type ConnectFlow, type ProviderNode, type ProviderSymbol, buttons, entryGroups, expiry, flowOf, iconSymbol, statusLine, statusTone } from "../../kit/providers";
 import { uiBusyKey } from "../../model/slices/ui";
 import { type RequestOutcome, routePath, store, useApp } from "../../model/store";
 import type * as Wire from "../../kit/wire";
@@ -223,7 +224,7 @@ function Flow({
     );
   return (
     <div className="provider-flow" aria-label={`Connect ${provider.name}`}>
-      <span className="small muted">{UPDATE_NOTE}</span>
+      <span className="small muted">{KIT.updateNote}</span>
       <div className="provider-flow__actions">{cancel}</div>
     </div>
   );
