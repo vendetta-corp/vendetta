@@ -133,7 +133,10 @@ pub(crate) fn plan_prompt(
         match want {
             Some(want) if want.active && now_ms - instance.started_ms < ROTATE_MS => {
                 kept.push(instance.clone());
-                if last.is_some_and(|last| last.content == want.content) {
+                if last.is_some_and(|last| {
+                    last.content == want.content
+                        || want.id == STATUS && only_usage_moved(&last.content, &want.content)
+                }) {
                     continue;
                 }
                 let gap = if want.id == STATUS {
@@ -210,6 +213,35 @@ pub(crate) fn plan_prompt(
     }
     next.activities = kept;
     (pushes, next)
+}
+
+/// Only usage changed, and no provider's crossed the low or critical mark:
+/// usage alone never pushes, so the phone keeps the last figures until
+/// something else changes.
+fn only_usage_moved(last: &Content, now: &Content) -> bool {
+    let band = |content: &Content, name: &str| {
+        content
+            .usage
+            .iter()
+            .find(|usage| usage.name == name)
+            .map_or(0, |usage| kit::usage_band(usage.left))
+    };
+    let names = last
+        .usage
+        .iter()
+        .chain(&now.usage)
+        .map(|usage| usage.name.as_str());
+    let same_bands = names
+        .into_iter()
+        .all(|name| band(last, name) == band(now, name));
+    same_bands
+        && Content {
+            usage: Vec::new(),
+            ..last.clone()
+        } == Content {
+            usage: Vec::new(),
+            ..now.clone()
+        }
 }
 
 /// The status activity newly needs the owner: more chats ask, or another

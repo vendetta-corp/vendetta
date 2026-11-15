@@ -356,3 +356,100 @@ fn after_a_notice_a_status_change_goes_without_its_gap() {
     let (pushes, _) = plan_prompt(NOW + 3_000, &fewer, &tokens, &last, true);
     assert_eq!((pushes[0].event, pushes[0].priority), (Event::Update, 5));
 }
+
+fn with_usage(mut content: Content, usage: &[(&str, u32)]) -> Content {
+    content.usage = usage
+        .iter()
+        .map(|(name, left)| kit::Usage {
+            name: (*name).into(),
+            left: *left,
+            window: "5h".into(),
+            resets: Some(NOW + 3_600_000),
+        })
+        .collect();
+    content
+}
+
+#[test]
+fn usage_alone_pushes_only_when_it_crosses_twenty_or_ten_percent() {
+    let key = format!("status@{NOW}");
+    let tokens = showing(&key, NOW);
+    let later = NOW + 10 * 60_000;
+    let last = sent(&key, with_usage(status(0, 1, "t1"), &[("Claude", 62)]), NOW);
+    let plan_for = |usage: &[(&str, u32)]| {
+        let want = [wanted(STATUS, with_usage(status(0, 1, "t1"), usage), true)];
+        plan(later, &want, &tokens, &last).0
+    };
+    // Drifting within a band, or a provider appearing with plenty left: nothing.
+    assert!(plan_for(&[("Claude", 41)]).is_empty());
+    assert!(plan_for(&[("Claude", 20), ("Codex", 90)]).is_empty());
+    // Under 20%, under 10%, or a low provider coming in: one low-priority push.
+    for crossed in [
+        &[("Claude", 19)][..],
+        &[("Claude", 9)],
+        &[("Claude", 62), ("Codex", 15)],
+    ] {
+        let pushes = plan_for(crossed);
+        assert_eq!((pushes.len(), pushes[0].priority), (1, 5), "{crossed:?}");
+        assert_eq!(pushes[0].content.usage.len(), crossed.len());
+    }
+    // From low back up, as a window resets: the colour clears.
+    let low = sent(&key, with_usage(status(0, 1, "t1"), &[("Claude", 12)]), NOW);
+    let reset = [wanted(
+        STATUS,
+        with_usage(status(0, 1, "t1"), &[("Claude", 100)]),
+        true,
+    )];
+    assert_eq!(plan(later, &reset, &tokens, &low).0.len(), 1);
+    let lower = [wanted(
+        STATUS,
+        with_usage(status(0, 1, "t1"), &[("Claude", 10)]),
+        true,
+    )];
+    assert!(plan(later, &lower, &tokens, &low).0.is_empty());
+    // Anything else changing carries the newest figures, within its gap.
+    let busier = [wanted(
+        STATUS,
+        with_usage(status(0, 2, "t1"), &[("Claude", 41)]),
+        true,
+    )];
+    let pushes = plan(later, &busier, &tokens, &last).0;
+    assert_eq!(pushes[0].content.usage[0].left, 41);
+}
+
+#[test]
+fn a_full_status_with_usage_fits_apples_limit() {
+    let mut content = status(9, 99, "t-0123456789abcdef0123456789abcdef");
+    content.title = "x".repeat(kit::MAX_TITLE);
+    content.subtitle = Some("y".repeat(kit::MAX_SUBTITLE));
+    content.icon = Some("questionmark.bubble".into());
+    content.tone = Some(kit::Tone::Ask);
+    content.projects = (0..kit::MAX_PROJECTS)
+        .map(|n| kit::ProjectRow {
+            name: format!("{n}{}", "p".repeat(kit::MAX_PROJECT_NAME - 1)),
+            color: Some(11),
+            needs: 99,
+            working: 99,
+        })
+        .collect();
+    content.more = Some(99);
+    content.usage = vec![
+        kit::Usage {
+            name: "c".repeat(kit::MAX_USAGE_NAME),
+            left: 100,
+            window: "w".repeat(kit::MAX_USAGE_WINDOW),
+            resets: Some(NOW + 7 * 86_400_000),
+        };
+        kit::MAX_USAGE
+    ];
+    kit::validate(&content, NOW).unwrap();
+    let start = Push {
+        event: Event::Start,
+        key: format!("status@{NOW}"),
+        token: START.into(),
+        priority: 10,
+        content,
+        dismiss_ms: None,
+    };
+    assert!(payload(&start, NOW).len() < 4096);
+}
