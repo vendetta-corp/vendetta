@@ -298,16 +298,19 @@ test("a message's menu stays open and with its message while the agent replies",
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
-  // Muxscope has it: waiting for 0.9 s, then read, which a slow page may go straight to.
-  await expect(mine.locator(".receipt")).toHaveText(/Waiting|Read/);
+  // The turn it starts ends first, so what moves the chat comes once the menu is open, however slow the page.
+  // The mock answers 2.2 to 3.1 s after the prompt; the page's own work on a busy machine comes on top.
+  await expect(page.locator(".message--agent", { hasText: "second point" })).toBeVisible({ timeout: 15_000 });
   await mine.click({ button: "right" });
   const menu = page.locator(".menu-layer");
   await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
   const gap = async () => (await menu.boundingBox())!.y - (await mine.boundingBox())!.y;
   const before = await gap();
   const rowWas = (await mine.boundingBox())!.y;
-  // The reply moves the chat up under the open menu.
-  await expect(page.locator(".message--agent", { hasText: "second point" })).toBeVisible();
+  // A reply moves the chat up under the open menu.
+  const said = await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("One more thing.\n\n- a third point\n- a fourth point\n- a fifth point")}`);
+  expect(said.ok).toBe(true);
+  await expect(page.locator(".message--agent", { hasText: "a fifth point" })).toBeVisible();
   await expect.poll(async () => (await mine.boundingBox())!.y).toBeLessThan(rowWas - 50);
   await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
   await expect.poll(gap).toBeCloseTo(before, 0);
