@@ -1,8 +1,12 @@
 // The mock's `diff` plugin: agents' changes as plugin pages built on request
-// (docs/dev/plugin-ui.md), the Changes nav and chat menu items, and the owner's
-// page marks sent to a change's chat, echoed as the server does and drawn back
-// on the page as threads.
+// (docs/dev/plugin-ui.md, docs/dev/plugin-ui-diffs.md), the Changes nav and chat
+// menu items, and the owner's page marks sent to a change's chat, echoed as the
+// server does and drawn back on the page as threads. A change has three views,
+// joined by a segmented control: the branch against its base (`change-ID`), its
+// commits (`commits-ID`, each `commit-ID-SHA12`), and what is not committed yet
+// in its work tree (`work-ID`). Big files come collapsed, their hunks on request.
 import { type J, minute, now } from "./base";
+import { type BigCommit, bigChange, shaOf } from "./diffBig";
 import { emit, later, out } from "./engine";
 import { add, topics } from "./world";
 
@@ -18,6 +22,10 @@ interface File {
   old_path?: string;
   status: "added" | "modified" | "deleted" | "renamed" | "binary";
   reason?: "lockfile" | "generated" | "large" | "binary";
+  /** Its hunks come on request, whatever its size. */
+  lazy?: boolean;
+  /** How the work tree holds it, for the Uncommitted view's tree. */
+  tree?: "staged" | "unstaged" | "untracked";
   hunks: Hunk[];
   /** A binary's stats, as git counts them. */
   stats?: [number, number];
@@ -32,21 +40,42 @@ interface Thread {
   kicker?: string;
   items: { who: "owner" | "agent"; text: string; time?: number }[];
 }
+interface Commit {
+  sha: string;
+  subject: string;
+  time: number;
+  author?: string;
+  /** What it changed; a commit without them shows its revision's first file. */
+  files?: File[];
+  threads?: Thread[];
+}
+/** The work tree's changes nothing has committed: here, or on a machine. */
+interface Work {
+  path: string;
+  read: number;
+  machine?: string;
+  files: File[];
+  threads: Thread[];
+}
 interface Change {
   id: string;
   title: string;
   project: string;
   branch: string;
   base: string;
+  /** Commits the base has that the branch has not. */
+  behind: number;
   topic: string;
   state: "open" | "merged" | "closed";
   updated: number;
   remote: string;
   pr?: number;
-  revisions: { n: number; commits: { sha: string; subject: string; time: number }[]; files: File[] }[];
+  revisions: { n: number; commits: Commit[]; files: File[] }[];
   threads: Thread[];
+  work: Work;
+  /** Not in the lists: the performance test's change, opened by its page. */
+  hidden?: boolean;
 }
-
 const h = (header: string | undefined, old_start: number, new_start: number, text: string): Hunk => ({
   ...(header ? { header } : {}),
   old_start,
@@ -200,9 +229,64 @@ const PROTOCOL_MD = h(
 `,
 );
 
-const SHA = (s: string) => s.padEnd(40, "0");
+// What the work tree holds that no commit has yet.
+const WORK_LINK = h(
+  "@@ -52,7 +52,8 @@ impl Link {",
+  52,
+  52,
+  `
+                 Err(err) => warn!("link: {err}; retrying in {:?}", backoff.peek()),
+             }
+-            sleep(backoff.next()).await;
++            let wait = backoff.next().min(Self::retry_cap(&self.config));
++            sleep(wait).await;
+         }
+     }
+`,
+);
+const WORK_SESSION = h(
+  "@@ -95,6 +95,9 @@ export class Session {",
+  95,
+  95,
+  `
+   private opened() {
+     this.backoff.reset();
+     clearTimeout(this.timer);
++    if (this.waitingSince) {
++      this.emit({ kind: "back", after: Date.now() - this.waitingSince });
++    }
+     this.emit({ kind: "online" });
+   }
+`,
+);
+const WORK_TEST = h(
+  "@@ -0,0 +1,13 @@",
+  0,
+  1,
+  `
++import { expect, test } from "vitest";
++import { Backoff } from "./backoff";
++
++test("each wait is at most the cap", () => {
++  const backoff = new Backoff(250, 1000);
++  for (let i = 0; i < 20; i++) expect(backoff.next()).toBeLessThanOrEqual(1000);
++});
++
++test("reset starts again from the base", () => {
++  const backoff = new Backoff(250, 1000);
++  backoff.next(); backoff.next(); backoff.reset();
++  expect(backoff.next()).toBeLessThanOrEqual(250);
++});
+`,
+);
+
+/** A commit id: the short one given, the rest made from it. */
+const SHA = (s: string) => (s + shaOf(s)).slice(0, 40);
+const LINK = "plugins/messaging/src/link.rs";
+const SESSION = "web/src/model/session.ts";
 
 function changes(): Change[] {
+  const big = bigChange(now);
   return [
     {
       id: "c7f3a",
@@ -210,6 +294,7 @@ function changes(): Change[] {
       project: "muxscope",
       branch: "link-backoff",
       base: "main",
+      behind: 12,
       topic: "t1",
       state: "open",
       updated: now - 12 * minute,
@@ -218,19 +303,51 @@ function changes(): Change[] {
       revisions: [
         {
           n: 1,
-          commits: [{ sha: SHA("9e14b07"), subject: "Link: retry with a growing pause", time: now - 190 * minute }],
-          files: [{ path: "plugins/messaging/src/link.rs", status: "modified", hunks: [LINK_RS_1] }],
+          commits: [{ sha: SHA("9e14b07"), subject: "Link: retry with a growing pause", author: "Claude", time: now - 190 * minute, files: [{ path: LINK, status: "modified", hunks: [LINK_RS_1] }] }],
+          files: [{ path: LINK, status: "modified", hunks: [LINK_RS_1] }],
         },
         {
           n: 2,
           commits: [
-            { sha: SHA("3f2a1c9"), subject: "Link: retry with exponential backoff and jitter", time: now - 95 * minute },
-            { sha: SHA("8b0d442"), subject: "Web: the session waits as the link does", time: now - 40 * minute },
-            { sha: SHA("c51e7a0"), subject: "Docs: the retry cap", time: now - 12 * minute },
+            {
+              sha: SHA("3f2a1c9"),
+              subject: "Link: retry with exponential backoff and jitter",
+              author: "Claude",
+              time: now - 95 * minute,
+              files: [
+                { path: LINK, status: "modified", hunks: [LINK_RS_1, LINK_RS_1B] },
+                { path: "Cargo.lock", status: "modified", reason: "lockfile", hunks: [CARGO_LOCK] },
+              ],
+              threads: [
+                {
+                  file: 0,
+                  node: "h:0:0",
+                  line: 9,
+                  number: 6,
+                  state: "open",
+                  items: [
+                    { who: "owner", text: "Does reset() also clear the jitter?", time: now - 80 * minute },
+                    { who: "agent", text: "Yes: the next wait starts from the base again, jitter and all.", time: now - 78 * minute },
+                  ],
+                },
+              ],
+            },
+            {
+              sha: SHA("8b0d442"),
+              subject: "Web: the session waits as the link does",
+              author: "Claude",
+              time: now - 40 * minute,
+              files: [
+                { path: SESSION, status: "modified", hunks: [SESSION_TS] },
+                { path: "web/src/model/backoff.ts", old_path: "web/src/model/retry.ts", status: "renamed", hunks: [BACKOFF_TS] },
+                { path: "web/public/offline.png", status: "binary", reason: "binary", hunks: [], stats: [0, 0] },
+              ],
+            },
+            { sha: SHA("c51e7a0"), subject: "Docs: the retry cap", author: "Claude", time: now - 12 * minute, files: [{ path: "docs/app-protocol.md", status: "modified", hunks: [PROTOCOL_MD] }, { path: LINK, status: "modified", hunks: [LINK_RS_2] }] },
           ],
           files: [
-            { path: "plugins/messaging/src/link.rs", status: "modified", hunks: [LINK_RS_1, LINK_RS_1B, LINK_RS_2] },
-            { path: "web/src/model/session.ts", status: "modified", hunks: [SESSION_TS] },
+            { path: LINK, status: "modified", hunks: [LINK_RS_1, LINK_RS_1B, LINK_RS_2] },
+            { path: SESSION, status: "modified", hunks: [SESSION_TS] },
             { path: "web/src/model/backoff.ts", old_path: "web/src/model/retry.ts", status: "renamed", hunks: [BACKOFF_TS] },
             { path: "Cargo.lock", status: "modified", reason: "lockfile", hunks: [CARGO_LOCK] },
             { path: "web/public/offline.png", status: "binary", reason: "binary", hunks: [], stats: [0, 0] },
@@ -262,7 +379,54 @@ function changes(): Change[] {
             { who: "agent", text: "It matched the old poll; r2 uses the backoff.", time: now - 140 * minute },
           ],
         },
+        {
+          // Made on the work tree before the agent committed it, and carried here.
+          file: 2,
+          node: "h:2:0",
+          line: 6,
+          number: 3,
+          state: "addressed",
+          kicker: "from uncommitted",
+          items: [
+            { who: "owner", text: "30 s as the default cap, not 60.", time: now - 60 * minute },
+            { who: "agent", text: "Set to 30_000 before committing.", time: now - 55 * minute },
+          ],
+        },
       ],
+      work: {
+        path: "/home/owner/projects/muxscope-wt/link-backoff",
+        read: now - 3 * minute,
+        files: [
+          { path: LINK, status: "modified", tree: "staged", hunks: [WORK_LINK] },
+          { path: SESSION, status: "modified", tree: "unstaged", hunks: [WORK_SESSION] },
+          { path: "web/src/model/backoff.test.ts", status: "added", tree: "untracked", hunks: [WORK_TEST] },
+        ],
+        threads: [
+          {
+            file: 1,
+            node: "h:1:0",
+            line: 5,
+            number: 4,
+            state: "open",
+            items: [
+              { who: "owner", text: "Say how long it was offline in the status line too.", time: now - 8 * minute },
+              { who: "agent", text: "Adding it to the link's status as “back after 12 s”.", time: now - 6 * minute },
+            ],
+          },
+          {
+            file: 0,
+            node: "h:0:0",
+            line: 3,
+            number: 5,
+            state: "outdated",
+            kicker: "on an earlier read",
+            items: [
+              { who: "owner", text: "Cap it here rather than in Backoff?", time: now - 20 * minute },
+              { who: "agent", text: "Moved: the cap applies where it sleeps.", time: now - 18 * minute },
+            ],
+          },
+        ],
+      },
     },
     {
       id: "c91be",
@@ -270,6 +434,7 @@ function changes(): Change[] {
       project: "muxscope",
       branch: "hud-resize",
       base: "main",
+      behind: 0,
       topic: "t2",
       state: "open",
       updated: now - 55 * minute,
@@ -277,7 +442,7 @@ function changes(): Change[] {
       revisions: [
         {
           n: 1,
-          commits: [{ sha: SHA("51c0d2e"), subject: "HUD: clamp the card to the monitor after a resize", time: now - 55 * minute }],
+          commits: [{ sha: SHA("51c0d2e"), subject: "HUD: clamp the card to the monitor after a resize", author: "Codex", time: now - 55 * minute }],
           files: [
             {
               path: "plugins/hud/src/layout.rs",
@@ -303,6 +468,7 @@ function changes(): Change[] {
         },
       ],
       threads: [],
+      work: { path: "/home/owner/projects/muxscope-wt/hud-resize", read: now - 2 * minute, files: [], threads: [] },
     },
     {
       id: "c4d20",
@@ -310,6 +476,7 @@ function changes(): Change[] {
       project: "acme-art.shop",
       branch: "checkout-copy",
       base: "main",
+      behind: 0,
       topic: "t4",
       state: "merged",
       updated: now - 26 * 60 * minute,
@@ -317,7 +484,7 @@ function changes(): Change[] {
       revisions: [
         {
           n: 1,
-          commits: [{ sha: SHA("e0a7731"), subject: "Checkout: one line for shipping", time: now - 27 * 60 * minute }],
+          commits: [{ sha: SHA("e0a7731"), subject: "Checkout: one line for shipping", author: "Claude", time: now - 27 * 60 * minute }],
           files: [
             {
               path: "src/components/Checkout.tsx",
@@ -341,6 +508,7 @@ function changes(): Change[] {
         },
       ],
       threads: [],
+      work: { path: "/home/owner/projects/shop", read: now - 2 * minute, files: [], threads: [] },
     },
     {
       id: "cb812",
@@ -348,6 +516,7 @@ function changes(): Change[] {
       project: "billing",
       branch: "minor-units",
       base: "main",
+      behind: 3,
       topic: "t17",
       state: "closed",
       updated: now - 3 * 24 * 60 * minute,
@@ -356,8 +525,8 @@ function changes(): Change[] {
         {
           n: 1,
           commits: [
-            { sha: SHA("7d3e9f1"), subject: "Invoice: store totals as cents", time: now - 4 * 24 * 60 * minute },
-            { sha: SHA("a40be66"), subject: "Invoice: migrate stored totals", time: now - 3 * 24 * 60 * minute },
+            { sha: SHA("7d3e9f1"), subject: "Invoice: store totals as cents", author: "Codex", time: now - 4 * 24 * 60 * minute },
+            { sha: SHA("a40be66"), subject: "Invoice: migrate stored totals", author: "Codex", time: now - 3 * 24 * 60 * minute },
           ],
           files: [
             {
@@ -383,6 +552,7 @@ function changes(): Change[] {
         },
       ],
       threads: [],
+      work: { path: "/home/owner/projects/billing", read: now - 2 * minute, files: [], threads: [] },
     },
     {
       id: "c0e55",
@@ -390,6 +560,7 @@ function changes(): Change[] {
       project: "billing",
       branch: "ledger-fixtures",
       base: "main",
+      behind: 1,
       topic: "t18",
       state: "open",
       updated: now - 5 * 60 * minute,
@@ -398,8 +569,8 @@ function changes(): Change[] {
         {
           n: 1,
           commits: [
-            { sha: SHA("f2c8a10"), subject: "Tests: a ledger builder", time: now - 6 * 60 * minute },
-            { sha: SHA("0b91d47"), subject: "Tests: the ledger tests use the builder", time: now - 5 * 60 * minute },
+            { sha: SHA("f2c8a10"), subject: "Tests: a ledger builder", author: "Claude", time: now - 6 * 60 * minute },
+            { sha: SHA("0b91d47"), subject: "Tests: the ledger tests use the builder", author: "Claude", time: now - 5 * 60 * minute },
           ],
           files: [
             {
@@ -436,36 +607,76 @@ function changes(): Change[] {
           items: [{ who: "owner", text: "Add debit() too, so the tests can say both sides.", time: now - 4 * 60 * minute }],
         },
       ],
+      // Its agent works on a machine: the work tree is not on this computer.
+      work: { path: "/work/billing", machine: "build-box", read: now - 2 * minute, files: [], threads: [] },
+    },
+    {
+      id: "cbig1",
+      title: "Generated API schema v6",
+      project: "acme-api",
+      branch: "schema-v6",
+      base: "main",
+      behind: 40,
+      topic: "t1",
+      state: "open",
+      updated: now - 5 * minute,
+      remote: "https://forge.example/acme/api",
+      hidden: true,
+      revisions: [{ n: 1, commits: [...big.commits].reverse().map(bigCommit), files: big.files }],
+      threads: [],
+      work: { path: "/home/owner/projects/acme-api", read: now - 2 * minute, files: [], threads: [] },
     },
   ];
 }
 
-/** What tests switch and read: the changes, and every page-mark send the mock took. */
+const bigCommit = (c: BigCommit): Commit => ({ sha: c.sha, subject: c.subject, author: c.author, time: c.time });
+
+/** What tests switch and read: the changes, the page-mark sends the mock took, hunks loaded on request, and commits shown. */
 let world = changes();
 export const pageMarkSends: J[] = [];
+/** Files whose hunks a device asked for, as `PAGE|NODE`. */
+const loaded = new Set<string>();
+/** Commits each change's Commits view lists, after Show more. */
+const shownCommits = new Map<string, number>();
+/** `inline`: the big change as an older plugin sent it, every hunk on the page and its tree in one node, to measure against. */
+export const diffWorld = { inline: false };
 /** Called when a page changed, so open pages get their patches: set by ui.ts. */
 export const diffHooks = { changed: () => {} };
 
 export function resetDiff() {
   world = changes();
   pageMarkSends.length = 0;
+  loaded.clear();
+  shownCommits.clear();
+  diffWorld.inline = false;
 }
 
 const AGE = (ms: number) => ({ time: ms, style: "age" });
 const STATE_TONE = { open: "ok", merged: "ok", closed: "muted" } as const;
 const openComments = (c: Change) => c.threads.filter((t) => t.state === "open").length;
 const titleOf = (topic: string) => topics[topic]?.title ?? topic;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const latest = (c: Change) => c.revisions.at(-1)!;
-const counts = (f: File): [number, number] => f.stats ?? [f.hunks.flatMap((x) => x.lines).filter(([op]) => op === "+").length, f.hunks.flatMap((x) => x.lines).filter(([op]) => op === "-").length];
+const counts = (f: File): [number, number] => {
+  if (f.stats) return f.stats;
+  let add = 0;
+  let del = 0;
+  for (const hunk of f.hunks) for (const [op] of hunk.lines) op === "+" ? add++ : op === "-" && del++;
+  return [add, del];
+};
+const sum = (files: File[]): [number, number] => files.reduce<[number, number]>(([a, d], f) => [a + counts(f)[0], d + counts(f)[1]], [0, 0]);
+/** Newest first, as the Commits view lists them. */
+const commitsOf = (c: Change) => [...latest(c).commits].reverse();
+const sha12 = (sha: string) => sha.slice(0, 12);
+/** A commit's files: its own, else its revision's first. */
+const commitFiles = (c: Change, m: Commit): File[] => m.files ?? [latest(c).files[1] ?? latest(c).files[0]];
+const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 
 /** The nav badge: changes with open comments. */
-export const changesBadge = () => world.filter((c) => c.state === "open" && openComments(c) > 0).length;
+export const changesBadge = () => world.filter((c) => !c.hidden && c.state === "open" && openComments(c) > 0).length;
 
 function changeRow(c: Change): J {
-  const files = latest(c).files;
-  const add = files.reduce((n, f) => n + counts(f)[0], 0);
-  const del = files.reduce((n, f) => n + counts(f)[1], 0);
+  const [add, del] = sum(latest(c).files);
   const open = openComments(c);
   return {
     kind: "row",
@@ -487,7 +698,7 @@ function changeRow(c: Change): J {
 }
 
 function listPage(): J {
-  const sorted = [...world].sort((a, b) => b.updated - a.updated);
+  const sorted = world.filter((c) => !c.hidden).sort((a, b) => b.updated - a.updated);
   const nodes: Record<string, J> = {};
   for (const c of sorted) nodes[`row:${c.id}`] = changeRow(c);
   const projects = [...new Set(sorted.map((c) => c.project))].sort();
@@ -509,7 +720,7 @@ function listPage(): J {
 
 function agentPage(topic: string): J | undefined {
   if (!topics[topic]) return undefined;
-  const mine = world.filter((c) => c.topic === topic).sort((a, b) => Number(b.state === "open") - Number(a.state === "open") || b.updated - a.updated);
+  const mine = world.filter((c) => !c.hidden && c.topic === topic).sort((a, b) => Number(b.state === "open") - Number(a.state === "open") || b.updated - a.updated);
   const nodes: Record<string, J> = {};
   for (const c of mine) nodes[`row:${c.id}`] = changeRow(c);
   nodes.top = { kind: "stack", children: ["head", "rows"] };
@@ -529,16 +740,111 @@ function labels(hunk: Hunk): string[] {
   });
 }
 
+type View = "branch" | "commits" | "work";
+
+/** The control joining a change's three views; this page's is selected, without a way to open it again. */
+function views(c: Change, selected: View): J {
+  const option = (view: View, label: string, page: string, count?: number) => ({ label, ...(count !== undefined ? { count } : {}), ...(view === selected ? { selected: true } : { on: { page } }) });
+  return {
+    kind: "segmented",
+    label: "Views",
+    options: [
+      option("branch", `Branch vs ${c.base}`, `change-${c.id}`),
+      option("commits", "Commits", `commits-${c.id}`, latest(c).commits.length),
+      option("work", "Uncommitted", `work-${c.id}`, c.work.machine ? undefined : c.work.files.length),
+    ],
+  };
+}
+
+/** The most a node may weigh: a tree's entries go on in parts past it. */
+const NODE_BUDGET = 15_500;
+
+/**
+ * Files as a page draws them: a tree (in parts when long), and each file with its
+ * hunks and threads. Big files come collapsed with their hunks on request, until
+ * a device asks (`loaded`).
+ */
+function filesInto(nodes: Record<string, J>, page: string, files: File[], threads: Thread[], item: (path: string) => string): string[] {
+  const inline = diffWorld.inline;
+  const entries = files.map((f, i) => {
+    const [add, del] = counts(f);
+    return { path: f.path, status: f.tree ?? f.status, add, del, node: `f:${i}` };
+  });
+  const parts: J[][] = [[]];
+  let weight = 0;
+  for (const entry of entries) {
+    const size = JSON.stringify(entry).length + 1;
+    if (!inline && weight + size > NODE_BUDGET && parts.at(-1)!.length) {
+      parts.push([]);
+      weight = 0;
+    }
+    parts.at(-1)!.push(entry);
+    weight += size;
+  }
+  const partKeys = parts.slice(1).map((_, i) => `tree:${i + 1}`);
+  nodes.tree = { kind: "file_tree", label: "Files", entries: parts[0], ...(partKeys.length ? { parts: partKeys } : {}) };
+  partKeys.forEach((key, i) => (nodes[key] = { kind: "file_tree", entries: parts[i + 1] }));
+
+  const keys = ["tree"];
+  files.forEach((f, i) => {
+    const [add, del] = counts(f);
+    const fileKey = `f:${i}`;
+    const lineCount = f.hunks.reduce((n, x) => n + x.lines.length, 0);
+    const reason = f.reason ?? (lineCount > 1000 ? "large" : undefined);
+    const lazy = !inline && f.status !== "binary" && (f.lazy || reason === "lockfile" || reason === "generated" || reason === "large") && !loaded.has(`${page}|${fileKey}`);
+    const children: string[] = [];
+    if (!lazy) {
+      let next = { old: 0, new: 0 };
+      f.hunks.forEach((part, k) => {
+        const key = `h:${i}:${k}`;
+        // A part without a header goes on from where the one before it ended.
+        const hunk = part.header ? part : { ...part, old_start: next.old, new_start: next.new };
+        next = { old: hunk.old_start + hunk.lines.filter(([op]) => op !== "+").length, new: hunk.new_start + hunk.lines.filter(([op]) => op !== "-").length };
+        nodes[key] = { kind: "diff_hunk", ...hunk, mark: { item: item(f.path), labels: labels(hunk) } };
+        children.push(key);
+      });
+    }
+    threads.forEach((t, k) => {
+      if (t.file !== i || (lazy && t.node)) return;
+      const key = `t:${k}`;
+      nodes[key] = {
+        kind: "thread",
+        anchor: { node: t.node ?? fileKey, ...(t.line !== undefined ? { line: t.line } : {}) },
+        ...(t.number ? { number: t.number } : {}),
+        state: t.state,
+        ...(t.kicker ? { kicker: t.kicker } : {}),
+        items: t.items.map((x) => ({ ...x })),
+      };
+      children.push(key);
+    });
+    nodes[fileKey] = {
+      kind: "diff_file",
+      path: f.path,
+      ...(f.old_path ? { old_path: f.old_path } : {}),
+      status: f.status,
+      add,
+      del,
+      ...(reason ? { collapsed: true, reason } : {}),
+      ...(lazy ? { lazy: true, actions: [{ label: "Load diff", on: { action: "load", args: { path: f.path } } }] } : {}),
+      mark: { item: item(f.path) },
+      children,
+    };
+    keys.push(fileKey);
+  });
+  return keys;
+}
+
 function changePage(c: Change, n?: number): J | undefined {
   const rev = n === undefined ? latest(c) : c.revisions.find((r) => r.n === n);
   if (!rev) return undefined;
   const frozen = n !== undefined;
   const page = frozen ? `change-${c.id}-r${rev.n}` : `change-${c.id}`;
-  const item = (path: string) => `change ${c.id} r${rev.n} · ${path}`;
   const nodes: Record<string, J> = {};
   const head = rev.commits.at(-1)!;
-  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "links", "revs", "commits", "files"] };
-  nodes.head = { kind: "header", title: c.title, subtitle: `${c.branch} → ${c.base} · ${c.state}${frozen ? ` · r${rev.n}` : ""}` };
+  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "links", "revs", "files"] };
+  const behind = c.behind ? `${c.base} is ${plural(c.behind, "commit")} ahead` : `up to date with ${c.base}`;
+  nodes.head = { kind: "header", title: c.title, subtitle: `${c.branch} → ${c.base} · ${behind}${c.state === "open" ? "" : ` · ${c.state}`}${frozen ? ` · r${rev.n}` : ""}` };
+  nodes.views = views(c, "branch");
   const links: string[] = [];
   if (c.pr) {
     nodes["link:pr"] = { kind: "button", label: `Pull request #${c.pr}`, icon: { symbol: "git" }, style: "secondary", on: { url: `${c.remote}/pulls/${c.pr}` } };
@@ -558,73 +864,118 @@ function changePage(c: Change, n?: number): J | undefined {
       ...(showing ? {} : { on: { page: r.n === latest(c).n ? `change-${c.id}` : `change-${c.id}-r${r.n}` } }),
     };
   }
-  nodes.commits = { kind: "list", title: plural(rev.commits.length, "commit"), children: rev.commits.map((m) => `commit:${m.sha}`) };
-  for (const m of rev.commits)
-    nodes[`commit:${m.sha}`] = { kind: "row", title: m.subject, spans: [{ text: m.sha.slice(0, 7), mono: true, faint: true }, AGE(m.time)], on: { url: `${c.remote}/commit/${m.sha}` } };
-  const files: string[] = ["tree"];
-  nodes.tree = {
-    kind: "file_tree",
-    label: "Files",
-    entries: rev.files.map((f, i) => {
-      const [add, del] = counts(f);
-      return { path: f.path, status: f.status, add, del, node: `f:${i}` };
-    }),
-  };
-  rev.files.forEach((f, i) => {
-    const [add, del] = counts(f);
-    const children: string[] = [];
-    let next = { old: 0, new: 0 };
-    f.hunks.forEach((part, k) => {
-      const key = `h:${i}:${k}`;
-      // A part without a header goes on from where the one before it ended.
-      const hunk = part.header ? part : { ...part, old_start: next.old, new_start: next.new };
-      next = { old: hunk.old_start + hunk.lines.filter(([op]) => op !== "+").length, new: hunk.new_start + hunk.lines.filter(([op]) => op !== "-").length };
-      nodes[key] = { kind: "diff_hunk", ...hunk, mark: { item: item(f.path), labels: labels(hunk) } };
-      children.push(key);
-    });
-    c.threads.forEach((t, k) => {
-      // A thread from a later revision is not on an earlier one; one outdated on the latest shows in place on its own.
-      if (t.file !== i || (frozen && rev.n !== latest(c).n && t.state !== "outdated")) return;
-      const key = `t:${k}`;
-      nodes[key] = {
-        kind: "thread",
-        anchor: { node: t.node ?? `f:${i}`, ...(t.line !== undefined ? { line: t.line } : {}) },
-        ...(t.number ? { number: t.number } : {}),
-        state: t.state,
-        ...(t.kicker ? { kicker: t.kicker } : {}),
-        items: t.items.map((i) => ({ ...i })),
-      };
-      children.push(key);
-    });
-    nodes[`f:${i}`] = {
-      kind: "diff_file",
-      path: f.path,
-      ...(f.old_path ? { old_path: f.old_path } : {}),
-      status: f.status,
-      add,
-      del,
-      ...(f.reason ? { collapsed: true, reason: f.reason } : {}),
-      mark: { item: item(f.path) },
-      children,
-    };
-    files.push(`f:${i}`);
-  });
+  // A thread from a later revision is not on an earlier one; one outdated on the latest shows in place on its own.
+  const threads = c.threads.map((t) => (frozen && rev.n !== latest(c).n && t.state !== "outdated" ? { ...t, file: -1 } : t));
+  const files = filesInto(nodes, page, rev.files, threads, (path) => `change ${c.id} r${rev.n} · ${path}`);
   nodes.files = { kind: "section", title: `${plural(rev.files.length, "file")} changed`, children: files };
-  return { title: c.title, root: "top", nodes, page };
+  return { title: c.title, root: "top", nodes };
 }
 
-/** A page of the plugin by id: `changes`, `agent-TOPIC`, `change-ID`, `change-ID-rN`; nothing for any other. */
+/** How many commits a Commits view lists at first, and adds on each Show more. */
+const COMMITS_STEP = 200;
+
+function commitsPage(c: Change): J {
+  const all = commitsOf(c);
+  const shown = Math.min(all.length, shownCommits.get(c.id) ?? COMMITS_STEP);
+  const nodes: Record<string, J> = {};
+  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "list"] };
+  nodes.head = { kind: "header", title: c.title, subtitle: `${plural(all.length, "commit")} on ${c.branch}, newest first` };
+  nodes.views = views(c, "commits");
+  const rows: string[] = [];
+  for (const m of all.slice(0, shown)) {
+    const key = `commit:${sha12(m.sha)}`;
+    const [add, del] = bigStats.get(m.sha) ?? sum(commitFiles(c, m));
+    nodes[key] = {
+      kind: "row",
+      kicker: m.sha.slice(0, 7),
+      title: m.subject,
+      spans: [{ text: m.author ?? "Agent", faint: true }, { text: `+${add}`, mono: true, tone: "ok" }, { text: `−${del}`, mono: true, tone: "alarm" }, AGE(m.time)],
+      search: [m.subject, m.sha],
+      on: { page: `commit-${c.id}-${sha12(m.sha)}` },
+    };
+    rows.push(key);
+  }
+  if (shown < all.length) {
+    nodes.more = { kind: "button", label: `Show ${Math.min(COMMITS_STEP, all.length - shown)} more`, style: "secondary", on: { action: "more" } };
+    rows.push("more");
+  }
+  nodes.list = { kind: "list", children: rows, empty: "No commits on this branch yet" };
+  return { title: `Commits · ${c.title}`, root: "top", nodes };
+}
+
+/** The big change's commits' counts, which they carry without files. */
+const bigStats = new Map<string, [number, number]>(bigChange(now).commits.map((c) => [c.sha, [c.add, c.del]]));
+
+function commitPage(c: Change, sha: string): J | undefined {
+  const all = commitsOf(c);
+  const index = all.findIndex((m) => sha12(m.sha) === sha);
+  if (index < 0) return undefined;
+  const m = all[index];
+  const page = `commit-${c.id}-${sha}`;
+  const files = commitFiles(c, m);
+  const [add, del] = sum(files);
+  const nodes: Record<string, J> = {};
+  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "links", "files"] };
+  nodes.head = { kind: "header", title: m.subject, subtitle: `${m.sha.slice(0, 7)} · ${m.author ?? "Agent"} · ${index + 1} of ${all.length} on ${c.branch} · +${add} −${del}` };
+  nodes.views = views(c, "commits");
+  nodes.back = { kind: "button", label: "Back to commits", style: "secondary", on: { page: `commits-${c.id}` } };
+  nodes["link:commit"] = { kind: "button", label: `Commit ${m.sha.slice(0, 7)}`, icon: { symbol: "code" }, style: "ghost", on: { url: `${c.remote}/commit/${m.sha}` } };
+  nodes.links = { kind: "stack", axis: "row", children: ["back", "link:commit"] };
+  const keys = filesInto(nodes, page, files, m.threads ?? [], (path) => `commit ${m.sha.slice(0, 7)} · ${path}`);
+  nodes.files = { kind: "section", title: `${plural(files.length, "file")} changed`, children: keys };
+  return { title: m.subject, root: "top", nodes };
+}
+
+function workPage(c: Change): J {
+  const w = c.work;
+  const page = `work-${c.id}`;
+  const nodes: Record<string, J> = {};
+  nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "notice"] };
+  nodes.head = { kind: "header", title: c.title, subtitle: w.machine ? `Uncommitted on ${w.machine}` : `Uncommitted in ${w.path}` };
+  nodes.views = views(c, "work");
+  if (w.machine) {
+    nodes.notice = { kind: "notice", kicker: `On ${w.machine}`, tone: "muted", text: `This work tree is on the machine ${w.machine}, not on this computer, so its uncommitted changes can't be read here.` };
+    return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
+  }
+  nodes.notice = { kind: "notice", kicker: "Not committed yet", tone: "ask", text: `Staged, unstaged and untracked changes in ${w.path}, read at ${hhmm(w.read)}. They are never part of a revision or merged state.` };
+  if (!w.files.length) {
+    nodes.none = { kind: "empty", title: "Nothing uncommitted", text: `The work tree matches the last commit on ${c.branch}.` };
+    nodes.top.children.push("none");
+    return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
+  }
+  const keys = filesInto(nodes, page, w.files, w.threads, (path) => `uncommitted ${c.id} · ${path}`);
+  nodes.files = { kind: "section", title: `${plural(w.files.length, "file")} not committed`, children: keys };
+  nodes.top.children.push("files");
+  return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
+}
+
+/** A page of the plugin by id: `changes`, `agent-TOPIC`, `change-ID[-rN]`, `commits-ID`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
 export function diffPage(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
   if (page === "changes") return listPage();
   const agent = /^agent-(.+)$/.exec(page);
   if (agent) return agentPage(agent[1]);
-  const match = /^change-([a-z0-9]+)(?:-r(\d+))?$/.exec(page);
-  const c = match && world.find((x) => x.id === match[1]);
-  if (!c) return undefined;
-  const built = changePage(c, match[2] ? Number(match[2]) : undefined);
-  if (!built) return undefined;
-  const { page: _, ...rest } = built;
-  return rest;
+  const find = (id: string) => world.find((x) => x.id === id);
+  const change = /^change-([a-z0-9]+)(?:-r(\d+))?$/.exec(page);
+  if (change) {
+    const c = find(change[1]);
+    return c && changePage(c, change[2] ? Number(change[2]) : undefined);
+  }
+  const list = /^commits-([a-z0-9]+)$/.exec(page);
+  if (list) {
+    const c = find(list[1]);
+    return c && commitsPage(c);
+  }
+  const one = /^commit-([a-z0-9]+)-([0-9a-f]{12})$/.exec(page);
+  if (one) {
+    const c = find(one[1]);
+    return c && commitPage(c, one[2]);
+  }
+  const work = /^work-([a-z0-9]+)$/.exec(page);
+  if (work) {
+    const c = find(work[1]);
+    return c && workPage(c);
+  }
+  return undefined;
 }
 
 export function diffContributions(): J[] {
@@ -634,11 +985,38 @@ export function diffContributions(): J[] {
   ];
 }
 
-/** The chat menu's Changes: that agent's changes. */
+/** How long the plugin takes to read a file's hunks. */
+const LOAD_MS = 250;
+
+/**
+ * The plugin's actions: the chat menu's Changes (that agent's changes), a lazy
+ * file's Load diff (its hunks a moment later, by patch), and Show more commits.
+ * The node and item are looked up in the page as published, as the worker does.
+ */
 export function diffAction(frame: J): J {
   const topic = frame.context?.topic;
-  if (frame.node !== "changes" || typeof topic !== "string" || !topics[topic]) return { ok: false, message: "No such action" };
-  return { ok: true, on: { page: `agent-${topic}` } };
+  if (frame.node === "changes" && !frame.page) {
+    if (typeof topic !== "string" || !topics[topic]) return { ok: false, message: "No such action" };
+    return { ok: true, on: { page: `agent-${topic}` } };
+  }
+  const page = typeof frame.page === "string" ? frame.page : "";
+  const node = diffPage(page)?.nodes[frame.node];
+  const on = typeof frame.item === "number" ? node?.actions?.[frame.item]?.on : node?.on;
+  if (on?.action === "load") {
+    setTimeout(() => {
+      loaded.add(`${page}|${frame.node}`);
+      diffHooks.changed();
+    }, LOAD_MS);
+    return { ok: true };
+  }
+  if (on?.action === "more") {
+    const id = /^commits-([a-z0-9]+)$/.exec(page)?.[1];
+    if (!id) return { ok: false, message: "No such action" };
+    shownCommits.set(id, (shownCommits.get(id) ?? COMMITS_STEP) + COMMITS_STEP);
+    diffHooks.changed();
+    return { ok: true };
+  }
+  return { ok: false, message: "No such action" };
 }
 
 /** Why the server refuses these page marks, else nothing (docs/app-protocol.md, "Page marks"). */
@@ -673,6 +1051,22 @@ function shown(mark: J): J {
   return { number: mark.number, plugin: mark.plugin, page: mark.page, item: node.mark.item, ...(where ? { where } : {}), note: mark.note };
 }
 
+/** The change a page shows and the threads its marks join: the branch's, a commit's, or the work tree's. */
+function threadsOf(page: string): { c: Change; threads: Thread[] } | undefined {
+  const match = /^(change|commit|work)-([a-z0-9]+)(?:-([0-9a-f]{12}))?/.exec(page);
+  const c = match && world.find((x) => x.id === match[2]);
+  if (!c) return undefined;
+  if (match[1] === "work") return { c, threads: c.work.threads };
+  if (match[1] === "commit") {
+    const m = commitsOf(c).find((x) => sha12(x.sha) === match[3]);
+    return m ? { c, threads: (m.threads ??= []) } : undefined;
+  }
+  return { c, threads: c.threads };
+}
+
+/** Every thread a change has, on any of its views, for the next number. */
+const allThreads = (c: Change) => [...c.threads, ...c.work.threads, ...c.revisions.flatMap((r) => r.commits.flatMap((m) => m.threads ?? []))];
+
 /** A send with `page_marks`: checked whole, echoed as the owner's message, and drawn on the page as threads. Returns whether it was one. */
 export function takePageMarks(ws: any, frame: J): boolean {
   if (frame.page_marks === undefined) return false;
@@ -691,20 +1085,19 @@ export function takePageMarks(ws: any, frame: J): boolean {
   // The plugin reads each mark back and anchors it: a new open thread where it was made.
   const fresh: Thread[] = [];
   for (const mark of frame.page_marks) {
-    const id = /^change-([a-z0-9]+)/.exec(mark.page)?.[1];
-    const c = world.find((x) => x.id === id);
+    const on = threadsOf(mark.page);
     const file = /^[fh]:(\d+)/.exec(mark.node)?.[1];
-    if (!c || file === undefined) continue;
+    if (!on || file === undefined) continue;
     const hunk = mark.node.startsWith("h:");
     const thread: Thread = {
       file: Number(file),
       ...(hunk ? { node: mark.node, line: mark.end_line ?? mark.line } : {}),
-      number: Math.max(0, ...c.threads.map((t) => t.number ?? 0)) + 1,
+      number: Math.max(0, ...allThreads(on.c).map((t) => t.number ?? 0)) + 1,
       state: "open",
       items: [{ who: "owner", text: mark.note, time: Date.now() }],
     };
-    c.threads.push(thread);
-    c.updated = Date.now();
+    on.threads.push(thread);
+    on.c.updated = Date.now();
     fresh.push(thread);
   }
   diffHooks.changed();
@@ -716,8 +1109,14 @@ export function takePageMarks(ws: any, frame: J): boolean {
   return true;
 }
 
-/** `/page-marks` lists the page-mark sends the mock took. */
+/** `/page-marks` lists the page-mark sends the mock took; `/diff?perf=inline|lazy` sends the big change as an older plugin did, or as now. */
 export function diffRoute(url: URL): Response | undefined {
   if (url.pathname === "/page-marks") return Response.json(pageMarkSends);
+  if (url.pathname === "/diff") {
+    const perf = url.searchParams.get("perf");
+    if (perf) diffWorld.inline = perf === "inline";
+    diffHooks.changed();
+    return new Response("ok");
+  }
   return undefined;
 }
