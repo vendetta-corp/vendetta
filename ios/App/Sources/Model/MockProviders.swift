@@ -84,7 +84,7 @@ final class MockProviders: @unchecked Sendable {
         if let detail { state["detail"] = .string(detail) }
         var fields: [String: JSON] = [
             "id": .string(id), "name": .string(name), "icon": ["symbol": .string(symbol)], "origin": .string(origin),
-            "state": .object(state), "actions": .array(actions.map(JSON.string)), "offers": [],
+            "state": .object(state), "actions": .array(actions.map(JSON.string)),
         ]
         if let description { fields["description"] = .string(description) }
         if let source { fields["source"] = .string(source) }
