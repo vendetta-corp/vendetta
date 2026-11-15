@@ -110,8 +110,9 @@ extension AppModel {
     }
 
     /// Asks for a page; offline, the next connection asks (`reopenUiPages`).
-    func askUiPage(_ plugin: String, _ page: String) {
-        guard link == .online else { return }
+    /// `connected`: a connection just came, which the link may not say yet.
+    func askUiPage(_ plugin: String, _ page: String, connected: Bool = false) {
+        guard connected || link == .online else { return }
         let request = UUID().uuidString
         uiAsked[Self.uiKey(plugin, page)] = request
         send(["type": "ui_open", "request": .string(request), "plugin": .string(plugin), "page": .string(page)])
@@ -120,7 +121,7 @@ extension AppModel {
     /// A new connection: every page shown is asked for again, as the old one's patches stopped with it.
     func reopenUiPages() {
         for key in uiOpen.keys {
-            if let held = uiPages[key] { askUiPage(held.plugin, held.page) }
+            if let held = uiPages[key] { askUiPage(held.plugin, held.page, connected: true) }
         }
     }
 
