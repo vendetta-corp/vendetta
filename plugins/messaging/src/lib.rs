@@ -710,6 +710,52 @@ pub(crate) struct Chat {
     pub reload_pending: bool,
 }
 
+/// A note between the people of a shared chat, as the sharer's worker lists it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub(crate) struct PersonNote {
+    pub id: u64,
+    pub at_ms: i64,
+    pub from: crate::app_wire::NotePerson,
+    pub text: String,
+    pub mentions: Vec<crate::app_wire::NotePerson>,
+}
+
+impl PersonNote {
+    /// Whether a listed note is well formed: bounded text and names.
+    pub(crate) fn valid(&self) -> bool {
+        let person = |person: &crate::app_wire::NotePerson| {
+            muxscope_protocol::valid_person_name(&person.name)
+                && muxscope_protocol::sharing::valid_display_name(&person.display_name)
+        };
+        !self.text.trim().is_empty()
+            && self.text.chars().count() <= 4_000
+            && person(&self.from)
+            && !self.mentions.is_empty()
+            && self.mentions.len() <= 16
+            && self.mentions.iter().all(person)
+    }
+
+    /// Whether it mentions `me`, written by someone else.
+    pub(crate) fn for_me(&self, me: &str) -> bool {
+        self.from.name != me && self.mentions.iter().any(|person| person.name == me)
+    }
+
+    /// The note as one plain line for chat platforms.
+    pub(crate) fn plain(&self) -> String {
+        let names: Vec<&str> = self
+            .mentions
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        format!(
+            "Note from {} to {} (people only, not the agent):\n{}",
+            self.from.display_name,
+            names.join(", "),
+            self.text
+        )
+    }
+}
+
 pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
@@ -983,6 +1029,24 @@ pub(crate) trait Transport: Send {
     /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
     fn wants_history(&self) -> bool {
         false
+    }
+    /// A note between the people of a shared chat (`live` when written since
+    /// this plugin started, else read back). `me` is this person's name. Chat
+    /// platforms post a live one as plain text; nothing reaches the agent.
+    fn show_person_note(
+        &mut self,
+        destination: &Destination,
+        note: &PersonNote,
+        live: bool,
+        _me: &str,
+    ) -> Result<()> {
+        if !live {
+            return Ok(());
+        }
+        for part in self.render(&note.plain(), Format::Plain)? {
+            self.send(destination, &part)?;
+        }
+        Ok(())
     }
     /// Best-effort display of earlier prompts and replies; never input, never replayed.
     fn show_history(

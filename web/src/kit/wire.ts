@@ -302,6 +302,25 @@ export interface Spoken {
 	transcript?: string;
 }
 
+/**
+ * A person of a shared chat: their name on this computer, what a note's
+ * `mentions` name, and their display name.
+ */
+export interface NotePerson {
+	name: string;
+	display_name: string;
+}
+
+/** A note between the people of a shared chat. */
+export interface Note {
+	by: NotePerson;
+	mentions: NotePerson[];
+	/** This person wrote it. */
+	mine?: boolean;
+	/** It mentions this person. */
+	mentions_me?: boolean;
+}
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -398,6 +417,12 @@ export interface Message {
 	spoken?: Spoken[];
 	/** The owner's marks on lines of plugin pages, such as a diff. */
 	page_marks?: PageMarkShown[];
+	/**
+	 * A note between the people of a shared chat, never the agent's: who
+	 * wrote it and whom it mentions. Its message is `from` `owner`, with no
+	 * delivery, receipt, or Resend.
+	 */
+	note?: Note;
 }
 
 /**

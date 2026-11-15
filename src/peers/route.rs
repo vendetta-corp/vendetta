@@ -83,6 +83,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "list_agents" => return listing(control, name, args, "agents", false).map(Some),
         "list_history" => return listing(control, name, args, "entries", true).map(Some),
         "overview" => return overview(control, args).map(Some),
+        "chat_people" | "person_notes" | "add_person_note" => {
+            return person_notes(control, name, args).map(Some);
+        }
         _ => {}
     }
     let Some(peers) = super::peers() else {
@@ -145,6 +148,40 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             forward(control, &peers, &target, name, args).map(Some)
         }
     }
+}
+
+/// Notes between the people of a shared chat: this worker's own chats here,
+/// others' at their sharer's worker. Only a supervised plugin (messaging) asks:
+/// agents never see these notes.
+fn person_notes(control: &mut Control, method: &str, args: &Value) -> Result<Value> {
+    ensure!(
+        control.supervised_caller(),
+        "{method} is for Muxscope's apps, not agents"
+    );
+    let key = text(args, "conversation_key");
+    ensure!(!key.is_empty(), "Missing conversation_key");
+    let Some((person, inner)) = peer_identity(key) else {
+        let me = super::peers()
+            .map(|peers| peers.directory().me.name)
+            .context("not_shared: only a shared chat has notes between people")?;
+        return match method {
+            "chat_people" => super::notes::people(key),
+            "person_notes" => super::notes::list(key),
+            _ => super::notes::add(key, &me, args),
+        };
+    };
+    let peers = super::peers().context("share_none: this is not shared with you, or no longer")?;
+    ensure!(
+        listed(&peers, person, &[inner]),
+        "share_none: this is not shared with you, or no longer"
+    );
+    let link = link_of(&peers, person)?;
+    let mut forwarded = json!({"conversation_key": inner});
+    if method == "add_person_note" {
+        forwarded["text"] = args["text"].clone();
+        forwarded["mentions"] = args["mentions"].clone();
+    }
+    link.call(&peers, method, forwarded, timeout(method, args))
 }
 
 fn link_of(peers: &Peers, person: &str) -> Result<Arc<Link>> {

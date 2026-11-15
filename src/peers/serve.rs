@@ -559,9 +559,10 @@ impl Session {
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
+            let person = self.person.name.clone();
             thread::Builder::new()
                 .name("peer-events".into())
-                .spawn(move || write_events(&events, &overflowed, &writer, &stop, &keys))?
+                .spawn(move || write_events(&events, &overflowed, &writer, &stop, &keys, &person))?
         };
         self.subscription = Some((stop, thread));
         Ok(json!({}))
@@ -594,6 +595,22 @@ impl Session {
                 Ok(json!({"providers": crate::connections::summaries()}))
             }
             "claude_target" => self.claude_target(params),
+            // Notes between the people of a shared chat, written as the
+            // person this socket names.
+            "chat_people" | "person_notes" | "add_person_note" => {
+                let key = params["conversation_key"]
+                    .as_str()
+                    .context("Missing conversation_key")?;
+                ensure!(
+                    self.shares().covering(&self.person.name, &[key]).is_some(),
+                    "share_none: this is not shared with you, or no longer"
+                );
+                match method {
+                    "chat_people" => super::notes::people(key),
+                    "person_notes" => super::notes::list(key),
+                    _ => super::notes::add(key, &self.person.name, &params),
+                }
+            }
             // The admin's shared skills and servers: this person's sessions
             // reload for them once idle, and which names are their own.
             "reload_sessions" => {
@@ -1031,6 +1048,7 @@ fn write_events(
     writer: &Writer,
     stop: &AtomicBool,
     process_keys: &Mutex<HashSet<String>>,
+    person: &str,
 ) {
     let mut seq = 0;
     while let Ok(mut event) = events.recv() {
@@ -1043,6 +1061,14 @@ fn write_events(
         }
         if let Event::Transcript { process_key } = &event
             && !process_keys.lock().unwrap().contains(process_key)
+        {
+            continue;
+        }
+        // Notes are heard only by the people of their chat.
+        if let Event::PersonNotes { conversation_key } = &event
+            && super::shares::current()
+                .covering(person, &[conversation_key])
+                .is_none()
         {
             continue;
         }

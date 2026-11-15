@@ -549,6 +549,35 @@ public struct WireSpoken: Codable, Equatable, Sendable {
 	}
 }
 
+/// A person of a shared chat: their name on this computer, what a note's
+/// `mentions` name, and their display name.
+public struct WireNotePerson: Codable, Equatable, Sendable {
+	public let name: String
+	public let display_name: String
+
+	public init(name: String, display_name: String) {
+		self.name = name
+		self.display_name = display_name
+	}
+}
+
+/// A note between the people of a shared chat.
+public struct WireNote: Codable, Equatable, Sendable {
+	public let by: WireNotePerson
+	public let mentions: [WireNotePerson]
+	/// This person wrote it.
+	public let mine: Bool?
+	/// It mentions this person.
+	public let mentions_me: Bool?
+
+	public init(by: WireNotePerson, mentions: [WireNotePerson], mine: Bool?, mentions_me: Bool?) {
+		self.by = by
+		self.mentions = mentions
+		self.mine = mine
+		self.mentions_me = mentions_me
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -625,8 +654,12 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let spoken: [WireSpoken]?
 	/// The owner's marks on lines of plugin pages, such as a diff.
 	public let page_marks: [WirePageMarkShown]?
+	/// A note between the people of a shared chat, never the agent's: who
+	/// wrote it and whom it mentions. Its message is `from` `owner`, with no
+	/// delivery, receipt, or Resend.
+	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -667,6 +700,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.marked = marked
 		self.spoken = spoken
 		self.page_marks = page_marks
+		self.note = note
 	}
 }
 

@@ -64,6 +64,7 @@ fn notice(body: &str) -> Notice {
         badge: 3,
         sound: None,
         except: Vec::new(),
+        mention: None,
     }
 }
 

@@ -231,6 +231,13 @@ impl Router {
                 reload_pending: listed.reload_pending,
             });
         }
+        self.person_notes.set_shared(
+            chats
+                .iter()
+                .filter(|chat| chat.shared.is_some() || !chat.shares.is_empty())
+                .map(|chat| chat.conversation_key.clone())
+                .collect(),
+        );
         for key in settled_mutes {
             self.chats.made.remove(&key);
         }

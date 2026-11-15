@@ -8,6 +8,7 @@
 pub mod cli;
 pub mod identity;
 pub mod link;
+pub mod notes;
 pub mod route;
 pub mod serve;
 pub mod shares;

@@ -1018,6 +1018,8 @@ struct Harness {
     alerts: Vec<Value>,
     /// The worker's notes for agents' chats, oldest first.
     notes: Vec<Value>,
+    /// Notes between people in the shared chat of `conversation-a`.
+    person_notes: Vec<Value>,
     /// The worker's tracked prompts, as `prompts` lists them.
     prompts: Vec<Value>,
     idle_activity: Option<String>,
@@ -4058,6 +4060,10 @@ fn open_with(
             "alerts" => Ok(json!({"alerts":harness.alerts})),
             "live" => Ok(json!({"activities": []})),
             "agent_notes" => Ok(json!({"notes":harness.notes})),
+            "people" => Ok(json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []})),
+            "person_notes" if args["conversation_key"] == "conversation-a" => {
+                Ok(json!({"notes":harness.person_notes}))
+            }
             "prompts" => Ok(json!({"prompts":harness.prompts})),
             "deletions_list" => Ok(json!({"requests":harness.deletions})),
             "deletions_transition" => {

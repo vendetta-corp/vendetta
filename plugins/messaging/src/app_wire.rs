@@ -175,6 +175,10 @@ pub(crate) fn derive(message: &mut Message) {
             anchor: reference.anchor,
         })
         .collect();
+    // A note's one key is its own, set when it is made: never a prompt's.
+    if message.note.is_some() {
+        return;
+    }
     // Media keys tie a reply's photos and videos to it; they come from
     // the reply, not from what the message shows, so they are kept.
     let media: Vec<String> = message
