@@ -80,14 +80,16 @@ final class NoteTests: XCTestCase {
     func testNotesAreAReadToAskAgainAndTheirResultsReachTheApp() {
         XCTAssertTrue(RequestRetry.isRead(kind: "notes", action: "people"))
         XCTAssertFalse(RequestRetry.isRead(kind: "notes", action: "add"))
-        let effects = ChatState.passEffects([
+        // Through the engine, which passes the results it holds nothing of.
+        var state = ChatState()
+        let effects = state.apply([
             "type": "notes_result", "request": "r1", "action": "people", "ok": true,
             "value": ["topic": "t2", "people": [["name": "ana", "display_name": "Ana"]]],
         ])
         guard case .result(let result) = effects.first else { return XCTFail("no result") }
         XCTAssertEqual(result.request, "r1")
         XCTAssertEqual(result.value["people"].array?.count, 1)
-        let failed = ChatState.passEffects(["type": "notes_result", "request": "r2", "action": "add", "ok": false, "message": "Bob no longer sees this chat"])
+        let failed = state.apply(["type": "notes_result", "request": "r2", "action": "add", "ok": false, "message": "Bob no longer sees this chat"])
         guard case .result(let refused) = failed.first else { return XCTFail("no result") }
         XCTAssertFalse(refused.ok)
         XCTAssertEqual(refused.message, "Bob no longer sees this chat")
