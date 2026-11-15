@@ -105,6 +105,9 @@ test("on a phone: people first, the warning, and the note", async ({ page }) => 
   await page.screenshot({ path: `${SHOTS}/web-warning-phone.png` });
   await page.getByRole("button", { name: "Send note" }).click();
   await expect(page.locator(".bubble--note", { hasText: "basil" }).locator(".note__heading")).toHaveText("You to Ana");
+  // The draft goes once Muxscope took the note, which may be just after the note shows.
   await expect(field(page)).toHaveText("");
+  await expect(page.getByText(WARNING)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send note" })).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/web-note-phone.png` });
 });
