@@ -1,31 +1,317 @@
 {
   "now_ms": 1800000000000,
   "valid": [
-    {"name": "coach set", "content": {"title": "Squats", "subtitle": "Set 3 of 5 · 100 kg", "status": {"text": "Rest", "tone": "accent"}, "progress": {"value": 3, "total": 5}, "timer": {"ends": 1800000090000}, "counters": [{"label": "Reps", "value": "8"}, {"label": "Weight", "value": "100 kg"}], "icon": "figure.strengthtraining.traditional", "tone": "accent", "topic": "t-coach"}},
-    {"name": "count-up", "content": {"title": "Run", "timer": {"starts": 1799999000000}, "icon": "figure.run"}},
-    {"name": "title only", "content": {"title": "Deploying"}},
-    {"name": "status activity", "content": {"title": "muxscope / tests", "subtitle": "Run the migration now?", "status": {"text": "Question", "tone": "ask"}, "summary": {"needs": 1, "working": 2, "ready": 3}, "topic": "t-question", "icon": "questionmark.bubble", "tone": "ask"}},
-    {"name": "all quiet", "content": {"title": "All quiet", "summary": {"needs": 0, "working": 0, "ready": 4}, "tone": "ok"}}
+    {
+      "name": "coach set",
+      "content": {
+        "title": "Squats",
+        "subtitle": "Set 3 of 5 · 100 kg",
+        "status": {
+          "text": "Rest",
+          "tone": "accent"
+        },
+        "progress": {
+          "value": 3,
+          "total": 5
+        },
+        "timer": {
+          "ends": 1800000090000
+        },
+        "counters": [
+          {
+            "label": "Reps",
+            "value": "8"
+          },
+          {
+            "label": "Weight",
+            "value": "100 kg"
+          }
+        ],
+        "icon": "figure.strengthtraining.traditional",
+        "tone": "accent",
+        "topic": "t-coach"
+      }
+    },
+    {
+      "name": "count-up",
+      "content": {
+        "title": "Run",
+        "timer": {
+          "starts": 1799999000000
+        },
+        "icon": "figure.run"
+      }
+    },
+    {
+      "name": "title only",
+      "content": {
+        "title": "Deploying"
+      }
+    },
+    {
+      "name": "status activity",
+      "content": {
+        "title": "muxscope",
+        "subtitle": "Run the migration now?",
+        "summary": {
+          "needs": 1,
+          "working": 4
+        },
+        "projects": [
+          {
+            "name": "muxscope",
+            "color": 6,
+            "needs": 1,
+            "working": 2
+          },
+          {
+            "name": "dot",
+            "color": 0,
+            "needs": 0,
+            "working": 1
+          },
+          {
+            "name": "fit",
+            "needs": 0,
+            "working": 1
+          }
+        ],
+        "more": 2,
+        "topic": "t-question",
+        "icon": "questionmark.bubble",
+        "tone": "ask"
+      }
+    },
+    {
+      "name": "all quiet",
+      "content": {
+        "title": "All quiet",
+        "summary": {
+          "needs": 0,
+          "working": 0
+        },
+        "icon": "checkmark.circle",
+        "tone": "ok"
+      }
+    }
   ],
   "invalid": [
-    {"name": "empty title", "content": {"title": " "}},
-    {"name": "long title", "content": {"title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},
-    {"name": "two lines", "content": {"title": "a\nb"}},
-    {"name": "progress past total", "content": {"title": "x", "progress": {"value": 6, "total": 5}}},
-    {"name": "zero total", "content": {"title": "x", "progress": {"value": 0, "total": 0}}},
-    {"name": "timer both ways", "content": {"title": "x", "timer": {"ends": 1800000090000, "starts": 1800000000000}}},
-    {"name": "timer empty", "content": {"title": "x", "timer": {}}},
-    {"name": "timer past 8 hours", "content": {"title": "x", "timer": {"ends": 1800030000000}}},
-    {"name": "four counters", "content": {"title": "x", "counters": [{"label": "a", "value": "1"}, {"label": "b", "value": "2"}, {"label": "c", "value": "3"}, {"label": "d", "value": "4"}]}},
-    {"name": "icon with spaces", "content": {"title": "x", "icon": "figure run"}},
-    {"name": "unknown field", "content": {"title": "x", "html": "<b>"}}
+    {
+      "name": "empty title",
+      "content": {
+        "title": " "
+      }
+    },
+    {
+      "name": "long title",
+      "content": {
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "two lines",
+      "content": {
+        "title": "a\nb"
+      }
+    },
+    {
+      "name": "progress past total",
+      "content": {
+        "title": "x",
+        "progress": {
+          "value": 6,
+          "total": 5
+        }
+      }
+    },
+    {
+      "name": "zero total",
+      "content": {
+        "title": "x",
+        "progress": {
+          "value": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "name": "timer both ways",
+      "content": {
+        "title": "x",
+        "timer": {
+          "ends": 1800000090000,
+          "starts": 1800000000000
+        }
+      }
+    },
+    {
+      "name": "timer empty",
+      "content": {
+        "title": "x",
+        "timer": {}
+      }
+    },
+    {
+      "name": "timer past 8 hours",
+      "content": {
+        "title": "x",
+        "timer": {
+          "ends": 1800030000000
+        }
+      }
+    },
+    {
+      "name": "four counters",
+      "content": {
+        "title": "x",
+        "counters": [
+          {
+            "label": "a",
+            "value": "1"
+          },
+          {
+            "label": "b",
+            "value": "2"
+          },
+          {
+            "label": "c",
+            "value": "3"
+          },
+          {
+            "label": "d",
+            "value": "4"
+          }
+        ]
+      }
+    },
+    {
+      "name": "icon with spaces",
+      "content": {
+        "title": "x",
+        "icon": "figure run"
+      }
+    },
+    {
+      "name": "unknown field",
+      "content": {
+        "title": "x",
+        "html": "<b>"
+      }
+    },
+    {
+      "name": "five projects",
+      "content": {
+        "title": "x",
+        "projects": [
+          {
+            "name": "a",
+            "needs": 0,
+            "working": 1
+          },
+          {
+            "name": "b",
+            "needs": 0,
+            "working": 1
+          },
+          {
+            "name": "c",
+            "needs": 0,
+            "working": 1
+          },
+          {
+            "name": "d",
+            "needs": 0,
+            "working": 1
+          },
+          {
+            "name": "e",
+            "needs": 0,
+            "working": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "colour past 11",
+      "content": {
+        "title": "x",
+        "projects": [
+          {
+            "name": "a",
+            "color": 12,
+            "needs": 0,
+            "working": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "ready is gone",
+      "content": {
+        "title": "x",
+        "summary": {
+          "needs": 0,
+          "working": 0,
+          "ready": 3
+        }
+      }
+    }
   ],
   "merges": [
-    {"base": {"title": "Squats", "subtitle": "Set 3 of 5", "progress": {"value": 3, "total": 5}, "timer": {"ends": 1800000090000}},
-     "update": {"subtitle": "Set 4 of 5", "progress": {"value": 4, "total": 5}, "clear": ["timer"]},
-     "result": {"title": "Squats", "subtitle": "Set 4 of 5", "progress": {"value": 4, "total": 5}}},
-    {"base": {"title": "Squats", "counters": [{"label": "Reps", "value": "8"}]},
-     "update": {"title": "Lunges", "status": {"text": "Rest"}, "counters": []},
-     "result": {"title": "Lunges", "status": {"text": "Rest"}}}
+    {
+      "base": {
+        "title": "Squats",
+        "subtitle": "Set 3 of 5",
+        "progress": {
+          "value": 3,
+          "total": 5
+        },
+        "timer": {
+          "ends": 1800000090000
+        }
+      },
+      "update": {
+        "subtitle": "Set 4 of 5",
+        "progress": {
+          "value": 4,
+          "total": 5
+        },
+        "clear": [
+          "timer"
+        ]
+      },
+      "result": {
+        "title": "Squats",
+        "subtitle": "Set 4 of 5",
+        "progress": {
+          "value": 4,
+          "total": 5
+        }
+      }
+    },
+    {
+      "base": {
+        "title": "Squats",
+        "counters": [
+          {
+            "label": "Reps",
+            "value": "8"
+          }
+        ]
+      },
+      "update": {
+        "title": "Lunges",
+        "status": {
+          "text": "Rest"
+        },
+        "counters": []
+      },
+      "result": {
+        "title": "Lunges",
+        "status": {
+          "text": "Rest"
+        }
+      }
+    }
   ]
 }

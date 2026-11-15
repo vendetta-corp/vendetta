@@ -18,6 +18,9 @@ pub const MAX_PROGRESS: u32 = 10_000;
 pub const MAX_ICON: usize = 64;
 /// The encoded content's limit, leaving room for the rest of a 4 KB push.
 pub const MAX_BYTES: usize = 2048;
+/// Project rows the status activity carries; the rest are `more`.
+pub const MAX_PROJECTS: usize = 4;
+pub const MAX_PROJECT_NAME: usize = 32;
 /// The furthest a timer may end or have started from now: Apple's 8 hours.
 pub const MAX_TIMER_MS: i64 = 8 * 60 * 60 * 1000;
 
@@ -58,6 +61,13 @@ pub struct Content {
     /// The status activity's counts; agents never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Summary>,
+    /// The status activity's projects with agents that need the owner or
+    /// work, those needing the owner first, then the busiest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectRow>,
+    /// How many more such projects there are than `projects` lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<u32>,
     /// The chat a tap opens; messaging sets it, absent opens the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
@@ -100,7 +110,19 @@ pub struct Counter {
 pub struct Summary {
     pub needs: u32,
     pub working: u32,
-    pub ready: u32,
+}
+
+/// One project of the status activity: its name as the apps show it, its
+/// colour (0 to 11, the apps' project colours), and its agents that need
+/// the owner and work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    pub needs: u32,
+    pub working: u32,
 }
 
 /// Which of the two activities: messaging's status or an agent's own.
@@ -186,6 +208,17 @@ pub fn validate(content: &Content, now_ms: i64) -> Result<(), String> {
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'.'))
     {
         return Err("A live activity's icon is an SF Symbol name, like figure.run".into());
+    }
+    if content.projects.len() > MAX_PROJECTS {
+        return Err(format!(
+            "A live activity lists at most {MAX_PROJECTS} projects"
+        ));
+    }
+    for row in &content.projects {
+        text("project name", &row.name, MAX_PROJECT_NAME, false)?;
+        if row.color.is_some_and(|color| color >= 12) {
+            return Err("A project's colour is 0 to 11".into());
+        }
     }
     if let Some(topic) = &content.topic {
         text("topic", topic, 128, false)?;

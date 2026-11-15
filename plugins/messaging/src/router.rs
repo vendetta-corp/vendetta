@@ -58,7 +58,7 @@ mod alerts;
 mod chats;
 #[path = "live.rs"]
 mod live;
-pub(crate) use live::{Listed as LiveListed, StatusAgent, StatusSource};
+pub(crate) use live::{Listed as LiveListed, ProjectCount, StatusAgent, StatusSource};
 #[path = "commands.rs"]
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
