@@ -84,9 +84,6 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     /// Untrust is offered only for a trusted folder, whatever its file's state.
     public var canUntrust: Bool { trusted }
 
-    /// Needs the owner: waiting for trust, invalid, missing, or with items to approve.
-    public var needsOwner: Bool { state != .trusted || !pending.isEmpty }
-
     /// `agents` `trust_project`, with the hash shown.
     public func trust(_ trusted: Bool = true) -> JSON {
         ["folder": .string(folder), "trusted": .bool(trusted), "hash": .string(hash)]

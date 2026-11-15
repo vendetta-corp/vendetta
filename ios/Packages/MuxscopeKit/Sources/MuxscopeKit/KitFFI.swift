@@ -9276,15 +9276,6 @@ public func subtitleParse(text: String) -> [KitCue]?  {
     )
 })
 }
-public func subtitleRenderedBytes(marks: String, media: String, cues: String) -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_subtitle_rendered_bytes(
-        FfiConverterString.lower(marks),
-        FfiConverterString.lower(media),
-        FfiConverterString.lower(cues),$0
-    )
-})
-}
 public func subtitleRoleWords(role: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_subtitle_role_words(
@@ -10045,9 +10036,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_subtitle_parse() != 54401) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_subtitle_rendered_bytes() != 51095) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_subtitle_role_words() != 50934) {

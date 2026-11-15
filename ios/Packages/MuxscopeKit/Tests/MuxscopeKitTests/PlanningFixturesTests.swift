@@ -29,7 +29,7 @@ final class PlanningFixturesTests: XCTestCase {
             let file = ProjectFile(wire: try f.decode(WireProjectFile.self))
             return ["file": f, "stateLine": .string(file.stateLine), "stateLabel": .string(file.state.label), "note": .string(file.note),
                 "need": file.need.map { n in .string("\(n)") } ?? .null, "tag": s(file.need?.tag), "spoken": s(file.need?.spoken),
-                "canTrust": .bool(file.canTrust), "canUntrust": .bool(file.canUntrust), "needsOwner": .bool(file.needsOwner),
+                "canTrust": .bool(file.canTrust), "canUntrust": .bool(file.canUntrust),
                 "trustSummary": .array(file.trustSummary.map(JSON.string)),
                 "agents": .array(file.agents.map { a in ["title": .string(a.title), "label": .string(a.state.label), "detail": .string(a.detail), "setup": .string(a.run), "run": .string(file.run(a)), "startable": .bool(a.startable)] }),
                 "schedules": .array(file.schedules.map { sc in ["run": .string(sc.run), "when": .string(sc.when), "target": .string(sc.target)] }),
@@ -76,7 +76,13 @@ final class PlanningFixturesTests: XCTestCase {
                 XCTAssertEqual(value["grouped"], want["grouped"])
                 continue
             }
-            let got = value.array ?? [], list = want.array ?? []
+            let got = value.array ?? []
+            // Whether a file needs the owner is the kit's own check (crates/kit/tests/planning.rs).
+            let list = (want.array ?? []).map { item -> JSON in
+                guard key == "files", case .object(var fields) = item else { return item }
+                fields["needsOwner"] = nil
+                return .object(fields)
+            }
             XCTAssertEqual(got.count, list.count, key)
             for (index, (a, b)) in zip(got, list).enumerated() {
                 if key == "schedules" {

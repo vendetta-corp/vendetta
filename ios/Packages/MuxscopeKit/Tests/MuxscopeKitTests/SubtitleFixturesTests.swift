@@ -55,11 +55,17 @@ final class SubtitleFixturesTests: XCTestCase {
         })
         out["sends"] = .array(try input["sends"].array!.map { sd in
             let marks = try sd[0].array!.map(mark)
-            return ["marks": sd[0], "problem": s(CueMarks.problem(marks, media: media, cues: table)), "bytes": .number(Double(CueMarks.renderedBytes(marks, media: media, cues: table)))]
+            return ["marks": sd[0], "problem": s(CueMarks.problem(marks, media: media, cues: table))]
         })
                 out["titles"] = .array(media.flatMap { $0.subtitles ?? [] }.map { ["label": .string($0.label), "language": s($0.language), "role": .string($0.role.rawValue), "title": .string($0.title), "words": .string($0.role.words)] })
         for (key, value) in out {
-            let got = value.array ?? [], want = fixture[key].array ?? []
+            let got = value.array ?? []
+            // The rendered size is the kit's own check (crates/kit/tests/subtitles.rs).
+            let want = (fixture[key].array ?? []).map { item -> JSON in
+                guard key == "sends", case .object(var fields) = item else { return item }
+                fields["bytes"] = nil
+                return .object(fields)
+            }
             XCTAssertEqual(got.count, want.count, key)
             for (index, (a, b)) in zip(got, want).enumerated() where key != "hints" && key != "added" {
                 XCTAssertEqual(a, b, "\(key) \(index)")

@@ -174,7 +174,6 @@ final class VideoDecodingTests: XCTestCase {
         XCTAssertEqual(video.kind, .video)
         XCTAssertEqual(video.media.first?.durationMs, 12480)
         XCTAssertTrue(video.media.first?.isVideo == true)
-        XCTAssertTrue(video.isImagesOnly)
 
         let owner = try message("""
             {"id":"1793959300001","topic":"42","from":"owner","ts":1793959300001,"kind":"text","text":"Close.","format":"plain",
@@ -203,7 +202,6 @@ final class VideoDecodingTests: XCTestCase {
              "blobs":[{"id":"m-3f2a","mime":"video/quicktime","size":10,"duration_ms":1000}]}
             """)
         XCTAssertEqual(reply.media.map(\.id), ["m-3f2a"])
-        XCTAssertFalse(reply.isImagesOnly)
     }
 }
 

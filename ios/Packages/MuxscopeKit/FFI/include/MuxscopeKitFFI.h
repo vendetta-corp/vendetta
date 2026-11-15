@@ -936,11 +936,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_subtitle_normalized(RustBuffer text, Rust
 RustBuffer uniffi_muxscope_kit_fn_func_subtitle_parse(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_RENDERED_BYTES
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_RENDERED_BYTES
-uint32_t uniffi_muxscope_kit_fn_func_subtitle_rendered_bytes(RustBuffer marks, RustBuffer media, RustBuffer cues, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ROLE_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_SUBTITLE_ROLE_WORDS
 RustBuffer uniffi_muxscope_kit_fn_func_subtitle_role_words(RustBuffer role, RustCallStatus *_Nonnull out_status
@@ -2101,12 +2096,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_subtitle_normalized(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_PARSE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_PARSE
 uint16_t uniffi_muxscope_kit_checksum_func_subtitle_parse(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_RENDERED_BYTES
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_SUBTITLE_RENDERED_BYTES
-uint16_t uniffi_muxscope_kit_checksum_func_subtitle_rendered_bytes(void
     
 );
 #endif
