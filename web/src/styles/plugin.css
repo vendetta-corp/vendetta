@@ -196,6 +196,11 @@ button.dash-notice {
   flex-direction: column;
   min-width: 0;
 }
+/* A long list's rows are laid out and painted only near the screen. */
+.ui-list > .ui-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}
 .ui-list__empty {
   margin: 0;
   padding: var(--space-sm) var(--space-xs);
@@ -214,6 +219,58 @@ button.dash-notice {
 }
 a.btn {
   text-decoration: none;
+}
+
+/* A view switcher: the app's segmented control, at the width of its words; full width on a phone. */
+.ui-segmented {
+  display: flex;
+  min-width: 0;
+}
+.ui-segmented > .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ui-segmented .segmented__option {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+}
+.ui-segmented .segmented__option[aria-current="page"] {
+  cursor: default;
+}
+.segmented__count {
+  color: var(--q-faint);
+  font-size: var(--text-xs);
+}
+.segmented__option.is-on .segmented__count {
+  color: var(--q-muted);
+}
+.ui-segmented.is-narrow > .segmented {
+  width: 100%;
+}
+.ui-segmented.is-narrow .segmented__option {
+  flex: 1 1 0;
+  padding: 0 8px;
+}
+
+/* A notice on its own, not in a list of them: its words wrap. */
+.dash-notice.is-alone {
+  display: block;
+  padding: 10px 12px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.dash-notice.is-alone .dash-notice__kicker {
+  margin-right: 6px;
+}
+.dash-notice.is-alone .dash-notice__text {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+div.dash-notice.is-alone:hover {
+  background: var(--q-paper-2);
 }
 
 /* Counts of lines added and removed, and a file's status letter: the app's live and alarm tones. */
@@ -250,6 +307,20 @@ a.btn {
   list-style: none;
   border: var(--rule-hair) solid var(--q-rule);
   border-radius: var(--radius-card);
+}
+/* A long tree scrolls in its own box, drawing only the rows around what it shows. */
+.ui-tree.is-long ul {
+  max-height: min(55vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ui-tree.is-long li {
+  height: 28px;
+  min-height: 0;
+}
+.ui-tree.is-long li.ui-tree__gap {
+  height: auto;
+  padding: 0;
 }
 .ui-tree li {
   display: flex;
@@ -387,7 +458,16 @@ a.btn {
   color: var(--q-muted);
   font-size: var(--text-sm);
 }
+.ui-file__loading {
+  margin: 0;
+  padding: var(--space-sm);
+  color: var(--q-muted);
+  font-size: var(--text-sm);
+}
 .ui-file__more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
   padding: var(--space-xs);
   border-top: var(--rule-hair) solid var(--q-rule);
 }
@@ -409,6 +489,10 @@ a.btn {
   color: var(--q-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A long page's hunks: laid out and painted only near the screen, holding the room they last took. */
+.ui-hunk__lines.is-watched {
+  content-visibility: auto;
 }
 .ui-hunk + .ui-hunk:not(.is-continued) {
   border-top: var(--rule-hair) solid var(--q-rule);

@@ -3,10 +3,10 @@
 // narrowed by this device's filter, kept current by patches. A node of a kind
 // or route this client does not know is skipped with its subtree.
 import { ListFilter } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, showsAt, visible } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, segmentOptions, showsAt, visible } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { pageKey, targetOf } from "../../model/slices/ui";
@@ -32,6 +32,12 @@ const toneClass = (tone: unknown) => (typeof tone === "string" ? TONE[tone] : un
 const LANE_STATES: ReadonlySet<string> = new Set(["question", "running", "idle", "exited"]);
 /** How wide a page's content must be to show changes side by side. */
 const SPLIT_WIDTH = 860;
+
+/** What a page opened from a link is called until it arrives: the link's words. */
+const opening = new Map<string, string>();
+const openingAs = (plugin: string, on: UiOn | undefined, label: string) => {
+  if (on && "page" in on && label) opening.set(`${plugin}/${on.page}`, label);
+};
 
 /** Opens a web link outside the app. */
 const openUrl = (url: string) => void window.open(url, "_blank", "noopener,noreferrer");
@@ -67,7 +73,7 @@ interface PageContext {
 const Page = createContext<PageContext | null>(null);
 const usePage = () => useContext(Page)!;
 /** Where a node is drawn, which some kinds draw differently in. */
-const Place = createContext<{ lane?: string; rows?: "strip" | "list" }>({});
+const Place = createContext<{ lane?: string; rows?: "strip" | "list" | "notices" }>({});
 
 /** Whether a node draws: a known kind and route, at this width, through the filter. */
 function shown(c: PageContext, key: string): UiNode | undefined {
@@ -114,6 +120,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   }, [plugin, pageId]);
   const held = useApp((s) => s.uiPages.get(pageKey(plugin, pageId)));
   const page = held?.data;
+  label = opening.get(`${plugin}/${pageId}`) ?? label;
   // Each device keeps its own filter for each page.
   const storage = filterKey(plugin, pageId);
   const [filter, setFilter] = useState<UiFilter>(() => keptUiFilter(readLocal<unknown>(storage, null)));
@@ -349,22 +356,31 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
   );
 }
 
+/** Up to this many lines on a page, every hunk draws at once; past it, each as it nears the screen. */
+const EAGER_LINES = 2000;
+
+/** How many lines a page's hunks hold. */
+const linesOn = (page: UiPage) => Object.values(page.nodes).reduce((n, node) => n + (node.kind === "diff_hunk" && Array.isArray(node.lines) ? node.lines.length : 0), 0);
+
 /** What the diff elements need of the page, and the page's mark drafts and their tray. */
 function DiffHost({ split, children }: { split: boolean; children: React.ReactNode }) {
   const c = usePage();
+  const eager = useMemo(() => linesOn(c.page) <= EAGER_LINES, [c.page]);
   const host = useMemo<DiffHost>(
     () => ({
       plugin: c.plugin,
       pageId: c.pageId,
       page: c.page,
       split,
+      eager,
       shows: (key) => shown(c, key),
       open: (key) => {
         const on = knownOn(c.page.nodes[key]?.on);
         if (on) c.follow(on, key);
       },
+      act: async (key, item) => (await store.uiAction(c.plugin, key, { page: c.pageId, item })).kind === "done",
     }),
-    [c, split],
+    [c, split, eager],
   );
   return (
     <DiffHostProvider value={host}>
@@ -454,6 +470,8 @@ function Node({ k }: { k: string }) {
       return <AgentNode k={k} node={node} />;
     case "usage":
       return <UsagePart />;
+    case "segmented":
+      return <SegmentedNode k={k} node={node} />;
     case "file_tree":
       return <FileTreeNode node={node} />;
     case "diff_file":
@@ -681,6 +699,48 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
   );
 }
 
+/**
+ * A segmented control whose options open the page's other views; the selected one is
+ * this page's. Each option is a button, reached with Tab and the arrow keys.
+ */
+function SegmentedNode({ k, node }: { k: string; node: UiNode }) {
+  const c = usePage();
+  const bar = useRef<HTMLDivElement>(null);
+  const options = segmentOptions(node);
+  if (!options.length) return null;
+  const move = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const buttons = [...(bar.current?.querySelectorAll<HTMLButtonElement>(".segmented__option") ?? [])];
+    const at = buttons.indexOf(e.currentTarget);
+    const to = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : undefined;
+    if (to === undefined || !buttons.length) return;
+    e.preventDefault();
+    buttons[(to + buttons.length) % buttons.length].focus();
+  };
+  return (
+    <nav className={cx("ui-segmented", c.narrow && "is-narrow")} aria-label={text(node.label) || "Views"}>
+      <div ref={bar} className="segmented">
+        {options.map((o) => (
+          <button
+            key={o.item}
+            type="button"
+            className={cx("segmented__option", o.selected && "is-on")}
+            aria-current={o.selected ? "page" : undefined}
+            onClick={() => {
+              if (!o.on) return;
+              openingAs(c.plugin, o.on, o.label);
+              c.follow(o.on, k, o.item);
+            }}
+            onKeyDown={move}
+          >
+            <span>{o.label}</span>
+            {o.count !== undefined && <span className="segmented__count num">{o.count.toLocaleString()}</span>}
+          </button>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 // MARK: Rows and notices
 
 /** A time the app words and keeps current: a run's time, a task's due, or an age. */
@@ -710,10 +770,21 @@ function hrefOf(plugin: string, on: UiOn | undefined): string | undefined {
 function RowNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
   const place = useContext(Place);
+  return <RowView k={k} node={node} rows={place.rows} plugin={c.plugin} follow={c.follow} />;
+}
+
+/** A row draws again only when its node or where it is changes: a long list's patch redraws only what it touched. */
+const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: string; node: UiNode; rows?: "strip" | "list" | "notices"; plugin: string; follow: PageContext["follow"] }) {
   const on = knownOn(node.on);
   const spans = spansOf(node);
   const project = node.project && typeof node.project === "object" ? text((node.project as Record<string, unknown>).name) : "";
-  const click = on ? () => c.follow(on, k) : undefined;
+  const click = on
+    ? () => {
+        openingAs(plugin, on, text(node.title));
+        follow(on, k);
+      }
+    : undefined;
+  const place = { rows };
   if (place.rows === "strip") {
     return (
       <button type="button" className="dash-strip__part" onClick={click} disabled={!click} aria-label={text(node.label) || undefined}>
@@ -740,7 +811,7 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
         </span>
       </>
     );
-    const href = hrefOf(c.plugin, on);
+    const href = hrefOf(plugin, on);
     return (
       <li>
         {href ? (
@@ -787,10 +858,13 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
   ) : (
     <div className="ui-row">{inner}</div>
   );
-}
+});
 
 function NoticeNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
+  const place = useContext(Place);
+  // In a list of notices, a line of it; on its own, a paragraph whose text wraps.
+  const alone = place.rows !== "notices";
   const on = knownOn(node.on);
   const href = hrefOf(c.plugin, on);
   const project = node.project && typeof node.project === "object" ? text((node.project as Record<string, unknown>).name) : "";
@@ -806,18 +880,21 @@ function NoticeNode({ k, node }: { k: string; node: UiNode }) {
       )}
     </>
   );
+  const className = cx("dash-notice", alone && "is-alone");
   const item = href ? (
-    <a className="dash-notice" href={href}>
+    <a className={className} href={href}>
       {inner}
     </a>
   ) : on ? (
-    <button type="button" className="dash-notice" onClick={() => c.follow(on, k)}>
+    <button type="button" className={className} onClick={() => c.follow(on, k)}>
       {inner}
     </button>
   ) : (
-    <div className="dash-notice">{inner}</div>
+    <div className={className} role={alone ? "note" : undefined}>
+      {inner}
+    </div>
   );
-  return <li>{item}</li>;
+  return alone ? item : <li>{item}</li>;
 }
 
 function ListNode({ node }: { node: UiNode }) {
@@ -831,7 +908,9 @@ function ListNode({ node }: { node: UiNode }) {
     if (!keys.length) return null;
     return (
       <ul className="dash-notices" aria-label={title || "Notices"}>
-        <Children node={node} />
+        <Place.Provider value={{ ...place, rows: "notices" }}>
+          <Children node={node} />
+        </Place.Provider>
       </ul>
     );
   }
