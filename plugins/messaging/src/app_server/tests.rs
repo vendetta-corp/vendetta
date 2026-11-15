@@ -1737,114 +1737,51 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
 }
 
 #[test]
-fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
+fn an_overview_agent_reaches_the_app_with_a_clean_title_and_its_app_state() {
+    let attention = overview_agent(
+        &json!({"id":"agent-1","title":"✳ Review","provider":"claude",
+        "project":"coach","state":"question","detail":"Which file?","updated_ms":4,
+        "conversation_key":"conv-coach","schedule":"daily"}),
+    );
+    assert_eq!(attention.title, "Review");
+    assert_eq!(attention.state, wire::TopicState::Question);
+    assert!(!attention.ephemeral && !attention.kept);
+    assert_eq!(attention.deletes_ms, None);
+    assert_eq!(attention.schedule.as_deref(), Some("daily"));
+    let ended = overview_agent(
+        &json!({"id":"history-2","title":"","provider":"codex","project":"site",
+        "state":"exited","updated_ms":3,"conversation_key":"conv-old","kept":false,"ephemeral":true,
+        "deletes_ms":99}),
+    );
+    assert_eq!(ended.title, "Codex");
+    assert_eq!(ended.state, wire::TopicState::Exited);
+    assert_eq!(ended.topic, None);
+    assert_eq!(ended.deletes_ms, Some(99));
+    assert!(ended.ephemeral);
+}
+
+#[test]
+fn project_colours_reach_the_app_and_drop_what_it_cannot_draw() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let _calls = fake_control(socket_path.clone(), |method, _| match method {
-        "overview" => Some(Ok(json!({
-            "as_of_ms": 5,
-            "attention": [{"id":"agent-1","title":"✳ Review","provider":"claude","project":"coach",
-                "state":"question","detail":"Which file?","updated_ms":4,"conversation_key":"conv-coach",
-                "schedule":"daily"}],
-            "running": [], "ready": [],
-            "ended": [{"id":"history-2","title":"","provider":"codex","project":"site","state":"exited",
-                "updated_ms":3,"conversation_key":"conv-old","kept":false,"ephemeral":true,"deletes_ms":99}],
-            "projects": [{"name":"coach","attention":1,"running":0,"ready":0}],
-            "schedules": {"available":true,"worker_running":false,"paused":2,
-                "next":[{"id":"daily","provider":"codex","project":"site","prompt":"Report","reminder":false,"next_ms":9}],
-                "problems":[{"id":"broken","provider":"codex","project":"site","prompt":"Fix","reminder":false,"status":"uncertain","at_ms":2}]},
-            "tasks": {"available":true,"timezone":"Europe/Athens","pending":1,"message":null,
-                "items":[{"id":"t1","title":"Pay","project":null,"due_ms":1,"all_day":true,"deadline":true,"overdue":true}]},
+        "project_colors" => Some(Ok(json!({
             "colors": [{"project": "coach", "color": 5}, {"project": "theirs", "person": "ana", "color": 2},
                        {"project": "bad", "color": 12}, {"color": 1}]
         }))),
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
-    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("coach").unwrap();
-    let thread = app
-        .create("? coach / Review", Some(&group))
-        .unwrap()
-        .thread
-        .unwrap();
-    std::fs::write(
-        fixture.directory.join("messaging-app-native-owner.json"),
-        json!({"topics":[{"conversation_key":"conv-coach","destination":{"channel":"app","thread":thread}}]})
-            .to_string(),
-    )
-    .unwrap();
-    // The turn's todo list: the newest plan since the owner's last message.
-    let todo = |id: &str, done: u32| {
-        let mut message = wire::Message::new(
-            id.into(),
-            Some(thread.clone()),
-            wire::Sender::Agent,
-            1_700_000_000_000,
-            wire::Kind::Text,
-            String::new(),
-        );
-        message.plan = Some(wire::Plan {
-            title: "Todo".into(),
-            done,
-            total: 3,
-            phases: Vec::new(),
-        });
-        message
-    };
-    fixture.hub.lock().push_message(todo("90", 1));
-    fixture.hub.lock().push_message(todo("91", 2));
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
-        json!({"type":"agents","request":"o","action":"overview"}),
+        json!({"type":"agents","request":"c","action":"project_colors"}),
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
-    let overview: wire::Overview = serde_json::from_value(reply["value"].clone()).unwrap();
-    assert_eq!(overview.attention[0].title, "Review");
-    assert_eq!(overview.attention[0].state, wire::TopicState::Question);
+    let colors: wire::ProjectColors = serde_json::from_value(reply["value"].clone()).unwrap();
     assert_eq!(
-        overview.attention[0].topic.as_deref(),
-        Some(thread.as_str())
-    );
-    assert_eq!(overview.ended[0].title, "Codex");
-    assert_eq!(overview.ended[0].state, wire::TopicState::Exited);
-    assert_eq!(overview.ended[0].topic, None);
-    assert_eq!(overview.ended[0].deletes_ms, Some(99));
-    assert!(overview.ended[0].ephemeral);
-    assert!(!overview.attention[0].ephemeral);
-    assert!(!overview.attention[0].kept);
-    assert_eq!(overview.attention[0].deletes_ms, None);
-    assert_eq!(overview.schedules.next[0].next_ms, Some(9));
-    assert_eq!(overview.schedules.paused, 2);
-    assert_eq!(
-        overview.schedules.problems[0].problem,
-        Some(wire::ScheduleProblem::Uncertain)
-    );
-    assert_eq!(overview.tasks.items[0].project, None);
-    assert!(overview.tasks.items[0].overdue);
-    assert_eq!(overview.projects[0].attention, 1);
-    assert_eq!(
-        overview.attention[0].todo,
-        Some(wire::TodoProgress { done: 2, total: 3 })
-    );
-    assert_eq!(overview.attention[0].schedule.as_deref(), Some("daily"));
-    // The owner's next prompt starts a turn without one yet.
-    let mut prompt = todo("92", 0);
-    prompt.from = wire::Sender::Owner;
-    prompt.plan = None;
-    fixture.hub.lock().push_message(prompt);
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"o2","action":"overview"}),
-    );
-    let reply = next_of(&mut socket, "agents_result");
-    let again: wire::Overview = serde_json::from_value(reply["value"].clone()).unwrap();
-    assert_eq!(again.attention[0].todo, None);
-    assert_eq!(overview.ended[0].todo, None);
-    assert_eq!(
-        overview.colors,
+        colors.colors,
         [
             wire::ProjectColor {
                 project: "coach".into(),
@@ -1951,18 +1888,18 @@ fn photo_mentions_name_the_album_member_the_agent_gets() {
 
 #[test]
 fn overview_agents_carry_their_peek() {
-    let shown = overview(&json!({
-        "attention": [],
-        "running": [{"id":"a1","title":"Work","provider":"codex","project":"p","state":"running",
-            "detail":"","updated_ms":1,"conversation_key":"k1",
-            "peek":[{"owner":true,"response":false,"text":"Fix it","ts_ms":1},
-                {"owner":false,"response":true,"text":"Reading","ts_ms":2}]}],
-        "ready": [{"id":"a2","title":"Idle","provider":"pi","project":"p","state":"idle",
-            "detail":"","updated_ms":1,"conversation_key":"k2"}],
-        "ended": [], "projects": [], "schedules": {}, "tasks": {},
-    }));
+    let running = overview_agent(
+        &json!({"id":"a1","title":"Work","provider":"codex","project":"p",
+        "state":"running","detail":"","updated_ms":1,"conversation_key":"k1",
+        "peek":[{"owner":true,"response":false,"text":"Fix it","ts_ms":1},
+            {"owner":false,"response":true,"text":"Reading","ts_ms":2}]}),
+    );
+    let ready = overview_agent(
+        &json!({"id":"a2","title":"Idle","provider":"pi","project":"p",
+        "state":"idle","detail":"","updated_ms":1,"conversation_key":"k2"}),
+    );
     assert_eq!(
-        shown.running[0].peek,
+        running.peek,
         [
             wire::OverviewMessage {
                 owner: true,
@@ -1979,8 +1916,8 @@ fn overview_agents_carry_their_peek() {
         ]
     );
     // An agent without a transcript has none, and the wire leaves it out.
-    assert!(shown.ready[0].peek.is_empty());
-    assert!(json!(shown.ready[0]).get("peek").is_none());
+    assert!(ready.peek.is_empty());
+    assert!(json!(ready).get("peek").is_none());
 }
 
 #[test]
@@ -2053,9 +1990,9 @@ fn machine_agents_carry_their_machine() {
         wire::MachineState::Unreachable
     );
 
-    let overview = overview(&json!({"ended": [machine_entry("stopped")]}));
+    let ended = overview_agent(&machine_entry("stopped"));
     assert_eq!(
-        overview.ended[0].machine.as_ref().unwrap().state,
+        ended.machine.as_ref().unwrap().state,
         wire::MachineState::Stopped
     );
 }

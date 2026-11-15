@@ -107,11 +107,11 @@ extension AppModel {
 
     // MARK: Colour that means a project or a manager
 
-    /// Each project's colour, 0 to 11, from the overview's last read, by
-    /// project name; a project shared with the owner by `project@person`.
-    var projectColors: [String: UInt32] { overview?.wire.projectColors ?? [:] }
+    /// Each project's colour, 0 to 11, from the last read, by project name;
+    /// a project shared with the owner by `project@person`.
+    var projectColors: [String: UInt32] { colors?.projectColors ?? [:] }
 
-    /// The project's colour, or nil while the overview has given it none.
+    /// The project's colour, or nil while the server has given it none.
     func projectColor(_ project: String) -> UInt32? { projectColors[project] }
 
     /// A project's colour as a list shows it: a shared one's (`group` its
@@ -143,12 +143,12 @@ extension AppModel {
     }
 
     /// Gives a project, live or not, another of the 12 colours for every app;
-    /// everything drawn in it changes at once, then the overview is read again.
+    /// everything drawn in it changes at once, then the colours are read again.
     /// `person` names another person's shared project.
     @discardableResult
     func setProjectColor(_ project: String, person: String? = nil, color: UInt32) async -> Bool {
-        if ProjectColor.all.contains(color), let wire = overview?.wire {
-            overview = Overview(wire: wire.recolored(project, person: person, to: color))
+        if ProjectColor.all.contains(color), let read = colors {
+            colors = read.recolored(project, person: person, to: color)
         }
         var args: [String: JSON] = ["project": .string(project), "color": .number(Double(color))]
         if let person { args["person"] = .string(person) }
@@ -162,19 +162,19 @@ extension AppModel {
             Haptics.error()
             toast = Toast(text: "\(message) Its color may have changed.", isError: true)
         }
-        await refreshOverview()
+        await refreshColors()
         if case .done = outcome { return true }
         return false
     }
 
-    /// Reads the overview for the home list's colours when one of `projects`
-    /// has none yet, at most once a minute.
+    /// Reads the home list's colours when one of `projects` has none yet, at
+    /// most once a minute.
     func readColors(for projects: [String]) async {
         guard link == .online else { return }
         let colors = projectColors
-        guard overview == nil || projects.contains(where: { colors[$0] == nil }) else { return }
+        guard self.colors == nil || projects.contains(where: { colors[$0] == nil }) else { return }
         if let read = colorsRead, Date.now.timeIntervalSince(read) < 60 { return }
         colorsRead = .now
-        await refreshOverview()
+        await refreshColors()
     }
 }

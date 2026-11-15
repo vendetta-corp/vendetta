@@ -1,30 +1,8 @@
-// The overview the server prepares: agents by what they need, recent ends,
-// the next scheduled runs, and today's tasks. The client only formats times.
-import { obj, parseMachine } from "./models";
-import { parseShared } from "./sharing";
+// The overview's agents and times as plugin pages show them: an agent card's
+// agent, and when a run or a task comes up.
 import type * as Wire from "./wire";
 
-export type Overview = Wire.Overview;
 export type OverviewAgent = Wire.OverviewAgent;
-
-export function parseOverview(value: unknown): Overview | undefined {
-  const overview = obj(value);
-  const lists = ["attention", "running", "ready", "ended", "projects"].every((key) => Array.isArray(overview[key]));
-  if (!lists || !overview.schedules || !overview.tasks) return undefined;
-  const parsed = overview as unknown as Overview;
-  const agents = (list: OverviewAgent[]) =>
-    list.map((agent) => {
-      const { machine: raw, shared: rawShared, ...rest } = agent;
-      const machine = parseMachine(raw);
-      const shared = parseShared(rawShared);
-      return { ...rest, ...(machine ? { machine } : {}), ...(shared ? { shared } : {}) };
-    });
-  // Colours this client cannot draw are left out.
-  const colors = (Array.isArray(overview.colors) ? (overview.colors as unknown as Partial<Wire.ProjectColor>[]) : []).filter(
-    (c): c is Wire.ProjectColor => typeof c?.project === "string" && Number.isInteger(c.color) && c.color! >= 0 && c.color! < 12 && (c.person === undefined || typeof c.person === "string"),
-  );
-  return { ...parsed, attention: agents(parsed.attention), running: agents(parsed.running), ready: agents(parsed.ready), ended: agents(parsed.ended), colors };
-}
 
 function dayKey(date: Date, zone?: string): string {
   return date.toLocaleDateString("en-CA", { timeZone: zone });

@@ -1924,32 +1924,6 @@ pub struct LaunchOptions {
     pub providers: Vec<LaunchProvider>,
 }
 
-/// The dashboard: agents by what they need, conversations that ended in the
-/// last day, the next scheduled runs, and today's personal tasks.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Overview {
-    pub as_of_ms: Millis,
-    /// A question or an approval, the longest waiting first.
-    pub attention: Vec<OverviewAgent>,
-    /// The most recent first.
-    pub running: Vec<OverviewAgent>,
-    /// Waiting for a prompt, the most recent first.
-    pub ready: Vec<OverviewAgent>,
-    /// Exited in the last day, the newest first.
-    pub ended: Vec<OverviewAgent>,
-    pub projects: Vec<OverviewProject>,
-    pub schedules: OverviewSchedules,
-    pub tasks: OverviewTasks,
-    /// Project files waiting for trust or invalid.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub project_files: Vec<ProjectFile>,
-    /// Every project colour the server keeps, each live project's among
-    /// them, so lists colour projects with no live agent.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub colors: Vec<ProjectColor>,
-}
-
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverviewAgent {
@@ -2009,77 +1983,6 @@ pub struct OverviewMessage {
 
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverviewProject {
-    pub name: String,
-    pub attention: u32,
-    pub running: u32,
-    pub ready: u32,
-    /// Another person's project shared with the owner: their name, apart
-    /// from a project of the owner's own of the same name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub person: Option<String>,
-    /// That person's display name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_by: Option<String>,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverviewSchedules {
-    pub available: bool,
-    pub worker_running: bool,
-    /// Paused schedules, which never appear among the next runs.
-    pub paused: u32,
-    /// The soonest first.
-    pub next: Vec<OverviewSchedule>,
-    pub problems: Vec<OverviewSchedule>,
-}
-
-/// Why a schedule needs attention.
-#[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScheduleProblem {
-    Failed,
-    Uncertain,
-    Recovery,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverviewSchedule {
-    pub id: String,
-    pub provider: String,
-    pub project: String,
-    /// The prompt's first line.
-    pub prompt: String,
-    /// A personal hub reminder.
-    pub reminder: bool,
-    /// From a project's `muxscope.toml`: read-only but for pause and run now.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub file: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_ms: Option<Millis>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub problem: Option<ScheduleProblem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at_ms: Option<Millis>,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverviewTasks {
-    /// Off or unreadable: no items, never a partial list.
-    pub available: bool,
-    pub timezone: String,
-    /// Captures still waiting for the Master.
-    pub pending: u32,
-    /// Overdue, due, or starting by the end of today; overdue first.
-    pub items: Vec<OverviewTask>,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverviewTask {
     pub id: String,
     pub title: String,
@@ -2090,6 +1993,14 @@ pub struct OverviewTask {
     pub all_day: bool,
     pub deadline: bool,
     pub overdue: bool,
+}
+
+/// Every project colour the server keeps, each live project's among them,
+/// so lists colour projects with no live agent: what `project_colors` answers.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectColors {
+    pub colors: Vec<ProjectColor>,
 }
 
 /// A project's own colour, as `canvas_color` set it or the server gave it.

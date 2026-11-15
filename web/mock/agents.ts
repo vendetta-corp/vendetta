@@ -187,6 +187,9 @@ export function peekOf(e: J): J[] {
   return said.slice(-3);
 }
 
+/** Projects with live agents, as the worker gives them their first colours. */
+const liveProjects = () => [...new Set(historyEntries().filter((e) => !e.exited).map((e) => e.project))];
+
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 export function overview(): J {
   const entries = historyEntries();
@@ -210,7 +213,6 @@ export function overview(): J {
   const peek = peekOf;
   const live = entries.filter((e) => e.state !== "exited");
   const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
-  const count = (name: string, states: string[]) => live.filter((e) => e.project === name && states.includes(e.state)).length;
   const today = day(0);
   const items = tasks
     .filter((t) => t.status !== "done" && t.status !== "canceled" && !(t.snoozed_until && Date.parse(t.snoozed_until) > Date.now()))
@@ -232,7 +234,6 @@ export function overview(): J {
     ended: entries
       .filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.topic === "t10" || (e.state === "exited" && e.topic && stoppedMs[e.topic] > now))
       .map((e) => ({ ...agent(e), updated_ms: e.topic && stoppedMs[e.topic] > now ? stoppedMs[e.topic] : now - 3 * 3_600_000 })),
-    projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running", "starting"]), ready: count(name, ["idle", "unknown"]) })),
     schedules: {
       available: true,
       worker_running: schedulerRunning,
@@ -244,7 +245,6 @@ export function overview(): J {
     },
     tasks: { available: true, timezone: tasksZone, pending: 0, items },
     project_files: fileOverview(),
-    colors: colorList([...new Set(live.map((e) => e.project))]),
   };
 }
 
@@ -555,8 +555,8 @@ export function handleAgents(ws: any, frame: J) {
       }
       return later(() => ok(agentCommands(topic)), 500);
     }
-    case "overview":
-      return ok(overview());
+    case "project_colors":
+      return ok({ colors: colorList(liveProjects()) });
     case "canvas_color": {
       // As the worker: any project's color, live or not, kept from then on.
       const { project, color, person } = frame.args ?? {};

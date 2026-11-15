@@ -1762,8 +1762,8 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 }
 
 /// The agent tool behind an app action: projects to start in, history of live
-/// and exited conversations, starting a new agent, resuming an exited one, the
-/// overview, and a project's colour. History handles stay valid on this plugin's shared control connection.
+/// and exited conversations, starting a new agent, resuming an exited one, and
+/// the projects' colours. History handles stay valid on this plugin's shared control connection.
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_tmux_sessions",
@@ -1771,7 +1771,7 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "history" => "list_history",
         "create" => "create_agent",
         "resume" => "resume_agent",
-        "overview" => "overview",
+        "project_colors" => "project_colors",
         "project_files" => "project_files",
         "trust_project" => "trust_project",
         "start_declared" => "start_declared",
@@ -2435,30 +2435,8 @@ fn spawn_call(
                 serde_json::from_value::<wire::TeamChoices>(json!({"choices": value["choices"]}))
                     .context("Invalid team choices")?
             );
-        } else if method == "overview" {
-            let chats = chats(worker);
-            for key in ["attention", "running", "ready", "ended"] {
-                link_chats_of(
-                    worker,
-                    &chats,
-                    &mut value[key],
-                    |agent| &agent["conversation_key"],
-                );
-            }
-            let mut overview = overview(&value);
-            let hub = worker.hub.lock();
-            for agent in [
-                &mut overview.attention,
-                &mut overview.running,
-                &mut overview.ready,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                agent.todo = agent.topic.as_deref().and_then(|topic| hub.todo(topic));
-            }
-            drop(hub);
-            value = json!(overview);
+        } else if method == "project_colors" {
+            value = json!(project_colors(&value));
         }
         Ok(value)
     })
@@ -3119,79 +3097,14 @@ pub(crate) fn overview_agent(agent: &Value) -> wire::OverviewAgent {
     }
 }
 
-/// The worker's overview as the app shows it: clean titles, app states, and
-/// each agent's chat that `link_chats` found.
-fn overview(value: &Value) -> wire::Overview {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let count =
-        |value: &Value| u32::try_from(value.as_u64().unwrap_or_default()).unwrap_or(u32::MAX);
-    let millis = |value: &Value| value.as_i64();
-    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    let agents = |key: &str| -> Vec<wire::OverviewAgent> {
-        items(&value[key]).iter().map(overview_agent).collect()
-    };
-    let schedule = |schedule: &Value| wire::OverviewSchedule {
-        id: text(&schedule["id"]),
-        provider: text(&schedule["provider"]),
-        project: text(&schedule["project"]),
-        prompt: text(&schedule["prompt"]),
-        reminder: schedule["reminder"] == true,
-        file: schedule["file"] == true,
-        next_ms: millis(&schedule["next_ms"]),
-        problem: match schedule["status"].as_str() {
-            Some("failed") => Some(wire::ScheduleProblem::Failed),
-            Some("uncertain") => Some(wire::ScheduleProblem::Uncertain),
-            Some("recovery") => Some(wire::ScheduleProblem::Recovery),
-            _ => None,
-        },
-        at_ms: millis(&schedule["at_ms"]),
-    };
-    let schedules = &value["schedules"];
-    let tasks = &value["tasks"];
-    wire::Overview {
-        as_of_ms: value["as_of_ms"].as_i64().unwrap_or_default(),
-        attention: agents("attention"),
-        running: agents("running"),
-        ready: agents("ready"),
-        ended: agents("ended"),
-        projects: items(&value["projects"])
-            .iter()
-            .map(|project| wire::OverviewProject {
-                name: text(&project["name"]),
-                attention: count(&project["attention"]),
-                running: count(&project["running"]),
-                ready: count(&project["ready"]),
-                person: project["person"].as_str().map(str::to_owned),
-                shared_by: project["shared_by"].as_str().map(str::to_owned),
-            })
-            .collect(),
-        schedules: wire::OverviewSchedules {
-            available: schedules["available"] == true,
-            worker_running: schedules["worker_running"] == true,
-            paused: count(&schedules["paused"]),
-            next: items(&schedules["next"]).iter().map(schedule).collect(),
-            problems: items(&schedules["problems"]).iter().map(schedule).collect(),
-        },
-        tasks: wire::OverviewTasks {
-            available: tasks["available"] == true,
-            timezone: text(&tasks["timezone"]),
-            pending: count(&tasks["pending"]),
-            items: items(&tasks["items"])
-                .iter()
-                .map(|task| wire::OverviewTask {
-                    id: text(&task["id"]),
-                    title: text(&task["title"]),
-                    project: task["project"].as_str().map(str::to_owned),
-                    due_ms: millis(&task["due_ms"]),
-                    all_day: task["all_day"] == true,
-                    deadline: task["deadline"] == true,
-                    overdue: task["overdue"] == true,
-                })
-                .collect(),
-        },
-        project_files: serde_json::from_value(value["project_files"].clone()).unwrap_or_default(),
-        colors: items(&value["colors"])
-            .iter()
+/// The colours the worker keeps, as the app takes them: each a project and
+/// one of the 12 colours, with its person for a shared project.
+fn project_colors(value: &Value) -> wire::ProjectColors {
+    wire::ProjectColors {
+        colors: value["colors"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter_map(|entry| {
                 Some(wire::ProjectColor {
                     project: entry["project"].as_str()?.to_owned(),

@@ -167,20 +167,10 @@ extension MockSocket {
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "machine": Self.machines["t-pantry"]!],
         ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep) + endedExtras
-        var projects: [JSON] = []
         let names = Set(topics.map(project).filter { !$0.isEmpty })
-        for name in names.sorted() {
-            let members = topics.filter { project($0) == name }.map { $0["state"].string ?? "" }
-            projects.append([
-                "name": .string(name),
-                "attention": .number(Double(members.filter { $0 == "question" || $0 == "approval" }.count)),
-                "running": .number(Double(members.filter { $0 == "running" || $0 == "starting" }.count)),
-                "ready": .number(Double(members.filter { $0 == "idle" }.count)),
-            ])
-        }
         return [
             "as_of_ms": .number(now), "attention": .array(attention), "running": .array(running), "ready": .array(ready),
-            "ended": .array(ended), "projects": .array(projects),
+            "ended": .array(ended),
             "colors": .array(Self.colors(Array(names) + ["peak-coach", "groceries", "dot"])),
             "project_files": .array(Self.projectFiles.filter { $0["state"] != "trusted" || !($0["pending"].array ?? []).isEmpty }.map {
                 ["folder": $0["folder"], "project": $0["project"], "hash": $0["hash"], "state": $0["state"], "trusted": $0["trusted"],

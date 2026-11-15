@@ -5,10 +5,7 @@ import XCTest
 /// The app's agent card: what it shows, its team, and what it answers in place.
 final class AgentCardTests: XCTestCase {
     func testColoursChangeOneProjectEach() {
-        let quiet = WireOverview(
-            as_of_ms: 0, attention: [], running: [], ready: [], ended: [], projects: [],
-            schedules: WireOverviewSchedules(available: false, worker_running: false, paused: 0, next: [], problems: []),
-            tasks: WireOverviewTasks(available: false, timezone: "", pending: 0, items: []), project_files: nil, colors: nil)
+        let quiet = WireProjectColors(colors: [])
         let recolored = quiet.recolored("atlas-web", to: 4).recolored("atlas-web", person: "ana", to: 7).recolored("atlas-web", to: 5)
         XCTAssertEqual(recolored.color("atlas-web"), 5)
         XCTAssertEqual(recolored.projectColors, ["atlas-web": 5, "atlas-web@ana": 7])

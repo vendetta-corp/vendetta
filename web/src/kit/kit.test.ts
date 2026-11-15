@@ -3,7 +3,7 @@ import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from
 import * as chat from "./chatState";
 import { type Message, currentTool, displayed, foldingResponses, fromWire, groupingImages, inFlight, isFinal, isInBetween, latestLine, rowMessages, toolText } from "./models";
 import { questionCard } from "./question";
-import { type Overview, parseOverview, taskDue, when } from "./overview";
+import { taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
 import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, shownEntry, stillResuming, withLaunches } from "./support";
@@ -583,24 +583,6 @@ describe("projects and mentions", () => {
 });
 
 describe("overview", () => {
-  const agent = (state: Wire.TopicState): Wire.OverviewAgent => ({ id: "a", title: "A", provider: "codex", project: "p", state, detail: "", updated_ms: 1, conversation_key: "k", kept: false, ephemeral: false });
-  const overview = (attention: Wire.OverviewAgent[], running: Wire.OverviewAgent[]): Overview => ({
-    as_of_ms: 0,
-    attention,
-    running,
-    ready: [],
-    ended: [],
-    projects: [],
-    schedules: { available: true, worker_running: true, paused: 0, next: [], problems: [] },
-    tasks: { available: false, timezone: "UTC", pending: 0, items: [] },
-  });
-
-  it("parses only a complete overview", () => {
-    expect(parseOverview({ attention: [] })).toBeUndefined();
-    const full = overview([agent("question"), agent("approval")], [agent("running")]);
-    expect(parseOverview(full)).toEqual({ ...full, colors: [] });
-  });
-
   it("words the dashboard's cards as iOS does", () => {
     const said = (owner: boolean, text: string) => ({ owner, response: false, text, ts_ms: 1 });
     expect(lastReply({ detail: "Idle", peek: [said(false, "Done: 3 files"), said(true, "Thanks")] })).toBe("Done: 3 files");

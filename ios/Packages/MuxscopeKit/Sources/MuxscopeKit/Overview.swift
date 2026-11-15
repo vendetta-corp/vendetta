@@ -1,18 +1,8 @@
 import Foundation
 
-/// The overview the server prepares: agents by what they need, recent ends,
-/// the next scheduled runs, and today's tasks. The app formats only times.
-public struct Overview: Equatable, Sendable {
-    public var wire: WireOverview
-
-    public init(wire: WireOverview) {
-        self.wire = wire
-    }
-
-    public static func parse(_ value: JSON) -> Overview? {
-        (try? value.decode(WireOverview.self)).map(Overview.init(wire:))
-    }
-
+/// The overview's times as the plugin pages show them: how long ago, when
+/// a run comes up, and when a task is due.
+public enum Overview {
     /// How long ago, briefly; nothing when the time is unknown.
     public static func ago(_ ms: Int64, now: Date = Date()) -> String {
         wordsAgo(ms: ms, nowMs: Int64(now.timeIntervalSince1970 * 1000))

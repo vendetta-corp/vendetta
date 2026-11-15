@@ -748,7 +748,7 @@ const colorsOf = new WeakMap<object, { received?: readonly ReceivedShare[]; map:
 /** Each project's colour index, by the name the lists give it, a shared project's included. */
 export function useBoardColors(): Map<string, number> {
   return useApp((s) => {
-    const colors = s.overview?.colors;
+    const colors = s.projectColors;
     if (!colors) return noColors;
     const received = s.state.shares?.received;
     let held = colorsOf.get(colors);

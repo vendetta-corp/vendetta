@@ -3,26 +3,24 @@ import Foundation
 // The app's agent card, as the plugin pages' `agent` element draws it: what
 // its line says, its team, what it answers in place, and project colours.
 
-extension WireOverview {
-    /// The colour of a project the overview names, or of another person's shared one.
+extension WireProjectColors {
+    /// The colour of a project, or of another person's shared one.
     public func color(_ project: String, person: String? = nil) -> UInt32? {
-        colors?.first { $0.project == project && $0.person == person }?.color
+        colors.first { $0.project == project && $0.person == person }?.color
     }
 
     /// Every kept colour by project, a shared one's as `project@person`.
     public var projectColors: [String: UInt32] {
         var map: [String: UInt32] = [:]
-        for kept in colors ?? [] { map[kept.person.map { "\(kept.project)@\($0)" } ?? kept.project] = kept.color }
+        for kept in colors { map[kept.person.map { "\(kept.project)@\($0)" } ?? kept.project] = kept.color }
         return map
     }
 
-    /// The overview with a project's colour changed, as the next read will say.
-    public func recolored(_ project: String, person: String? = nil, to color: UInt32) -> WireOverview {
-        var kept = (colors ?? []).filter { !($0.project == project && $0.person == person) }
+    /// The colours with a project's changed, as the next read will say.
+    public func recolored(_ project: String, person: String? = nil, to color: UInt32) -> WireProjectColors {
+        var kept = colors.filter { !($0.project == project && $0.person == person) }
         kept.append(WireProjectColor(project: project, person: person, color: color))
-        return WireOverview(
-            as_of_ms: as_of_ms, attention: attention, running: running, ready: ready, ended: ended, projects: projects,
-            schedules: schedules, tasks: tasks, project_files: project_files, colors: kept)
+        return WireProjectColors(colors: kept)
     }
 }
 

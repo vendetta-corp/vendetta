@@ -2062,79 +2062,6 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	}
 }
 
-public struct WireOverviewProject: Codable, Equatable, Sendable {
-	public let name: String
-	public let attention: UInt32
-	public let running: UInt32
-	public let ready: UInt32
-	/// Another person's project shared with the owner: their name, apart
-	/// from a project of the owner's own of the same name.
-	public let person: String?
-	/// That person's display name.
-	public let shared_by: String?
-
-	public init(name: String, attention: UInt32, running: UInt32, ready: UInt32, person: String?, shared_by: String?) {
-		self.name = name
-		self.attention = attention
-		self.running = running
-		self.ready = ready
-		self.person = person
-		self.shared_by = shared_by
-	}
-}
-
-/// Why a schedule needs attention.
-public enum WireScheduleProblem: String, Codable, Equatable, Sendable {
-	case failed
-	case uncertain
-	case recovery
-}
-
-public struct WireOverviewSchedule: Codable, Equatable, Sendable {
-	public let id: String
-	public let provider: String
-	public let project: String
-	/// The prompt's first line.
-	public let prompt: String
-	/// A personal hub reminder.
-	public let reminder: Bool
-	/// From a project's `muxscope.toml`: read-only but for pause and run now.
-	public let file: Bool?
-	public let next_ms: Int64?
-	public let problem: WireScheduleProblem?
-	public let at_ms: Int64?
-
-	public init(id: String, provider: String, project: String, prompt: String, reminder: Bool, file: Bool?, next_ms: Int64?, problem: WireScheduleProblem?, at_ms: Int64?) {
-		self.id = id
-		self.provider = provider
-		self.project = project
-		self.prompt = prompt
-		self.reminder = reminder
-		self.file = file
-		self.next_ms = next_ms
-		self.problem = problem
-		self.at_ms = at_ms
-	}
-}
-
-public struct WireOverviewSchedules: Codable, Equatable, Sendable {
-	public let available: Bool
-	public let worker_running: Bool
-	/// Paused schedules, which never appear among the next runs.
-	public let paused: UInt32
-	/// The soonest first.
-	public let next: [WireOverviewSchedule]
-	public let problems: [WireOverviewSchedule]
-
-	public init(available: Bool, worker_running: Bool, paused: UInt32, next: [WireOverviewSchedule], problems: [WireOverviewSchedule]) {
-		self.available = available
-		self.worker_running = worker_running
-		self.paused = paused
-		self.next = next
-		self.problems = problems
-	}
-}
-
 public struct WireOverviewTask: Codable, Equatable, Sendable {
 	public let id: String
 	public let title: String
@@ -2155,23 +2082,6 @@ public struct WireOverviewTask: Codable, Equatable, Sendable {
 	}
 }
 
-public struct WireOverviewTasks: Codable, Equatable, Sendable {
-	/// Off or unreadable: no items, never a partial list.
-	public let available: Bool
-	public let timezone: String
-	/// Captures still waiting for the Master.
-	public let pending: UInt32
-	/// Overdue, due, or starting by the end of today; overdue first.
-	public let items: [WireOverviewTask]
-
-	public init(available: Bool, timezone: String, pending: UInt32, items: [WireOverviewTask]) {
-		self.available = available
-		self.timezone = timezone
-		self.pending = pending
-		self.items = items
-	}
-}
-
 /// A project's own colour, as `canvas_color` set it or the server gave it.
 public struct WireProjectColor: Codable, Equatable, Sendable {
 	public let project: String
@@ -2187,37 +2097,12 @@ public struct WireProjectColor: Codable, Equatable, Sendable {
 	}
 }
 
-/// The dashboard: agents by what they need, conversations that ended in the
-/// last day, the next scheduled runs, and today's personal tasks.
-public struct WireOverview: Codable, Equatable, Sendable {
-	public let as_of_ms: Int64
-	/// A question or an approval, the longest waiting first.
-	public let attention: [WireOverviewAgent]
-	/// The most recent first.
-	public let running: [WireOverviewAgent]
-	/// Waiting for a prompt, the most recent first.
-	public let ready: [WireOverviewAgent]
-	/// Exited in the last day, the newest first.
-	public let ended: [WireOverviewAgent]
-	public let projects: [WireOverviewProject]
-	public let schedules: WireOverviewSchedules
-	public let tasks: WireOverviewTasks
-	/// Project files waiting for trust or invalid.
-	public let project_files: [WireProjectFile]?
-	/// Every project colour the server keeps, each live project's among
-	/// them, so lists colour projects with no live agent.
-	public let colors: [WireProjectColor]?
+/// Every project colour the server keeps, each live project's among them,
+/// so lists colour projects with no live agent: what `project_colors` answers.
+public struct WireProjectColors: Codable, Equatable, Sendable {
+	public let colors: [WireProjectColor]
 
-	public init(as_of_ms: Int64, attention: [WireOverviewAgent], running: [WireOverviewAgent], ready: [WireOverviewAgent], ended: [WireOverviewAgent], projects: [WireOverviewProject], schedules: WireOverviewSchedules, tasks: WireOverviewTasks, project_files: [WireProjectFile]?, colors: [WireProjectColor]?) {
-		self.as_of_ms = as_of_ms
-		self.attention = attention
-		self.running = running
-		self.ready = ready
-		self.ended = ended
-		self.projects = projects
-		self.schedules = schedules
-		self.tasks = tasks
-		self.project_files = project_files
+	public init(colors: [WireProjectColor]) {
 		self.colors = colors
 	}
 }
