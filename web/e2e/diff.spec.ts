@@ -41,9 +41,9 @@ test("the Changes nav shows its badge, and the list filters and searches", async
   await expect(nav.locator(".nav-item__count")).toHaveText("2");
   await nav.click();
   await expect(changeRows(page)).toHaveCount(5);
-  // Its title over branch, state, counts, comments, and age.
+  // Its title over project, branch, state, counts, comments, and age.
   await expect(changeRows(page).first().locator(".ui-row__title")).toHaveText(TITLE);
-  await expect(changeRows(page).first().locator(".ui-row__spans")).toHaveText(/^link-backoff\s*Open\s*\+38 −12\s*1 comment\s*\d+m$/);
+  await expect(changeRows(page).first().locator(".ui-row__spans")).toHaveText(/^muxscope\s*link-backoff\s*Open\s*\+38 −12\s*1 comment\s*\d+m$/);
   const filters = list(page).getByRole("toolbar", { name: "Filters" });
   await filters.getByRole("button", { name: "billing", exact: true }).click();
   await expect(changeRows(page)).toHaveCount(2);
