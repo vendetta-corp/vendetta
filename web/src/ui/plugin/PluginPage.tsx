@@ -502,8 +502,35 @@ function StackNode({ node }: { node: UiNode }) {
   }
   return (
     <div className={cx("ui-stack", node.axis === "row" ? "is-row" : "is-column")}>
-      <Children node={node} />
+      <ToggleRuns node={node} />
     </div>
+  );
+}
+
+/** A layout's children, each run of switches (`toggle_row`) together as one list of ruled rows. */
+function ToggleRuns({ node }: { node: UiNode }) {
+  const c = usePage();
+  const runs: string[][] = [];
+  for (const k of shownChildren(c, node)) {
+    const toggle = c.page.nodes[k].kind === "toggle_row";
+    const last = runs.at(-1);
+    if (toggle && last && c.page.nodes[last[0]].kind === "toggle_row") last.push(k);
+    else runs.push([k]);
+  }
+  return (
+    <>
+      {runs.map((run) =>
+        c.page.nodes[run[0]].kind === "toggle_row" ? (
+          <div key={run[0]} className="ui-toggles" role="list">
+            {run.map((k) => (
+              <Node key={k} k={k} />
+            ))}
+          </div>
+        ) : (
+          <Node key={run[0]} k={run[0]} />
+        ),
+      )}
+    </>
   );
 }
 
@@ -630,9 +657,9 @@ const rowActionsOf = (node: UiNode): RowAction[] =>
   });
 
 /**
- * A row with a switch showing `value` (none without `on`): flipping it runs `on` (after `ask`, whose choice runs instead),
- * busy while its call runs; the page's next patch shows the result. `locked`
- * disables the switch.
+ * A row with a switch showing `value` (none without `on`): flipping it runs `on` (after `ask`, whose choice runs instead;
+ * flipping it off after `confirm_off`), busy while its call runs or while the plugin says it is still applying it
+ * (`busy`); the page's next patch shows the result. `locked` disables the switch.
  */
 function ToggleRow({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
@@ -658,11 +685,14 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
     const outcome = await store.uiAction(c.plugin, k, { page: c.pageId, item, choice });
     if (outcome.kind !== "done") setAsked(undefined);
   };
+  const confirmOff = text(node.confirm_off);
   const flip = () => {
+    if (!on) return;
+    if (value && confirmOff) return c.onConfirm({ title: `Turn off ${title}?`, message: confirmOff, confirm: "Turn off", danger: true, onConfirm: () => void run(on) });
     if (ask) return setAsking({ ask });
-    if (on) void run(on);
+    void run(on);
   };
-  const busy = working || !!asked;
+  const busy = working || !!asked || node.busy === true;
   const status = text(node.status);
   return (
     <div className={cx("entry", node.locked === true && "is-locked")} role="listitem" aria-label={title}>
