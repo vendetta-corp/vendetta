@@ -750,7 +750,8 @@ fn serve(
                 // Any caller of this user's, agents included: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
-                    let (call, plugin, answer, time) = crate::plugin_ui::begin(&params)?;
+                    let caller = control.call("caller_identity", json!({}))?;
+                    let (call, plugin, answer, time) = crate::plugin_ui::begin(&params, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     crate::plugin_ui::wait(call, &answer, time)
                 })(),

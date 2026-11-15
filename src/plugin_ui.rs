@@ -639,9 +639,10 @@ pub fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answ
 
 /// Starts an action: the node's published `on.action` and `args`, sent to
 /// its plugin with the caller's `context`. `item` picks one of a node's
-/// `actions`, `choice` one of its (or that action's) `ask.choices`. With how
-/// long to wait for it.
-pub fn begin(params: &Value) -> Result<(u64, String, Answer, Duration)> {
+/// `actions`, `choice` one of its (or that action's) `ask.choices`. The
+/// plugin reads who asks as `caller`, as a command's. With how long to wait
+/// for it.
+pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Duration)> {
     let plugin = params["plugin"]
         .as_str()
         .context("ui_call names a plugin")?;
@@ -706,7 +707,8 @@ pub fn begin(params: &Value) -> Result<(u64, String, Answer, Duration)> {
     let (call, answer) = registry.calls.begin(
         owner,
         busy,
-        json!({"page": page, "node": node, "action": action, "args": args, "context": context}),
+        json!({"page": page, "node": node, "action": action, "args": args, "context": context,
+            "caller": caller}),
         &format!("doing {action}"),
     )?;
     Ok((call, plugin.to_owned(), answer, time))
@@ -878,8 +880,11 @@ mod tests {
         assert_eq!(note["plugin"], "p-two");
         assert!(set_contributions(902, "p-two", &json!([{"id": "x", "slot": "chat_menu", "label": "X", "home": true, "on": {"page": "p"}}]), &Value::Null).is_err());
 
-        let (call, plugin, answer, _) = begin(&json!({"plugin": "p-two", "node": "note",
-            "context": {"topic": "t1"}, "args": {"forged": true}}))
+        let (call, plugin, answer, _) = begin(
+            &json!({"plugin": "p-two", "node": "note",
+            "context": {"topic": "t1"}, "args": {"forged": true}}),
+            json!({"owner": true}),
+        )
         .unwrap();
         assert_eq!(plugin, "p-two");
         let taken = take(902, call).unwrap();
@@ -893,9 +898,18 @@ mod tests {
         );
 
         set_page(902, "p-two", &lanes([&["c9"], &[]])).unwrap();
-        assert!(begin(&json!({"plugin": "p-two", "page": "board", "node": "a"})).is_err());
-        let (call, _, answer, _) =
-            begin(&json!({"plugin": "p-two", "page": "board", "node": "c9", "item": 0})).unwrap();
+        assert!(
+            begin(
+                &json!({"plugin": "p-two", "page": "board", "node": "a"}),
+                json!({"owner": true})
+            )
+            .is_err()
+        );
+        let (call, _, answer, _) = begin(
+            &json!({"plugin": "p-two", "page": "board", "node": "c9", "item": 0}),
+            json!({"owner": true}),
+        )
+        .unwrap();
         assert_eq!(take(902, call).unwrap()["args"], json!({"card": "c9"}));
         forget(902);
         assert!(
@@ -904,7 +918,13 @@ mod tests {
                 .to_string()
                 .starts_with("ui_gone")
         );
-        assert!(begin(&json!({"plugin": "p-two", "node": "note"})).is_err());
+        assert!(
+            begin(
+                &json!({"plugin": "p-two", "node": "note"}),
+                json!({"owner": true})
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -934,19 +954,28 @@ mod tests {
         let mut bad = page.clone();
         bad["nodes"]["row"]["ask"]["choices"][1]["on"] = json!({"action": "Not A Word"});
         assert!(set_page(904, "p-four", &bad).is_err());
-        let (call, _, _, time) = begin(&json!({"plugin": "p-four", "page": "share-ana",
-            "node": "row", "choice": 1}))
+        let (call, _, _, time) = begin(
+            &json!({"plugin": "p-four", "page": "share-ana",
+            "node": "row", "choice": 1}),
+            json!({"owner": true}),
+        )
         .unwrap();
         assert_eq!(time, CALL_TIME);
         assert_eq!(take(904, call).unwrap()["args"]["reload"], json!(true));
         abandon(call);
-        let (call, _, _, _) = begin(&json!({"plugin": "p-four", "page": "share-ana",
-            "node": "row", "item": 0, "choice": 1}))
+        let (call, _, _, _) = begin(
+            &json!({"plugin": "p-four", "page": "share-ana",
+            "node": "row", "item": 0, "choice": 1}),
+            json!({"owner": true}),
+        )
         .unwrap();
         assert_eq!(take(904, call).unwrap()["args"], json!({"on": true}));
         abandon(call);
-        let (call, _, _, time) = begin(&json!({"plugin": "p-four", "node": "src",
-            "context": {"query": "mux"}}))
+        let (call, _, _, time) = begin(
+            &json!({"plugin": "p-four", "node": "src",
+            "context": {"query": "mux"}}),
+            json!({"owner": true}),
+        )
         .unwrap();
         assert_eq!(time, LIST_TIME);
         assert_eq!(take(904, call).unwrap()["context"]["query"], "mux");
@@ -983,7 +1012,11 @@ mod tests {
         );
         assert!(read_page(WORKER, "claude-login", None).is_ok());
         assert!(
-            begin(&json!({"plugin": WORKER, "page": "claude-login", "node": "provider"})).is_err()
+            begin(
+                &json!({"plugin": WORKER, "page": "claude-login", "node": "provider"}),
+                json!({"owner": true})
+            )
+            .is_err()
         );
         assert!(publish_worker(&json!([]), &[]).unwrap());
         assert!(read_page(WORKER, "claude-login", None).is_err());
