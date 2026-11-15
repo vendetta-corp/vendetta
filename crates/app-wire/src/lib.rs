@@ -847,6 +847,10 @@ pub struct Job {
     pub started_ms: Millis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<Millis>,
+    /// What it does in words, when its kind's are not enough: "Turn on
+    /// Claude for Ana". Shown in place of the kind's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// An added person's first pairing code, on their `instance_add` once
     /// done and their Muxscope linked; `pair` makes a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -970,10 +974,6 @@ pub struct Instance {
     /// Their tailnet address, while the Tailscale plugin serves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<InstanceAddress>,
-    /// What the admin gives them (`origin: "admin"`, each with its switch,
-    /// `share` or `unshare`), then their own providers' state, as their
-    /// worker last said (`origin: "own"`, no actions).
-    pub providers: Vec<Provider>,
 }
 
 /// What a person is given by the admin, or connected, as People shows it

@@ -55,6 +55,10 @@ pub struct Job {
     pub started_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<i64>,
+    /// What it does in words, when its kind's are not enough: "Turn on
+    /// Claude for Ana".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// What a finished job made, such as an added instance's web address.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
@@ -120,6 +124,7 @@ pub fn begin(kind: Kind, instance: Option<&str>, target: &str, steps: &[&str]) -
         error: None,
         started_ms: now_ms(),
         ended_ms: None,
+        title: None,
         result: None,
     };
     {

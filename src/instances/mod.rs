@@ -1743,41 +1743,54 @@ fn none_if_empty(text: String) -> String {
 
 fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
     let mut rows = rows(system, directory)?;
-    // Their own providers come from the worker, which links to them.
-    if let Ok(linked) = muxscope_protocol::socket_path()
+    let registry = Store::peek(directory)?;
+    // Their machines and own connections come from the worker, which links to them.
+    let client = muxscope_protocol::socket_path()
         .and_then(|socket| muxscope_protocol::Client::connect(&socket, "instance-list"))
-        .and_then(|client| client.call("instances", serde_json::json!({})))
-    {
-        for row in &mut rows {
-            let linked_row = linked["instances"]
-                .as_array()
+        .ok();
+    let linked = client
+        .as_ref()
+        .and_then(|client| client.call("instances", serde_json::json!({})).ok());
+    for row in &mut rows {
+        let name = row["name"].as_str().unwrap_or_default().to_owned();
+        if let Some(instance) = registry.instances.iter().find(|i| i.name == name) {
+            row["providers"] = providers(instance);
+        }
+        let linked_row = linked
+            .as_ref()
+            .and_then(|linked| linked["instances"].as_array())
+            .into_iter()
+            .flatten()
+            .find(|other| other["name"] == row["name"]);
+        // Their machines on an image an earlier install built.
+        row["old_images"] = serde_json::json!(
+            linked_row
+                .and_then(|other| other["projects"].as_array())
                 .into_iter()
                 .flatten()
-                .find(|other| other["name"] == row["name"]);
-            // Their machines on an image an earlier install built.
-            row["old_images"] = serde_json::json!(
-                linked_row
-                    .and_then(|other| other["projects"].as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter(|project| project["old_image"] == true)
-                    .filter_map(|project| project["name"].as_str())
-                    .collect::<Vec<_>>()
-            );
-            let theirs = linked_row
-                .and_then(|other| other["providers"].as_array())
-                .map(|providers| {
-                    providers
-                        .iter()
-                        .filter(|provider| provider["origin"] == "own")
-                        .cloned()
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            if let Some(providers) = row["providers"].as_array_mut() {
-                providers.extend(theirs);
-            }
-        }
+                .filter(|project| project["old_image"] == true)
+                .filter_map(|project| project["name"].as_str())
+                .collect::<Vec<_>>()
+        );
+        // Their own connections, as the worker's People page words them.
+        let page = client.as_ref().and_then(|client| {
+            client
+                .call(
+                    "ui_page",
+                    serde_json::json!({"plugin": crate::plugin_ui::WORKER,
+                        "page": format!("{}{name}", crate::connections::PEOPLE_PAGE)}),
+                )
+                .ok()
+        });
+        row["connected"] = serde_json::json!(
+            page.as_ref()
+                .and_then(|page| page["nodes"].as_object())
+                .into_iter()
+                .flatten()
+                .filter(|(key, _)| key.starts_with("own:"))
+                .filter_map(|(_, node)| node["text"].as_str())
+                .collect::<Vec<_>>()
+        );
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
@@ -1830,26 +1843,11 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
             none_if_empty(shared.join(", ")).replace("none", "nothing"),
             none_if_empty(own.join(", ")).replace("none", "nothing"),
         );
-        let connected: Vec<String> = row["providers"]
+        let connected: Vec<&str> = row["connected"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|provider| provider["origin"] == "own")
-            .map(|provider| {
-                let name = provider["name"].as_str().unwrap_or_default();
-                match provider["state"]["account"].as_str() {
-                    Some(account) if provider["state"]["status"] == "connected" => {
-                        format!("{name}: {account}")
-                    }
-                    _ => format!(
-                        "{name}: {}",
-                        provider["state"]["status"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .replace('_', " ")
-                    ),
-                }
-            })
+            .filter_map(|line| line.as_str())
             .collect();
         if !connected.is_empty() {
             println!("    connected: {}", connected.join(", "));
@@ -1955,7 +1953,6 @@ fn rows(system: &System, directory: &Path) -> Result<Vec<serde_json::Value>> {
             // They run this install: there is nothing to be behind.
             "current": true,
             "address": address,
-            "providers": providers(instance),
             // What they take from the admin that is not written to their folder yet.
             "pending": registry::Capability::ALL
                 .into_iter()
@@ -1994,6 +1991,25 @@ fn wrapped(first: &str, rest: &str, text: &str) -> String {
     out.push_str(&line);
     out.push('\n');
     out
+}
+
+/// What the admin gives `name` now, each capability as `providers` words it,
+/// and their display name; none for someone Muxscope did not add.
+pub(crate) fn given(name: &str) -> Result<Option<(String, serde_json::Value)>> {
+    let registry = Store::peek(&muxscope_protocol::state_directory())?;
+    Ok(registry
+        .instances
+        .iter()
+        .find(|instance| instance.name == name)
+        .map(|instance| {
+            (
+                instance
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| instance.name.clone()),
+                providers(instance),
+            )
+        }))
 }
 
 /// Each of the admin's capabilities as a provider the admin gives this

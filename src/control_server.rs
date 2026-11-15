@@ -733,6 +733,16 @@ fn serve(
                 "ui_page" => {
                     let plugin = params["plugin"].as_str().unwrap_or_default();
                     let page = params["page"].as_str().unwrap_or_default();
+                    // One the worker builds itself: built now.
+                    if plugin == crate::plugin_ui::WORKER
+                        && crate::plugin_ui::wanted(plugin, page)
+                        && crate::connections::open(page)
+                        && crate::connections::republish()?
+                    {
+                        hub.lock().unwrap().publish(&Event::Ui {
+                            plugin: plugin.to_owned(),
+                        });
+                    }
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
                     if params["since"].is_null()
@@ -768,6 +778,18 @@ fn serve(
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
                     let caller = control.call("caller_identity", json!({}))?;
+                    // The worker's own nodes: it answers them itself.
+                    if params["plugin"] == crate::plugin_ui::WORKER {
+                        let (page, action, args) = crate::plugin_ui::worker_action(&params)?;
+                        let answer =
+                            crate::connections::worker_call(&page, &action, &args, &caller)?;
+                        if crate::connections::republish()? {
+                            hub.lock().unwrap().publish(&Event::Ui {
+                                plugin: crate::plugin_ui::WORKER.to_owned(),
+                            });
+                        }
+                        return Ok(answer);
+                    }
                     let (call, plugin, answer, time) = crate::plugin_ui::begin(&params, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     crate::plugin_ui::wait(call, &answer, time)
