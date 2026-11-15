@@ -1,14 +1,11 @@
 // Providers: what a person can connect or is given, drawn from a plugin page's
-// `provider` node (docs/dev/plugin-ui-providers.md), and the admin's view of
-// a person's providers in `instances`. Nothing here names a provider: labels,
+// `provider` node (docs/dev/plugin-ui-providers.md). Nothing here names a provider: labels,
 // icons, statuses, flows, and actions all come from the data, and what this
 // client does not know is skipped or shown plainly, never guessed.
 import * as kit from "./rust";
 import { arr, num, obj, str } from "./models";
 import type * as Wire from "./wire";
 
-/** A provider as `instances` lists it for a person: the admin's switches and their own status lines. */
-export type Provider = Wire.Provider;
 export type ProviderFlow = Wire.ProviderFlow;
 export type ProviderItem = Wire.ProviderItem;
 
@@ -16,14 +13,11 @@ export type ProviderItem = Wire.ProviderItem;
 export const PROVIDER_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box"] as const;
 export type ProviderSymbol = (typeof PROVIDER_SYMBOLS)[number];
 
-/** Actions an `instances` provider may carry that this client knows; others are skipped. */
-const INSTANCE_ACTIONS = ["share", "unshare"] as const;
 /** A `provider` node's actions this client knows; others are skipped. */
 export const NODE_ACTIONS = ["connect", "disconnect", "cancel", "submit"] as const;
 export type NodeAction = (typeof NODE_ACTIONS)[number];
 /** The buttons a provider's row may show, in this order. */
 export type ButtonAction = "connect" | "disconnect" | "cancel";
-const ID = /^[a-z][a-z0-9-]{0,31}$/;
 /** A plugin's icon is at most 16 KiB; base64 makes that about 22,000 characters. */
 const IMAGE_MAX = 22_000;
 const IMAGE = /^data:image\/(png|svg\+xml)(;base64)?,/;
@@ -58,38 +52,6 @@ function parseState(value: unknown): Wire.ProviderState {
   const account = str(s.account);
   const detail = str(s.detail);
   return { status: str(s.status) ?? "", ...(account ? { account } : {}), ...(detail ? { detail } : {}), ...(flow ? { flow } : {}) };
-}
-
-/** One provider of `instances`, or nothing when it has no usable id or name. */
-export function parseProvider(value: unknown): Provider | undefined {
-  const p = obj(value);
-  const id = str(p.id);
-  const name = str(p.name);
-  if (!id || !ID.test(id) || !name) return undefined;
-  const description = str(p.description);
-  const actions = [...new Set(arr(p.actions).flatMap((a) => (str(a) && (INSTANCE_ACTIONS as readonly string[]).includes(str(a)!) ? [str(a)!] : [])))];
-  return {
-    id,
-    name,
-    ...(description ? { description } : {}),
-    icon: parseIcon(p.icon),
-    // Any origin but "own" is read as given: never a button it may not mean.
-    origin: str(p.origin) === "own" ? "own" : "admin",
-    state: parseState(p.state),
-    actions,
-    ...(str(p.confirm_off) ? { confirm_off: str(p.confirm_off) } : {}),
-  };
-}
-
-/** A list of providers, each id once, in the worker's order. */
-export function parseProviderList(value: unknown): Provider[] {
-  const seen = new Set<string>();
-  return arr(value).flatMap((item) => {
-    const p = parseProvider(item);
-    if (!p || seen.has(p.id)) return [];
-    seen.add(p.id);
-    return [p];
-  });
 }
 
 // MARK: The `provider` element
@@ -191,12 +153,6 @@ export function statusTone(provider: { state: Wire.ProviderState }): StatusTone 
   return "muted";
 }
 
-/** A person's own provider on the admin's People screen: "Name: connected as account". */
-export function ownLine(provider: Pick<Provider, "name" | "state">): string {
-  const { status, account, detail } = provider.state;
-  return kit.providerPersonLine(provider.name, status, account ?? undefined, detail ?? undefined);
-}
-
 /** The buttons beside a provider: connect, disconnect, and cancel, a flow shown carrying its own Cancel; the admin's have none. */
 export function buttons(provider: ProviderNode): ButtonAction[] {
   return kit.providerButtons(
@@ -256,11 +212,6 @@ export function flowOf(provider: { state: Wire.ProviderState }): ConnectFlow | u
 export function expiry(flow: ConnectFlow, now = Date.now()): string | undefined {
   const ms = flow.kind === "device_code" || flow.kind === "open_url" ? flow.expiresMs : undefined;
   return kit.providerExpiry(ms, now);
-}
-
-/** Whether the admin's switch shows for it, and where: on when it is shared. */
-export function isSwitch(provider: Provider): boolean {
-  return kit.providerSwitchOn(provider.actions, provider.state.status) !== undefined;
 }
 
 /** A `new_project` source's answer: its items, each with an id, a title, and something to clone, and where to go on. */

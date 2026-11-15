@@ -19,7 +19,7 @@ import { usePhone } from "./viewport";
 const TONE_CLASS = { live: "tone-live-text", alarm: "tone-alarm-text", muted: "muted" } as const;
 
 /** Opens each page while mounted, as a screen showing it does; closed when it goes. */
-function useOpenPages(pages: readonly { plugin: string; page: string }[]) {
+export function useOpenPages(pages: readonly { plugin: string; page: string }[]) {
   const keys = pages.map((p) => pageKey(p.plugin, p.page)).join("\n");
   useEffect(() => {
     const open = pages.map((p) => ({ ...p }));

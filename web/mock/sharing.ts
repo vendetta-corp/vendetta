@@ -14,7 +14,7 @@
 //   /sharing/prompt?topic=t9&text=…
 //                                 Ana prompts a chat of a project Georgi shares with her
 //   /sharing/job-fail?step=image  the next job fails at that step
-//   /sharing/share-refuse         the next `share` is refused
+//   /sharing/share-refuse         the next People switch is refused
 //   /sharing/jobs                 the jobs so far
 //   /sharing/picks                what the admin picked of their tools, and the reloads asked
 type J = any;
@@ -48,13 +48,14 @@ const REMOVE_STEPS = ["removing", "serve", "machines", "worker", "targets", "fol
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
 const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
 const STEP_MS = 600;
-/** What a person takes from the admin; the admin here has no git hosts configured. Made-up providers: no client names one. */
+/** What a person takes from the admin, as the worker's capabilities; the admin here has no git hosts configured. */
 const capabilities = (over: Record<string, J> = {}): J[] =>
-  ["assist", "githosts", "speech"].map((name) => ({ name, on: true, applied: true, available: name !== "githosts", ...over[name] }));
+  ["claude-login", "git-proxy", "services", "master"].map((name) => ({ name, on: true, applied: true, available: name !== "git-proxy", ...over[name] }));
 const GIVEN: Record<string, J> = {
-  assist: { name: "Assistant", description: "Your assistant login, through the proxy", icon: { symbol: "sparkles" } },
-  githosts: { name: "Git hosts", description: "Your git login for your git hosts", icon: { symbol: "git" } },
-  speech: { name: "Speech", description: "Your shared services, such as transcription and narration", icon: { symbol: "server" } },
+  "claude-login": { name: "Claude", description: "Your Claude login, through the proxy", icon: { symbol: "sparkles" } },
+  "git-proxy": { name: "Git", description: "Your git login for your git hosts", icon: { symbol: "git" } },
+  services: { name: "Services", description: "Your shared services, such as transcription and narration", icon: { symbol: "server" } },
+  master: { name: "Master", description: "Their Master agent, which runs as you", icon: { symbol: "crown" }, confirm_off: "Their Master stops and its chats end until you turn it on again." },
 };
 /**
  * The admin's own tools a person takes one by one (the wire's `items`), all
@@ -186,18 +187,50 @@ function toolsPage(picks: J, person: string, display: string): J {
   return { title: "Workshop tools", root: "top", nodes };
 }
 
-/** An instance as `instances` gives it: what the admin gives as providers with their switch, then their own. */
+/** An instance as `instances` gives it: what they take from the admin is the `people` page's, not the list's. */
 function wireInstance(i: J): J {
-  const { capabilities: caps, own, ...rest } = structuredClone(i);
-  const given = caps.map((c: J) => ({
-    id: c.name,
-    ...GIVEN[c.name],
-    origin: "admin",
-    state: { status: c.on ? "shared" : "off", ...(!c.available ? { detail: "Not set up on your side" } : !c.applied ? { detail: "Pending update" } : {}) },
-    actions: [c.on ? "unshare" : "share"],
-    offers: [],
-  }));
-  return { ...rest, providers: [...given, ...(own ?? []).map((p: J) => ({ icon: { symbol: "code" }, origin: "own", actions: [], offers: [], ...p }))] };
+  const { capabilities: _, own: __, ...rest } = structuredClone(i);
+  return rest;
+}
+
+/** A person's own provider as the worker words it on People: "Acme Code: connected as ana-cooks". */
+function ownLine(p: J): string {
+  if (p.state.status === "connected") return `${p.name}: connected${p.state.account ? ` as ${p.state.account}` : ""}`;
+  if (p.state.status === "not_connected") return `${p.name}: not connected`;
+  return `${p.name}: unavailable`;
+}
+
+/**
+ * What a person takes from the admin, as the worker builds `people-NAME`
+ * (docs/dev/plugin-ui-providers.md "The worker's People switches"): a caption,
+ * a switch per capability, busy while an update of theirs runs, and a line for
+ * each provider of their own. `_machines` is empty.
+ */
+function peoplePage(i: J | undefined, busy: boolean): J {
+  if (!i) return { title: "Takes from you", root: "top", nodes: { top: { kind: "stack", axis: "column", children: [] } } };
+  const nodes: Record<string, J> = { caption: { kind: "text", style: "caption", text: "Takes from you" } };
+  const children = ["caption"];
+  for (const c of i.capabilities) {
+    const given = GIVEN[c.name];
+    const status = !c.available ? "Not set up on your side" : !c.applied ? "Pending update" : undefined;
+    nodes[`cap:${c.name}`] = {
+      kind: "toggle_row",
+      title: given.name,
+      detail: given.description,
+      ...(status ? { status } : {}),
+      value: c.on,
+      ...(busy ? { busy: true } : {}),
+      on: { action: "share", args: { capability: c.name, on: !c.on } },
+      ...(given.confirm_off ? { confirm_off: given.confirm_off } : {}),
+    };
+    children.push(`cap:${c.name}`);
+  }
+  for (const p of i.own ?? []) {
+    nodes[`own:${p.id}`] = { kind: "text", style: "caption", text: ownLine(p) };
+    children.push(`own:${p.id}`);
+  }
+  nodes.top = { kind: "stack", axis: "column", children };
+  return { title: "Takes from you", root: "top", nodes };
 }
 
 /** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
@@ -266,7 +299,7 @@ export function createSharing(d: SharingDeps) {
         name: "boris", display_name: "Boris", port: 8799, web_url: "https://host.tailnet.ts.net:8799", state: "ready",
         worker_running: false, endpoint_up: false, current: false, link: "unreachable", projects: [],
         // Turned off here, but their side not updated since.
-        capabilities: capabilities({ speech: { on: false, applied: false } }),
+        capabilities: capabilities({ services: { on: false, applied: false }, master: { on: false } }),
         own: [{ id: "acme", name: "Acme Code", state: { status: "not_connected" } }],
       },
     ];
@@ -436,8 +469,8 @@ export function createSharing(d: SharingDeps) {
    * Starts a job whose steps each take STEP_MS; `/sharing/job-fail` fails the next at a step.
    * As the worker's: no `instance` on the admin's own machine, no `step` before the first.
    */
-  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: () => void): J {
-    const job: J = { id: `job-${nextJob++}`, kind, ...(instance && instance !== ME.name ? { instance } : {}), target, steps, state: "running", started_ms: Date.now() };
+  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: () => void, title?: string): J {
+    const job: J = { id: `job-${nextJob++}`, kind, ...(title ? { title } : {}), ...(instance && instance !== ME.name ? { instance } : {}), target, steps, state: "running", started_ms: Date.now() };
     const failAt = failStep;
     failStep = undefined;
     jobs.unshift(job);
@@ -522,22 +555,6 @@ export function createSharing(d: SharingDeps) {
             if (args.name && !instanceOf(target)) return fail("unknown", "No such person."), true;
             const job = startJob("instance_update", undefined, target, UPDATE_STEPS, () => {
               for (const i of instances) if (!args.name || i.name === target) i.current = true;
-            });
-            return ok({ job: job.id }), true;
-          }
-          case "share": {
-            const instance = instanceOf(String(args.name ?? ""));
-            if (!instance) return fail("unknown", "No such person."), true;
-            const capability = instance.capabilities.find((c: J) => c.name === args.provider);
-            if (!capability) return fail("unknown_capability", `There is no ${args.provider} to share.`), true;
-            if (typeof args.on !== "boolean") return fail("invalid", "Missing on"), true;
-            if (refuseShare) {
-              refuseShare = false;
-              return fail("unknown", `${instance.name} is not a person Muxscope added`), true;
-            }
-            const on = args.on;
-            const job = startJob("instance_update", undefined, instance.name, UPDATE_STEPS, () => {
-              Object.assign(capability, { on, applied: true });
             });
             return ok({ job: job.id }), true;
           }
@@ -857,6 +874,35 @@ export function createSharing(d: SharingDeps) {
     return { ok: true, ...(reloads.length ? { notice: reloadLine(reloads.flatMap((r) => r.sessions)) } : {}) };
   }
 
+  /**
+   * The worker's People switches (plugin `muxscope`): `people-NAME` and its
+   * `share {capability, on}`, which records the choice and starts their update,
+   * titled, answering at once; the page shows the rest.
+   */
+  const takes = {
+    page: (person: string) => {
+      if (!on || d.features.admin !== true) return undefined;
+      if (person === OWN_MACHINES) return peoplePage(undefined, false);
+      const instance = instances.find((i) => i.name === person);
+      const busy = jobs.some((j) => j.kind === "instance_update" && j.state === "running" && (j.target === person || j.target === "all"));
+      return instance ? peoplePage(instance, busy) : undefined;
+    },
+    act: (person: string, args: J): J => {
+      const instance = instances.find((i) => i.name === person);
+      if (!instance) return { ok: false, message: "No such person." };
+      const capability = instance.capabilities.find((c: J) => c.name === args.capability);
+      if (!capability || typeof args.on !== "boolean") return { ok: false, message: `There is no ${args.capability} to share.` };
+      if (refuseShare) {
+        refuseShare = false;
+        return { ok: false, message: `${instance.name} is not a person Muxscope added` };
+      }
+      Object.assign(capability, { on: args.on, applied: false });
+      const title = `Turn ${args.on ? "on" : "off"} ${GIVEN[capability.name].name} for ${instance.display_name}`;
+      startJob("instance_update", undefined, instance.name, UPDATE_STEPS, () => Object.assign(capability, { applied: true }), title);
+      return { ok: true };
+    },
+  };
+
   /** The tools picker for a person (or `_machines`), as the shared-tools plugin publishes it; nothing for no such person. */
   const tools = {
     admin: () => on && d.features.admin === true,
@@ -933,7 +979,7 @@ export function createSharing(d: SharingDeps) {
     before = undefined;
   }
 
-  return { off, install, installEmpty, adopt, topicFields, refusal, agentsRefusal, handle, route, tools, isShared: (topic: string) => on && !!sharedTopics[topic] };
+  return { off, install, installEmpty, adopt, topicFields, refusal, agentsRefusal, handle, route, tools, takes, isShared: (topic: string) => on && !!sharedTopics[topic] };
 }
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;

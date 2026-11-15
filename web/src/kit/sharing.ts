@@ -3,7 +3,6 @@
 // rather than guessed (docs/app-protocol.md, People through Claude login).
 import * as kit from "./rust";
 import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
-import { parseProviderList } from "./providers";
 import type * as Wire from "./wire";
 
 export type PeerState = Wire.PeerState;
@@ -15,8 +14,10 @@ export type Share = Wire.Share;
 export type ReceivedShare = Wire.ReceivedShare;
 export type Shares = Wire.Shares;
 export type Person = Wire.Person;
-export type Job = Wire.Job;
-export type Instance = Wire.Instance;
+/** A job; `title`, when the worker gives one, says what it does in place of its kind's words ("Turn on Claude for Ana"). */
+export type Job = Wire.Job & { title?: string };
+/** A person's instance; what they take from the admin is the worker's `people` page, not the list's. */
+export type Instance = Omit<Wire.Instance, "providers">;
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
 
@@ -103,10 +104,12 @@ export function parseJobs(value: unknown): Job[] {
     const instance = str(j.instance);
     const step = str(j.step);
     const labels = arr(j.labels).filter((s): s is string => typeof s === "string");
+    const title = str(j.title);
     return [
       {
         id,
         kind: (str(j.kind) ?? "project_create") as Wire.JobKind,
+        ...(title ? { title } : {}),
         ...(instance ? { instance } : {}),
         target: str(j.target) ?? "",
         ...(step ? { step } : {}),
@@ -143,14 +146,9 @@ export function machineError(project: Pick<ContainerProject, "error" | "state">,
   return settling ? undefined : kit.machineShownError(project.state, project.error?.trim() || undefined, undefined);
 }
 
-/** What a job does, as its row says: "Adding ana", "Updating everyone", as iOS's `WireJob.title`. */
-export function jobTitle(job: Pick<Job, "kind" | "target">): string {
-  return kit.sharingJobTitle(job.kind, job.target);
-}
-
-/** A provider switch's job row: "Turning Voice off for Ana". */
-export function switchTitle(name: string, on: boolean, person: string): string {
-  return `Turning ${name} ${on ? "on" : "off"} for ${person}`;
+/** What a job does, as its row says: its own title ("Turn on Claude for Ana"), else its kind's words ("Adding ana", "Updating everyone"), as iOS's `WireJob.title`. */
+export function jobTitle(job: Pick<Job, "kind" | "target" | "title">): string {
+  return job.title || kit.sharingJobTitle(job.kind, job.target);
 }
 
 /** The People screen's In progress: every person's add, update, or removal still running or failed, from any device, newest first. */
@@ -182,7 +180,6 @@ export function parseInstances(value: unknown): Instance[] {
           return [{ name: project, ...(machine ? { machine } : {}) }];
         }),
         ...(parseAddress(i.address) ? { address: parseAddress(i.address) } : {}),
-        providers: parseProviderList(i.providers),
       },
     ];
   });

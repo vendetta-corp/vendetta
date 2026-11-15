@@ -33,18 +33,18 @@ import {
   machineError,
   jobTitle,
   peopleJobs,
-  switchTitle,
-  type Instance,
   OWN_MACHINES,
 } from "../kit/sharing";
 import * as kit from "../kit/rust";
 import { relative } from "../kit/time";
-import { type Provider, type ProviderItem, isSwitch, ownLine } from "../kit/providers";
+import { type ProviderItem } from "../kit/providers";
 import { type UiContribution } from "../kit/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, ProviderIcon, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
-import { finePointer } from "./viewport";
-import { PeoplePickerLink, SourcePicker } from "./Connections";
+import { finePointer, usePhone } from "./viewport";
+import { PeoplePickerLink, SourcePicker, useOpenPages } from "./Connections";
+import { pageKey } from "../model/slices/ui";
+import { PluginInline } from "./plugin/PluginPage";
 import { UiIcon } from "./plugin/icons";
 import { useSlot } from "./plugin/slots";
 
@@ -216,7 +216,13 @@ export function People() {
   const simple = useApp((s) => s.simple);
   const instances = useApp((s) => s.instances);
   const slot = useSlot("people");
-  const pickers = useMemo(() => slot.filter((c): c is UiContribution & { on: { page: string } } => "page" in c.on), [slot]);
+  const paged = useMemo(() => slot.filter((c): c is UiContribution & { on: { page: string } } => "page" in c.on), [slot]);
+  // Inline contributions' pages are drawn in each card; the others are rows opening theirs.
+  const inline = useMemo(() => paged.filter((c) => c.inline), [paged]);
+  const pickers = useMemo(() => paged.filter((c) => !c.inline), [paged]);
+  const names = admin ? [OWN_MACHINES, ...(instances ?? []).map((i) => i.name)].join("\n") : "";
+  useOpenPages(useMemo(() => inline.flatMap((c) => (names ? names.split("\n") : []).map((name) => ({ plugin: c.plugin, page: `${c.on.page}-${name}` }))), [inline, names]));
+  const machinesInline = useApp((s) => inline.some((c) => filled(s.uiPages.get(pageKey(c.plugin, `${c.on.page}-${OWN_MACHINES}`))?.data)));
   const error = useApp((s) => s.instancesError);
   const online = useApp((s) => s.link.kind === "online");
   const busy = useApp((s) => s.sharingBusy);
@@ -251,18 +257,7 @@ export function People() {
   const update = async (name?: string) => {
     await store.sharing("people", "update", name ? { name } : {}, name ? `update:${name}` : "update", undefined, 60);
   };
-  const displayOf = (name: string) => instances?.find((i) => i.name === name)?.display_name ?? name;
-  /** A job's row title: a switch started here says what it switches; the worker calls it an update. */
-  const titleOf = (job: Job) => {
-    const share = startedSwitches.get(job.id);
-    return share ? switchTitle(share.name, share.on, displayOf(share.instance)) : jobTitle(job);
-  };
   const retry = (job: Job) => {
-    const share = startedSwitches.get(job.id);
-    if (share) return void store.sharing("people", "share", { name: share.instance, provider: share.provider, on: share.on }, `share:${share.instance}:${share.provider}`, undefined, 60, true).then((outcome) => {
-      const again = jobId(outcome);
-      if (again) startedSwitches.set(again, share);
-    });
     if (job.kind === "instance_add") return void store.sharing("people", "add", { name: job.target }, "add", undefined, 60);
     if (job.kind === "instance_update") return void update(!job.target || job.target === "all" ? undefined : job.target);
   };
@@ -291,13 +286,13 @@ export function People() {
               <h2>In progress</h2>
               {jobs.map((job) => (
                 <div key={job.id} className="people__job">
-                  <strong>{titleOf(job)}</strong>
-                  <JobProgress job={job} onRetry={job.kind === "instance_remove" && !startedSwitches.has(job.id) ? undefined : () => retry(job)} />
+                  <strong>{jobTitle(job)}</strong>
+                  <JobProgress job={job} onRetry={job.kind === "instance_remove" ? undefined : () => retry(job)} />
                 </div>
               ))}
             </section>
           )}
-          {pickers.length > 0 && (
+          {(pickers.length > 0 || machinesInline) && (
             <section className="panel person" aria-label="Your container projects">
               <div className="person__head">
                 <Container size={18} aria-hidden />
@@ -305,6 +300,9 @@ export function People() {
                   <strong>Your container projects</strong>
                 </div>
               </div>
+              {inline.map((c) => (
+                <PeopleInline key={`${c.plugin}/${c.id}`} contribution={c} name={OWN_MACHINES} display="your container projects" />
+              ))}
               {pickers.map((c) => (
                 <PeoplePickerLink key={`${c.plugin}/${c.id}`} contribution={c} name={OWN_MACHINES} />
               ))}
@@ -343,7 +341,9 @@ export function People() {
                   <Button size="sm" variant="ghost" label="Copy policy snippet" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(i.address!.policy!).then(() => store.showToast("Policy snippet copied"))} />
                 </details>
               )}
-              <PersonCapabilities instance={i} />
+              {inline.map((c) => (
+                <PeopleInline key={`${c.plugin}/${c.id}`} contribution={c} name={i.name} display={i.display_name} />
+              ))}
               {pickers.map((c) => (
                 <PeoplePickerLink key={`${c.plugin}/${c.id}`} contribution={c} name={i.name} />
               ))}
@@ -408,112 +408,22 @@ export function People() {
   );
 }
 
-/** The provider switches this device started, by job: the worker calls each an update, so In progress says what it switches. */
-const startedSwitches = new Map<string, { instance: string; provider: string; name: string; on: boolean }>();
-
-/**
- * What a person takes from the admin: one switch per provider the admin gives
- * (its actions `share`/`unshare`), and a line for each of their own. A switch
- * sends `share` and follows its job; once the job ends it shows the registry
- * again, as `instances` says, never what was asked.
- */
-function PersonCapabilities({ instance }: { instance: Instance }) {
-  const simple = useApp((s) => s.simple);
-  const [asked, setAsked] = useState<{ id: string; on: boolean; job?: string }>();
-  const [refusal, setRefusal] = useState<string>();
-  const [confirm, setConfirm] = useState<Confirmation>();
-  const job = useJob(asked?.job);
-  const sending = useApp((s) => !!asked && s.sharingBusy.has(`share:${instance.name}:${asked.id}`));
-  const working = sending || job?.state === "running" || (!!asked?.job && !job);
-  // Once the job ended, the registry as People reads it again; until that arrives, no new switch.
-  const [rereading, setRereading] = useState<string>();
-  useEffect(() => {
-    if (!job || job.state === "running") return;
-    setRereading(asked?.id);
-    setAsked(undefined);
-  }, [job?.state]);
-  useEffect(() => setRereading(undefined), [instance]);
-  useEffect(() => {
-    if (!rereading) return;
-    // A reread that never arrives frees the switches all the same.
-    const t = setTimeout(() => setRereading(undefined), 10_000);
-    return () => clearTimeout(t);
-  }, [rereading]);
-  const switches = instance.providers.filter((p) => isSwitch(p));
-  const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own");
-  if (!switches.length && !lines.length) return null;
-  const share = async (id: string, on: boolean) => {
-    setRefusal(undefined);
-    setAsked({ id, on });
-    const outcome = await store.sharing("people", "share", { name: instance.name, provider: id, on }, `share:${instance.name}:${id}`, undefined, 60, true);
-    const jobOf = jobId(outcome);
-    if (jobOf) {
-      const provider = instance.providers.find((p) => p.id === id);
-      startedSwitches.set(jobOf, { instance: instance.name, provider: id, name: provider?.name ?? id, on });
-      setAsked({ id, on, job: jobOf });
-      return;
-    }
-    setAsked(undefined);
-    if (outcome.kind === "failed") setRefusal(outcome.message);
-    void store.refreshInstances();
-  };
-  return (
-    <div className="person__takes" role="group" aria-label={`What ${instance.display_name} takes from you`}>
-      {switches.length > 0 && (
-        <>
-          <span className="small muted">Takes from you</span>
-          <ul>
-            {switches.map((p) => {
-              const pending = asked?.id === p.id && working ? asked : undefined;
-              const note = p.state.detail;
-              return (
-                <li key={p.id} className="setting">
-                  <div className="setting__text">
-                    <strong>{p.name}</strong>
-                    {!simple && p.description && <span className="small muted">{p.description}</span>}
-                    {note && <span className="small muted">{note}</span>}
-                  </div>
-                  {(pending || rereading === p.id) && <Spinner size={13} label="Working" />}
-                  <Switch
-                    checked={pending ? pending.on : p.state.status === "shared"}
-                    label={p.name}
-                    disabled={working || !!rereading}
-                    onChange={(on) => (!on && p.confirm_off ? setConfirm(switchOffConfirmation(p, instance, () => void share(p.id, false))) : void share(p.id, on))}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-      {lines.length > 0 && (
-        <ul className="person__own" aria-label={`${instance.display_name}’s own connections`}>
-          {lines.map((p) => (
-            <li key={p.id} className="small muted">
-              {ownLine(p)}
-            </li>
-          ))}
-        </ul>
-      )}
-      {refusal && (
-        <p className="small tone-alarm-text" role="alert">
-          {refusal}
-        </p>
-      )}
-      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-    </div>
-  );
+/** A page with something to draw: its root has children. */
+function filled(page: { root: string; nodes: Record<string, { children?: string[] }> } | undefined): boolean {
+  return !!page && (page.nodes[page.root]?.children?.length ?? 0) > 0;
 }
 
-/** Asks before a provider that says so is turned off for a person, in its own words. */
-export function switchOffConfirmation(provider: Pick<Provider, "name" | "confirm_off">, instance: Pick<Instance, "display_name">, off: () => void): Confirmation {
-  return {
-    title: `Turn off ${provider.name} for ${instance.display_name}?`,
-    message: provider.confirm_off,
-    confirm: "Turn Off",
-    danger: true,
-    onConfirm: off,
-  };
+/** An inline `people` contribution's page for one person (or their own machines), drawn in their card; nothing while it has nothing to show. */
+function PeopleInline({ contribution, name, display }: { contribution: UiContribution & { on: { page: string } }; name: string; display: string }) {
+  const phone = usePhone();
+  const page = `${contribution.on.page}-${name}`;
+  const shown = useApp((s) => filled(s.uiPages.get(pageKey(contribution.plugin, page))?.data));
+  if (!shown) return null;
+  return (
+    <div className="person__inline" role="group" aria-label={`${contribution.label}: ${display}`}>
+      <PluginInline plugin={contribution.plugin} page={page} narrow={phone} />
+    </div>
+  );
 }
 
 function AddPersonDialog({ onClose }: { onClose: () => void }) {

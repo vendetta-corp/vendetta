@@ -21,6 +21,8 @@ export interface UiContribution {
   modes?: string[];
   order?: number;
   when?: { live?: boolean };
+  /** `people`: its page drawn in each person's card rather than a row opening it. */
+  inline?: boolean;
   on: UiOn;
 }
 
@@ -148,6 +150,7 @@ export function parseContributions(value: unknown): UiContribution[] {
       ...(c.icon && typeof c.icon === "object" ? { icon: { symbol: typeof obj(c.icon).symbol === "string" ? (obj(c.icon).symbol as string) : undefined } } : {}),
       ...(typeof c.badge === "number" && c.badge > 0 ? { badge: c.badge } : {}),
       ...(c.home === true ? { home: true } : {}),
+      ...(c.inline === true ? { inline: true } : {}),
       ...(Array.isArray(c.modes) ? { modes: strings(c.modes) } : {}),
       ...(typeof c.order === "number" ? { order: c.order } : {}),
       ...(c.when && typeof c.when === "object" ? { when: { ...(typeof obj(c.when).live === "boolean" ? { live: obj(c.when).live as boolean } : {}) } } : {}),

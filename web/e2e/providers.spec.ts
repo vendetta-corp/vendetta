@@ -1,9 +1,9 @@
 // Providers as plugins publish them, against the mock's made-up ones
 // (mock/providers.ts): Settings → Connections draws each `connections` page's
 // `provider` node and walks each flow from data alone, New project lists a
-// `new_project` source's items, and People shows what the admin gives as
-// switches and a person's own providers as a line. PROVIDER_SHOTS names a
-// folder for pictures.
+// `new_project` source's items, and People draws the worker's `people` page
+// in each card: what the admin gives as switches and a person's own providers
+// as a line. PROVIDER_SHOTS names a folder for pictures.
 import { type Page, expect, test } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -202,30 +202,31 @@ test.describe("project sources", () => {
 test.describe("people", () => {
   test("what the admin gives is a switch that runs its job; a person's own providers are a line", async ({ page }) => {
     await open(page, "#/people", ["/sharing?on"]);
-    const ana = page.getByRole("region", { name: "Ana" });
-    const takes = ana.getByRole("group", { name: "What Ana takes from you" });
-    await expect(takes.getByRole("switch")).toHaveCount(3);
-    await expect(takes.getByRole("switch", { name: "Assistant" })).toBeChecked();
-    await expect(takes.locator(".setting", { hasText: "Git hosts" }).getByText("Not set up on your side")).toBeVisible();
+    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
+    await expect(takes.getByRole("switch")).toHaveCount(4);
+    await expect(takes.getByRole("switch", { name: "Claude" })).toBeChecked();
+    await expect(takes.getByRole("listitem", { name: "Git" }).getByText("Not set up on your side")).toBeVisible();
     await expect(takes.getByText("Your shared services, such as transcription and narration")).toBeVisible();
-    const own = takes.getByRole("list", { name: "Ana’s own connections" });
-    await expect(own.getByRole("listitem")).toHaveText(["Acme Code: connected as ana-cooks", "Lab: unavailable"]);
-    const boris = page.getByRole("group", { name: "What Boris takes from you" });
-    await expect(boris.getByRole("switch", { name: "Speech" })).not.toBeChecked();
-    await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
+    await expect(takes.getByText("Acme Code: connected as ana-cooks")).toBeVisible();
+    await expect(takes.getByText("Lab: unavailable")).toBeVisible();
+    const boris = page.getByRole("group", { name: "Takes from you: Boris" });
+    await expect(boris.getByRole("switch", { name: "Services" })).not.toBeChecked();
+    await expect(boris.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toBeVisible();
     await expect(boris.getByText("Acme Code: not connected")).toBeVisible();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-providers.png`, fullPage: true });
     const sent: string[] = [];
     page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(f.payload)));
     await page.reload();
-    const speech = page.getByRole("group", { name: "What Ana takes from you" }).getByRole("switch", { name: "Speech" });
-    await expect(speech).toBeChecked();
-    await speech.click();
-    await expect(speech).toBeDisabled();
-    await expect(page.getByRole("group", { name: "What Ana takes from you" }).locator(".job")).toHaveCount(0, { timeout: 15_000 });
-    await expect(speech).toBeEnabled();
-    await expect(speech).not.toBeChecked();
-    const share = sent.map((s) => JSON.parse(s)).find((f) => f.type === "people" && f.action === "share");
-    expect(share?.args).toEqual({ name: "ana", provider: "speech", on: false });
+    const services = page.getByRole("group", { name: "Takes from you: Ana" }).getByRole("switch", { name: "Services" });
+    await expect(services).toBeChecked();
+    await services.click();
+    await expect(services).toBeDisabled();
+    await expect(page.getByRole("region", { name: "In progress" })).toHaveCount(0, { timeout: 15_000 });
+    await expect(services).toBeEnabled();
+    await expect(services).not.toBeChecked();
+    // The switch is the page's node: a `ui_action`, never a People request.
+    const frames = sent.map((s) => JSON.parse(s));
+    expect(frames.find((f) => f.type === "people" && f.action === "share")).toBeUndefined();
+    expect(frames.find((f) => f.type === "ui_action")).toMatchObject({ plugin: "muxscope", page: "people-ana", node: "cap:services" });
   });
 });
