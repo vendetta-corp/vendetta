@@ -8,11 +8,7 @@ const START: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdc
 fn status(needs: u32, working: u32, topic: &str) -> Content {
     Content {
         title: format!("{topic} title"),
-        summary: Some(Summary {
-            needs,
-            working,
-            ready: 0,
-        }),
+        summary: Some(Summary { needs, working }),
         topic: Some(topic.into()),
         ..Content::default()
     }

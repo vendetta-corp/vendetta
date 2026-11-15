@@ -1,10 +1,10 @@
-//! What the app's Live Activities show: the status activity, read from the
-//! chats as devices see them, and the agents' own, as the router last listed
-//! them. `crate::live_activity` pushes both.
+//! What the app's Live Activities show: the status activity, counted from
+//! the Overview's lanes with a row per busy project, and the agents' own, as
+//! the router last listed them. `crate::live_activity` pushes both.
 
 use super::{App, State, wire};
 use crate::Destination;
-use muxscope_kit::live::{Content, Status, Summary, Tone};
+use muxscope_kit::live::{Content, ProjectRow, Summary, Tone};
 
 /// An agent's or plugin's activity as the app shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,7 +36,7 @@ pub(crate) struct LaneAgent {
 pub(crate) struct Lanes {
     pub needs: Vec<LaneAgent>,
     pub working: Vec<LaneAgent>,
-    pub ready: u32,
+    pub projects: Vec<crate::router::ProjectCount>,
 }
 
 fn approval_text(approval: &wire::Approval) -> String {
@@ -80,74 +80,65 @@ impl State {
     }
 
     /// The status activity, counted as the Overview's lanes count, muted
-    /// agents and all: the agent waiting longest with what it asks (its text
-    /// only with `preview`), else the most recently active working agent,
-    /// else "All quiet". `None` until the router has read the overview.
+    /// agents and all: the count that needs the owner, else the working one,
+    /// and a row per project with agents in either, those needing the owner
+    /// first; with something waiting, what the longest wait asks (its text
+    /// only with `preview`). A tap opens that chat, else the most recently
+    /// active working agent's. `None` until the router has read the overview.
     pub(crate) fn live_status(&self, preview: bool) -> Option<StatusLive> {
         let lanes = self.lanes.as_ref()?;
         let summary = Summary {
             needs: lanes.needs.len() as u32,
             working: lanes.working.len() as u32,
-            ready: lanes.ready,
         };
-        let content = if let Some(first) = lanes.needs.first() {
-            let badge = if first.approval {
-                "Approval"
-            } else {
-                "Question"
-            };
+        let projects: Vec<ProjectRow> = lanes
+            .projects
+            .iter()
+            .take(muxscope_kit::live::MAX_PROJECTS)
+            .map(|row| ProjectRow {
+                name: line(&row.name, muxscope_kit::live::MAX_PROJECT_NAME),
+                color: row.color,
+                needs: row.needs,
+                working: row.working,
+            })
+            .collect();
+        let more = (lanes.projects.len() > projects.len())
+            .then(|| (lanes.projects.len() - projects.len()) as u32);
+        let first = lanes.needs.first();
+        let subtitle = first.map(|first| {
             let asked = first.topic.as_deref().and_then(|topic| self.asks(topic));
-            let subtitle = match asked {
+            match asked {
                 Some(text) if preview && !text.trim().is_empty() => {
                     line(&text, muxscope_kit::live::MAX_SUBTITLE)
                 }
-                _ => format!("{badge} waiting"),
-            };
-            Content {
-                title: line(&first.title, muxscope_kit::live::MAX_TITLE),
-                subtitle: Some(subtitle),
-                status: Some(Status {
-                    text: badge.into(),
-                    tone: Some(Tone::Ask),
-                }),
-                icon: Some(
-                    if first.approval {
-                        "hand.raised"
-                    } else {
-                        "questionmark.bubble"
-                    }
-                    .into(),
-                ),
-                tone: Some(Tone::Ask),
-                summary: Some(summary),
-                topic: first.topic.clone(),
-                ..Content::default()
+                _ if first.approval => "Approval waiting".into(),
+                _ => "Question waiting".into(),
             }
-        } else if let Some(first) = lanes.working.first() {
-            Content {
-                title: line(&first.title, muxscope_kit::live::MAX_TITLE),
-                subtitle: Some(match summary.working {
-                    1 => "Working".into(),
-                    working => format!("{working} agents working"),
-                }),
-                icon: Some("gearshape.2".into()),
-                tone: Some(Tone::Accent),
-                summary: Some(summary),
-                topic: first.topic.clone(),
-                ..Content::default()
-            }
+        });
+        let (icon, tone) = if first.is_some_and(|first| first.approval) {
+            ("hand.raised", Tone::Ask)
+        } else if first.is_some() {
+            ("questionmark.bubble", Tone::Ask)
+        } else if summary.working > 0 {
+            ("gearshape.2", Tone::Accent)
         } else {
-            Content {
-                title: "All quiet".into(),
-                subtitle: Some(match summary.ready {
-                    1 => "1 agent ready".into(),
-                    ready => format!("{ready} agents ready"),
-                }),
-                icon: Some("checkmark.circle".into()),
-                tone: Some(Tone::Ok),
-                summary: Some(summary),
-                ..Content::default()
-            }
+            ("checkmark.circle", Tone::Ok)
+        };
+        let title = projects
+            .first()
+            .map_or_else(|| "All quiet".to_owned(), |row| row.name.clone());
+        let content = Content {
+            title: line(&title, muxscope_kit::live::MAX_TITLE),
+            subtitle,
+            icon: Some(icon.into()),
+            tone: Some(tone),
+            summary: Some(summary),
+            projects,
+            more,
+            topic: first
+                .or(lanes.working.first())
+                .and_then(|agent| agent.topic.clone()),
+            ..Content::default()
         };
         Some(StatusLive { content })
     }
@@ -170,7 +161,7 @@ impl App {
         let lanes = Lanes {
             needs: source.needs.iter().map(|a| agent(a, &state)).collect(),
             working: source.working.iter().map(|a| agent(a, &state)).collect(),
-            ready: source.ready,
+            projects: source.projects.clone(),
         };
         state.lanes = Some(lanes);
     }
@@ -272,63 +263,77 @@ mod tests {
             message.question = Some(question("Run the   migration\nnow?"));
             state.push_message(message);
         }
+        let row = |name: &str, color, needs, working| crate::router::ProjectCount {
+            name: name.into(),
+            color,
+            needs,
+            working,
+        };
+        let busy: Vec<_> = vec![
+            row("muxscope", Some(6), 1, 0),
+            row("team", Some(2), 0, 2),
+            row("dot", Some(0), 0, 1),
+            row("fit", None, 0, 1),
+            row("web", Some(9), 0, 1),
+            row("ios", Some(4), 0, 1),
+        ];
         app.live_status(&StatusSource {
             needs: vec![agent("migration", Some(asks.clone()), false)],
             working: vec![
                 agent("member a", None, false),
                 agent("member b", None, false),
             ],
-            ready: 30,
+            projects: busy.clone(),
         });
         let content = hub.lock().live_status(true).unwrap().content;
         assert_eq!(
             content.summary,
             Some(Summary {
                 needs: 1,
-                working: 2,
-                ready: 30
+                working: 2
             })
         );
-        assert_eq!(content.title, "migration");
+        let names: Vec<_> = content.projects.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["muxscope", "team", "dot", "fit"]);
+        assert_eq!(
+            (content.projects[0].color, content.projects[0].needs),
+            (Some(6), 1)
+        );
+        assert_eq!(content.more, Some(2));
         assert_eq!(content.subtitle.as_deref(), Some("Run the migration now?"));
         assert_eq!(content.topic.as_deref(), Some(topic.as_str()));
         muxscope_kit::live::validate(&content, 0).unwrap();
+        assert!(serde_json::to_vec(&content).unwrap().len() < 1024);
         let private = hub.lock().live_status(false).unwrap().content;
         assert_eq!(private.subtitle.as_deref(), Some("Question waiting"));
 
-        // Nothing needs the owner: the most recently active working agent,
-        // muted or not, never an idle one whose chat still reads running.
+        // Nothing needs the owner: rows only, and a tap opens the most
+        // recently active working agent, never an idle one whose chat still
+        // reads running.
         app.live_status(&StatusSource {
             needs: Vec::new(),
             working: vec![
                 agent("Deploy the docs", None, false),
                 agent("member b", None, false),
-                agent("member c", None, false),
-                agent("member d", None, false),
             ],
-            ready: 30,
+            projects: vec![row("team", Some(2), 0, 2)],
         });
         let content = hub.lock().live_status(true).unwrap().content;
         assert_eq!(
             content.summary,
             Some(Summary {
                 needs: 0,
-                working: 4,
-                ready: 30
+                working: 2
             })
         );
-        assert_eq!(content.title, "Deploy the docs");
-        assert_eq!(content.subtitle.as_deref(), Some("4 agents working"));
+        assert_eq!((content.subtitle, content.more), (None, None));
         assert_ne!(content.topic, stale.thread);
 
-        app.live_status(&StatusSource {
-            ready: 1,
-            ..StatusSource::default()
-        });
+        app.live_status(&StatusSource::default());
         let content = hub.lock().live_status(true).unwrap().content;
         assert_eq!(
-            (content.title.as_str(), content.subtitle.as_deref()),
-            ("All quiet", Some("1 agent ready"))
+            (content.title.as_str(), content.projects.len()),
+            ("All quiet", 0)
         );
     }
 

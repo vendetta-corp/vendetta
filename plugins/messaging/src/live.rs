@@ -23,6 +23,9 @@ pub(super) struct Live {
     /// Agents changed since the overview was last read.
     pub(super) overview_due: bool,
     overview_read: Option<std::time::Instant>,
+    /// Each project's colour as the worker last gave them, and when.
+    colors: Vec<(String, Option<String>, u32)>,
+    colors_read: Option<std::time::Instant>,
 }
 
 /// One agent of the Overview's lanes as the status activity shows it.
@@ -35,6 +38,16 @@ pub(crate) struct StatusAgent {
     pub approval: bool,
 }
 
+/// One project with agents that need the owner or work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectCount {
+    /// As people see it: a shared one with its sharer.
+    pub name: String,
+    pub color: Option<u32>,
+    pub needs: u32,
+    pub working: u32,
+}
+
 /// The Overview's live lanes, as the dashboard draws them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StatusSource {
@@ -42,7 +55,62 @@ pub(crate) struct StatusSource {
     pub needs: Vec<StatusAgent>,
     /// The most recently active first.
     pub working: Vec<StatusAgent>,
-    pub ready: u32,
+    /// Those needing the owner first, then the busiest, then by name.
+    pub projects: Vec<ProjectCount>,
+}
+
+/// Each project with agents in Needs you or Working, counted as the lanes
+/// count them, in the order the status shows them.
+pub(crate) fn project_counts(
+    lanes: &muxscope_protocol::overview::Lanes,
+    colors: &[(String, Option<String>, u32)],
+) -> Vec<ProjectCount> {
+    let mut counts: Vec<(String, u32, u32)> = Vec::new();
+    for (lane, needs) in [(&lanes.needs, true), (&lanes.working, false)] {
+        for agent in lane {
+            let project = agent["project"].as_str().unwrap_or_default().to_owned();
+            let at = match counts.iter().position(|(name, ..)| *name == project) {
+                Some(at) => at,
+                None => {
+                    counts.push((project, 0, 0));
+                    counts.len() - 1
+                }
+            };
+            if needs {
+                counts[at].1 += 1;
+            } else {
+                counts[at].2 += 1;
+            }
+        }
+    }
+    counts.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then((b.1 + b.2).cmp(&(a.1 + a.2)))
+            .then(a.0.cmp(&b.0))
+    });
+    counts
+        .into_iter()
+        .map(|(project, needs, working)| {
+            let (name, person) = match crate::split_shared_project(&project) {
+                Some((name, person)) => (name, Some(person)),
+                None => (project.as_str(), None),
+            };
+            let color = colors
+                .iter()
+                .find(|(listed, by, _)| listed == name && by.as_deref() == person)
+                .map(|(.., color)| *color);
+            ProjectCount {
+                name: if project.is_empty() {
+                    "No project".into()
+                } else {
+                    crate::project_label(&project).into_owned()
+                },
+                color,
+                needs,
+                working,
+            }
+        })
+        .collect()
 }
 
 /// One activity as the worker lists it, and its chat.
@@ -123,6 +191,44 @@ impl Router {
         };
         self.live.overview_due = false;
         let lanes = muxscope_protocol::overview::lanes(&overview);
+        let missing = lanes.needs.iter().chain(&lanes.working).any(|agent| {
+            let project = agent["project"].as_str().unwrap_or_default();
+            !project.is_empty()
+                && !self.live.colors.iter().any(|(name, person, _)| {
+                    crate::split_shared_project(project)
+                        .map_or(name == project && person.is_none(), |(shared, by)| {
+                            name == shared && person.as_deref() == Some(by)
+                        })
+                })
+        });
+        if self
+            .live
+            .colors_read
+            .is_none_or(|at| at.elapsed() >= OVERVIEW_EVERY)
+            || missing
+                && self
+                    .live
+                    .colors_read
+                    .is_some_and(|at| at.elapsed() >= OVERVIEW_GAP)
+        {
+            self.live.colors_read = Some(std::time::Instant::now());
+            if let Ok(listed) = self.call("project_colors", json!({})) {
+                self.live.colors = listed["colors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| {
+                        Some((
+                            entry["project"].as_str()?.to_owned(),
+                            entry["person"].as_str().map(str::to_owned),
+                            u32::try_from(entry["color"].as_u64()?)
+                                .ok()
+                                .filter(|c| *c < 12)?,
+                        ))
+                    })
+                    .collect();
+            }
+        }
         let agent = |agent: &&serde_json::Value| {
             let key = agent["conversation_key"].as_str().unwrap_or_default();
             let destination = self
@@ -146,7 +252,7 @@ impl Router {
         let source = StatusSource {
             needs: lanes.needs.iter().map(agent).collect(),
             working: lanes.working.iter().map(agent).collect(),
-            ready: lanes.ready.len() as u32,
+            projects: project_counts(&lanes, &self.live.colors),
         };
         self.transport.live_status(&source);
     }
@@ -164,4 +270,44 @@ fn overview_title(agent: &serde_json::Value) -> String {
         || "Agent".into(),
         |first| first.to_uppercase().chain(chars).collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projects_count_the_lanes_needing_the_owner_first_then_the_busiest() {
+        let overview = json!({
+            "attention": [{"id": "q", "conversation_key": "q", "project": "fit"}],
+            "running": [
+                {"id": "a", "conversation_key": "a", "project": "muxscope", "muted": true},
+                {"id": "b", "conversation_key": "b", "project": "muxscope", "muted": true},
+                {"id": "c", "conversation_key": "c", "project": "dot"},
+                {"id": "q2", "conversation_key": "q", "project": "fit"},
+                {"id": "d", "conversation_key": "d", "project": "fit"},
+                {"id": "e", "conversation_key": "e", "project": ""},
+            ],
+            "ready": [{"id": "r", "conversation_key": "r", "project": "idle-only"}],
+            "ended": [],
+        });
+        let lanes = muxscope_protocol::overview::lanes(&overview);
+        let colors = vec![
+            ("muxscope".to_owned(), None, 6),
+            ("fit".to_owned(), None, 2),
+        ];
+        let rows: Vec<_> = project_counts(&lanes, &colors)
+            .into_iter()
+            .map(|row| (row.name, row.color, row.needs, row.working))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("fit".to_owned(), Some(2), 1, 1),
+                ("muxscope".to_owned(), Some(6), 0, 2),
+                ("No project".to_owned(), None, 0, 1),
+                ("dot".to_owned(), None, 0, 1),
+            ]
+        );
+    }
 }

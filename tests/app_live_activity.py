@@ -44,17 +44,29 @@ def member(name, state, updated_ms, muted=True):
             'detail': '', 'updated_ms': updated_ms, 'conversation_key': f'conversation-{name}', 'muted': muted}
 
 
+COLORS = {'team': 5}
+
+
 def lanes(overview):
-    """The Overview's lane counts: each conversation once, in its first lane (muxscope_protocol::overview)."""
-    seen, counts = set(), {}
-    for lane, name in (('needs', 'attention'), ('working', 'running'), ('ready', 'ready')):
-        counts[lane] = 0
+    """The Overview's Needs you and Working counts, each conversation once in its first lane
+    (muxscope_protocol::overview), and the rows the status shows: each project with agents in
+    either, those needing the owner first, then the busiest, then by name."""
+    seen, counts, rows = set(), {'needs': 0, 'working': 0}, {}
+    for lane, name in (('needs', 'attention'), ('working', 'running'), (None, 'ready')):
         for agent in overview[name]:
             key = agent.get('conversation_key') or agent.get('id')
-            if key and key not in seen:
-                seen.add(key)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if lane:
                 counts[lane] += 1
-    return counts
+                row = rows.setdefault(agent['project'], {'name': agent['project'], 'needs': 0, 'working': 0})
+                row[lane] += 1
+    ordered = sorted(rows.values(), key=lambda r: (-r['needs'], -(r['needs'] + r['working']), r['name']))
+    for row in ordered:
+        if row['name'] in COLORS:
+            row['color'] = COLORS[row['name']]
+    return counts, [{k: row[k] for k in ('name', 'color', 'needs', 'working') if k in row} for row in ordered[:4]]
 
 
 class Worker(StandIn):
@@ -93,6 +105,8 @@ class Worker(StandIn):
                 return {'activities': list(self.live)}
         if method == 'overview':
             return self.overview()
+        if method == 'project_colors':
+            return {'colors': [{'project': name, 'color': color} for name, color in COLORS.items()]}
         return super().answer(method, params, connection, counter)
 
 
@@ -189,7 +203,8 @@ def main():
             assert aps['event'] == 'start' and aps['attributes-type'] == 'MuxscopeActivity', aps
             assert aps['attributes']['kind'] == 'status' and aps['input-push-token'] == 1, aps
             assert aps['content-state']['title'] == 'All quiet', aps
-            assert aps['content-state']['summary'] == {'needs': 0, 'working': 0, 'ready': 1}, aps
+            assert aps['content-state']['summary'] == {'needs': 0, 'working': 0}, aps
+            assert 'projects' not in aps['content-state'], aps
             assert 'sound' not in aps['alert'] and aps['stale-date'] > time.time(), aps
             status_key = aps['attributes']['key']
             log.flush()
@@ -262,13 +277,14 @@ def main():
             assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
             state = body['aps']['content-state']
             assert body['aps']['event'] == 'update', body
-            assert state['summary'] == {'needs': 0, 'working': 4, 'ready': 29}, state
-            assert state['summary'] == lanes(worker.overview()), (state, lanes(worker.overview()))
-            # The most recently active working agent, muted or not; the machine agent
-            # started first in the overview's order only if it is the newest.
-            assert state['title'] == worker.overview()['running'][0]['title'], state
-            assert state['subtitle'] == '4 agents working', state
-            print('PASS work, muted members included, updates the status with the Overview\'s counts at priority 5')
+            counts, rows = lanes(worker.overview())
+            assert state['summary'] == {'needs': 0, 'working': 4} == counts, (state, counts)
+            # A row per busy project, with the app's project colour: the muted team, then the machine agent's.
+            assert state['projects'] == rows == [{'name': 'team', 'color': 5, 'needs': 0, 'working': 3},
+                                                 {'name': 'groceries', 'needs': 0, 'working': 1}], state
+            assert 'subtitle' not in state and 'more' not in state, state
+            print('PASS work, muted members included, updates the status with the Overview\'s counts '
+                  'and a row per project at priority 5')
 
             # A muted member asks: at once, at priority 10, counted as needing the owner.
             seen = len(apns.live())
@@ -280,9 +296,11 @@ def main():
             assert time.monotonic() - changed <= 8, 'a new question waited for the gap'
             state = body['aps']['content-state']
             assert headers['apns-priority'] == '10', headers
-            assert state['summary'] == {'needs': 1, 'working': 3, 'ready': 29}, state
-            assert state['summary'] == lanes(worker.overview()), state
-            assert state['title'] == 'member b' and state['status']['text'] == 'Question', state
+            counts, rows = lanes(worker.overview())
+            assert state['summary'] == {'needs': 1, 'working': 3} == counts, (state, counts)
+            assert state['projects'] == rows and state['projects'][0] == {
+                'name': 'team', 'color': 5, 'needs': 1, 'working': 2}, state
+            assert state['subtitle'] == 'Question waiting', state
             print('PASS a muted member\'s question reaches the status at once, at priority 10')
 
             # Back to the machine agent alone, idle: the counts follow.
