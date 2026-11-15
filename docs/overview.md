@@ -15,14 +15,16 @@ you. Along the bottom, the strip shows the next scheduled runs and today's
 tasks. Below 100 columns, one lane shows at a time under tabs with their counts.
 
 Other plugins' pages sit beside the overview as tabs along the top. A page opens on
-its first card, else its first notice.
+its first card, else its first notice. A page without lanes, such as
+[Changes](changes.md), scrolls as one column: the arrows move through its rows and,
+in a diff, line by line. Esc goes back through the pages opened from others.
 
 | Key | Action |
 |---|---|
 | ↑/↓, j/k | The previous or next card in its lane, or what lies above or below |
 | ←/→, h/l | The card at the same place in the next lane that has cards; narrow, the next lane |
-| Home / End, PageUp / PageDown | The lane's first or last card / five cards on |
-| Enter | Open the agent's pane; an ended agent's history entry, to restore it; a notice's schedule or project, a button, or a strip part |
+| Home / End, PageUp / PageDown | The lane's first or last card / five cards on; on a page without lanes, its top or bottom / a screenful |
+| Enter | Open the agent's pane; an ended agent's history entry, to restore it; a notice's schedule or project, a button, or a strip part; fold or open a diff's file |
 | 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies |
 | / | Search the page; Enter keeps the search, Esc clears it |
 | f | The filters: Enter or Space picks an option, Ctrl+u clears them all |
@@ -30,11 +32,13 @@ its first card, else its first notice.
 | S / x / s | Stop it / close its terminal (an agent outside tmux has none) / schedule it, confirmed as in the tree |
 | R | Rename the agent; every app shows the name |
 | d | Mute or unmute the agent ([muted agents](notifications.md) show `nf-fa-bell_slash`, fallback ⊘) |
-| a, Menu, Shift+F10 | The card's actions menu, each item with its key if it has one: Interrupt (only while it runs), Open, Message, Rename, Schedule, Project color, Mute or unmute, Stop, Close, then the plugin's own, such as Show team |
+| a, Menu, Shift+F10 | The card's actions menu, each item with its key if it has one: Interrupt (only while it runs), Open, Message, Rename, Schedule, Project color, Mute or unmute, Stop, Close, then the plugins' chat menu items, such as Changes, then the page's own, such as Show team |
+| ←/→ on a diff's file, ] / [ | Fold it / open it; the next / previous file |
+| m, M | Mark the selected diff line or file for its agent (on a line, move to take more, then m again for the note) / send the marks with a message ([Changes](changes.md)) |
 | c | Choose the card's project colour: arrows move between the 12, Enter applies it everywhere, Esc keeps the old one |
 | Tab / Shift+Tab | The next / previous plugin page |
 | ? | The overview's keys |
-| Esc, q, w | Clear the search, then back, or close the popup |
+| Esc, q, w | Clear the search, then back to the page this one opened from, or close the popup |
 
 A question with one pick and no more steps, or an approval, shows its answers on
 its card when selected; anything else opens in its pane. With the mouse, click to

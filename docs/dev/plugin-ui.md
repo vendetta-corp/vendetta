@@ -164,9 +164,11 @@ detail when nothing is open; `chat_menu` in a chat's row and header menus. iOS d
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the
 overview's entry, matched to the chooser's handles by process. It draws `lanes` as
-columns from 100 columns, else one under tabs; Advanced mode's `nav` entries as tabs;
-and skips `usage`, `chat_menu`, animation, and the `chat`, `terminal`, and `settings`
-routes.
+columns from 100 columns, else one under tabs, and a page without lanes as one
+scrolling column; Advanced mode's `nav` entries as tabs; `chat_menu` in an agent card's
+actions, with its `conversation_key`. `chat` and `terminal` open the agent bound to the
+topic (asking the plugins that serve `bound_topics`) in its pane; `settings` and `url`
+say where to go, since a terminal has neither. It skips `usage` and animation.
 
 ## Providers
 
@@ -178,5 +180,5 @@ Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui` and
 `plugin_calls` tests, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
 `python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
-renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py`; for iOS's, `ios/scripts/kit-test.sh`
+renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`
 and `ios/scripts/linux-check.sh --isim`.

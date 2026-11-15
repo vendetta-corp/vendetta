@@ -1005,7 +1005,13 @@ impl View {
                 Style::default().fg(FG),
             ));
         }
-        spans.extend(parts);
+        // Its parts a space apart, as the apps set them apart.
+        for (index, part) in parts.into_iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(part);
+        }
         if let Some((name, _)) = look.project(&node["project"]) {
             spans.push(Span::styled(
                 format!(" · {name}"),
