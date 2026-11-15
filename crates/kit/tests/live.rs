@@ -62,3 +62,26 @@ fn content_keys_are_single_words() {
         .iter()
         .for_each(|case| walk(&case["content"]));
 }
+
+#[test]
+fn usage_is_each_providers_tightest_window_as_listed() {
+    for case in fixture()["usage"].as_array().unwrap() {
+        let limits: Vec<live::Limit> = serde_json::from_value(case["limits"].clone()).unwrap();
+        let usage = live::usage(case["provider"].as_str().unwrap(), &limits);
+        assert_eq!(
+            serde_json::to_value(usage).unwrap(),
+            case["usage"],
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn usage_bands_turn_at_twenty_and_ten() {
+    let bands: Vec<u8> = [100, 20, 19, 10, 9, 0]
+        .into_iter()
+        .map(live::usage_band)
+        .collect();
+    assert_eq!(bands, [0, 0, 1, 1, 2, 2]);
+}

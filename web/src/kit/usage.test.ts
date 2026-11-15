@@ -172,3 +172,22 @@ describe("usage parsing", () => {
     expect(parseAgentInfo(null)).toBeUndefined();
   });
 });
+
+const live = import.meta.glob("../../../fixtures/kit/live.json", { eager: true, import: "default" });
+
+describe("the status Live Activity's usage", () => {
+  // The lock screen reads what the Overview's strip shows: its window labels
+  // and its rounded percent, the rest left.
+  it("labels and rounds each listed window as the strip does", () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const cases = (live["../../../fixtures/kit/live.json"] as any).usage as any[];
+    expect(cases.length).toBeGreaterThan(0);
+    for (const c of cases) {
+      if (!c.usage) continue;
+      const info = parseAgentInfo({ provider: c.provider.toLowerCase(), limits: c.limits });
+      const shown = info!.limits.filter((l) => shortLimit(l) === c.usage.window && 100 - Math.round(l.usedPercent) === c.usage.left);
+      expect(shown.length, c.name).toBeGreaterThan(0);
+      expect(providerName(info!.provider), c.name).toBe(c.usage.name);
+    }
+  });
+});
