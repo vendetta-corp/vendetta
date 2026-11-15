@@ -498,6 +498,7 @@ impl Chat {
             | "people_result"
             | "projects_result"
             | "shares_result"
+            | "notes_result"
             | "jobs_result"
             | "claude_login_result"
             | "media_result"
