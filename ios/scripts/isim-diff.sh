@@ -36,13 +36,10 @@ check() {
 not() { ! "$@"; }
 
 change=muxscope://page/diff/change-c7f3a
-# The segmented control's three options, as isim lays them out on an iPhone 17 Pro.
-seg_y=${SEG_Y:-250}
-commits_x=201
-work_x=324
-
-# The first row, by its place: isim gives the first control the page's identifier.
-run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; tap 200 259; wait 4; dump views $out/list-open.txt; quit"
+# Nothing is touched by its place on the screen: a control by its identifier (the views'
+# segments by the markers over them), the first row by its title, as isim gives the first
+# control the page's identifier.
+run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; taptext Backoff for the link; wait 4; dump views $out/list-open.txt; quit"
 check has list plugin-page-diff-changes
 check has list ui-row-row:b21e0
 check says list "Backoff for the link"
@@ -60,7 +57,7 @@ check says picker-open "Revision 1"
 check has picker-r2 plugin-page-diff-change-c7f3a-r2
 check says picker-r2 "r3 is newer"
 
-run branch "wait 6; openurl $change; wait 5; dump views $out/branch.txt; shot $out/branch.png; tap $commits_x $seg_y; wait 4; dump views $out/commits.txt; shot $out/commits.png; tapid ui-row-commit:3b9c2f71a0d4; wait 9; dump views $out/commit.txt; shot $out/commit.png; quit"
+run branch "wait 6; openurl $change; wait 5; dump views $out/branch.txt; shot $out/branch.png; tapid ui-segment-1; wait 4; dump views $out/commits.txt; shot $out/commits.png; tapid ui-row-commit:3b9c2f71a0d4; wait 9; dump views $out/commit.txt; shot $out/commit.png; quit"
 check has branch diff-views
 check has branch diff-file-f:0
 check has branch diff-line-h:0:0-0
@@ -78,7 +75,7 @@ check not has commit diff-file-f:1
 # A commit is its own screen over Commits: the navigation's back, no button back.
 check not says commit "Back to commits"
 
-run work "wait 6; openurl $change; wait 5; tap $work_x $seg_y; wait 5; dump views $out/work.txt; shot $out/work.png; quit"
+run work "wait 6; openurl $change; wait 5; tapid ui-segment-2; wait 5; dump views $out/work.txt; shot $out/work.png; quit"
 check has work plugin-page-diff-work-c7f3a
 check says work "Not committed yet"
 check has work diff-file-f:0
