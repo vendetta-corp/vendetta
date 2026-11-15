@@ -621,14 +621,14 @@ def stop_agent(agents, client, seen, chat, pid):
              and chat in (f.get('message', {}).get('topic'), *(m.get('topic') for m in f.get('messages', [])))]
     assert not added, f'the stop added chat messages: {added}'
     print('PASS stop ends the exact agent and its chat turns exited without a message')
-    # The overview lists it among the agents that ended today.
+    # History lists it as ended.
     def ended():
-        reply = agents('overview')
+        reply = agents('history')
         assert reply['ok'], reply
-        return [a for a in reply['value']['ended'] if a.get('topic') == chat]
-    shown = wait_for(lambda: ended() or None, 'the overview did not list the ended agent')
-    assert len(shown) == 1 and shown[0]['state'] == 'exited', shown
-    print('PASS the overview lists the stopped agent among those that ended')
+        return [e for e in reply['value']['entries'] if e.get('topic') == chat and e.get('state') == 'exited']
+    shown = wait_for(lambda: ended() or None, 'history did not list the ended agent')
+    assert len(shown) == 1, shown
+    print('PASS history lists the stopped agent as ended')
 
 
 def owner_media(client, port):
