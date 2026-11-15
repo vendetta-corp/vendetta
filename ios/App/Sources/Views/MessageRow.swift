@@ -213,7 +213,7 @@ struct DeliveryMark: View {
     @ViewBuilder private var local: some View {
         switch message.delivery {
         case .sending:
-            Image(systemName: "clock").accessibilityLabel("Sending")
+            Image(systemName: "clock").accessibilityLabel("Sending").accessibilityIdentifier("delivery-sending")
         case .queued:
             Image(systemName: "checkmark").accessibilityLabel("Sent")
         case .delivered:
