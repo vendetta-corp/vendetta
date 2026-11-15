@@ -24,6 +24,8 @@ const FIRST_FILES: usize = 40;
 const MOST: usize = 1800 * 1024;
 /// Commits a list shows at a time.
 const COMMITS: usize = 200;
+/// Files a view shows at a time.
+const FILES: usize = 300;
 
 /// What a built page holds, to read the owner's marks on it back.
 #[derive(Default)]
@@ -118,6 +120,31 @@ impl Plugin {
         )
     }
 
+    /// The first files a view shows, more as the owner asks; how many it leaves out.
+    fn shown_files(&self, page: &str, mut files: Vec<Listed>) -> (Vec<Listed>, usize) {
+        let limit = self
+            .more
+            .get(&format!("{page}\nfiles"))
+            .copied()
+            .unwrap_or(FILES);
+        let hidden = files.len().saturating_sub(limit);
+        files.truncate(limit);
+        (files, hidden)
+    }
+
+    /// The "more files" button, when files are left out.
+    fn more_files(hidden: usize) -> Vec<(String, Value)> {
+        if hidden == 0 {
+            return Vec::new();
+        }
+        vec![(
+            "more-files".to_owned(),
+            json!({"kind": "button", "style": "secondary",
+            "label": format!("Show {} more of {hidden} files", FILES.min(hidden)),
+            "on": {"action": "more", "args": {"files": true}}}),
+        )]
+    }
+
     /// Which files a page puts its hunks on: the first few while within the
     /// first screen's budget, and those the owner opened while within the page's.
     fn choose(&self, page: &str, files: &[Listed]) -> Vec<(bool, Option<&'static str>)> {
@@ -145,7 +172,8 @@ impl Plugin {
                 let inline = if file.binary || file.skipped {
                     false
                 } else if opened {
-                    spent + cost <= MOST
+                    // Opened, it always comes, up to what the page holds.
+                    true
                 } else {
                     reason.is_none() && shown < FIRST_FILES && spent + cost <= FIRST
                 };
@@ -167,17 +195,31 @@ impl Plugin {
         item: &dyn Fn(&str) -> String,
         index: &mut PageIndex,
     ) -> Vec<ViewFile> {
+        let mut room = MOST;
         files
             .iter()
             .zip(chosen)
             .map(|(file, (inline, reason))| {
-                let parts = if *inline {
+                let mut parts = if *inline {
                     patch(&file.path)
                         .map(|patch| views::hunk_parts(&file.path, &patch, &item(&file.path)))
                         .unwrap_or_default()
                 } else {
                     Vec::new()
                 };
+                // The page holds at most so much: past it, the file says so.
+                let mut cut = false;
+                let mut kept = 0;
+                for part in &parts {
+                    let size = serde_json::to_string(&part.node).map_or(0, |t| t.len());
+                    if size > room {
+                        cut = true;
+                        break;
+                    }
+                    room -= size;
+                    kept += 1;
+                }
+                parts.truncate(kept);
                 index
                     .files
                     .insert(views::file_key(&file.path), file.path.clone());
@@ -194,6 +236,7 @@ impl Plugin {
                     lazy: !inline,
                     bare: file.binary || file.skipped,
                     parts,
+                    cut,
                 }
             })
             .collect()
@@ -297,6 +340,7 @@ impl Plugin {
                 skipped: false,
             })
             .collect();
+        let (files, hidden) = self.shown_files(page, files);
         let chosen = self.choose(page, &files);
         let paths: Vec<&str> = files
             .iter()
@@ -308,7 +352,8 @@ impl Plugin {
         let set = self
             .cache
             .load(mirror, &revision.merge_base, &revision.tip, &paths)?;
-        let item = |path: &str| format!("change {} r{} · {path}", change.id, revision.n);
+        // No revision in it: the same hunk keeps its node across revisions.
+        let item = |path: &str| format!("change {} · {path}", change.id);
         let mut index = PageIndex {
             rev: revision.n,
             ..PageIndex::default()
@@ -382,7 +427,7 @@ impl Plugin {
                 tree,
                 files: &view_files,
                 threads: &threads,
-                after: Vec::new(),
+                after: Self::more_files(hidden),
                 extra,
                 chat_key: &change.owner,
             },
@@ -507,6 +552,7 @@ impl Plugin {
                 skipped: false,
             })
             .collect();
+        let (files, hidden) = self.shown_files(page, files);
         let chosen = self.choose(page, &files);
         let paths: Vec<&str> = files
             .iter()
@@ -577,7 +623,7 @@ impl Plugin {
                 tree,
                 files: &view_files,
                 threads: &threads,
-                after: Vec::new(),
+                after: Self::more_files(hidden),
                 extra: Vec::new(),
                 chat_key: &change.owner,
             },
@@ -666,6 +712,7 @@ impl Plugin {
                 skipped: f.skipped,
             })
             .collect();
+        let (files, hidden) = self.shown_files(page, files);
         let chosen = self.choose(page, &files);
         let item = |path: &str| format!("change {} uncommitted · {path}", change.id);
         let mut index = PageIndex {
@@ -728,7 +775,7 @@ impl Plugin {
                 tree,
                 files: &view_files,
                 threads: &threads,
-                after: Vec::new(),
+                after: Self::more_files(hidden),
                 extra: Vec::new(),
                 chat_key: &change.owner,
             },
@@ -880,7 +927,9 @@ impl Plugin {
     /// The owner opened a file whose hunks were not on the page, or asked for
     /// more commits: the page is built again, and only what is new travels.
     pub(crate) fn load(&mut self, page: &str, args: &Value, more: bool) -> Result<()> {
-        if more {
+        if more && args["files"] == true {
+            *self.more.entry(format!("{page}\nfiles")).or_insert(FILES) += FILES;
+        } else if more {
             *self.more.entry(page.to_owned()).or_insert(COMMITS) += COMMITS;
         } else {
             let file = args["file"].as_str().context("Name the file")?;

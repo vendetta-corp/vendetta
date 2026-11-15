@@ -101,6 +101,7 @@ pub fn page_of(page: &str) -> Option<(String, Shows)> {
     }
     let rest = page
         .strip_prefix("change-")
+        .or_else(|| page.strip_prefix("commits-"))
         .or_else(|| page.strip_prefix("file-"))?;
     let mut parts = rest.split('-');
     let id = parts.next()?.to_owned();
@@ -228,6 +229,10 @@ mod tests {
             Some(("ab".into(), Shows::Commit("0123456789ab".into())))
         );
         assert_eq!(page_of("work-ab"), Some(("ab".into(), Shows::Work)));
+        assert_eq!(
+            page_of("commits-ab-r3"),
+            Some(("ab".into(), Shows::Revision(Some(3))))
+        );
         assert_eq!(page_change("other"), None);
         assert!(parse("no block").is_empty());
     }

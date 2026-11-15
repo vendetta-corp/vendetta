@@ -174,6 +174,31 @@ def measure(control, plugin, repo, base, name, idle):
         numbers['first_hunk_ms'] = numbers['change_cold_ms'] if any(
             n.get('kind') == 'diff_hunk' for n in page['nodes'].values()) else None
         attempt(numbers, 'change_warm', lambda: control.call('ui_page', {'plugin': 'diff', 'page': page_id}))
+    if page:
+        # Opening a file whose hunks are not on the page: only its nodes travel.
+        lazy = next((key for key, node in page['nodes'].items() if node.get('lazy')), None)
+        if lazy:
+            def load():
+                control.call('ui_call', {'plugin': 'diff', 'page': page_id, 'node': lazy, 'item': 0}, timeout=60)
+                return wait_for(lambda: (lambda got: got.get('patches') and got)(
+                    control.call('ui_page', {'plugin': 'diff', 'page': page_id, 'since': page['rev']})), 'the load', timeout=60)
+            loaded = attempt(numbers, 'load_file', load)
+            if loaded:
+                numbers['load_file_nodes'] = sum(len(p['set']) for p in loaded['patches'])
+                page = control.call('ui_page', {'plugin': 'diff', 'page': page_id})
+        # The biggest file, such as a lockfile: it comes up to what a page holds.
+        big = max(((key, node) for key, node in page['nodes'].items() if node.get('lazy')),
+                  key=lambda item: item[1].get('add', 0) + item[1].get('del', 0), default=None)
+        if big:
+            def load_big():
+                control.call('ui_call', {'plugin': 'diff', 'page': page_id, 'node': big[0], 'item': 0}, timeout=60)
+                return wait_for(lambda: (lambda got: got.get('patches') and got)(
+                    control.call('ui_page', {'plugin': 'diff', 'page': page_id, 'since': page['rev']})), 'the big load', timeout=60)
+            loaded = attempt(numbers, 'load_big', load_big)
+            if loaded:
+                numbers['load_big_nodes'] = sum(len(p['set']) for p in loaded['patches'])
+                numbers['load_big_lines'] = big[1].get('add', 0) + big[1].get('del', 0)
+                page = control.call('ui_page', {'plugin': 'diff', 'page': page_id})
     commits = attempt(numbers, 'commits', lambda: control.call('ui_page', {'plugin': 'diff', 'page': f'commits-{change}'}, timeout=60))
     if commits:
         first = next((n['on']['page'] for n in commits['nodes'].values()
@@ -257,6 +282,10 @@ def main():
             print((root / 'worker.log').read_text()[-3000:], file=sys.stderr)
             raise
         finally:
+            log.flush()
+            for line in (root / 'worker.log').read_text().splitlines():
+                if 'muxscope-diff:' in line:
+                    print(line[:300], file=sys.stderr)
             subprocess.run(command + ['stop'], env=env, capture_output=True, timeout=30)
             try:
                 worker.wait(timeout=30)
