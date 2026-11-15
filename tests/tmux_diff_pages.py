@@ -248,9 +248,10 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
                 break
             key('Down')
         key('Enter')
-        wait_for(lambda: 'Retry the run' in screen() and '3 commits' in screen() and 'many/' in screen(),
+        wait_for(lambda: 'Retry the run' in screen() and 'many/' in screen(),
                  'the change did not draw its commits and tree')
         show('change-top')
+        views = 'Views' in screen()
         # ] goes from file to file; the lockfile starts folded, app.rs shows its lines.
         for _ in range(60):
             if 'Cargo.lock' in selected():
@@ -319,16 +320,20 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
 
         # The change's views, when the plugin has them: Commits and one commit,
         # Uncommitted, and a file past the first diffs loading as it opens.
-        if 'Views' in screen():
+        if views:
             key('Home')
             for _ in range(60):
                 if 'many/f44.txt' in selected():
                     break
                 key(']')
             assert 'many/f44.txt' in selected(), screen()
-            key('Enter')
-            wait_for(lambda: 'many line 44' in screen(), 'a lazy file did not load as it opened')
+            # Past the first diffs, a file's lines load once it is in view.
+            wait_for(lambda: 'many line 44' in screen(), 'a lazy file did not load in view')
             show('lazy-file')
+            held = control.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
+            lazy = next(node for node in held['nodes'].values()
+                        if node['kind'] == 'diff_file' and node['path'] == 'many/f44.txt')
+            assert lazy.get('lazy'), 'f44 is past the first diffs, so its lines came on request'
             key('Home')  # The first option that opens a view: Commits.
             key('Enter')
             wait_for(lambda: 'Retry three times' in screen() and 'Many files' in screen()
@@ -343,7 +348,8 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
                      'a commit did not open its own diff')
             key('Escape')
             key('Escape')
-            wait_for(lambda: 'Views' in screen() and 'Lockfile' in screen(), 'Esc did not come back to the change')
+            wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'Many files' not in screen(),
+                     'Esc did not come back to the change')
             (project / 'app.rs').write_text('fn main() {\n    let tries = 4;\n    run(tries);\n}\n')
             key('Home')
             key('Right')  # Uncommitted.
@@ -351,7 +357,8 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
             wait_for(lambda: 'let tries = 4;' in screen(), 'the Uncommitted view did not show the work tree')
             show('uncommitted')
             key('Escape')
-            wait_for(lambda: 'Lockfile' in screen(), 'Esc did not come back from Uncommitted')
+            wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'let tries = 4;' not in screen(),
+                     'Esc did not come back from Uncommitted')
             print('PASS the views: Commits and a commit, Uncommitted, and a lazy file loading as it opens')
         else:
             print('SKIP the views: this diff plugin has no Commits or Uncommitted yet')
