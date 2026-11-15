@@ -4,7 +4,8 @@ import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
-import { photoLink } from "../kit/mentions";
+import { noteForMe, noteHeading, photoLink } from "../kit/mentions";
+import type { Note } from "../kit/wire";
 import { type ViewerItem, openMedia } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
@@ -478,6 +479,26 @@ function copyLinks(urls: string[]): MenuItem[] {
   return [];
 }
 
+/**
+ * A note between the people of a shared chat: headed by who wrote it to whom, its text
+ * as an owner's, and its time; never the owner's band, delivery, or a reply's card.
+ */
+function NoteCard({ message, note, gallery, onLink, highlighted }: { message: Message; note: Note; gallery: ViewerItem[]; onLink: LinkHandler; highlighted?: boolean }) {
+  const heading = noteHeading(note);
+  return (
+    <div className={cx("bubble bubble--note", noteForMe(note) && "is-for-me", highlighted && "is-found")} role="group" aria-label={`Note, ${heading}`}>
+      <span className="note__head">
+        <UsersRound size={12} aria-hidden />
+        <span className="note__heading">{heading}</span>
+        <time className="note__time" dateTime={new Date(message.ts).toISOString()}>
+          {formatTime(new Date(message.ts))}
+        </time>
+      </span>
+      <MessageContent message={message} active={false} collapsed={false} gallery={gallery} onLink={onLink} />
+    </div>
+  );
+}
+
 export const MessageRow = memo(function MessageRow({
   message,
   target,
@@ -488,7 +509,7 @@ export const MessageRow = memo(function MessageRow({
   gallery,
   highlighted,
   referenced,
-  onReply,
+  onReply: replyTo,
   onRead,
   onJump,
   preview,
@@ -512,6 +533,9 @@ export const MessageRow = memo(function MessageRow({
   place?: GroupPlace;
 }) {
   const collapsed = useApp((s) => s.collapsed.includes(message.id));
+  // A note is between people: nothing in it answers the agent.
+  const note = message.note;
+  const onReply = note ? undefined : replyTo;
   const speaking = useApp((s) => s.speaker.current?.id === message.id);
   const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
   const paused = useApp((s) => s.speaker.paused);
@@ -570,7 +594,7 @@ export const MessageRow = memo(function MessageRow({
   };
 
   const items: MenuItem[] = [
-    { label: "Reply", icon: <CornerUpLeft size={15} />, onSelect: () => onReply?.(message), disabled: !onReply },
+    ...(note ? [] : [{ label: "Reply", icon: <CornerUpLeft size={15} />, onSelect: () => onReply?.(message), disabled: !onReply }]),
     ...(canListen ? [{ label: "Listen", icon: <Volume2 size={15} />, onSelect: listen }] : []),
     ...(message.text
       ? [
@@ -594,7 +618,8 @@ export const MessageRow = memo(function MessageRow({
   ];
 
   let bubble = null;
-  if (origin) bubble = <OriginCard message={message} origin={origin} onLink={onLink} gallery={gallery} highlighted={highlighted} preview={preview} />;
+  if (note) bubble = <NoteCard message={message} note={note} gallery={gallery} onLink={onLink} highlighted={highlighted} />;
+  else if (origin) bubble = <OriginCard message={message} origin={origin} onLink={onLink} gallery={gallery} highlighted={highlighted} preview={preview} />;
   else if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
   else if (message.timer && !owner) bubble = <TimerCard message={message} timer={message.timer} highlighted={highlighted} />;
   else if (message.alert && !owner) bubble = <AlertBubble message={message} sound={message.alert} onLink={onLink} highlighted={highlighted} />;
@@ -614,7 +639,7 @@ export const MessageRow = memo(function MessageRow({
   return (
     <div
       ref={rowRef}
-      className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
+      className={cx("message", note ? "message--note" : origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
       data-message={message.id}
       onPointerDown={(event) => {
         // A press held on a touch screen opens the menu, as a long press does on iOS: Safari sends no contextmenu for one.
@@ -643,7 +668,7 @@ export const MessageRow = memo(function MessageRow({
           </button>
         )}
         {/* A prompt that did not get through says so even within a run. */}
-        {(lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed" || message.delivery === "rejected"))) && (
+        {!note && (lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed" || message.delivery === "rejected"))) && (
           <div className="message__meta">
             {message.history && <History size={12} aria-label="From the transcript" />}
             {message.edited !== undefined && message.format !== "progress" && !message.timer && <span>edited</span>}

@@ -13,6 +13,7 @@ const READS: Record<string, readonly string[]> = {
   shares: ["list"],
   projects: ["list"],
   jobs: ["list"],
+  notes: ["people"],
   page: ["open", "load"],
   claude_login: [""],
 };

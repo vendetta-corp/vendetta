@@ -3,10 +3,11 @@
 // how to find each one the text still names.
 import * as kit from "./rust";
 import type { PersonalTask } from "./tasks";
+import type { Note, NotePerson } from "./wire";
 
 export interface Mention {
-  kind: "agent" | "task" | "photo";
-  /** The chat topic, the task ID, or a photo's place among the message's attachments, from 1. */
+  kind: "agent" | "task" | "photo" | "person";
+  /** The chat topic, the task ID, a photo's place among the message's attachments, from 1, or a person's name. */
   id: string;
   name: string;
   /** Short qualifiers for the picker: project and provider, or the project. */
@@ -96,3 +97,29 @@ export function photoLink(href: string): number | undefined {
   const match = /^muxscope:\/\/photo\/([1-9]\d*)$/.exec(href);
   return match ? Number(match[1]) : undefined;
 }
+
+// MARK: Notes between people
+
+/** Another person of a shared chat, for the @ picker: named by their display name. */
+export function personMention(person: NotePerson): Mention {
+  return { kind: "person", id: person.name, name: person.display_name, details: [] };
+}
+
+/** What the composer says while the message names a person of the chat. */
+export function noteWarning(): string {
+  return kit.noteWarning();
+}
+
+/** The people of the chat the text names with `@DisplayName`, longest name first, each once. */
+export function peopleNamed<P extends { display_name: string }>(text: string, people: readonly P[]): P[] {
+  if (!people.length || !text.includes("@")) return [];
+  return [...kit.notePeopleNamed(text, people.map((p) => p.display_name))].map((i) => people[i]);
+}
+
+/** A note's heading: "Ana to you", "You to Bob and Cara". */
+export function noteHeading(note: Note): string {
+  return kit.noteHeading(JSON.stringify(note));
+}
+
+/** The note names this person among its mentions. */
+export const noteForMe = (note: Note): boolean => note.mentions.some((m) => m.me);

@@ -7,7 +7,7 @@ import { taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
 import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, shownEntry, stillResuming, withLaunches } from "./support";
-import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
+import { agentMention, insertMention, mentionMatches, mentionRefs, noteForMe, noteHeading, noteWarning, peopleNamed, personMention, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
@@ -581,6 +581,29 @@ describe("projects and mentions", () => {
       { kind: "task", id: "task_1" },
     ]);
     expect(mentionRefs("ask nobody", [agent])).toEqual([]);
+  });
+
+  it("names a shared chat's people and heads their notes as the kit words them", () => {
+    const people = [
+      { name: "bob", display_name: "Bob" },
+      { name: "bobray", display_name: "Bob Ray" },
+      { name: "ana", display_name: "Ana" },
+    ];
+    const ana = personMention(people[2]);
+    expect(ana).toEqual({ kind: "person", id: "ana", name: "Ana", details: [] });
+    expect(insertMention(ana, "@a")).toBe("@Ana ");
+    // The longer name wins where both start; each person once, in the list's order.
+    expect(peopleNamed("@Bob Ray and @Ana, again @Ana", people).map((p) => p.name)).toEqual(["bobray", "ana"]);
+    expect(peopleNamed("@Bob, see this", people).map((p) => p.name)).toEqual(["bob"]);
+    expect(peopleNamed("mail ana@Anaheim", people)).toEqual([]);
+    expect(peopleNamed("@Ana", [])).toEqual([]);
+    expect(noteWarning()).toBe("Only people see this; the agent won't.");
+    const toMe = { by: { name: "ana", display_name: "Ana" }, mentions: [{ name: "georgi", display_name: "Georgi", me: true }] };
+    expect(noteHeading(toMe)).toBe("Ana to you");
+    expect(noteForMe(toMe)).toBe(true);
+    const mine = { by: { name: "georgi", display_name: "Georgi", me: true }, mentions: [{ name: "bob", display_name: "Bob" }, { name: "cara", display_name: "Cara" }] };
+    expect(noteHeading(mine)).toBe("You to Bob and Cara");
+    expect(noteForMe(mine)).toBe(false);
   });
 });
 

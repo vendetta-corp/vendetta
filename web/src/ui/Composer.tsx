@@ -1,11 +1,12 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, Film, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Maximize2, Mic, Minimize2, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, Film, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Maximize2, Mic, Minimize2, Paperclip, Plus, Square, Trash2, User, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { displayName, key as chatKey } from "../kit/chatState";
-import { type Mention, insertMention, mentionMatches, mentionRefs, photoMention, photoNumbers, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
+import { type Mention, insertMention, mentionMatches, mentionRefs, noteWarning, peopleNamed, personMention, photoMention, photoNumbers, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
+import type { NotePerson } from "../kit/wire";
 import { clock } from "../kit/time";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
@@ -231,8 +232,8 @@ export function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { r
   );
 }
 
-/** The message's own photos, then agents and tasks, matching the @ word being typed. */
-function MentionPicker({ term, attachments, active, setActive, pick }: { term: string; attachments: Outgoing[]; active: number; setActive: (i: number) => void; pick: (m: Mention) => void }) {
+/** A shared chat's other people, then the message's own photos, then agents and tasks, matching the @ word being typed. */
+function MentionPicker({ term, attachments, people, active, setActive, pick }: { term: string; attachments: Outgoing[]; people: NotePerson[]; active: number; setActive: (i: number) => void; pick: (m: Mention) => void }) {
   useApp((s) => s.state);
   useApp((s) => s.history);
   useApp((s) => s.tasks);
@@ -242,7 +243,7 @@ function MentionPicker({ term, attachments, active, setActive, pick }: { term: s
     if (!store.history) store.refreshHistory();
     if (!store.tasks && !store.tasksLoading && personalHub) store.refreshTasks();
   }, [personalHub]);
-  const matches = mentionMatchesFor(term, attachments);
+  const matches = mentionMatchesFor(term, attachments, people);
   const urls = usePhotoUrls(attachments);
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -271,7 +272,9 @@ function MentionPicker({ term, attachments, active, setActive, pick }: { term: s
           onPointerEnter={() => setActive(i)}
           onClick={() => pick(m)}
         >
-          {m.kind === "photo" ? (
+          {m.kind === "person" ? (
+            <User size={16} className="mention__icon" aria-hidden />
+          ) : m.kind === "photo" ? (
             urls[Number(m.id) - 1] ? <img src={urls[Number(m.id) - 1]} alt="" className="mention__thumb" /> : <span className="mention__thumb" aria-hidden />
           ) : m.kind === "agent" ? (
             <CircleUser size={16} className="mention__icon" aria-hidden />
@@ -279,6 +282,7 @@ function MentionPicker({ term, attachments, active, setActive, pick }: { term: s
             <ListChecks size={16} className="mention__icon" aria-hidden />
           )}
           <span className="mention__name">{m.name}</span>
+          {m.kind === "person" && <span className="mention__detail">Person</span>}
           {m.details.map((d) => (
             <span key={d} className="mention__detail">
               {d}
@@ -296,10 +300,10 @@ function current(mentioned: Mention[]): Mention[] {
   return mentioned.map((m) => fresh.find((f) => f.kind === m.kind && f.id === m.id && f.name === m.name) ?? m);
 }
 
-/** The message's photos first, by their place among its attachments, then agents and tasks. */
-function mentionMatchesFor(term: string, attachments: Outgoing[]): Mention[] {
-  const photos = photoNumbers(attachments).map(photoMention);
-  return [...photos, ...store.mentions()].filter((m) => mentionMatches(m, term)).slice(0, 30 + photos.length);
+/** A shared chat's people first, then the message's photos, by their place among its attachments, then agents and tasks. */
+function mentionMatchesFor(term: string, attachments: Outgoing[], people: NotePerson[]): Mention[] {
+  const first = [...people.map(personMention), ...photoNumbers(attachments).map(photoMention)];
+  return [...first, ...store.mentions()].filter((m) => mentionMatches(m, term)).slice(0, 30 + first.length);
 }
 
 /** How long a recording may go on, once a minute or less is left: it is sent when this runs out. */
@@ -483,8 +487,9 @@ export function Composer({
     while (same < before.length && same < head.length && before[same] === head[same]) same++;
     field.current?.replaceBefore(before.length - same, head.slice(same));
     // A photo shows as a chip; its reference comes from the text when it goes.
+    // A person makes the message a note, from the text alone.
     if (mention.kind === "photo") field.current?.redraw();
-    else setMentioned((m) => [...m, mention]);
+    else if (mention.kind !== "person") setMentioned((m) => [...m, mention]);
   };
 
   // The agent's slash commands while a command name is typed; not in replies, which refuse them.
@@ -609,15 +614,61 @@ export function Composer({
     void recorder.finish().then((note) => note && sendNote(note));
   }, [limit, recorder, sendNote]);
 
+  // A shared chat's other people, asked once the draft has an @ in it, once each time the chat opens.
+  const sharedChat = useApp((s) => {
+    const info = topic ? s.state.topics[topic] : undefined;
+    return !!info && (!!info.shared || !!info.shares?.length);
+  });
+  const [people, setPeople] = useState<NotePerson[]>([]);
+  const peopleAsked = useRef<string>(undefined);
+  const openTopic = useRef(topic);
+  openTopic.current = topic;
+  useEffect(() => {
+    peopleAsked.current = undefined;
+    setPeople([]);
+  }, [topic]);
+  const wantsPeople = sharedChat && !!topic && text.includes("@");
+  // A reply lost with its connection is asked for again once the link is back.
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    if (!wantsPeople || !online || !topic || peopleAsked.current === topic) return;
+    peopleAsked.current = topic;
+    void store.notePeople(topic).then((list) => {
+      if (peopleAsked.current !== topic) return;
+      if (list) setPeople(list);
+      else peopleAsked.current = undefined;
+    });
+  }, [wantsPeople, online, topic]);
+  // Naming any of them makes the message a note for the people of the chat, never the agent.
+  const named = sharedChat ? peopleNamed(text, people) : [];
+  const noting = named.length > 0;
+  /** What keeps the message from going as a note: it takes no attachments and is no reply. */
+  const noteHeld = !noting ? undefined : attachments.length && replyTo ? "Remove the attachments and the reply to send it as a note." : attachments.length ? "Remove the attachments to send it as a note." : replyTo ? "Cancel the reply to send it as a note." : undefined;
+  const [writingNote, setWritingNote] = useState(false);
+  const writeNote = async () => {
+    const typed = text.trim();
+    if (!topic || !typed || noteHeld || writingNote) return;
+    setWritingNote(true);
+    const sent = await store.addNote(topic, typed, named.map((p) => p.name));
+    setWritingNote(false);
+    if (!sent) return;
+    // The note arrives as a message; its draft goes, in whichever chat is open now.
+    if (openTopic.current === topic) {
+      setText("");
+      setExpanded(false);
+    } else store.setDraft("", topic);
+  };
+
   const canSend = !!text.trim() || attachments.length > 0;
   // One message for after this turn, never a mode: only while the turn runs, and only text.
   // Simple mode has no queue: Send sends, which agents take mid-turn too.
   const simple = useApp((s) => s.simple);
-  const queues = running && !simple && !!topic && !attachments.length && !!text.trim();
+  const queues = running && !simple && !!topic && !attachments.length && !!text.trim() && !noting;
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const stops = running && !!topic && !recording && !canSend;
 
   const send = () => {
+    if (noting) return void writeNote();
     if (!canSend) return;
     store.send(text, topic, replyTo?.id, attachments, [...mentionRefs(text, current(mentioned)), ...photoRefs(text, attachments)]);
     setText("");
@@ -652,7 +703,7 @@ export function Composer({
           <Button variant="ghost" size="sm" label="Cancel reply" icon={<X size={15} />} onClick={() => setReplyTo(undefined)} />
         </div>
       )}
-      {term !== undefined && <MentionPicker term={term} attachments={attachments} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
+      {term !== undefined && <MentionPicker term={term} attachments={attachments} people={people} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
       {showsCommands && <CommandPicker matches={commandMatches} loading={!chatCommands || chatCommands.loading} active={highlighted} pick={pickCommand} />}
       {attachments.length > 0 && (
         <AttachmentTray
@@ -690,6 +741,15 @@ export function Composer({
             Voice
           </button>
         </div>
+      )}
+      {noting && !recording && (
+        <p className="composer__note" role="status">
+          <UsersRound size={14} aria-hidden />
+          <span>
+            {noteWarning()}
+            {noteHeld && <> {noteHeld}</>}
+          </span>
+        </p>
       )}
       <div className="composer__row">
         {recording ? (
@@ -740,7 +800,7 @@ export function Composer({
                   }
                 }
                 if (term !== undefined) {
-                  const count = mentionMatchesFor(term, attachments).length;
+                  const count = mentionMatchesFor(term, attachments, people).length;
                   if (event.key === "Escape") {
                     event.preventDefault();
                     setDismissed(text);
@@ -753,7 +813,7 @@ export function Composer({
                   }
                   if (count && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing))) {
                     event.preventDefault();
-                    pickMention(mentionMatchesFor(term, attachments)[Math.min(activeMention, count - 1)]);
+                    pickMention(mentionMatchesFor(term, attachments, people)[Math.min(activeMention, count - 1)]);
                     return;
                   }
                 }
@@ -766,7 +826,7 @@ export function Composer({
                 }
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  if ((event.ctrlKey || event.metaKey) && topic && !simple) enqueue();
+                  if ((event.ctrlKey || event.metaKey) && topic && !simple && !noting) enqueue();
                   else send();
                 }
                 if (event.key === "Escape" && expanded) {
@@ -826,8 +886,9 @@ export function Composer({
             type="button"
             className="send-button"
             onClick={send}
-            aria-label="Send"
-            title={topic && !simple && !attachments.length ? `Send (Enter). Queue for after the turn with ${mod}+Enter` : "Send (Enter)"}
+            disabled={noting && (!!noteHeld || writingNote)}
+            aria-label={noting ? "Send note" : "Send"}
+            title={noting ? (noteHeld ?? "Send to the people of this chat (Enter)") : topic && !simple && !attachments.length ? `Send (Enter). Queue for after the turn with ${mod}+Enter` : "Send (Enter)"}
           >
             <ArrowUp size={18} />
           </button>

@@ -4,6 +4,7 @@ import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
 import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
+import type { NotePerson } from "../../kit/wire";
 import type { AppStore, RequestOutcome } from "../store";
 
 export class SharingSlice {
@@ -153,6 +154,33 @@ export class SharingSlice {
     void this.refreshShares();
     return outcome;
   }
+
+  // MARK: Notes between people
+
+  /** Who else sees a shared chat, for its @ list: none when Muxscope refused, undefined when the reply was lost, to ask again. */
+  async notePeople(this: AppStore, topic: string): Promise<NotePerson[] | undefined> {
+    const outcome = await this.call("notes", "people", { topic }, 20);
+    if (outcome.kind === "uncertain") return undefined;
+    return outcome.kind === "done" ? parseNotePeople(obj(outcome.value).people) : [];
+  }
+
+  /** Writes a note to the chat's people; true once Muxscope took it. A refusal shows as other failed requests do. */
+  async addNote(this: AppStore, topic: string, text: string, mentions: string[]): Promise<boolean> {
+    const outcome = await this.call("notes", "add", { topic, text, mentions });
+    if (outcome.kind === "done") return true;
+    this.showToast(outcome.kind === "failed" ? outcome.message : `${outcome.message} It may or may not have been sent; look before sending it again.`, true);
+    return false;
+  }
+}
+
+/** A `notes people` reply's people; anything malformed is left out. */
+export function parseNotePeople(value: unknown): NotePerson[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): NotePerson[] => {
+    const name = str(obj(entry).name);
+    const display = str(obj(entry).display_name);
+    return name && display ? [{ name, display_name: display }] : [];
+  });
 }
 
 /** A started job's first state, until its `jobs` events arrive. */
