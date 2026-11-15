@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""The diff plugin's pages in the chooser, on an owned tmux server and worker
+with the real dashboard and diff plugins: a fixture agent in a fixture repo
+opens a change with `muxscope diff open`; the agent card's actions menu has
+the plugin's Changes item, which opens the agent's changes; the change draws
+as a document: its file tree, its files' unified lines with their numbers,
+and the lockfile folded until Enter opens it; a line marked with `m` and a
+note, sent with `M` and a message, reaches the agent as the apps' marks do;
+Esc goes back through the pages opened. Screens go to --shots when given.
+
+Usage, after cargo build --release --locked: tests/tmux_diff_pages.py [--shots DIR]
+"""
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+import owned_worker
+
+# The fixture agent: what it is sent goes to a file; a command the test
+# leaves runs as its child, as an agent's tool would.
+AGENT = r'''
+import ctypes, json, os, pathlib, select, subprocess, sys
+ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
+command, received = map(pathlib.Path, sys.argv[1:])
+print("diff fixture agent ready", flush=True)
+while True:
+    if select.select([0], [], [], .1)[0]:
+        data = os.read(0, 65536)
+        if not data:
+            break
+        with received.open("ab") as out:
+            out.write(data)
+    if command.exists():
+        argv = json.loads(command.read_text())
+        command.unlink()
+        run = subprocess.run(argv, capture_output=True, text=True)
+        result = command.with_name("agent-command.tmp")
+        result.write_text(json.dumps(dict(code=run.returncode, out=run.stdout, err=run.stderr)))
+        result.replace(command.with_name("agent-result.json"))
+'''
+
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / 'target/release/muxscope'
+TUI = BINARY.with_name('muxscope-tui')
+SERVER = f'muxscope-diff-pages-{os.getpid()}'
+ENV = {**os.environ, 'TERM': 'xterm-256color'}
+for name in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'MUXSCOPE_SESSION_PROFILE'):
+    ENV.pop(name, None)
+parser = argparse.ArgumentParser()
+parser.add_argument('--shots', type=Path, help='Write each checked screen here')
+args = parser.parse_args()
+
+
+def tmux(*arguments):
+    return subprocess.check_output(['tmux', '-L', SERVER, *arguments], env=ENV, text=True).strip()
+
+
+def git(repo, *arguments):
+    return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
+                           '-c', 'commit.gpgsign=false', *arguments], check=True, capture_output=True,
+                          text=True, env={**ENV, 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
+
+
+def commit(repo, name, text, message):
+    (repo / name).write_text(text)
+    git(repo, 'add', name)
+    git(repo, 'commit', '-q', '-m', message)
+
+
+def drain():
+    while select.select([master], [], [], 0)[0]:
+        try:
+            os.read(master, 65536)
+        except OSError:
+            break
+
+
+def screen():
+    return tmux('capture-pane', '-p', '-t', chooser).replace(' ', ' ')
+
+
+def wait_for(fn, description, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        drain()
+        result = fn()
+        if result:
+            return result
+        time.sleep(0.06)
+    raise AssertionError(f'{description}\n{screen()}')
+
+
+def key(*keys):
+    tmux('send-keys', '-t', chooser, *keys)
+    time.sleep(0.16)  # Separate Escape from following characters (Alt encoding).
+    drain()
+
+
+def text(value):
+    tmux('send-keys', '-t', chooser, '-l', '--', value)
+    time.sleep(0.16)
+
+
+def selected():
+    """The row the focus is on: drawn with the focus bar."""
+    lines = screen().splitlines()
+    # A menu's row over the page, else the page's.
+    boxed = [line.split('│▌', 1)[1] for line in lines if '│▌' in line]
+    return boxed[0] if boxed else next((line.split('▌', 1)[1] for line in lines if '▌' in line), '')
+
+
+def show(name):
+    if args.shots:
+        args.shots.mkdir(parents=True, exist_ok=True)
+        (args.shots / f'{name}.txt').write_text(screen() + '\n')
+
+
+def stat_start(pid):
+    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+
+for name in ('muxscope', 'muxscope-tui', 'muxscope-dashboard', 'muxscope-diff'):
+    assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --release --locked'
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
+client = None
+chooser = None
+stack = contextlib.ExitStack()
+with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
+    temp = Path(temp)
+    state = temp / 'state'
+    ENV['XDG_STATE_HOME'] = str(state)
+    muxscope_state = state / 'muxscope'
+    muxscope_state.mkdir(parents=True)
+    muxscope_state.chmod(0o700)
+    state.chmod(0o700)
+    config = temp / 'config.toml'
+    try:
+        # The fixture repo: a branch of two commits off main.
+        project = temp / 'login'
+        project.mkdir()
+        git(project, 'init', '-q', '-b', 'main')
+        commit(project, 'app.rs', 'fn main() {\n    run();\n}\n', 'Start')
+        git(project, 'checkout', '-q', '-b', 'retry')
+        commit(project, 'app.rs', 'fn main() {\n    let tries = 3;\n    run(tries);\n}\n', 'Retry three times')
+        commit(project, 'Cargo.lock', 'version = 4\n' * 30, 'Lock')
+
+        agent_script = temp / 'agent.py'
+        agent_script.write_text(AGENT)
+        command_file, received = temp / 'agent-command.json', temp / 'received.txt'
+        tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'login', '-n', 'agents', '-c', str(project),
+             '-x', '160', '-y', '50', f'exec {sys.executable} {agent_script} {command_file} {received}')
+        pane = tmux('display-message', '-p', '-t', 'login:agents', '#{pane_id}')
+        tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 600')
+        socket = tmux('display-message', '-p', '#{socket_path}')
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        client = subprocess.Popen(['tmux', '-L', SERVER, 'attach-session', '-t', 'chooser-home'],
+                                  stdin=slave, stdout=slave, stderr=slave, env=ENV,
+                                  preexec_fn=controlling_terminal)
+        client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no test client')
+
+        worker_config = temp / 'worker.toml'
+        worker_config.write_text(owned_worker.tmux_table(socket) + '[plugins.dashboard]\n[plugins.diff]\n')
+        stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / 'worker.log'))
+        server = tmux('display-message', '-p', '#{socket_path},#{pid}')
+        server += ',' + stat_start(server.rsplit(',', 1)[1]) + ',' + BOOT
+        pid = int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
+        tmux('select-pane', '-t', pane, '-T', 'Login fixer')
+        record = dict(boot=BOOT, server=server, pane=pane,
+                      tmux_session=tmux('display-message', '-p', '-t', pane, '#{session_id}'),
+                      provider='codex', pid=pid, process_start=stat_start(pid),
+                      session_id=f'diff-pages-{pid}', state='idle', detail='Ready',
+                      updated_ms=int(time.time() * 1000), title='Login fixer', project='login',
+                      tab='agents', cwd=str(project), session_file='')
+        (muxscope_state / f'{pid}.json').write_text(json.dumps(record))
+        control = owned_worker.Control(ENV, 'diff-pages-test')
+        agent = wait_for(lambda: next((a for a in control.call('list_agents')['agents']
+                                       if a.get('pid') == pid), None), 'the fixture agent listed')
+        wait_for(lambda: any(c['plugin'] == 'diff' and c['slot'] == 'chat_menu'
+                             for c in control.call('ui_contributions')['contributions']),
+                 'the diff plugin serving its pages')
+
+        # The agent opens a change, as its tool would.
+        command_file.write_text(json.dumps([str(BINARY), 'diff', '--json', 'open', 'Retry the run']))
+        result = temp / 'agent-result.json'
+        wait_for(result.exists, 'the agent running muxscope diff open')
+        ran = json.loads(result.read_text())
+        assert ran['code'] == 0, ran
+        change = json.loads(ran['out'])
+        assert change['owner'] == agent['conversation_key'], change
+        print('PASS a fixture agent in the owned server opens a change with muxscope diff open')
+
+        def open_chooser(*extra):
+            global chooser
+            config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n'
+                              '[tui.compact]\nmode = "never"\n' + owned_worker.TREE_LAYOUT)
+            command = ['env', f'XDG_STATE_HOME={state}', str(TUI), '--socket', socket,
+                       '--client', client_name, '--config', str(config), *extra]
+            chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser', *command)
+            tmux('switch-client', '-c', client_name, '-t', chooser)
+            tmux('resize-window', '-t', chooser, '-x', '160', '-y', '50')
+
+        open_chooser('--overview')
+        wait_for(lambda: 'Login fixer' in screen() and 'Changes' in screen(),
+                 'the overview with the agent and the Changes tab')
+        # The card's actions have the plugin's Changes, which opens the agent's.
+        key('a')
+        wait_for(lambda: 'Changes' in screen() and 'Stop' in screen(), 'the card menu')
+        show('card-menu')
+        menu = screen()
+        assert menu.rindex('Changes') > menu.index('Close its terminal'), menu
+        for _ in range(12):
+            if 'Changes' in selected():
+                break
+            key('Down')
+        assert 'Changes' in selected(), screen()
+        key('Enter')
+        wait_for(lambda: "Login fixer's changes" in screen() and 'Retry the run' in screen(),
+                 "the menu's Changes did not open the agent's changes")
+        show('agent-changes')
+        print("PASS the agent card's menu has the plugin's chat menu item, which opens the agent's changes")
+
+        # The change: its tree, its files, their lines; the lockfile folded.
+        for _ in range(6):
+            if 'Retry the run' in selected():
+                break
+            key('Down')
+        key('Enter')
+        wait_for(lambda: 'app.rs' in screen() and 'let tries = 3;' in screen() and 'Lockfile' in screen(),
+                 'the change did not draw its files')
+        shown = screen()
+        assert '▸ M Cargo.lock' in shown or '▸ A Cargo.lock' in shown, shown
+        assert 'version = 4' not in shown, 'the lockfile starts folded\n' + shown
+        added = next(line for line in shown.splitlines() if 'let tries = 3;' in line)
+        assert added.split('let tries')[0].split() == ['2', '+'], added
+        show('change')
+        print('PASS the change draws as a document: its tree, unified lines with numbers, the lockfile folded')
+
+        # m on a line, then m again, writes its note.
+        key('Home')
+        for _ in range(30):
+            if 'let tries = 3;' in selected():
+                break
+            key('Down')
+        assert 'let tries = 3;' in selected(), screen()
+        key('m')
+        wait_for(lambda: 'write the note' in screen(), 'm did not start a mark')
+        key('m')
+        wait_for(lambda: 'Mark 1 · app.rs · new 2' in screen(), 'the note did not open')
+        text('Read tries from the config')
+        show('note')
+        key('Enter')
+        wait_for(lambda: '1 mark' in screen() and 'M send' in screen(), 'the mark was not kept')
+        print('PASS m marks a line and writes its note; the marks wait in a strip')
+
+        # The lockfile opens with Enter on its header, and folds with Left.
+        key('Home')
+        for _ in range(30):
+            if 'Cargo.lock' in selected():
+                break
+            key(']')
+        assert 'Cargo.lock' in selected(), screen()
+        key('Enter')
+        wait_for(lambda: 'version = 4' in screen(), 'Enter did not open the lockfile')
+        key('Left')
+        wait_for(lambda: 'version = 4' not in screen(), 'Left did not fold the lockfile')
+        print('PASS a folded file opens with Enter and folds with Left; ] goes from file to file')
+
+        # M sends the marks with a message; the agent reads them as the apps send them.
+        key('M')
+        wait_for(lambda: 'Send 1 mark' in screen(), 'M did not open the marks')
+        text('Two things')
+        show('send')
+        key('Enter')
+        wait_for(lambda: 'Sent 1 mark to Login fixer.' in screen(), 'the marks were not sent')
+        got = wait_for(lambda: received.exists() and 'Read tries from the config' in received.read_text()
+                       and received.read_text(), 'the agent did not get the marks')
+        assert 'Two things' in got, got
+        assert 'Muxscope page marks: the owner marked 1 place on pages. Act on each numbered note.' in got, got
+        assert '· app.rs", new 2' in got and '+     let tries = 3;' in got, got
+        assert 'M send' not in screen(), 'the sent marks left the page'
+        print('PASS M sends the marks with a message; the agent gets the block the apps send')
+
+        # Esc goes back through the pages opened, then leaves.
+        key('Escape')
+        wait_for(lambda: "Login fixer's changes" in screen(), 'Esc did not go back to the changes')
+        key('Escape')
+        wait_for(lambda: 'Needs you' in screen() and 'Login fixer' in screen(), 'Esc did not go back to the overview')
+        key('Escape')
+        wait_for(lambda: chooser not in tmux('list-panes', '-a', '-F', '#{pane_id}'), 'Esc did not close the chooser')
+        print('PASS Esc goes back through the pages opened from others, then closes')
+    finally:
+        stack.close()
+        if client:
+            with contextlib.suppress(subprocess.CalledProcessError):
+                tmux('detach-client', '-a')
+            client.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                client.wait(timeout=5)
+        with contextlib.suppress(subprocess.CalledProcessError):
+            tmux('kill-server')

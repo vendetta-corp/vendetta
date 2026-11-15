@@ -34,6 +34,11 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
   Messaging checks each against the page and writes the agent's block from the node
   alone (`item`, the labels, the lines' text): it never reads what the page is about.
 
+The chooser draws them as the apps do, unified, and sends its marks as the
+agent's prompt; the kit words that block (`muxscope_kit::page_marks`) for
+messaging and the chooser alike, and `muxscope_kit::diffs` reads hunks, trees, and
+drafts.
+
 ## Pages on request
 
 A plugin's `ui_set_contributions` may name `on_demand` page id prefixes (`["change-",

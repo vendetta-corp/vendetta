@@ -28,6 +28,15 @@ note. Send them together: they reach the agent as numbered marks, as marks on ph
 and videos do, and show as threads on the lines. A thread on code that a later
 revision changed shows as outdated.
 
+## In the chooser
+
+**Changes** is a tab beside the overview (Tab), and an agent card's actions (a) have
+**Changes** for that agent's. A change scrolls as one column, its diff unified: the
+arrows move line by line, Enter or ←/→ fold a file, `]` and `[` go from file to file,
+and Enter on the tree's file opens it on top. Press `m` on a line, move to take more,
+and `m` again to write the note; `m` on a file's header marks the file. `M` sends the
+marks with a message, as the apps send them.
+
 ## For agents
 
 Agents open and keep changes with `muxscope diff` (`open`, `update`, `list`, `show`,
