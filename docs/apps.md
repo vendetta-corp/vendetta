@@ -185,7 +185,10 @@ there: how many agents need you (else how many work), counted as the Overview co
 them (muted agents too), and a row per busy project in its colour with its counts,
 projects needing you first, then the busiest, up to three and "+N more". With room
 left, the question or approval waiting longest follows (its text only with `preview`
-on). With nothing going on it says "All quiet". It
+on). Beneath, how much usage Claude and Codex have left in their tightest window
+("Claude 62% left · 5h resets 14:20"), the figures the Overview's usage strip shows,
+in the attention colour under 20%; under 10%, with nothing needing you, the compact
+Dynamic Island shows it too. With nothing going on it says "All quiet". It
 starts again by itself before iOS's 8-hour limit, and when you open the app and find
 none. Settings → Notifications → Live Activities turns it off on that iPhone, shows
 whether iOS allows them, and says whether the iPhone has registered. An agent can show its own, such as a training's set, progress,

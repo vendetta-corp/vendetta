@@ -57,12 +57,20 @@ public struct LivePresentation {
     public let more: Int
     /// What the agent waiting longest asks, shown after the rows when they leave room.
     public let question: String?
+    /// The status activity's provider usage, under the rows.
+    public let usage: [LiveContent.Usage]
+    /// The provider critically low on usage, when nothing needs the owner:
+    /// the compact island and minimal show it instead of the count.
+    public let critical: LiveContent.Usage?
 
     public init(kind: LiveKind, content: LiveContent) {
         title = content.title
         progress = content.progress
         rows = kind == .status ? content.projects ?? [] : []
         more = kind == .status ? max(content.more ?? 0, 0) : 0
+        usage = kind == .status ? content.usage ?? [] : []
+        let lowest = usage.filter(\.critical).min { $0.left < $1.left }
+        critical = (content.summary?.needs ?? 0) > 0 ? nil : lowest
         let symbolOK = content.icon.map { UIImage(systemName: $0) != nil } ?? false
         switch kind {
         case .status:
@@ -179,6 +187,74 @@ struct LiveProjectRows: View {
             .monospacedDigit()
             .foregroundStyle(island ? LiveTone.island(tone) : LiveTone.color(tone))
             .frame(minWidth: 20, alignment: .trailing)
+    }
+}
+
+/// The status activity's usage: per provider its name, a thin bar of what is
+/// left, the percent left, and the window with its reset; quiet unless under
+/// 20% left, then in the attention tone. Two providers share the line,
+/// dropping resets, then bars, before they wrap.
+struct LiveUsageLine: View {
+    let usage: [LiveContent.Usage]
+    let island: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line(resets: true, bars: true)
+            line(resets: false, bars: true)
+            line(resets: false, bars: false)
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(usage, id: \.self) { item($0, resets: false, bars: true) }
+            }
+        }
+        .font(.footnote)
+    }
+
+    private func line(resets: Bool, bars: Bool) -> some View {
+        HStack(spacing: 14) {
+            ForEach(usage, id: \.self) { item($0, resets: resets, bars: bars) }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var faint: Color { island ? .white.opacity(0.6) : .secondary }
+
+    private func tint(_ usage: LiveContent.Usage) -> Color {
+        if usage.low { return island ? LiveTone.island("ask") : LiveTone.color("ask") }
+        return island ? .white.opacity(0.45) : Color.primary.opacity(0.4)
+    }
+
+    private func item(_ usage: LiveContent.Usage, resets: Bool, bars: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(usage.name).foregroundStyle(faint)
+            if bars {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(island ? Color.white.opacity(0.16) : Color.primary.opacity(0.12))
+                        Capsule().fill(tint(usage))
+                            .frame(width: proxy.size.width * min(max(Double(usage.left) / 100, 0), 1))
+                    }
+                }
+                .frame(width: 28, height: 3)
+            }
+            Text("\(usage.left)% left")
+                .monospacedDigit()
+                .fontWeight(usage.low ? .semibold : .regular)
+                .foregroundStyle(usage.low ? tint(usage) : (island ? Color.white : Color.primary))
+            window(usage, resets: resets).foregroundStyle(faint)
+        }
+        .lineLimit(1)
+    }
+
+    /// "· 5h resets 14:20", or "· wk resets Tue 09:00" past a day away.
+    private func window(_ usage: LiveContent.Usage, resets: Bool) -> Text {
+        let now = Date()
+        guard resets, let at = usage.resets.map({ Date(timeIntervalSince1970: Double($0) / 1000) }), at > now else {
+            return Text("· \(usage.window)")
+        }
+        let format: Date.FormatStyle = at.timeIntervalSince(now) > 20 * 3600
+            ? .dateTime.weekday(.abbreviated).hour().minute() : .dateTime.hour().minute()
+        return Text("· \(usage.window) resets \(at, format: format)").monospacedDigit()
     }
 }
 
@@ -348,6 +424,9 @@ public struct LiveLockScreenView: View {
             if let progress = presentation.progress {
                 LiveBar(progress: progress, segmented: presentation.segmented, tint: tint, track: Color.primary.opacity(0.12))
             }
+            if !presentation.usage.isEmpty {
+                LiveUsageLine(usage: presentation.usage, island: false)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
@@ -412,23 +491,32 @@ public struct LiveExpandedCenter: View {
     }
 }
 
-/// Expanded, bottom: the bar, when there is progress.
+/// Expanded, bottom: the bar, when there is progress, and the status's usage.
 public struct LiveExpandedBottom: View {
     let presentation: LivePresentation
     public init(kind: LiveKind, content: LiveContent) {
         presentation = LivePresentation(kind: kind, content: content)
     }
     public var body: some View {
-        if let progress = presentation.progress {
-            LiveBar(
-                progress: progress, segmented: presentation.segmented,
-                tint: LiveTone.island(presentation.tone), track: .white.opacity(0.16)
-            )
-            .padding(.horizontal, 6)
-            .padding(.top, 6)
+        VStack(alignment: .leading, spacing: 6) {
+            if let progress = presentation.progress {
+                LiveBar(
+                    progress: progress, segmented: presentation.segmented,
+                    tint: LiveTone.island(presentation.tone), track: .white.opacity(0.16)
+                )
+            }
+            if !presentation.usage.isEmpty {
+                LiveUsageLine(usage: presentation.usage, island: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+        .padding(.horizontal, 6)
+        .padding(.top, presentation.progress == nil && presentation.usage.isEmpty ? 0 : 6)
     }
 }
+
+/// The symbol for usage critically low.
+let liveUsageSymbol = "gauge.with.dots.needle.0percent"
 
 /// Compact, leading: the glyph in the activity's tint.
 public struct LiveCompactLeading: View {
@@ -437,19 +525,38 @@ public struct LiveCompactLeading: View {
         presentation = LivePresentation(kind: kind, content: content)
     }
     public var body: some View {
-        Image(systemName: presentation.symbol)
-            .font(.callout.weight(.semibold))
-            .foregroundStyle(LiveTone.island(presentation.tone))
+        if presentation.critical != nil {
+            Image(systemName: liveUsageSymbol)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(LiveTone.island("ask"))
+        } else {
+            Image(systemName: presentation.symbol)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(LiveTone.island(presentation.tone))
+        }
     }
 }
 
-/// Compact, trailing: the focal number or clock.
+/// Compact, trailing: the focal number or clock; with usage critically low
+/// and nothing needing the owner, the percent left instead.
 public struct LiveCompactTrailing: View {
     let presentation: LivePresentation
     public init(kind: LiveKind, content: LiveContent) {
         presentation = LivePresentation(kind: kind, content: content)
     }
     public var body: some View {
+        Group {
+            if let critical = presentation.critical {
+                Text("\(critical.left)%").monospacedDigit()
+            } else {
+                focus
+            }
+        }
+        .font(.callout.weight(.semibold))
+        .foregroundStyle(LiveTone.island(presentation.critical != nil ? "ask" : presentation.tone))
+    }
+
+    @ViewBuilder private var focus: some View {
         Group {
             switch presentation.focus {
             case .count(let count, _): Text("\(count)").monospacedDigit()
@@ -458,13 +565,11 @@ public struct LiveCompactTrailing: View {
             case .glyph: EmptyView()
             }
         }
-        .font(.callout.weight(.semibold))
-        .foregroundStyle(LiveTone.island(presentation.tone))
     }
 }
 
 /// Minimal, beside another app's activity: the count that needs the owner,
-/// else the glyph.
+/// else usage critically low, else the glyph.
 public struct LiveMinimal: View {
     let presentation: LivePresentation
     public init(kind: LiveKind, content: LiveContent) {
@@ -474,6 +579,8 @@ public struct LiveMinimal: View {
         let tint = LiveTone.island(presentation.tone)
         if case .count(let count, _) = presentation.focus, presentation.tone == "ask" {
             Text("\(count)").font(.callout.weight(.bold)).monospacedDigit().foregroundStyle(tint)
+        } else if presentation.critical != nil {
+            Image(systemName: liveUsageSymbol).font(.footnote.weight(.semibold)).foregroundStyle(LiveTone.island("ask"))
         } else {
             Image(systemName: presentation.symbol).font(.footnote.weight(.semibold)).foregroundStyle(tint)
         }
