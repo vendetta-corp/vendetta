@@ -163,7 +163,9 @@ def main():
                 'body': base64.urlsafe_b64encode(body).decode(), 'authorization': headers['authorization'],
                 'key': key}))
             notice = json.loads(opened['plaintext'])
-            assert notice['title'] == 'groceries / Shopping' and notice['body'] == 'Bob: Got it @Ana', notice
+            # Titled as the apps title the chat, its project beneath, as every notice is.
+            assert (notice['title'], notice['subtitle']) == ('Shopping', 'groceries'), notice
+            assert notice['body'] == 'Bob: Got it @Ana' and notice['message'], notice
             assert notice['topic'] == chat['id'], notice
             assert len(service.requests) == 1, 'Ana\'s own note pushed'
             print('PASS a note that mentions this person pushes "Bob: …", opening the chat; their own does not')
