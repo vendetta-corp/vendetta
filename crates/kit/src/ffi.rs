@@ -387,16 +387,6 @@ pub fn provider_status_line(
     providers::status_line(&status, account.as_deref(), detail.as_deref())
 }
 
-#[uniffi::export]
-pub fn provider_person_line(
-    name: String,
-    status: String,
-    account: Option<String>,
-    detail: Option<String>,
-) -> String {
-    providers::person_line(&name, &status, account.as_deref(), detail.as_deref())
-}
-
 fn strs(list: &[String]) -> Vec<&str> {
     list.iter().map(String::as_str).collect()
 }
@@ -407,11 +397,6 @@ pub fn provider_buttons(origin: String, actions: Vec<String>, showing_flow: bool
         .into_iter()
         .map(str::to_owned)
         .collect()
-}
-
-#[uniffi::export]
-pub fn provider_switch_on(actions: Vec<String>, status: String) -> Option<bool> {
-    providers::switch_on(&strs(&actions), &status)
 }
 
 /// A connect flow: `kind` is `device_code`, `open_url`, `secret`, or `unknown`.

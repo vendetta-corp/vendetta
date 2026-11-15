@@ -93,24 +93,17 @@ extension WireJob {
 /// The jobs as the server last sent them, newest first.
 public struct Jobs: Equatable, Sendable {
     public var all: [WireJob] = []
-    /// The `title` a job carries, by ID: what it does, as whoever started it put it.
-    public var titles: [String: String] = [:]
 
-    public init(_ jobs: [WireJob] = [], titles: [String: String] = [:]) {
+    public init(_ jobs: [WireJob] = []) {
         all = jobs.sorted { $0.started_ms > $1.started_ms }
-        self.titles = titles
     }
 
     public init(json: JSON) {
-        var titles: [String: String] = [:]
-        for job in json["jobs"].array ?? [] {
-            if let id = job["id"].string, let title = job["title"].string, !title.isEmpty { titles[id] = title }
-        }
-        self.init(ChatState.each(json["jobs"], WireJob.self), titles: titles)
+        self.init(ChatState.each(json["jobs"], WireJob.self))
     }
 
-    /// A job's row: its own title ("Turn on Claude for Ana"), else what its kind does.
-    public func title(_ job: WireJob) -> String { titles[job.id] ?? job.kindTitle }
+    /// A job's row: its own title ("Turning Claude on for Ana"), else what its kind does.
+    public func title(_ job: WireJob) -> String { job.title.flatMap { $0.isEmpty ? nil : $0 } ?? job.kindTitle }
 
     public subscript(id: String) -> WireJob? { all.first { $0.id == id } }
 
@@ -167,13 +160,7 @@ extension WireInstance {
 
     /// The instances as `people` `instances` lists them.
     public static func list(_ value: JSON) -> [WireInstance] {
-        // `instances` carries no providers: the worker's `people` page shows them.
-        let read: [JSON] = (value["instances"].array ?? []).map { instance in
-            guard case .object(var fields) = instance else { return instance }
-            fields["providers"] = []
-            return .object(fields)
-        }
-        return ChatState.each(.array(read), WireInstance.self)
+        ChatState.each(value["instances"], WireInstance.self)
     }
 
     /// The name the admin's own container projects take in place of a person's.

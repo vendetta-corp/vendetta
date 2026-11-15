@@ -14,10 +14,10 @@ export type Share = Wire.Share;
 export type ReceivedShare = Wire.ReceivedShare;
 export type Shares = Wire.Shares;
 export type Person = Wire.Person;
-/** A job; `title`, when the worker gives one, says what it does in place of its kind's words ("Turn on Claude for Ana"). */
-export type Job = Wire.Job & { title?: string };
+/** A job; `title`, when the worker gives one, says what it does in place of its kind's words ("Turning Claude on for Ana"). */
+export type Job = Wire.Job;
 /** A person's instance; what they take from the admin is the worker's `people` page, not the list's. */
-export type Instance = Omit<Wire.Instance, "providers">;
+export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
 
@@ -146,7 +146,7 @@ export function machineError(project: Pick<ContainerProject, "error" | "state">,
   return settling ? undefined : kit.machineShownError(project.state, project.error?.trim() || undefined, undefined);
 }
 
-/** What a job does, as its row says: its own title ("Turn on Claude for Ana"), else its kind's words ("Adding ana", "Updating everyone"), as iOS's `WireJob.title`. */
+/** What a job does, as its row says: its own title ("Turning Claude on for Ana"), else its kind's words ("Adding ana", "Updating everyone"), as iOS's `WireJob.title`. */
 export function jobTitle(job: Pick<Job, "kind" | "target" | "title">): string {
   return job.title || kit.sharingJobTitle(job.kind, job.target);
 }

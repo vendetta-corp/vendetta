@@ -198,8 +198,7 @@
           "status" : "connected"
         }
       },
-      "status_line" : "Connected as octo",
-      "switch_on" : null
+      "status_line" : "Connected as octo"
     },
     {
       "buttons" : [],
@@ -225,8 +224,7 @@
           "status" : "connected"
         }
       },
-      "status_line" : "Connected · fine",
-      "switch_on" : null
+      "status_line" : "Connected · fine"
     },
     {
       "buttons" : [],
@@ -255,8 +253,7 @@
           "status" : "connected"
         }
       },
-      "status_line" : "Connected",
-      "switch_on" : null
+      "status_line" : "Connected"
     },
     {
       "buttons" : [
@@ -282,8 +279,7 @@
           "status" : "not_connected"
         }
       },
-      "status_line" : "Not connected",
-      "switch_on" : null
+      "status_line" : "Not connected"
     },
     {
       "buttons" : [],
@@ -317,8 +313,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -348,8 +343,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -379,8 +373,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -413,8 +406,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -448,8 +440,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -482,8 +473,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -511,8 +501,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [
@@ -537,8 +526,7 @@
           "status" : "connecting"
         }
       },
-      "status_line" : "Connecting",
-      "switch_on" : null
+      "status_line" : "Connecting"
     },
     {
       "buttons" : [],
@@ -560,8 +548,7 @@
           "status" : "error"
         }
       },
-      "status_line" : "Error · token expired",
-      "switch_on" : null
+      "status_line" : "Error · token expired"
     },
     {
       "buttons" : [],
@@ -584,8 +571,7 @@
           "status" : "shared"
         }
       },
-      "status_line" : "On",
-      "switch_on" : true
+      "status_line" : "On"
     },
     {
       "buttons" : [],
@@ -608,8 +594,7 @@
           "status" : "off"
         }
       },
-      "status_line" : "Off",
-      "switch_on" : false
+      "status_line" : "Off"
     },
     {
       "buttons" : [],
@@ -630,8 +615,7 @@
           "status" : "unavailable"
         }
       },
-      "status_line" : "Unavailable",
-      "switch_on" : null
+      "status_line" : "Unavailable"
     },
     {
       "buttons" : [],
@@ -655,8 +639,7 @@
           "status" : "own"
         }
       },
-      "status_line" : "Theirs wins",
-      "switch_on" : false
+      "status_line" : "Theirs wins"
     },
     {
       "buttons" : [],
@@ -678,8 +661,7 @@
           "status" : "future_status"
         }
       },
-      "status_line" : "Coming soon",
-      "switch_on" : null
+      "status_line" : "Coming soon"
     },
     {
       "buttons" : [],
@@ -700,8 +682,7 @@
           "status" : "future_status"
         }
       },
-      "status_line" : "Unavailable",
-      "switch_on" : null
+      "status_line" : "Unavailable"
     },
     {
       "buttons" : [],
@@ -724,8 +705,7 @@
           "status" : "connected"
         }
       },
-      "status_line" : "Connected as Ünï Name",
-      "switch_on" : null
+      "status_line" : "Connected as Ünï Name"
     }
   ],
   "rows" : [

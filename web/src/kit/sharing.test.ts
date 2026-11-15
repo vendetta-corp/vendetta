@@ -200,7 +200,7 @@ describe("parsers", () => {
 
   test("a job's steps: done before its step, its step as the job is, waiting after", () => {
     const labels = ["Write the configuration", "Build the image", "Create the machine", "Ready"];
-    expect(parseJobs({ jobs: [{ id: "t", kind: "instance_update", target: "ana", title: "Turn off Master for Ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBe("Turn off Master for Ana");
+    expect(parseJobs({ jobs: [{ id: "t", kind: "instance_update", target: "ana", title: "Turning Master off for Ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBe("Turning Master off for Ana");
     expect(parseJobs({ jobs: [{ id: "u", kind: "instance_update", target: "ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBeUndefined();
     const [job] = parseJobs({ jobs: [{ id: "j", kind: "project_create", instance: "g", target: "p", step: "image", steps: ["config", "image", "create", "ready"], labels, step_label: "Build the image", state: "failed", error: "podman build: no space", started_ms: 1, ended_ms: 2 }] });
     expect(jobSteps(job)).toEqual([
@@ -315,7 +315,7 @@ describe("people's jobs and machines, as iOS words them", () => {
     expect(jobTitle(job("instance_update", "ana"))).toBe("Updating ana");
     expect(jobTitle(job("instance_remove", "ana"))).toBe("Removing ana");
     // The worker's own title wins: a switch's update says what it switches.
-    expect(jobTitle({ ...job("instance_update", "ana"), title: "Turn on Claude for Ana" })).toBe("Turn on Claude for Ana");
+    expect(jobTitle({ ...job("instance_update", "ana"), title: "Turning Claude on for Ana" })).toBe("Turning Claude on for Ana");
   });
   test("In progress lists people's jobs running or failed, newest first", () => {
     const list = peopleJobs([job("instance_add", "a", "done", 1), job("instance_update", "b", "running", 2), job("project_create", "p", "running", 3), job("instance_remove", "c", "failed", 4)]);

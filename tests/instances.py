@@ -472,7 +472,7 @@ def worker_scenario(fixture):
         check(admin.call('ui_call', {'plugin': 'muxscope', 'page': 'people-ana', 'node': 'cap:services'}) == {},
               'the switch did not start')
         titled = lambda: next((j for j in admin.call('jobs')['jobs']
-                               if j.get('title') == 'Turn off Services for Ana B'), None)
+                               if j.get('title') == 'Turning Services off for Ana B'), None)
         wait(titled, 'no titled job for the switch')
         job = titled()
         ended, _ = wait_job(admin, job)

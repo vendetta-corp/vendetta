@@ -122,7 +122,7 @@ test.describe("people", () => {
     await services.click();
     // Its job shows under In progress with the worker's title.
     const progress = page.getByRole("region", { name: "In progress" });
-    await expect(progress.getByText("Turn off Services for Ana")).toBeVisible();
+    await expect(progress.getByText("Turning Services off for Ana")).toBeVisible();
     await expect(progress.getByLabel("Build the image: running")).toBeVisible();
     // Busy while their update runs: every switch of theirs waits.
     await expect(services).toBeDisabled();
@@ -133,7 +133,7 @@ test.describe("people", () => {
     await expect(services).not.toBeChecked();
     await expect(takes.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toHaveCount(0);
     const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string; title?: string }[];
-    expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done", title: "Turn off Services for Ana" });
+    expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done", title: "Turning Services off for Ana" });
     const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as Record<string, unknown>[];
     expect(actions.at(-1)).toMatchObject({ plugin: "muxscope", page: "people-ana", node: "cap:services" });
     // Reopened, it is what the page says.
@@ -154,13 +154,13 @@ test.describe("people", () => {
     expect(((await (await fetch(`${MOCK}/ui-actions`)).json()) as unknown[]).length).toBe(0);
     await master.click();
     await dialog(page).getByRole("button", { name: "Turn off" }).click();
-    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turn off Master for Ana")).toBeVisible();
+    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turning Master off for Ana")).toBeVisible();
     await expect(master).not.toBeChecked();
     // Turning it on again asks nothing.
     await expect(master).toBeEnabled({ timeout: 15_000 });
     await master.click();
     await expect(dialog(page)).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turn on Master for Ana")).toBeVisible();
+    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turning Master on for Ana")).toBeVisible();
   });
 
   test("a refused switch says why and stays as it was", async ({ page }) => {

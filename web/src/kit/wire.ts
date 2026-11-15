@@ -684,25 +684,6 @@ export interface ProviderState {
 	flow?: ProviderFlow;
 }
 
-/**
- * What a person is given by the admin, or connected, as People shows it
- * (docs/app-protocol.md, "People"). Clients skip actions they do not know,
- * and show an unknown status as its `detail`.
- */
-export interface Provider {
-	id: string;
-	name: string;
-	description?: string;
-	icon: ProviderIcon;
-	/** `own`: this person connects it; `admin`: the admin gives it. */
-	origin: string;
-	state: ProviderState;
-	/** What a device may do now: `share`, `unshare`, or ones a newer client knows. */
-	actions: string[];
-	/** Turning it off (`unshare`) asks first, with this sentence. */
-	confirm_off?: string;
-}
-
 /** One item of a `new_project` source, from its `ui_action` reply. */
 export interface ProviderItem {
 	id: string;

@@ -354,7 +354,7 @@ final class MockGiven: @unchecked Sendable {
             return .failure(.init(message: "\(display)'s Muxscope is not reachable."))
         }
         let value = on["args"]["on"].bool ?? true
-        let title = "Turn \(value ? "on" : "off") \(capability.name) for \(display)"
+        let title = "Turning \(capability.name) \(value ? "on" : "off") for \(display)"
         let job = MockSharing.shared.startJob(
             socket, kind: "instance_update", instance: nil, target: person, steps: MockSharing.updateSteps, title: title
         ) {

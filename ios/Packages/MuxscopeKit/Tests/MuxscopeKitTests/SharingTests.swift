@@ -264,12 +264,12 @@ final class SharingTests: XCTestCase {
             object["id"] = "j2"
             object["kind"] = "instance_update"
             object["target"] = "ana"
-            object["title"] = "Turn on Claude for Ana"
+            object["title"] = "Turning Claude on for Ana"
             titled = .object(object)
         }
         let jobs = Jobs(json: ["jobs": [titled, job("ready", "done")]])
         let switched = try XCTUnwrap(jobs.all.first { $0.kind == .instanceUpdate })
-        XCTAssertEqual(jobs.title(switched), "Turn on Claude for Ana")
+        XCTAssertEqual(jobs.title(switched), "Turning Claude on for Ana")
         XCTAssertEqual(switched.kindTitle, "Updating ana")
         let plain = try XCTUnwrap(jobs.all.first { $0.kind == .projectCreate })
         XCTAssertEqual(jobs.title(plain), "Creating groceries")
@@ -471,8 +471,7 @@ final class SharingTests: XCTestCase {
         let instances = [
             WireInstance(
                 name: "nora", display_name: "Nora", port: 8744, web_url: "https://h:8744", state: "ready",
-                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil,
-                providers: [])
+                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil)
         ]
         for taken in ["test", "TEST", "Nora", " nora ", "Test"] {
             XCTAssertTrue(personNameTaken(taken, people: people, instances: instances), taken)

@@ -761,7 +761,7 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, instance, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `instance_add`, `instance_update`, `instance_remove`, `project_create`, `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turn on Claude for Ana"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
+| `jobs {}` | `{jobs: [{id, kind, instance, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `instance_add`, `instance_update`, `instance_remove`, `project_create`, `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turning Claude on for Ana"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
 
 ### Claude login
 

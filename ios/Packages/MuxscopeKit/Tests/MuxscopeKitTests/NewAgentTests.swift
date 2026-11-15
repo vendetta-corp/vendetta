@@ -195,7 +195,7 @@ final class NewAgentTests: XCTestCase {
     func testAContainerProjectWhoseCreateIsDoneIsOffered() {
         let done = WireJob(
             id: "j1", kind: .projectCreate, instance: nil, target: "soup", step: "ready", steps: ["ready"], labels: nil, step_label: nil, state: .done,
-            error: nil, started_ms: 1, ended_ms: 2, pairing: nil)
+            error: nil, started_ms: 1, ended_ms: 2, title: nil, pairing: nil)
         XCTAssertEqual(
             ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), ["soup"])
         // Beside a project another person shares: both are offered.
