@@ -60,6 +60,21 @@ fn line(text: &str, limit: usize) -> String {
 }
 
 impl State {
+    /// `lanes {asking, approvals, working}`: the Overview's Needs you lane
+    /// split into questions and approvals, and its Working lane, counted as
+    /// the status activity counts them; `None` until the router has read the
+    /// overview.
+    pub(crate) fn lanes_frame(&self) -> Option<serde_json::Value> {
+        let lanes = self.lanes.as_ref()?;
+        let approvals = lanes.needs.iter().filter(|agent| agent.approval).count();
+        Some(serde_json::json!({
+            "type": "lanes",
+            "asking": lanes.needs.len() - approvals,
+            "approvals": approvals,
+            "working": lanes.working.len(),
+        }))
+    }
+
     /// What a chat asks: its open question's prompt or approval, newest first.
     fn asks(&self, topic: &str) -> Option<String> {
         self.messages
@@ -163,7 +178,21 @@ impl App {
             working: source.working.iter().map(|a| agent(a, &state)).collect(),
             projects: source.projects.clone(),
         };
+        let before = state.lanes_frame();
         state.lanes = Some(lanes);
+        // The home screen's counts follow the Overview's lanes, as the status
+        // activity does: every open device hears of a change at once.
+        let after = state.lanes_frame();
+        if before != after
+            && let Some(frame) = after
+        {
+            let open: Vec<u64> = state.open.iter().copied().collect();
+            for connection in open {
+                state.reply(connection, frame.clone());
+            }
+            drop(state);
+            self.hub.changed.notify_all();
+        }
     }
 
     /// Keeps the worker's list for the push thread, each with its chat.
@@ -334,6 +363,35 @@ mod tests {
         assert_eq!(
             (content.title.as_str(), content.projects.len()),
             ("All quiet", 0)
+        );
+    }
+
+    #[test]
+    fn open_devices_hear_the_overviews_counts_once_per_change() {
+        let (_directory, hub, mut app) = app();
+        hub.lock().open.insert(7);
+        let source = StatusSource {
+            needs: vec![agent("a", None, false), agent("b", None, true)],
+            working: vec![agent("muted member", None, false)],
+            projects: Vec::new(),
+        };
+        app.live_status(&source);
+        app.live_status(&source);
+        let frames: Vec<_> = std::mem::take(&mut hub.lock().direct)
+            .into_iter()
+            .map(|direct| (direct.connection, direct.payload))
+            .collect();
+        assert_eq!(
+            frames,
+            [(
+                7,
+                serde_json::json!({"type": "lanes", "asking": 1, "approvals": 1, "working": 1})
+            )]
+        );
+        app.live_status(&StatusSource::default());
+        assert_eq!(
+            hub.lock().direct[0].payload,
+            serde_json::json!({"type": "lanes", "asking": 0, "approvals": 0, "working": 0})
         );
     }
 
