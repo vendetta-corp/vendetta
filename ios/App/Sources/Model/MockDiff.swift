@@ -24,6 +24,10 @@ extension MockSocket {
 
     static let diffChange = "c7f3a"
     static let diffTopic = "t-lead"
+    /// The change's revisions, newest first: number, minutes ago, commits, +, −.
+    static let diffRevisions: [(n: Int, minutes: Double, commits: Int, add: Int, del: Int)] = [
+        (3, 12, 3, 32, 12), (2, 95, 2, 24, 9), (1, 60 * 5, 1, 11, 2),
+    ]
     static let diffCommits: [(sha: String, subject: String, minutes: Double)] = [
         ("3b9c2f71a0d4e5b6", "Link: exponential backoff with jitter", 50),
         ("8e1d4c0b7a6f5e3d", "Session: wait out the backoff before reopening", 30),
@@ -434,9 +438,37 @@ extension MockSocket {
             "kind": "segmented", "label": "Views",
             "options": .array(options.enumerated().map { index, option in
                 var value: [String: JSON] = ["label": .string(option.0)]
+                if index == 0 { value["short"] = "Branch" }
                 if let count = option.2 { value["count"] = .number(Double(count)) }
                 if index == selected { value["selected"] = true } else { value["on"] = ["page": .string(option.1)] }
                 return .object(value)
+            }),
+        ]
+    }
+
+    /// The revision a page names (`-rN`), else the latest.
+    private static func revision(_ page: String) -> Int {
+        page.range(of: "-r", options: .backwards).flatMap { Int(page[$0.upperBound...]) } ?? diffRevisions[0].n
+    }
+
+    /// The revision picker, as the plugin sends it: each opens the same view of its revision.
+    private static func picker(_ shown: Int, view: String) -> JSON {
+        let latest = diffRevisions[0].n
+        return [
+            "kind": "picker", "label": "Revision",
+            "options": .array(diffRevisions.map { revision in
+                var option: [String: JSON] = [
+                    "label": .string("Revision \(revision.n)" + (revision.n == latest ? " · latest" : "")),
+                    "spans": [["text": .string("\(revision.commits) commit\(revision.commits == 1 ? "" : "s")"), "faint": true],
+                              ["text": .string("+\(revision.add) −\(revision.del)"), "mono": true], ["time": ago(revision.minutes), "style": "age"]],
+                ]
+                if revision.n == shown {
+                    option["selected"] = true
+                } else {
+                    let suffix = revision.n == latest ? "" : "-r\(revision.n)"
+                    option["on"] = ["page": .string("\(view)-\(diffChange)\(suffix)")]
+                }
+                return .object(option)
             }),
         ]
     }
@@ -456,56 +488,65 @@ extension MockSocket {
                              "search_label": "Search changes"]
             nodes["row:\(diffChange)"] = [
                 "kind": "row", "title": .string(title), "project": ["name": "muxscope"],
-                "spans": [["text": "open", "tone": "ok"], ["text": "3 commits", "faint": true], ["text": .string("+\(add) −\(del)"), "mono": true],
-                          ["text": "1 open comment", "tone": "ask"], ["time": ago(12), "style": "age"]],
+                "spans": [["text": "link-backoff", "faint": true], ["text": "Open", "tone": "accent"], ["text": .string("+\(add) −\(del)"), "mono": true],
+                          ["text": "1 comment", "tone": "ask"], ["time": ago(12), "style": "age"]],
                 "search": [.string(title), "link-backoff"], "on": ["page": .string("change-\(diffChange)")],
             ]
             nodes["row:b21e0"] = [
                 "kind": "row", "title": "Checkout totals round per line", "project": ["name": "shop"],
-                "spans": [["text": "merged", "tone": "ok"], ["text": "1 commit", "faint": true], ["text": "+18 −6", "mono": true],
+                "spans": [["text": "totals-per-line", "faint": true], ["text": "Merged", "tone": "ok"], ["text": "+18 −6", "mono": true],
                           ["time": ago(60 * 26), "style": "age"]],
                 "search": ["Checkout totals"], "on": ["page": "change-b21e0"],
             ]
             nodes["list"] = ["kind": "list", "children": .array([.string("row:\(diffChange)"), "row:b21e0"]), "empty": "No changes yet"]
             nodes["top"] = ["kind": "stack", "axis": "column", "children": ["head", "list"]]
             return ("Changes", nodes)
-        case "change-\(diffChange)":
-            nodes["head"] = ["kind": "header", "title": .string(title), "subtitle": "Release lead · link-backoff → main · open · r2 of 2",
-                             "trailing": ["pr"]]
+        case let page where page == "change-\(diffChange)" || page.hasPrefix("change-\(diffChange)-r"):
+            let n = revision(page)
+            nodes["head"] = ["kind": "header", "title": .string(title),
+                             "subtitle": "link-backoff → main · Open · main is 2 ahead", "trailing": ["pr"]]
+            nodes["revisions"] = picker(n, view: "change")
+            var top = ["head", "views", "revisions"]
+            if n != diffRevisions[0].n {
+                nodes["newer"] = ["kind": "notice", "kicker": .string("r\(diffRevisions[0].n) is newer"), "tone": "accent",
+                                  "text": "This is an earlier revision of the change", "on": ["page": .string("change-\(diffChange)")]]
+                top.append("newer")
+            }
             nodes["pr"] = ["kind": "button", "label": "PR #41", "icon": ["symbol": "git"], "style": "secondary",
                            "on": ["url": "https://git.example.dev/muxscope/pulls/41"]]
             nodes["views"] = views(0)
             let item = { (path: String) in "change \(diffChange) · \(path)" }
             let keys = files(&nodes, page: page, branchFiles, branchThreads, item: item)
-            nodes["top"] = root(["head", "views"] + keys)
+            nodes["top"] = root(top + keys)
             return (title, nodes)
-        case "commits-\(diffChange)":
+        case let page where page == "commits-\(diffChange)" || page.hasPrefix("commits-\(diffChange)-r"):
             nodes["head"] = ["kind": "header", "title": .string(title), "search": true, "search_label": "Search commits",
-                             "subtitle": "Release lead · link-backoff → main · r2"]
+                             "subtitle": "link-backoff → main · Open"]
+            nodes["revisions"] = picker(revision(page), view: "commits")
             nodes["views"] = views(1)
             var rows: [JSON] = []
             for commit in diffCommits.reversed() {
                 let short = String(commit.sha.prefix(12))
                 nodes["commit:\(short)"] = [
                     "kind": "row", "title": .string(commit.subject),
-                    "spans": [["text": .string(String(commit.sha.prefix(8))), "mono": true], ["text": "Release lead", "faint": true],
+                    "spans": [["text": .string(String(commit.sha.prefix(8))), "mono": true, "faint": true],
                               ["text": "+9 −4", "mono": true], ["time": ago(commit.minutes), "style": "age"]],
                     "search": [.string(commit.subject), .string(commit.sha)], "on": ["page": .string("commit-\(diffChange)-\(short)")],
                 ]
                 rows.append(.string("commit:\(short)"))
             }
             nodes["commits"] = ["kind": "list", "title": "3 commits, newest first", "children": .array(rows), "empty": "No commits"]
-            nodes["top"] = root(["head", "views", "commits"])
+            nodes["top"] = root(["head", "views", "revisions", "commits"])
             return ("Commits · \(title)", nodes)
         case let page where page.hasPrefix("commit-\(diffChange)-"):
             guard let commit = diffCommits.first(where: { page == "commit-\(diffChange)-\($0.sha.prefix(12))" }) else { return nil }
             let short8 = String(commit.sha.prefix(8))
-            nodes["head"] = ["kind": "header", "title": .string(commit.subject), "subtitle": .string("\(short8) · Release lead · in \(title)")]
-            nodes["views"] = views(1)
-            nodes["back"] = ["kind": "button", "label": "Back to commits", "style": "ghost", "on": ["page": .string("commits-\(diffChange)")]]
+            nodes["head"] = ["kind": "header", "title": .string(commit.subject), "subtitle": .string("\(short8) · Release lead · +9 −4")]
+            nodes["back"] = ["kind": "button", "label": "Back to commits", "style": "ghost", "back": true,
+                             "on": ["page": .string("commits-\(diffChange)")]]
             let item = { (path: String) in "change \(diffChange) commit \(short8) · \(path)" }
             let keys = files(&nodes, page: page, [branchFiles[0]], [], item: item)
-            nodes["top"] = root(["head", "views", "back"] + keys)
+            nodes["top"] = root(["head", "back"] + keys)
             return (commit.subject, nodes)
         case "work-\(diffChange)":
             nodes["head"] = ["kind": "header", "title": .string(title), "subtitle": "Release lead · uncommitted in ~/projects/muxscope-wt/link-backoff"]

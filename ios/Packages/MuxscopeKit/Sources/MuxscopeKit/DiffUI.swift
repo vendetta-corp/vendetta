@@ -11,11 +11,19 @@ public struct UiSegment: Equatable, Sendable, Identifiable {
     /// Its index in the node's options, the `item` an action names.
     public var item: Int
     public var label: String
+    /// The label where room is short, such as a phone.
+    public var short: String?
     public var count: Int?
     public var selected: Bool
     public var on: UiOn?
 
     public var id: Int { item }
+
+    /// What it reads as: the short label when narrow, and its count.
+    public func title(narrow: Bool) -> String {
+        let name = narrow ? (short ?? label) : label
+        return count.map { "\(name) \($0)" } ?? name
+    }
 
     /// A node's options this app can draw: the selected one, and those whose `on` it can follow.
     public static func options(_ node: JSON) -> [UiSegment] {
@@ -25,7 +33,30 @@ public struct UiSegment: Equatable, Sendable, Identifiable {
             let on = selected ? nil : UiOn(option["on"])
             guard selected || on != nil else { return nil }
             let count = option["count"].number.flatMap { $0.isFinite && $0 >= 0 ? Int($0) : nil }
-            return UiSegment(item: item, label: label, count: count, selected: selected, on: on)
+            let short = option["short"].string.flatMap { $0.isEmpty ? nil : $0 }
+            return UiSegment(item: item, label: label, short: short, count: count, selected: selected, on: on)
+        }
+    }
+}
+
+/// One of a `picker`'s options: its label and spans; the selected one, or one opening another page.
+public struct UiPickOption: Equatable, Sendable, Identifiable {
+    public var item: Int
+    public var label: String
+    public var spans: [JSON]
+    public var selected: Bool
+    public var on: UiOn?
+
+    public var id: Int { item }
+
+    /// A node's options this app can draw: the selected one, and those whose `on` it can follow.
+    public static func options(_ node: JSON) -> [UiPickOption] {
+        (node["options"].array ?? []).enumerated().compactMap { item, option in
+            guard let label = option["label"].string, !label.isEmpty else { return nil }
+            let selected = option["selected"] == true
+            let on = selected ? nil : UiOn(option["on"])
+            guard selected || on != nil else { return nil }
+            return UiPickOption(item: item, label: label, spans: option["spans"].array ?? [], selected: selected, on: on)
         }
     }
 }

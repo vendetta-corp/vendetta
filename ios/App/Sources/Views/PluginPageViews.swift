@@ -44,6 +44,8 @@ struct UiScope {
     func shown(_ node: JSON, _ field: String = "children") -> [String] {
         page.keys(node, field).filter { key in
             guard let child = page.nodes[key], UiPage.drawable(child), !visible.hidden.contains(key) else { return false }
+            // A way back to the page this one came from: the navigation's own back is that here.
+            if child["kind"] == "button", child["back"] == true { return false }
             switch child["show"].string {
             case "wide": return wide
             case "narrow": return !wide
@@ -82,7 +84,8 @@ struct PluginPageScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Quiet.paper)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .navigationTitle(wide && header != nil ? "" : (header?.node["title"].string ?? data?.title ?? ""))
+            // A phone's page without lanes leads with its own title, whole, as a document does: the bar would cut it.
+            .navigationTitle((wide && header != nil) || (!wide && data != nil && data?.first("lanes") == nil) ? "" : (header?.node["title"].string ?? data?.title ?? ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let data, let header, wide {
@@ -105,7 +108,9 @@ struct PluginPageScreen: View {
             }
             .modifier(
                 PhoneSearch(
-                    on: !wide && header?.node["search"] == true, prompt: header?.node["search_label"].string ?? "Search",
+                    // A page without lanes has the field under its own title.
+                    on: !wide && header?.node["search"] == true && data?.first("lanes") != nil,
+                    prompt: header?.node["search_label"].string ?? "Search",
                     query: filter.query)
             )
             .sheet(isPresented: $filtering) {
@@ -202,21 +207,37 @@ struct PhoneHeader: View {
     var header: JSON
     var plugin: String
     var page: String
+    /// The page's query, where the header has a search field and the bar has none.
+    var query: Binding<String>? = nil
 
     var body: some View {
+        let title = query == nil ? "" : (header["title"].string ?? data.title)
         let subtitle = header["subtitle"].string ?? ""
         let buttons = data.keys(header, "trailing").filter { key in
             let node = data.nodes[key] ?? .null
-            return node["kind"] == "button" && UiPage.drawable(node) && node["show"] != "wide"
+            return node["kind"] == "button" && UiPage.drawable(node) && node["show"] != "wide" && node["back"] != true
         }
-        if !subtitle.isEmpty || !buttons.isEmpty {
+        let search = header["search"] == true ? query : nil
+        if !title.isEmpty || !subtitle.isEmpty || !buttons.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(Quiet.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("plugin-page-title")
+                        .padding(.bottom, subtitle.isEmpty ? 0 : -6)
+                }
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(Quiet.Fonts.rowSecondary)
                         .foregroundStyle(Quiet.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("plugin-page-subtitle")
+                }
+                if let search {
+                    SearchField(prompt: header["search_label"].string ?? "Search", query: search, fill: true)
                 }
                 if !buttons.isEmpty {
                     HStack(spacing: 10) {
@@ -271,6 +292,8 @@ struct WideTitle: View {
 struct SearchField: View {
     var prompt: String
     @Binding var query: String
+    /// A phone's field takes the width it is given, as tall as a tap needs.
+    var fill = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -286,10 +309,12 @@ struct SearchField: View {
                     .accessibilityLabel("Clear Search")
             }
         }
-        .font(Quiet.Fonts.rowSecondary)
+        .font(fill ? Quiet.Fonts.rowTitle.weight(.regular) : Quiet.Fonts.rowSecondary)
         .padding(.horizontal, 10)
-        .frame(width: 240, height: 32)
-        .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(Quiet.rule2))
+        .frame(width: fill ? nil : 240, height: fill ? 40 : 32)
+        .frame(maxWidth: fill ? .infinity : nil)
+        .background(fill ? Quiet.paper2 : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(fill ? .clear : Quiet.rule2))
     }
 }
 
@@ -323,6 +348,7 @@ struct UiNodeView: View {
         case "provider": UiProviderView(key: key, node: node, scope: scope)
         case "toggle_row": UiToggleRowView(key: key, node: node, scope: scope)
         case "segmented": UiSegmented(node: node, scope: scope)
+        case "picker": UiPicker(node: node, scope: scope)
         case "thread": UiThread(key: key, node: node)
         // The header sits in the navigation bar; this app has no usage summary to draw yet.
         default: EmptyView()
@@ -634,7 +660,10 @@ struct UiList: View {
                 if keys.isEmpty, let empty = node["empty"].string {
                     Text(empty).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.faint).padding(.vertical, 10)
                 }
-                ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                ForEach(Array(keys.enumerated()), id: \.element) { index, key in
+                    if index > 0, scope.node(key)["kind"] == "row" { Hairline() }
+                    UiNodeView(key: key, scope: scope)
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(node["title"] == "Coming up" ? "coming-up" : "plugin-list")
@@ -843,6 +872,38 @@ enum UiTime {
 }
 
 /// A row's inline parts.
+/// A row's quiet line: its project's mark and name, then its parts, apart by
+/// dots, in one text that wraps between words rather than cutting any.
+struct UiSpanLine: View {
+    var spans: [JSON]
+    /// The project's name and colour, leading the line.
+    var project: (name: String, color: Color?)?
+    var now: Date
+
+    var body: some View {
+        var parts: [Text] = []
+        if let project {
+            parts.append(
+                Text(Image(systemName: "square.fill")).font(.system(size: 9)).foregroundColor(project.color ?? Quiet.rule2)
+                    + Text("\u{2009}" + project.name).foregroundColor(Quiet.ink2))
+        }
+        for span in spans {
+            if span["time"].number != nil {
+                parts.append(Text(UiTime.words(span, now: now, short: false).replacingOccurrences(of: " ", with: "\u{00A0}")).foregroundColor(UiTone.color(span["tone"].string) ?? Quiet.muted))
+            } else if let text = span["text"].string, !text.isEmpty {
+                let color = UiTone.color(span["tone"].string) ?? (span["faint"] == true ? Quiet.muted : Quiet.ink2)
+                let part = Text(text.replacingOccurrences(of: " ", with: "\u{00A0}")).foregroundColor(color)
+                parts.append(span["mono"] == true ? part.font(Quiet.Fonts.time) : part)
+            }
+        }
+        let dot = Text(" · ").foregroundColor(Quiet.faint)
+        let line = parts.enumerated().reduce(Text("")) { line, item in item.offset == 0 ? item.element : line + dot + item.element }
+        return line.font(Quiet.Fonts.rowSecondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct UiSpans: View {
     var spans: [JSON]
     var now: Date
@@ -888,21 +949,26 @@ struct UiRow: View {
                 }
                 .contentShape(Rectangle())
             } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    // On a phone, a row with many parts gives its title the line and its parts the next.
-                    let below = !scope.wide && spans.count > 2
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(node["title"].string ?? "").font(Quiet.Fonts.rowSecondary.weight(.medium)).foregroundStyle(tone ?? Quiet.ink)
-                            .lineLimit(below ? 2 : 1)
-                        Spacer(minLength: 8)
-                        if !below { UiSpans(spans: spans, now: scope.now, strip: false) }
+                let project = node["project"]["name"].string
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                        if let title = node["title"].string {
+                            Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(tone ?? Quiet.ink)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !spans.isEmpty || project != nil {
+                            UiSpanLine(spans: spans, project: project.map { ($0, model.projectColor($0).map(Quiet.project)) }, now: scope.now)
+                        }
                     }
-                    if below { UiSpans(spans: spans, now: scope.now, strip: false) }
-                    if let project = node["project"]["name"].string {
-                        ProjectMark(project: project).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    Spacer(minLength: 0)
+                    if case .page = UiOn(node["on"]) {
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Quiet.faint)
+                            .accessibilityHidden(true)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, Quiet.Metrics.rowPad)
+                .frame(minHeight: spans.isEmpty && project == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)
                 .contentShape(Rectangle())
             }
         }

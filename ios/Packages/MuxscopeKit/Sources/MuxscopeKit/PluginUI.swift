@@ -206,7 +206,7 @@ public struct UiPage: Equatable, Sendable {
     public static let kinds: Set<String> = [
         "stack", "lanes", "lane", "list", "grid", "sections", "section", "tabs", "tab", "header", "text", "badge", "button",
         "row", "notice", "filter_bar", "empty", "agent", "usage", "provider", "toggle_row",
-        "segmented", "file_tree", "diff_file", "diff_hunk", "thread",
+        "segmented", "picker", "file_tree", "diff_file", "diff_hunk", "thread",
     ]
 
     public init(rev: UInt64, title: String, root: String, nodes: [String: JSON]) {

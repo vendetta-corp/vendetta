@@ -23,7 +23,7 @@ final class DiffUITests: XCTestCase {
         let node: JSON = [
             "kind": "segmented", "label": "Views",
             "options": [
-                ["label": "Branch vs main", "selected": true],
+                ["label": "Branch vs main", "short": "Branch", "selected": true],
                 ["label": "Commits", "count": 3, "on": ["page": "commits-c1"]],
                 ["label": "Elsewhere", "on": ["navigate": ["nowhere": [:]]]],
                 ["label": "Uncommitted", "count": 2, "on": ["page": "work-c1"]],
@@ -36,8 +36,30 @@ final class DiffUITests: XCTestCase {
         XCTAssertNil(options[0].on)
         XCTAssertEqual(options[1].count, 3)
         XCTAssertEqual(options[2].on, .page("work-c1"))
+        XCTAssertEqual(options.map { $0.title(narrow: true) }, ["Branch", "Commits 3", "Uncommitted 2"], "the short label where room is short")
+        XCTAssertEqual(options[0].title(narrow: false), "Branch vs main")
         let actions = UiNodeAction.of(["actions": [["label": "Load diff", "on": ["action": "load"]], ["label": "Odd"]]])
         XCTAssertEqual(actions, [UiNodeAction(item: 0, label: "Load diff", on: .action("load"))])
+    }
+
+    func testAPickerKeepsTheSelectedAndWhatItCanOpen() {
+        let node: JSON = [
+            "kind": "picker", "label": "Revision",
+            "options": [
+                ["label": "Revision 3 · latest", "selected": true, "spans": [["text": "3 commits", "faint": true]]],
+                ["label": "Revision 2", "on": ["page": "change-c1-r2"]],
+                ["label": "Gone", "on": ["navigate": ["nowhere": [:]]]],
+                ["label": "", "on": ["page": "change-c1-r0"]],
+                ["label": "Revision 1", "on": ["page": "change-c1-r1"]],
+            ],
+        ]
+        let options = UiPickOption.options(node)
+        XCTAssertEqual(options.map(\.label), ["Revision 3 · latest", "Revision 2", "Revision 1"])
+        XCTAssertEqual(options.map(\.item), [0, 1, 4])
+        XCTAssertTrue(options[0].selected)
+        XCTAssertEqual(options[0].spans.count, 1)
+        XCTAssertEqual(options[2].on, .page("change-c1-r1"))
+        XCTAssertTrue(UiPage.kinds.contains("picker"))
     }
 
     func testHunksNumberEachSideAndAPartWithoutStartsContinues() {
