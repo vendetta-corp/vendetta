@@ -33,8 +33,15 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How long a connection waits on its socket before it sends what the hub
 /// queued for it: replies and events wait for this at most.
 const SLICE: Duration = Duration::from_millis(10);
+#[cfg(not(test))]
 const PING: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const PING: Duration = Duration::from_millis(500);
+/// How long a peer may send nothing at all, not even a pong to the ping above.
+#[cfg(not(test))]
 const IDLE: Duration = Duration::from_secs(70);
+#[cfg(test)]
+const IDLE: Duration = Duration::from_secs(3);
 #[cfg(not(test))]
 const REVALIDATE: Duration = Duration::from_secs(5);
 #[cfg(test)]
@@ -679,20 +686,35 @@ fn send_events(
     }
 }
 
-fn read_json(socket: &mut WebSocket<TcpStream>) -> Result<Option<Value>> {
+/// What one bounded read brought: a message, a sign the peer is there (a pong
+/// to the server's ping, or any other frame), or nothing yet.
+enum Incoming {
+    Json(Value),
+    Alive,
+    Nothing,
+}
+
+fn read_incoming(socket: &mut WebSocket<TcpStream>) -> Result<Incoming> {
     match socket.read() {
-        Ok(Message::Text(text)) => Ok(Some(
+        Ok(Message::Text(text)) => Ok(Incoming::Json(
             serde_json::from_str(text.as_str()).context("Invalid app message")?,
         )),
         Ok(Message::Close(_)) => bail!("closed"),
-        Ok(_) => Ok(None),
+        Ok(_) => Ok(Incoming::Alive),
         Err(tungstenite::Error::Io(error))
             if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
         {
-            Ok(None)
+            Ok(Incoming::Nothing)
         }
         Err(error) => Err(error.into()),
     }
+}
+
+fn read_json(socket: &mut WebSocket<TcpStream>) -> Result<Option<Value>> {
+    Ok(match read_incoming(socket)? {
+        Incoming::Json(value) => Some(value),
+        Incoming::Alive | Incoming::Nothing => None,
+    })
 }
 
 // The callback signature is fixed by tungstenite.
@@ -972,15 +994,19 @@ fn session(
     let heartbeat = muxscope_protocol::Heartbeat::new("App connection", CONNECTION_WATCH);
     while !shared.stop.load(Ordering::Acquire) {
         heartbeat.beat();
-        match read_json(socket) {
-            Ok(Some(value)) => {
+        match read_incoming(socket) {
+            Ok(Incoming::Json(value)) => {
                 last_frame = Instant::now();
                 let reply = handle(shared, connection, device, &value);
                 if let Some(reply) = reply {
                     send(socket, &reply)?;
                 }
             }
-            Ok(None) => {}
+            // A pong to the ping below is the peer answering: it is not idle,
+            // though it may have nothing to say, as a background tab or a
+            // client waiting on the server.
+            Ok(Incoming::Alive) => last_frame = Instant::now(),
+            Ok(Incoming::Nothing) => {}
             Err(error) => {
                 if error.to_string() == "closed" {
                     return Ok(());
