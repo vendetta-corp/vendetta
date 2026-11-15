@@ -37,18 +37,30 @@ not() { ! "$@"; }
 
 change=muxscope://page/diff/change-c7f3a
 # The segmented control's three options, as isim lays them out on an iPhone 17 Pro.
-seg_y=${SEG_Y:-207}
+seg_y=${SEG_Y:-250}
 commits_x=201
 work_x=324
 
 # The first row, by its place: isim gives the first control the page's identifier.
-run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; tap 200 218; wait 4; dump views $out/list-open.txt; quit"
+run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; tap 200 259; wait 4; dump views $out/list-open.txt; quit"
 check has list plugin-page-diff-changes
 check has list ui-row-row:b21e0
 check says list "Backoff for the link"
 check has list-open plugin-page-diff-change-c7f3a
+# A change's row reads its title over one line of project, branch, state, counts, and age.
+check says list "link-backoff"
+check not has list ui-row-rev:3
 
-run branch "wait 6; openurl $change; wait 5; dump views $out/branch.txt; shot $out/branch.png; tap $commits_x $seg_y; wait 4; dump views $out/commits.txt; shot $out/commits.png; tapid ui-row-commit:3b9c2f71a0d4; wait 4; dump views $out/commit.txt; shot $out/commit.png; quit"
+# The revision picker: the latest shows; its sheet lists every revision, and one picked opens in place.
+run picker "wait 6; openurl $change; wait 5; dump views $out/picker.txt; tapid ui-picker; wait 3; dump views $out/picker-open.txt; shot $out/picker-open.png; tapid ui-pick-1; wait 5; dump views $out/picker-r2.txt; shot $out/picker-r2.png; quit"
+check says picker "Revision 3 · latest"
+check has picker-open ui-picker-sheet
+check says picker-open "Revision 2"
+check says picker-open "Revision 1"
+check has picker-r2 plugin-page-diff-change-c7f3a-r2
+check says picker-r2 "r3 is newer"
+
+run branch "wait 6; openurl $change; wait 5; dump views $out/branch.txt; shot $out/branch.png; tap $commits_x $seg_y; wait 4; dump views $out/commits.txt; shot $out/commits.png; tapid ui-row-commit:3b9c2f71a0d4; wait 9; dump views $out/commit.txt; shot $out/commit.png; quit"
 check has branch diff-views
 check has branch diff-file-f:0
 check has branch diff-line-h:0:0-0
@@ -60,8 +72,11 @@ check has branch diff-thread-t:1
 check has commits plugin-page-diff-commits-c7f3a
 check has commits ui-row-commit:8e1d4c0b7a6f
 check has commit plugin-page-diff-commit-c7f3a-3b9c2f71a0d4
-check has commit diff-file-f:0
+# Its one file; isim names the page's first control for the page, here the file's header.
+check says commit "crates/link/src/link.rs"
 check not has commit diff-file-f:1
+# A commit is its own screen over Commits: the navigation's back, no button back.
+check not says commit "Back to commits"
 
 run work "wait 6; openurl $change; wait 5; tap $work_x $seg_y; wait 5; dump views $out/work.txt; shot $out/work.png; quit"
 check has work plugin-page-diff-work-c7f3a
