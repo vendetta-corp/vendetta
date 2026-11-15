@@ -130,7 +130,10 @@ pub fn short_window(limit: &Limit) -> String {
 /// bind all use, else of all; the shorter window on a tie. The percent is
 /// the apps' own, `used_percent` rounded.
 pub fn usage(provider_name: &str, limits: &[Limit]) -> Option<Usage> {
-    let unscoped: Vec<&Limit> = limits.iter().filter(|limit| limit.scope.is_none()).collect();
+    let unscoped: Vec<&Limit> = limits
+        .iter()
+        .filter(|limit| limit.scope.is_none())
+        .collect();
     let pool: Vec<&Limit> = if unscoped.is_empty() {
         limits.iter().collect()
     } else {
@@ -138,8 +141,8 @@ pub fn usage(provider_name: &str, limits: &[Limit]) -> Option<Usage> {
     };
     let used = |limit: &Limit| limit.used_percent.round().clamp(0.0, 100.0) as u32;
     let tightest = pool.into_iter().reduce(|best, limit| {
-        let shorter = limit.window_minutes.unwrap_or(u32::MAX)
-            < best.window_minutes.unwrap_or(u32::MAX);
+        let shorter =
+            limit.window_minutes.unwrap_or(u32::MAX) < best.window_minutes.unwrap_or(u32::MAX);
         if used(limit) > used(best) || used(limit) == used(best) && shorter {
             limit
         } else {
@@ -150,11 +153,18 @@ pub fn usage(provider_name: &str, limits: &[Limit]) -> Option<Usage> {
     if name.trim().is_empty() {
         name = "Agent".into();
     }
-    let window: String = short_window(tightest).chars().take(MAX_USAGE_WINDOW).collect();
+    let window: String = short_window(tightest)
+        .chars()
+        .take(MAX_USAGE_WINDOW)
+        .collect();
     Some(Usage {
         name,
         left: 100 - used(tightest),
-        window: if window.trim().is_empty() { "limit".into() } else { window },
+        window: if window.trim().is_empty() {
+            "limit".into()
+        } else {
+            window
+        },
         resets: tightest.resets_at_ms,
     })
 }

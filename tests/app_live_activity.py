@@ -11,12 +11,15 @@ the registration and logs it without tokens; the status activity push-starts at
 once, "All quiet" (always on); an agent's own activity starts with its chat,
 updates at once, and ends with its dismissal; work updates the status at low
 priority; a token APNs disowns is dropped and the status activity starts again;
-a device that turns it off gets it ended and never restarted. Never
-reaches Apple. No credentials, tmux, or network.
+a device that turns it off gets it ended and never restarted. The status
+carries each provider's usage left, the figures the apps' usage strip draws from
+the same `agent_info`; usage moving alone pushes nothing until it crosses 20%.
+Never reaches Apple. No credentials, tmux, or network.
 """
 import argparse
 import http.server
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -45,6 +48,36 @@ def member(name, state, updated_ms, muted=True):
 
 
 COLORS = {'team': 5}
+HOUR = 3_600_000
+# Each provider's limits as `agent_info` lists them; the tests change Codex's.
+LIMITS = {
+    'claude': [{'name': '5-hour', 'scope': None, 'used_percent': 38.4, 'window_minutes': 300},
+               {'name': 'Weekly', 'scope': None, 'used_percent': 21.0, 'window_minutes': 10_080}],
+    'codex': [{'name': '5-hour', 'scope': None, 'used_percent': 12.0, 'window_minutes': 300},
+              {'name': 'Weekly', 'scope': None, 'used_percent': 50.0, 'window_minutes': 10_080}],
+}
+
+
+def strip(provider, info):
+    """What the apps' usage strip shows of an `agent_info` reply (web/src/ui/plugin/UsagePart.tsx,
+    kit/usage.ts): the provider's name, and per limit its rounded used percent (Math.round) and
+    short window; the Live Activity carries the tightest of them as left."""
+    def short(limit):
+        minutes = limit.get('window_minutes')
+        if not minutes:
+            return limit['name']
+        if minutes == 10_080:
+            return 'wk'
+        if minutes == 1440:
+            return 'day'
+        return f'{minutes}m' if minutes < 60 else f'{round(minutes / 60)}h' if minutes < 1440 else f'{round(minutes / 1440)}d'
+    shown = [(math.floor(limit['used_percent'] + 0.5), short(limit), limit.get('resets_at_ms'))
+             for limit in info['limits']]
+    used, window, resets = max(shown, key=lambda s: s[0])
+    usage = {'name': {'claude': 'Claude', 'codex': 'Codex'}[provider], 'left': 100 - used, 'window': window}
+    if resets:
+        usage['resets'] = resets
+    return usage
 
 
 def lanes(overview):
@@ -80,6 +113,11 @@ class Worker(StandIn):
         self.live = []
         # The team, beside the machine agent: {name: (state, updated_ms, muted)}.
         self.team = {}
+        # A ready Codex agent, when there is one.
+        self.codex = None
+        now = int(time.time() * 1000)
+        self.limits = {provider: [dict(limit, resets_at_ms=now + (5 if limit['window_minutes'] == 300 else 100) * HOUR)
+                                  for limit in limits] for provider, limits in LIMITS.items()}
 
     def agent(self):
         agent = super().agent()
@@ -91,6 +129,8 @@ class Worker(StandIn):
             team = dict(self.team)
         own = dict(self.agent(), muted=False)
         agents = [own] + [member(name, state, at, muted) for name, (state, at, muted) in team.items()]
+        if self.codex:
+            agents.append(dict(member('codex', 'idle', self.codex, False), provider='codex', project='tools'))
         lists = {'attention': ('question', 'approval'), 'running': ('running', 'starting'), 'ready': ('idle', 'unknown')}
         out = {name: [a for a in agents if a['state'] in states] for name, states in lists.items()}
         out['attention'].sort(key=lambda a: a['updated_ms'])
@@ -105,6 +145,13 @@ class Worker(StandIn):
                 return {'activities': list(self.live)}
         if method == 'overview':
             return self.overview()
+        if method == 'agent_info':
+            agents = [a for lane in ('attention', 'running', 'ready') for a in self.overview()[lane]]
+            [agent] = [a for a in agents if a['conversation_key'] == params.get('conversation_key')]
+            with self.lock:
+                limits = [dict(limit) for limit in self.limits[agent['provider']]]
+            return {'provider': agent['provider'], 'supported': True, 'limits': limits,
+                    'conversation_key': agent['conversation_key'], 'id': None}
         if method == 'project_colors':
             return {'colors': [{'project': name, 'color': color} for name, color in COLORS.items()]}
         return super().answer(method, params, connection, counter)
@@ -205,6 +252,12 @@ def main():
             assert aps['content-state']['title'] == 'All quiet', aps
             assert aps['content-state']['summary'] == {'needs': 0, 'working': 0}, aps
             assert 'projects' not in aps['content-state'], aps
+            # The apps' strip for the same agent: the chat's `agents info`, as the apps ask it.
+            client.send({'type': 'agents', 'request': 'usage-1', 'action': 'info', 'args': {'topic': chat['id']}})
+            info = client.until(lambda f: f['type'] == 'agents_result' and f.get('request') == 'usage-1', 'agent info')
+            assert info['ok'], info
+            assert aps['content-state']['usage'] == [strip('claude', info['value'])] == [
+                {'name': 'Claude', 'left': 62, 'window': '5h', 'resets': info['value']['limits'][0]['resets_at_ms']}], aps
             assert 'sound' not in aps['alert'] and aps['stale-date'] > time.time(), aps
             status_key = aps['attributes']['key']
             log.flush()
@@ -259,6 +312,34 @@ def main():
             assert path == f'/3/device/{COACH_TOKEN}' and body['aps']['event'] == 'end', (path, body)
             assert body['aps']['dismissal-date'] == (ended_ms + 300_000) // 1000, body
             print('PASS an ended activity ends with its dismissal')
+
+            # A Codex agent comes in with plenty left: its usage is read at once, and moving
+            # usage alone pushes nothing.
+            seen = len(apns.live())
+            asked = len(worker.called('agent_info'))
+            worker.codex = int(time.time() * 1000)
+            worker.emit('agents')
+            wait_for(lambda: any(p['conversation_key'] == 'conversation-codex'
+                                 for p in worker.called('agent_info')[asked:]), 'Codex usage was not read', timeout=20)
+            time.sleep(5)
+            assert len(apns.live()) == seen, apns.live()[seen:]
+            # It goes and comes back with 15% left of its week: one push, at priority 5, both providers.
+            worker.codex = None
+            worker.emit('agents')
+            time.sleep(4)
+            with worker.lock:
+                worker.limits['codex'][1]['used_percent'] = 85.4
+            worker.codex = int(time.time() * 1000)
+            worker.emit('agents')
+            path, headers, body = apns.next(seen, 'the low usage status', timeout=40)
+            assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
+            usage = body['aps']['content-state']['usage']
+            codex_info = {'limits': worker.limits['codex']}
+            assert [u['name'] for u in usage] == ['Claude', 'Codex'], usage
+            assert usage[1] == strip('codex', codex_info) and usage[1]['left'] == 15 and usage[1]['window'] == 'wk', usage
+            assert len(json.dumps(body)) < 4096
+            print('PASS the status carries each provider\'s usage as the apps show it, and pushes for it '
+                  'only when it crosses 20%')
 
             # The agent and a muted team start work, beside 30 ready (21 of them muted): the
             # status counts what the Overview's lanes count, within the 20 s window.

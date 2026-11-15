@@ -3,7 +3,10 @@
 //! its transport with each activity's chat. The status activity counts the
 //! Overview's lanes: the router rereads the worker's `overview` after agents
 //! change, at most every [`OVERVIEW_GAP`], and hands the lanes on with each
-//! agent's chat. Only the app shows them.
+//! agent's chat. Beside them, each provider's usage left, read with the
+//! `agent_info` the apps' usage strip reads, of the Master's conversation for
+//! its provider and of the most pressing other agent for the rest, at most
+//! every [`USAGE_EVERY`]. Only the app shows them.
 
 use super::Router;
 use crate::Destination;
@@ -14,6 +17,11 @@ use serde_json::json;
 const OVERVIEW_GAP: std::time::Duration = std::time::Duration::from_secs(2);
 /// The overview is read at least this often, changes or not.
 const OVERVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// Usage changes slowly: read at most this often, unless the providers in
+/// use change.
+const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// The providers whose records carry account limits, in the order shown.
+const USAGE_PROVIDERS: &[&str] = &["claude", "codex"];
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -26,6 +34,10 @@ pub(super) struct Live {
     /// Each project's colour as the worker last gave them, and when.
     colors: Vec<(String, Option<String>, u32)>,
     colors_read: Option<std::time::Instant>,
+    /// Each provider's usage as last read, the providers it was read for, and when.
+    usage: Vec<(String, muxscope_kit::live::Usage)>,
+    usage_providers: Vec<String>,
+    usage_read: Option<std::time::Instant>,
 }
 
 /// One agent of the Overview's lanes as the status activity shows it.
@@ -57,6 +69,50 @@ pub(crate) struct StatusSource {
     pub working: Vec<StatusAgent>,
     /// Those needing the owner first, then the busiest, then by name.
     pub projects: Vec<ProjectCount>,
+    /// Each provider's tightest limit, Claude first.
+    pub usage: Vec<muxscope_kit::live::Usage>,
+}
+
+/// Whose `agent_info` says each provider's usage: the Master's conversation
+/// for its provider, as the apps' strip reads it, else the provider's first
+/// agent of the lanes (needing the owner, working, ready), this machine's
+/// before a project machine's; never another person's. One per provider with limits, Claude first.
+pub(crate) fn usage_targets(
+    overview: &serde_json::Value,
+    master: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut agents: Vec<&serde_json::Value> = ["attention", "running", "ready"]
+        .iter()
+        .flat_map(|lane| overview[*lane].as_array().into_iter().flatten())
+        .filter(|agent| agent["person"].is_null())
+        .collect();
+    // A machine's agents use the owner's account through its proxy; this
+    // machine's own come first.
+    agents.sort_by_key(|agent| !agent["machine"].is_null());
+    let key = |agent: &serde_json::Value| {
+        agent["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+    };
+    let master = master.and_then(|master| {
+        agents
+            .iter()
+            .find(|agent| agent["conversation_key"] == master)
+            .copied()
+    });
+    USAGE_PROVIDERS
+        .iter()
+        .filter_map(|provider| {
+            master
+                .into_iter()
+                .chain(agents.iter().copied())
+                .find(|agent| agent["provider"] == *provider)
+                .and_then(key)
+                .map(|key| ((*provider).to_owned(), key))
+        })
+        .take(muxscope_kit::live::MAX_USAGE)
+        .collect()
 }
 
 /// Each project with agents in Needs you or Working, counted as the lanes
@@ -249,12 +305,69 @@ impl Router {
                 approval: agent["state"] == "approval",
             }
         };
-        let source = StatusSource {
+        let mut source = StatusSource {
             needs: lanes.needs.iter().map(agent).collect(),
             working: lanes.working.iter().map(agent).collect(),
             projects: project_counts(&lanes, &self.live.colors),
+            usage: Vec::new(),
         };
+        let master = self.personal_master.as_ref().map(|(key, _)| key.clone());
+        self.read_usage(&overview, master.as_deref());
+        source.usage = self
+            .live
+            .usage
+            .iter()
+            .map(|(_, usage)| usage.clone())
+            .collect();
         self.transport.live_status(&source);
+    }
+
+    /// Rereads each provider's usage at most every [`USAGE_EVERY`], or at
+    /// once when the providers in use change; a failed read keeps that
+    /// provider's last.
+    fn read_usage(&mut self, overview: &serde_json::Value, master: Option<&str>) {
+        let targets = usage_targets(overview, master);
+        let providers: Vec<String> = targets
+            .iter()
+            .map(|(provider, _)| provider.clone())
+            .collect();
+        if providers == self.live.usage_providers
+            && self
+                .live
+                .usage_read
+                .is_some_and(|at| at.elapsed() < USAGE_EVERY)
+        {
+            return;
+        }
+        self.live.usage_read = Some(std::time::Instant::now());
+        let mut read = Vec::new();
+        for (provider, conversation) in targets {
+            let usage = match self.call("agent_info", json!({"conversation_key": conversation})) {
+                Ok(info) => {
+                    let limits: Vec<muxscope_kit::live::Limit> = info["limits"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
+                        .collect();
+                    let name = muxscope_kit::words::provider_name(
+                        info["provider"].as_str().unwrap_or(&provider),
+                    );
+                    muxscope_kit::live::usage(&name, &limits)
+                }
+                Err(_) => self
+                    .live
+                    .usage
+                    .iter()
+                    .find(|(known, _)| *known == provider)
+                    .map(|(_, usage)| usage.clone()),
+            };
+            if let Some(usage) = usage {
+                read.push((provider, usage));
+            }
+        }
+        self.live.usage = read;
+        self.live.usage_providers = providers;
     }
 }
 
@@ -308,6 +421,41 @@ mod tests {
                 ("No project".to_owned(), None, 0, 1),
                 ("dot".to_owned(), None, 0, 1),
             ]
+        );
+    }
+
+    #[test]
+    fn usage_reads_the_masters_provider_from_the_master_and_each_other_from_its_first_agent() {
+        let overview = json!({
+            "attention": [{"conversation_key": "asks", "provider": "codex"}],
+            "running": [
+                {"conversation_key": "member", "provider": "claude"},
+                {"conversation_key": "theirs", "provider": "codex", "person": "nora"},
+                {"conversation_key": "omp", "provider": "omp"},
+            ],
+            "ready": [{"conversation_key": "master", "provider": "claude"}],
+            "ended": [{"conversation_key": "old", "provider": "claude"}],
+        });
+        let pairs = |master| {
+            usage_targets(&overview, master)
+                .into_iter()
+                .map(|(provider, key)| format!("{provider}:{key}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pairs(Some("master")), ["claude:master", "codex:asks"]);
+        assert_eq!(pairs(None), ["claude:member", "codex:asks"]);
+        let machine = json!({"running": [{"conversation_key": "box", "provider": "claude", "machine": {"name": "box"}},
+                                          {"conversation_key": "here", "provider": "claude"}],
+                             "ended": [{"conversation_key": "old", "provider": "claude"}]});
+        assert_eq!(
+            usage_targets(&machine, None),
+            [("claude".to_owned(), "here".to_owned())]
+        );
+        let away = json!({"running": [{"conversation_key": "box", "provider": "claude", "machine": {"name": "box"}}],
+                          "ended": [{"conversation_key": "old", "provider": "claude"}]});
+        assert_eq!(
+            usage_targets(&away, None),
+            [("claude".to_owned(), "box".to_owned())]
         );
     }
 }

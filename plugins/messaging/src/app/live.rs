@@ -37,6 +37,7 @@ pub(crate) struct Lanes {
     pub needs: Vec<LaneAgent>,
     pub working: Vec<LaneAgent>,
     pub projects: Vec<crate::router::ProjectCount>,
+    pub usage: Vec<muxscope_kit::live::Usage>,
 }
 
 fn approval_text(approval: &wire::Approval) -> String {
@@ -99,7 +100,8 @@ impl State {
     /// and a row per project with agents in either, those needing the owner
     /// first; with something waiting, what the longest wait asks (its text
     /// only with `preview`). A tap opens that chat, else the most recently
-    /// active working agent's. `None` until the router has read the overview.
+    /// active working agent's. Each provider's usage left follows. `None`
+    /// until the router has read the overview.
     pub(crate) fn live_status(&self, preview: bool) -> Option<StatusLive> {
         let lanes = self.lanes.as_ref()?;
         let summary = Summary {
@@ -150,6 +152,7 @@ impl State {
             summary: Some(summary),
             projects,
             more,
+            usage: lanes.usage.clone(),
             topic: first
                 .or(lanes.working.first())
                 .and_then(|agent| agent.topic.clone()),
@@ -177,6 +180,7 @@ impl App {
             needs: source.needs.iter().map(|a| agent(a, &state)).collect(),
             working: source.working.iter().map(|a| agent(a, &state)).collect(),
             projects: source.projects.clone(),
+            usage: source.usage.clone(),
         };
         let before = state.lanes_frame();
         state.lanes = Some(lanes);
@@ -313,6 +317,7 @@ mod tests {
                 agent("member b", None, false),
             ],
             projects: busy.clone(),
+            usage: Vec::new(),
         });
         let content = hub.lock().live_status(true).unwrap().content;
         assert_eq!(
@@ -346,6 +351,7 @@ mod tests {
                 agent("member b", None, false),
             ],
             projects: vec![row("team", Some(2), 0, 2)],
+            usage: Vec::new(),
         });
         let content = hub.lock().live_status(true).unwrap().content;
         assert_eq!(
@@ -374,6 +380,7 @@ mod tests {
             needs: vec![agent("a", None, false), agent("b", None, true)],
             working: vec![agent("muted member", None, false)],
             projects: Vec::new(),
+            usage: Vec::new(),
         };
         app.live_status(&source);
         app.live_status(&source);
