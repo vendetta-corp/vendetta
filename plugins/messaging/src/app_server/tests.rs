@@ -222,6 +222,51 @@ fn the_web_client_is_served_beside_the_endpoint() {
 }
 
 #[test]
+fn a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes() {
+    let fixture = fixture();
+    // Past the idle limit with nothing to say, but reading, so each ping gets its pong.
+    let (mut quiet, _, _) = pair(&fixture);
+    if let MaybeTlsStream::Plain(stream) = quiet.ws.get_ref() {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+    }
+    let until = Instant::now() + IDLE + Duration::from_secs(1);
+    while Instant::now() < until {
+        match quiet.ws.read() {
+            Ok(Message::Close(_)) => panic!("a device answering pings was closed as idle"),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => panic!("a device answering pings lost its connection: {error}"),
+        }
+    }
+    write(&mut quiet, json!({"type":"ping"}));
+    assert_eq!(next_of(&mut quiet, "pong")["type"], "pong");
+
+    // One that neither reads nor writes answers no ping: it goes once idle.
+    let (mut silent, _, _) = pair(&fixture);
+    std::thread::sleep(IDLE + Duration::from_secs(1));
+    let mut closed = false;
+    for _ in 0..50 {
+        match silent.ws.read() {
+            Ok(Message::Close(_)) | Err(_) => {
+                closed = true;
+                break;
+            }
+            Ok(_) => {}
+        }
+    }
+    assert!(
+        closed,
+        "a silent device stayed connected past the idle limit"
+    );
+}
+
+#[test]
 fn unpaired_devices_see_nothing() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());

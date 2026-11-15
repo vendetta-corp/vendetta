@@ -283,6 +283,10 @@ the client sends).
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `ping` | `pong` |
 
+The server sends a WebSocket ping every 20 seconds and closes a connection that sends
+nothing for 70 seconds; a pong to its ping counts, so a client with nothing to say stays
+connected.
+
 `mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
 (`{kind:"task", id}`) the text names as `@Name`. The server appends a
 "Muxscope references:" block telling the agent how to find each one the text
