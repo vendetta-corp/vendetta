@@ -471,6 +471,10 @@ final class AppModel {
     /// What the server holds for this device after its last `live` frame:
     /// whether it has a push-to-start token, and the status switch.
     private(set) var liveRegistration: (start: Bool, status: Bool)?
+    /// The Overview's Needs you and Working counts, from the server's `lanes`
+    /// frame: the home screen's bar shows these, as the Overview and the
+    /// status Live Activity count them. Nil until a server sends them.
+    private(set) var lanes: HomeStatus.Lanes?
     /// Settings' switch for the status activity, mirrored to the server.
     private(set) var liveStatusOn = UserDefaults.standard.object(forKey: LiveActivities.statusKey) as? Bool ?? true
     @ObservationIgnored private(set) var foreground = true
@@ -808,6 +812,21 @@ final class AppModel {
         // A restarted Muxscope forgot every media URL it granted.
         if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
+        // The Overview's counts, for the home screen's bar.
+        if let counts = events.last(where: { $0["type"] == "lanes" }) {
+            lanes = HomeStatus.Lanes(
+                asking: counts["asking"].int ?? 0, approvals: counts["approvals"].int ?? 0,
+                working: counts["working"].int ?? 0)
+        }
+        // Read here or anywhere, or answered: those notifications are done.
+        let clears = events.compactMap { event -> DeliveredNotices.Clear? in
+            switch event["type"].string {
+            case "read": DeliveredNotices.Clear(topic: event["topic"].string, upto: event["upto"].string.flatMap(UInt64.init))
+            case "buttons_cleared": DeliveredNotices.Clear(topic: event["topic"].string, message: event["id"].string)
+            default: nil
+            }
+        }
+        if !clears.isEmpty, !MuxscopeApp.testing { DeliveredNotices.remove(clears) }
         if let registered = events.last(where: { $0["type"] == "live_registered" }) {
             liveRegistration = (registered["start"].bool == true, registered["status"].bool != false)
         }
