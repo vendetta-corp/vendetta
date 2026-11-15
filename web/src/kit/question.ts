@@ -1,5 +1,5 @@
 // Native views of the router's question menus, as the server describes them.
-import type { Answered, Choice, Message, Resolution } from "./models";
+import type { Choice, Message } from "./models";
 import type * as Wire from "./wire";
 
 export interface QuestionOption {
@@ -56,86 +56,6 @@ export type Plan = Wire.Plan;
 /** A question menu that takes no more answers: its card stays, without buttons. */
 export function isResolvedMenu(message: Message): boolean {
   return !!message.question && (message.question.resolved === true || message.buttons.length === 0);
-}
-
-/** The router's request for a typed custom answer or note, which only questions make. */
-function isReplyPrompt(message: Message): boolean {
-  return message.from === "agent" && message.replyPrompt && !message.question && message.buttons.length === 0;
-}
-
-/** Whether a receipt answers the question these menus asked: its review page, or one of its questions. */
-function answers(run: Message[], answered: Answered): boolean {
-  if (!answered.items.length) return true;
-  return run.some((m) => {
-    const card = m.question;
-    if (!card) return false;
-    const prompt = card.prompt.trim();
-    return card.review || answered.items.some((item) => prompt.endsWith(item.question.trim()));
-  });
-}
-
-/**
- * How the question of these resolved menus ended, from the messages after them:
- * the receipt of its answer says answered or cancelled. A live menu first, a
- * receipt for another question, or none at all means it was resolved otherwise.
- */
-export function resolutionOf(run: Message[], after: Message[]): Resolution {
-  for (const message of after) {
-    if (message.answered) return answers(run, message.answered) ? (message.answered.cancelled ? "cancelled" : "answered") : "resolved";
-    if (message.question && !isResolvedMenu(message)) return "resolved";
-  }
-  return "resolved";
-}
-
-/**
- * Resolved question menus read as one: each run of them becomes one message,
- * the first's, with every page, the router's reply prompts between them, and
- * the owner's replies to those in `questionRun`, and how the question ended in
- * `resolution`. Prompts and replies after the last page join only when the
- * receipt of the answer follows them. A receipt right after the run that
- * answers it stands for the whole run: the receipt, carrying the run.
- */
-export function groupingQuestions(messages: Message[]): Message[] {
-  if (!messages.some(isResolvedMenu)) return messages;
-  const grouped: Message[] = [];
-  let i = 0;
-  while (i < messages.length) {
-    if (!isResolvedMenu(messages[i])) {
-      grouped.push(messages[i++]);
-      continue;
-    }
-    const ids = new Set([messages[i].id]);
-    let end = i + 1;
-    let j = i + 1;
-    while (j < messages.length) {
-      const m = messages[j];
-      if (isResolvedMenu(m)) end = j + 1;
-      else if (!isReplyPrompt(m) && !(m.from === "owner" && m.replyTo && ids.has(m.replyTo))) break;
-      ids.add(m.id);
-      j++;
-    }
-    if (j > end && messages[j]?.answered) end = j;
-    const run = messages.slice(i, end);
-    const menus = run.filter(isResolvedMenu);
-    const resolution = resolutionOf(run, messages.slice(end));
-    // The receipt of its answer right after stands for the menus, and opens to them.
-    const receipt = messages[end];
-    if (receipt?.answered && resolution !== "resolved") {
-      grouped.push({ ...receipt, questionRun: run, resolution });
-      i = end + 1;
-      continue;
-    }
-    grouped.push({
-      ...run[0],
-      ts: run[run.length - 1].ts,
-      text: menus.map((m) => m.text).join("\n\n"),
-      buttons: [],
-      questionRun: run,
-      resolution,
-    });
-    i = end;
-  }
-  return grouped;
 }
 
 /** What a resolved question's line names: its first question's header or first line. */

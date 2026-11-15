@@ -1,12 +1,11 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
 import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
 import { resumeNote } from "../kit/launch";
 import { type Topic, startable } from "../kit/models";
-import { groupingQuestions } from "../kit/question";
 import { type HistoryEntry } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
 import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, memberTags, teamSize } from "../kit/teams";
@@ -24,8 +23,9 @@ import { allows } from "../kit/sharing";
 /** The end of a conversation, shown beside a row's menu. */
 function ChatPreview({ topic }: { topic: string }) {
   const messages = useApp((s) => s.state.messages[topic]);
+  // Each resolved question as one message, its pages inside.
+  const shown = useMemo(() => chat.questions(store.state, topic, 12), [messages, topic]);
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
-  const shown = groupingQuestions((messages ?? []).slice(-12));
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;

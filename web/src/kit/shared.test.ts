@@ -9,7 +9,8 @@ import * as kit from "./rust";
 import { type Mention, insertMention, mentionMatches, mentionRefs, queuedEdited, queuedShown, typingMention } from "./mentions";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { parseRuns } from "./schedules";
-import { type Message, displayed, elapsedText, kindOf, originLabel, parseToolLine, rowsFrom, windowStart, withoutTools } from "./models";
+import { type Message, elapsedText, kindOf, originLabel, parseToolLine, rowMessages, withoutTools } from "./models";
+import { isResolvedMenu } from "./question";
 import type * as Wire from "./wire";
 import { countdown } from "./timers";
 import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized } from "./cues";
@@ -244,9 +245,55 @@ describe("the shared kit's cases", () => {
 describe("a chat's window", () => {
   it("starts and counts rows as iOS does", () => {
     const { messages, windows, counts } = fixture("window");
-    const list = (messages as Wire.Message[]).map(engineMessage);
-    const show = (thinking: boolean) => (m: Message) => displayed(m, thinking, true);
-    for (const c of windows) expect(windowStart(list, c.rows, show(c.showThinking), c.folding), JSON.stringify(c)).toBe(c.start);
-    for (const c of counts) expect(rowsFrom(list, c.from, show(c.showThinking), c.folding), JSON.stringify(c)).toBe(c.count);
+    const state = engineState(messages as Wire.Message[]);
+    const options = (c: { showThinking: boolean; folding: boolean }) => ({ showThinking: c.showThinking, showToolCalls: true, foldResponses: c.folding, running: false });
+    for (const c of windows) expect(chat.rows(state, undefined, { rows: c.rows, ...options(c) }).start, JSON.stringify(c)).toBe(c.start);
+    for (const c of counts) expect(chat.rowCount(state, undefined, c.from, options(c)), JSON.stringify(c)).toBe(c.count);
+  });
+});
+
+describe("a chat's rows", () => {
+  it("draw as iOS's chat drew them", () => {
+    const { chats, cases, counts } = fixture("rows");
+    const states = new Map<string, chat.ChatState>((chats as { name: string; messages: Wire.Message[] }[]).map((c) => [c.name, engineState(c.messages)]));
+    const view = (m: Message) => ({
+      id: m.id, from: m.from, kind: m.kind, format: m.format, ts: m.ts, text: m.text, step: !!m.step, isThinking: !!m.thought,
+      interrupted: !!m.interrupted, isStatus: !!m.isStatus, mayBeSpoken: !!m.mayBeSpoken, blobs: m.blobs.map((b) => b.id),
+    });
+    expect(cases.length).toBeGreaterThan(50);
+    for (const c of cases) {
+      const drawn = chat.rows(states.get(c.chat)!, undefined, { rows: c.rows, showThinking: c.showThinking, showToolCalls: c.showToolCalls, foldResponses: c.foldResponses, running: c.running });
+      let index = 0;
+      const rows = drawn.rows.map((row) => {
+        const count = rowMessages(row).length;
+        const messages = Array.from({ length: count }, (_, i) => index + i);
+        index += count;
+        return { id: row.id, folded: "responses" in row, messages };
+      });
+      expect(drawn.rows.flatMap(rowMessages).map((m) => m.id)).toEqual(drawn.shown.map((m) => m.id));
+      const threads = drawn.shown.flatMap((m) => {
+        if (!m.questionRun) return [];
+        const receipt = m.questionRun[0].id !== m.id;
+        return [{
+          id: m.id,
+          menus: m.questionRun.filter((r) => r.format === "question" && isResolvedMenu(r)).map((r) => r.id),
+          replies: m.questionRun.filter((r) => !(r.format === "question" && isResolvedMenu(r))).map((r) => r.id),
+          ending: m.resolution,
+          receipt: receipt ? m.id : null,
+        }];
+      });
+      const actual = {
+        start: drawn.start, earlier: drawn.earlier,
+        shown: drawn.shown.map(view), rows,
+        status: drawn.status ? view(drawn.status) : null, threads,
+        interrupted: [...drawn.interrupted].sort(),
+        working: drawn.working < 0 ? null : drawn.working,
+      };
+      const { expected, ...options } = c;
+      expect(actual, JSON.stringify(options)).toEqual(expected);
+    }
+    for (const c of counts) {
+      expect(chat.rowCount(states.get(c.chat)!, undefined, c.from, c), JSON.stringify(c)).toBe(c.count);
+    }
   });
 });

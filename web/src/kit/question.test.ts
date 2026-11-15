@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { type Message, fromWire, parseAnswered } from "./models";
-import { askedPages, groupingQuestions, isResolvedMenu, questionCard, questionCount, questionTitle, resolutionOf } from "./question";
+import { askedPages, isResolvedMenu, questionCard, questionCount, questionTitle } from "./question";
 import type * as Wire from "./wire";
+import { engineState } from "../test/messages";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
   return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
@@ -11,30 +12,39 @@ function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">)
 const cancel = { text: "Cancel", data: "q:c", role: "cancel" as const };
 
 /** A page of a question menu as the server sends it, live or resolved. */
-function page(id: string, card: Partial<Wire.Question>, resolved = true): Message {
+function pageWire(id: string, card: Partial<Wire.Question>, resolved = true): Wire.Message {
   const options = card.options ?? [];
   const actions = card.actions ?? [cancel];
-  return fromWire(
-    wire({
-      id,
-      topic: "t1",
-      from: "agent",
-      ts: Number(id),
-      format: "question",
-      text: `Question ${card.step ?? ""}\n${card.prompt ?? ""}`,
-      question: { review: false, prompt: "", multi: false, freeform: false, options, actions, extras: [], submits_on_pick: false, ...card, ...(resolved ? { resolved: true } : {}) },
-      ...(resolved ? {} : { buttons: [...options.map((o) => [{ text: String(o.number), data: o.data }]), actions] }),
-    }),
-  );
+  return wire({
+    id,
+    topic: "t1",
+    from: "agent",
+    ts: Number(id),
+    format: "question",
+    text: `Question ${card.step ?? ""}\n${card.prompt ?? ""}`,
+    question: { review: false, prompt: "", multi: false, freeform: false, options, actions, extras: [], submits_on_pick: false, ...card, ...(resolved ? { resolved: true } : {}) },
+    ...(resolved ? {} : { buttons: [...options.map((o) => [{ text: String(o.number), data: o.data }]), actions] }),
+  });
 }
+const page = (id: string, card: Partial<Wire.Question>, resolved = true): Message => fromWire(pageWire(id, card, resolved));
 
 const option = (number: number, label: string) => ({ number, label, recommended: false, selected: false, data: `q:p:${number}` });
-const target = (resolved = true) => page("10", { step: 1, steps: 2, prompt: "Target\nWhere should the release go first?", options: [option(1, "Staging"), option(2, "Production")] }, resolved);
-const regression = (id = "11") => page(id, { step: 2, steps: 2, prompt: "Regression\nWhen did it start?", options: [option(1, "Today")] });
-const review = (id = "14") => page(id, { review: true, prompt: "Question 1\nTarget\nWhere should the release go first?\nChoice: Staging" });
-const prompt = (id: string) => fromWire(wire({ id, topic: "t1", from: "agent", ts: Number(id), text: "Reply to this message with your custom answer (up to 16 KiB).", reply_prompt: true }));
-const reply = (id: string, to: string, text: string) => fromWire(wire({ id, topic: "t1", from: "owner", ts: Number(id), text, reply_to: to, outcome: "accepted" }));
-const receipt = (id: string, answered: Wire.Answered) => fromWire(wire({ id, topic: "t1", from: "agent", ts: Number(id), text: answered.cancelled ? "Question cancelled." : "Question answered.\n…", answered }));
+const targetWire = (resolved = true) => pageWire("10", { step: 1, steps: 2, prompt: "Target\nWhere should the release go first?", options: [option(1, "Staging"), option(2, "Production")] }, resolved);
+const regressionWire = (id = "11") => pageWire(id, { step: 2, steps: 2, prompt: "Regression\nWhen did it start?", options: [option(1, "Today")] });
+const reviewWire = (id = "14") => pageWire(id, { review: true, prompt: "Question 1\nTarget\nWhere should the release go first?\nChoice: Staging" });
+const promptWire = (id: string) => wire({ id, topic: "t1", from: "agent", ts: Number(id), text: "Reply to this message with your custom answer (up to 16 KiB).", reply_prompt: true });
+const replyWire = (id: string, to: string, text: string) => wire({ id, topic: "t1", from: "owner", ts: Number(id), text, reply_to: to, outcome: "accepted" });
+const receiptWire = (id: string, answered: Wire.Answered) => wire({ id, topic: "t1", from: "agent", ts: Number(id), text: answered.cancelled ? "Question cancelled." : "Question answered.\n…", answered });
+const finalWire = (id: string) => wire({ id, topic: "t1", from: "agent", ts: Number(id), text: "Done.", format: "markdown" });
+const target = (resolved = true) => fromWire(targetWire(resolved));
+const regression = (id = "11") => fromWire(regressionWire(id));
+const review = (id = "14") => fromWire(reviewWire(id));
+const prompt = (id: string) => fromWire(promptWire(id));
+const reply = (id: string, to: string, text: string) => fromWire(replyWire(id, to, text));
+const receipt = (id: string, answered: Wire.Answered) => fromWire(receiptWire(id, answered));
+const final = (id: string) => fromWire(finalWire(id));
+/** The chat of these messages as the kit folds its questions. */
+const grouped = (messages: Wire.Message[]): Message[] => chat.questions(engineState(messages), "t1", 1000);
 const answer: Wire.Answered = {
   cancelled: false,
   items: [
@@ -42,7 +52,6 @@ const answer: Wire.Answered = {
     { header: "Regression", question: "When did it start?", custom: "Yesterday", note: "Only on Safari" },
   ],
 };
-const final = (id: string) => fromWire(wire({ id, topic: "t1", from: "agent", ts: Number(id), text: "Done.", format: "markdown" }));
 
 describe("answers", () => {
   it("parses the answer the agent took, and drops what is malformed", () => {
@@ -83,58 +92,64 @@ describe("resolved question menus", () => {
   });
 
   it("read as one: the pages, the reply prompts, and the owner's replies, with how the question ended", () => {
-    const messages = [final("5"), target(), regression(), prompt("12"), reply("13", "12", "Yesterday"), review(), receipt("15", answer), final("16")];
-    const grouped = groupingQuestions(messages);
+    const messages = grouped([finalWire("5"), targetWire(), regressionWire(), promptWire("12"), replyWire("13", "12", "Yesterday"), reviewWire(), receiptWire("15", answer), finalWire("16")]);
     // The receipt right after stands for the menus, as iOS's AnsweredCard does.
-    expect(grouped.map((m) => m.id)).toEqual(["5", "15", "16"]);
-    const unit = grouped[1];
+    expect(messages.map((m) => m.id)).toEqual(["5", "15", "16"]);
+    const unit = messages[1];
     expect(unit.answered).toEqual(answer);
     expect(unit.questionRun?.map((m) => m.id)).toEqual(["10", "11", "12", "13", "14"]);
     expect(unit.resolution).toBe("answered");
     expect(unit.ts).toBe(15);
     expect(unit.text).toBe(receipt("15", answer).text);
-    // Without a receipt right after, the menus are one line, which search finds by what the pages asked.
-    const line = groupingQuestions([target(), regression(), final("16")])[0];
+    // Without a receipt right after, the menus show as their first, which opens to every page.
+    const line = grouped([targetWire(), regressionWire(), finalWire("16")])[0];
     expect(line.id).toBe("10");
-    expect(line.ts).toBe(11);
+    expect(line.ts).toBe(10);
     expect(line.buttons).toEqual([]);
     expect(line.text).toContain("Where should the release go first?");
-    expect(line.text).toContain("When did it start?");
+    expect(line.questionRun?.map((m) => m.text).join("\n")).toContain("When did it start?");
     expect(questionTitle(unit.questionRun!)).toBe("Target");
     expect(questionCount(unit.questionRun!)).toBe(2);
     // Nothing to group leaves the list as it was.
-    const plain = [final("1"), target(false)];
-    expect(groupingQuestions(plain)).toBe(plain);
+    expect(grouped([finalWire("1"), targetWire(false)]).map((m) => [m.id, m.questionRun])).toEqual([["1", undefined], ["10", undefined]]);
   });
 
-  it("say cancelled, or resolved when the answer came from elsewhere", () => {
-    const cancelled = groupingQuestions([target(), regression(), receipt("15", { ...answer, cancelled: true, items: answer.items.map(({ header, question }) => ({ header, question })) })]);
+  it("say cancelled, or resolved when no answer followed before another question", () => {
+    const cancelled = grouped([targetWire(), regressionWire(), receiptWire("15", { ...answer, cancelled: true, items: answer.items.map(({ header, question }) => ({ header, question })) })]);
     expect(cancelled.map((m) => m.id)).toEqual(["15"]);
     expect(cancelled[0].resolution).toBe("cancelled");
-    // A receipt for another question stays its own, after the menus' line.
-    const elsewhere = receipt("15", { cancelled: false, items: [{ question: "Which port?", choices: ["80"] }] });
-    expect(groupingQuestions([target(), elsewhere]).map((m) => [m.id, m.questionRun?.length])).toEqual([["10", 1], ["15", undefined]]);
+    // A receipt right after the menus stands for them, as on iOS, whatever it names.
+    const elsewhere = receiptWire("15", { cancelled: false, items: [{ question: "Which port?", choices: ["80"] }] });
+    expect(grouped([targetWire(), elsewhere]).map((m) => [m.id, m.questionRun?.length, m.resolution])).toEqual([["15", 1, "answered"]]);
     // Answered in the terminal: no receipt, the agent just went on.
-    expect(groupingQuestions([target(), final("16")])[0].resolution).toBe("resolved");
-    expect(groupingQuestions([target()])[0].resolution).toBe("resolved");
-    // A newer question waiting means this one ended without an answer from here.
-    expect(resolutionOf([target()], [page("20", { step: 1, steps: 1, prompt: "Another?" }, false), receipt("21", answer)])).toBe("resolved");
-    // A receipt for another question is not this one's.
-    const other = page("9", { step: 1, steps: 1, prompt: "Which port?" });
-    expect(resolutionOf([other], [target(), receipt("15", answer)])).toBe("resolved");
-    expect(resolutionOf([review()], [receipt("15", answer)])).toBe("answered");
+    expect(grouped([targetWire(), finalWire("16")])[0].resolution).toBe("resolved");
+    expect(grouped([targetWire()])[0].resolution).toBe("resolved");
+    // A newer question means this one ended without an answer from here.
+    expect(grouped([targetWire(), pageWire("20", { step: 1, steps: 1, prompt: "Another?" }, false), receiptWire("21", answer)])[0].resolution).toBe("resolved");
+    // A question that went on without an answer is not answered by the next one's receipt.
+    const other = pageWire("7", { step: 1, steps: 1, prompt: "Which port?" });
+    expect(grouped([other, finalWire("8"), targetWire(), receiptWire("15", answer)]).map((m) => [m.id, m.resolution])).toEqual([
+      ["7", "resolved"],
+      ["8", undefined],
+      ["15", "answered"],
+    ]);
+    expect(grouped([reviewWire(), receiptWire("15", answer)])[0].resolution).toBe("answered");
   });
 
-  it("keep prompts after the last page only when the answer follows them", () => {
-    const answered = groupingQuestions([target(), prompt("12"), reply("13", "12", "Yesterday"), receipt("15", answer)]);
-    expect(answered.map((m) => m.id)).toEqual(["15"]);
-    expect(answered[0].questionRun?.map((m) => m.id)).toEqual(["10", "12", "13"]);
+  it("leave the prompts after the last page in the chat, the answer after them ending the question", () => {
+    const answered = grouped([targetWire(), promptWire("12"), replyWire("13", "12", "Yesterday"), receiptWire("15", answer)]);
+    expect(answered.map((m) => [m.id, m.resolution])).toEqual([
+      ["10", "answered"],
+      ["12", undefined],
+      ["13", undefined],
+      ["15", undefined],
+    ]);
+    expect(answered[0].questionRun?.map((m) => m.id)).toEqual(["10"]);
     // Resolved in the terminal while waiting for the typed answer: the prompt stays its own.
-    const left = groupingQuestions([target(), prompt("12"), final("16")]);
-    expect(left.map((m) => m.id)).toEqual(["10", "12", "16"]);
+    expect(grouped([targetWire(), promptWire("12"), finalWire("16")]).map((m) => m.id)).toEqual(["10", "12", "16"]);
     // Anything else ends the run: an owner message that answers no prompt, or a live menu.
-    expect(groupingQuestions([target(), reply("13", "99", "unrelated"), regression()]).map((m) => m.id)).toEqual(["10", "13", "11"]);
-    expect(groupingQuestions([target(), page("12", { step: 2, steps: 2, prompt: "Live" }, false)]).map((m) => m.id)).toEqual(["10", "12"]);
+    expect(grouped([targetWire(), replyWire("13", "99", "unrelated"), regressionWire("15")]).map((m) => m.id)).toEqual(["10", "13", "15"]);
+    expect(grouped([targetWire(), pageWire("12", { step: 2, steps: 2, prompt: "Live" }, false)]).map((m) => m.id)).toEqual(["10", "12"]);
   });
 
   it("open to each question as last asked, with what the owner typed there", () => {

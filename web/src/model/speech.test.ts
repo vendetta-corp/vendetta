@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as chat from "../kit/chatState";
-import { type Message, displayed } from "../kit/models";
+import type { Message } from "../kit/models";
 import type * as Wire from "../kit/wire";
-import { engineMessage, engineState } from "../test/messages";
+import { engineMessage, engineRows, engineState } from "../test/messages";
 import { Speaker } from "./speech";
 import { narrationCache } from "./storage";
 
@@ -243,9 +243,9 @@ describe("Speaker and thinking", () => {
     await flush();
     expect(asked).toEqual(["Reading the logs\n\nFound it"]);
     expect(speaker.current?.text).toBe("Reading the logs. Found it.");
-    const [thought] = displayed(turn);
+    const [thought] = engineRows([sent]).shown;
     expect(thought.thought).toBe(true);
-    expect(thought.mayBeSpoken).toBe(false);
+    expect(thought.mayBeSpoken).toBeFalsy();
     expect(speaker.speak(thought, chat.spokenText(state, thought))).toBe(false);
     await flush();
     expect(asked).toHaveLength(1);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
-import { type Message, currentTool, displayed, foldingResponses, fromWire, groupingImages, inFlight, isFinal, isInBetween, latestLine, rowMessages, toolText } from "./models";
+import { type Message, currentTool, fromWire, inFlight, isFinal, isInBetween, latestLine, rowMessages, toolText } from "./models";
 import { questionCard } from "./question";
 import { taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
@@ -11,7 +11,7 @@ import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention }
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
-import { engineMessage, engineState } from "../test/messages";
+import { engineMessage, engineRows, engineState } from "../test/messages";
 
 /** A wire message with the fields every message has. */
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -332,9 +332,9 @@ describe("messages", () => {
 
   it("groups images sent in a row into one album", () => {
     const photo = (id: string, from: "agent" | "owner" = "agent") =>
-      fromWire(wire({ id, topic: "t", from, ts: Number(id), kind: "image", history: from === "owner", blobs: [{ id: `b${id}`, mime: "image/png", size: 1 }] }));
-    const text = fromWire(wire({ id: "4", topic: "t", from: "agent", ts: 4, text: "Here" }));
-    const grouped = groupingImages([photo("1"), photo("2"), photo("3", "owner"), text, photo("5"), photo("6")]);
+      wire({ id, topic: "t", from, ts: Number(id), kind: "image", history: from === "owner", blobs: [{ id: `b${id}`, mime: "image/png", size: 1 }] });
+    const text = wire({ id: "4", topic: "t", from: "agent", ts: 4, text: "Here" });
+    const grouped = engineRows([photo("1"), photo("2"), photo("3", "owner"), text, photo("5"), photo("6")]).shown;
     expect(grouped.map((m) => m.id)).toEqual(["1", "3", "4", "5"]);
     expect(grouped[0].blobs.map((b) => b.id)).toEqual(["b1", "b2"]);
     expect(grouped[0].kind).toBe("album");
@@ -343,9 +343,9 @@ describe("messages", () => {
   });
 
   it("groups photos and videos sent in a row into one album, as iOS does", () => {
-    const video = fromWire(wire({ id: "2", topic: "t", from: "agent", ts: 2, kind: "video", blobs: [{ id: "m-v", mime: "video/mp4", size: 9, duration_ms: 4000 }] }));
-    const photo = fromWire(wire({ id: "1", topic: "t", from: "agent", ts: 1, kind: "image", blobs: [{ id: "b1", mime: "image/png", size: 1 }] }));
-    const grouped = groupingImages([photo, video]);
+    const video = wire({ id: "2", topic: "t", from: "agent", ts: 2, kind: "video", blobs: [{ id: "m-v", mime: "video/mp4", size: 9, duration_ms: 4000 }] });
+    const photo = wire({ id: "1", topic: "t", from: "agent", ts: 1, kind: "image", blobs: [{ id: "b1", mime: "image/png", size: 1 }] });
+    const grouped = engineRows([photo, video]).shown;
     expect(grouped).toHaveLength(1);
     expect(grouped[0].kind).toBe("album");
     expect(grouped[0].blobs.map((b) => b.id)).toEqual(["b1", "m-v"]);
@@ -355,7 +355,8 @@ describe("messages", () => {
     const sent = wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], footer: { text: "Todo" } });
     const progress: Message = engineMessage(sent);
     const state = engineState([sent]);
-    const shown = displayed(progress);
+    const drawn = engineRows([sent]);
+    const shown = [...drawn.shown, drawn.status!];
     expect(shown.map((m) => m.id)).toEqual(["9~0", "9~1", "9"]);
     expect(shown.map((m) => m.text)).toEqual(["First look", "Then a fix\n\nwith detail", ""]);
     expect(shown[0].format).toBe("markdown");
@@ -364,25 +365,27 @@ describe("messages", () => {
     expect(shown[2].footer?.text).toBe("Todo");
     expect(shown.map((m) => !!m.isStatus)).toEqual([false, false, true]);
     expect(chat.preview(state, progress)).toBe("Then a fix");
-    expect(displayed({ ...progress, responses: undefined, text: "No responses" })).toHaveLength(1);
+    expect(engineRows([{ ...sent, responses: undefined, text: "No responses" }]).shown).toHaveLength(1);
   });
 
   it("folds in-between responses around final replies", () => {
-    const progress = fromWire(wire({ id: "2", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix"] }));
-    const live = fromWire(wire({ id: "5", topic: "t", from: "agent", format: "progress", text: "Reading" }));
-    const messages = [
-      fromWire(wire({ id: "1", topic: "t", from: "owner", text: "Fix it" })),
-      ...displayed(progress).slice(0, -1),
-      fromWire(wire({ id: "3", topic: "t", from: "agent", format: "markdown", text: "Fixed" })),
-      fromWire(wire({ id: "4", topic: "t", from: "agent", format: "styled", text: "Exited" })),
-      live,
-    ];
-    expect(messages.map(isFinal)).toEqual([false, false, false, true, false, false]);
-    expect(messages.map(isInBetween)).toEqual([false, true, true, false, false, true]);
-    const rows = foldingResponses(messages);
+    const live = wire({ id: "5", topic: "t", from: "agent", ts: 5, format: "progress", text: "Reading" });
+    const drawn = engineRows(
+      [
+        wire({ id: "1", topic: "t", from: "owner", ts: 1, text: "Fix it" }),
+        wire({ id: "2", topic: "t", from: "agent", ts: 2, format: "progress", responses: ["First look", "Then a fix"] }),
+        wire({ id: "3", topic: "t", from: "agent", ts: 3, format: "markdown", text: "Fixed" }),
+        wire({ id: "4", topic: "t", from: "agent", ts: 4, format: "styled", text: "Exited" }),
+        live,
+      ],
+      { foldResponses: true },
+    );
+    expect(drawn.shown.map(isFinal)).toEqual([false, false, false, true, false, false]);
+    expect(drawn.shown.map(isInBetween)).toEqual([false, true, true, false, false, true]);
+    const rows = drawn.rows;
     expect(rows.map((row) => row.id)).toEqual(["1", "responses-2~0", "3", "4", "responses-5"]);
     expect(rowMessages(rows[1]).map((m) => m.text)).toEqual(["First look", "Then a fix"]);
-    expect(latestLine({ ...live, text: "Reading the **logs**\n\n> Checking `cache` keys\n>\n" })).toBe("Checking cache keys");
+    expect(latestLine({ ...fromWire(live), text: "Reading the **logs**\n\n> Checking `cache` keys\n>\n" })).toBe("Checking cache keys");
   });
 
   it("takes a pairing link or a code in one field, as iOS does", () => {

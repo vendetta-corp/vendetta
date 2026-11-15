@@ -2,8 +2,9 @@
 // and photos. Narrow screens show status and terminal in a dialog.
 import { AudioLines, Eye, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
-import { displayed, machineDown, stateLabel } from "../kit/models";
+import { machineDown, stateLabel } from "../kit/models";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
@@ -96,9 +97,9 @@ export function Inspector({ topic }: { topic?: string }) {
   const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);
   const status = useMemo(() => {
     if (info?.state !== "running") return undefined;
-    const expanded = (list ?? []).slice(-20).flatMap((m) => displayed(m));
-    return [...expanded].reverse().find((m) => m.isStatus);
-  }, [list, info?.state]);
+    // The running turn's status, as the chat's working bar has it.
+    return chat.rows(store.state, topic, { rows: 20, showThinking: true, showToolCalls: true, foldResponses: false, running: true }).status;
+  }, [list, topic, info?.state]);
   const plan = status?.plan;
   const mine = inspection && inspection.topic === topic ? inspection : undefined;
   const view = useApp((s) => s.inspectorView);

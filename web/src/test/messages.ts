@@ -18,3 +18,8 @@ export function engineMessage(message: Wire.Message): Message {
   if (!found) throw new Error(`the engine kept no message ${message.id}`);
   return found;
 }
+
+/** What a chat of `messages` draws, every row of them, as a running chat unless `options` says otherwise. */
+export function engineRows(messages: Wire.Message[], options: Partial<chat.RowsOptions> = {}, topic = messages[0]?.topic): chat.ChatRows {
+  return chat.rows(engineState(messages), topic, { rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false, running: true, ...options });
+}

@@ -1,9 +1,10 @@
 // One conversation: its messages, the bars beneath them, and the composer.
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
-import { groupingQuestions } from "../kit/question";
+import { type ChatRow, type Message, type Pin, inFlight, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { isResolvedMenu } from "../kit/question";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -206,22 +207,30 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const list = all ?? [];
   // The window holds `shown` rows as drawn, never raw messages: a long run of folded
   // in-between responses or hidden thinking never pushes the rest behind Show earlier.
-  const show = useCallback((m: Message) => displayed(m, showThinking, showToolCalls), [showThinking, showToolCalls]);
+  // Searching shows every message, so each match can be scrolled to.
   const folding = foldResponses && finding === null;
-  const start = useMemo(() => windowStart(list, shown, show, folding), [list, shown, show, folding]);
-  /** How the window counts rows, for a jump to an older reply. */
-  const counting = useRef({ show, folding });
-  counting.current = { show, folding };
   const running = info?.state === "running";
-  const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking, showToolCalls)), [list, start, showThinking, showToolCalls]);
-  // A turn's working state and plan live in a bar above the composer, not in the list.
-  const status = running ? [...expanded].reverse().find((m) => m.isStatus) : undefined;
+  // Each response on its own, albums, a resolved question's pages and typed replies
+  // as one, folded runs, and the running turn's status, which lives in a bar above
+  // the composer, not in the list: as the kit works them out, again only as they change.
+  const drawn = useMemo(
+    () => chat.rows(store.state, topic, { rows: shown, showThinking, showToolCalls, foldResponses: folding, running }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [list, topic, shown, showThinking, showToolCalls, folding, running],
+  );
+  const { start, status, rows, working } = drawn;
+  const messages = drawn.shown;
+  /** How the window counts rows, for a jump to an older reply. */
+  const counting = useRef({ showThinking, showToolCalls, foldResponses: folding });
+  counting.current = { showThinking, showToolCalls, foldResponses: folding };
+  // What the window holds of the chat's messages.
+  const windowed = useMemo(() => list.slice(start), [list, start]);
   // When this device first saw the turn run, for the working line's elapsed time.
   const [seen, setSeen] = useState(() => Date.now());
   useEffect(() => {
     if (running) setSeen(Date.now());
   }, [running, topic]);
-  const since = running ? turnStart(expanded, seen) : undefined;
+  const since = running ? turnStart(windowed, seen) : undefined;
   // Simple's working line: a message sent to a conversation that is not running starts it, quietly.
   const [now, setNow] = useState(() => Date.now());
   const resumable = simple && info?.state === "exited";
@@ -230,33 +239,22 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(timer);
-  }, [resumable, expanded.length]);
-  const simpleLine = simple && info ? simpleWorking(info.state, expanded, now) : undefined;
-  const separate = useMemo(() => groupingImages(expanded.filter((m) => !m.isStatus)), [expanded]);
-  // Each resolved question reads as one line, its pages and typed replies inside.
-  const messages = useMemo(() => groupingQuestions(separate), [separate]);
+  }, [resumable, windowed.length]);
+  const simpleLine = simple && info ? simpleWorking(info.state, windowed, now) : undefined;
   const gallery = useMemo(() => chatMedia(list, topic), [list, topic]);
-  const byId = useMemo(() => new Map(separate.map((m) => [m.id, m])), [separate]);
+  const byId = useMemo(() => new Map(drawn.quotable.map((m) => [m.id, m])), [drawn]);
   const found = useMemo(() => {
     const q = finding?.trim().toLowerCase();
     if (!q || q.length < 2) return [];
     const fold = (t: string) => t.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
     const needle = fold(q);
-    // A receipt that stands for its question's menus finds what they asked too.
-    const asked = (m: Message) => (m.answered ? (m.questionRun ?? []).map((r) => "\n" + r.text).join("") : "");
+    // A resolved question finds what each of its menus asked, and a receipt that stands for them all they hold.
+    const asked = (m: Message) => (m.questionRun ?? []).filter((r) => r.id !== m.id && (m.answered || isResolvedMenu(r))).map((r) => "\n" + r.text).join("");
     return messages.filter((m) => fold(m.text + "\n" + (m.transcript ?? "") + asked(m)).includes(needle)).map((m) => m.id);
   }, [finding, messages]);
 
-  // Searching shows every message, so each match can be scrolled to.
-  const rows: ChatRow[] = useMemo(
-    () => (foldResponses && finding === null ? foldingResponses(messages) : messages.map((message) => ({ id: message.id, message }))),
-    [foldResponses, finding, messages],
-  );
-  // The running turn's run: nothing the owner or a final reply said follows it.
   // Approvals in a row share one panel.
   const places = useMemo(() => groupPlaces(rows.map((row) => ("message" in row ? row.message : {}))), [rows]);
-  const turn = rows.findLastIndex((row) => rowMessages(row).some((m) => m.from === "owner" || isFinal(m)));
-  const working = running ? rows.findLastIndex((row, index) => index > turn && "responses" in row) : -1;
   useEffect(() => setUnfolded(new Set()), [foldResponses, topic]);
 
   useEffect(() => {
@@ -286,7 +284,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   // This device ended the turn: marked under it until a newer message.
   const interruptedHere = useApp((s) => !!topic && !!lastId && s.interrupted.get(topic) === lastId) && !running;
   // Muxscope marks the message too, for every device and a reload: the mark then sits under it.
-  const marked = useMemo(() => interruptedAt(expanded, messages), [expanded, messages]);
+  const marked = drawn.interrupted;
   const interrupted = interruptedHere && !(lastId && marked.has(lastId));
   const lastText = messages[messages.length - 1]?.text;
   const lastFromOwner = messages[messages.length - 1]?.from === "owner";
@@ -354,7 +352,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
       const index = held.findIndex((m) => m.id === id);
       bottom.current = false;
       setFinding(null);
-      setShown((n) => Math.max(n, rowsFrom(held, index, counting.current.show, counting.current.folding) + 1));
+      setShown((n) => Math.max(n, chat.rowCount(store.state, topic, index, counting.current) + 1));
       setTarget(id);
     })();
   }, [focus, topic, known, scrollToBottom]);

@@ -3,7 +3,7 @@
 // on iOS; this is the copy the views read, brought up to date from the
 // engine's report of what each call changed.
 import * as kit from "./rust";
-import { type AgentState, type Message, type ProjectGroup, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
+import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
 import type { Launch } from "./support";
 import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares } from "./sharing";
 import { type Provider, parseProviders } from "./providers";
@@ -584,6 +584,93 @@ export function preview(state: ChatState, message: Message): string {
 /** The prose a message the chat shows reads aloud: a running turn's response without its tool lines while the chat hides them. */
 export function spokenText(state: ChatState, message: Message, toolCalls = true): string {
   return engines.get(state)?.spokenText(message.topic, message.id, toolCalls) ?? "";
+}
+
+// MARK: What a chat draws
+
+/** How a chat shows its messages. */
+export interface RowsOptions {
+  /** How many of the newest rows the window holds. */
+  rows: number;
+  showThinking: boolean;
+  showToolCalls: boolean;
+  /** Runs of in-between responses fold into one row; off while searching. */
+  foldResponses: boolean;
+  /** The chat's agent is running a turn. */
+  running: boolean;
+}
+
+/** What a chat draws of its messages, as the kit works it out (`crates/kit/src/rows.rs`). */
+export interface ChatRows {
+  /** Where the window starts among the chat's messages. */
+  start: number;
+  /** Earlier messages exist: "Show earlier" shows. */
+  earlier: boolean;
+  /** The messages shown, in order; a question thread's carries its `questionRun` and `resolution`. */
+  shown: Message[];
+  rows: ChatRow[];
+  /** The running turn's status and plan, for the working bar. */
+  status?: Message;
+  /** The shown messages an "Interrupted" mark goes under. */
+  interrupted: Set<string>;
+  /** The running turn's folded run's row; -1 for none. */
+  working: number;
+  /** Every message in the window a reply can quote: the shown ones and those inside question threads. */
+  quotable: Message[];
+}
+
+type KitThread = { id: string; run: Message[]; ending: Resolution };
+
+/** The shown messages with each question thread's run and ending on the message it stands in for. */
+function threaded(shown: Message[], threads: KitThread[]): Message[] {
+  if (!threads.length) return shown;
+  const byId = new Map(threads.map((t) => [t.id, t]));
+  return shown.map((m) => {
+    const thread = byId.get(m.id);
+    return thread ? { ...m, questionRun: thread.run, resolution: thread.ending } : m;
+  });
+}
+
+const NO_ROWS: ChatRows = { start: 0, earlier: false, shown: [], rows: [], interrupted: new Set(), working: -1, quotable: [] };
+
+/** What a chat draws: the window of its newest `options.rows` rows, each running turn's responses on their own, albums, question threads, folded runs, the running turn's status and working row, and where "Interrupted" marks go. */
+export function rows(state: ChatState, topic: string | undefined, options: RowsOptions): ChatRows {
+  const engine = engines.get(state);
+  if (!engine) return NO_ROWS;
+  const drawn = JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.foldResponses, options.running)) as {
+    start: number;
+    earlier: boolean;
+    shown: Message[];
+    rows: { id: string; folded: boolean; messages: number[] }[];
+    status: Message | null;
+    threads: KitThread[];
+    interrupted: string[];
+    working: number | null;
+  };
+  const shown = threaded(drawn.shown, drawn.threads);
+  return {
+    start: drawn.start,
+    earlier: drawn.earlier,
+    shown,
+    rows: drawn.rows.map((row) => (row.folded ? { id: row.id, responses: row.messages.map((i) => shown[i]) } : { id: row.id, message: shown[row.messages[0]] })),
+    status: drawn.status ?? undefined,
+    interrupted: new Set(drawn.interrupted),
+    working: drawn.working ?? -1,
+    quotable: drawn.threads.length ? [...shown, ...drawn.threads.flatMap((t) => t.run)] : shown,
+  };
+}
+
+/** How many rows a chat's messages from `from` on draw, as the window counts them. */
+export function rowCount(state: ChatState, topic: string | undefined, from: number, options: Omit<RowsOptions, "rows" | "running">): number {
+  return engines.get(state)?.rowCount(topic, Math.max(0, from), options.showThinking, options.showToolCalls, options.foldResponses) ?? 0;
+}
+
+/** A chat's newest `last` messages, each question's resolved menus as one message carrying its `questionRun` and `resolution`. */
+export function questions(state: ChatState, topic: string | undefined, last: number): Message[] {
+  const engine = engines.get(state);
+  if (!engine) return [];
+  const { shown, threads } = JSON.parse(engine.questions(topic, last)) as { shown: Message[]; threads: KitThread[] };
+  return threaded(shown, threads);
 }
 
 export function activity(state: ChatState, topic: Topic): number {
