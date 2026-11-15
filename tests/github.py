@@ -4,7 +4,7 @@
 An owned worker on an owned tmux server supervises the real `muxscope-github`,
 whose config points at a loopback stand-in for github.com, its API, and its
 git (`git http-backend` over owned bare repos behind a Basic check). Checks:
-the provider is declared not connected; `muxscope providers connect github`
+its Connections page shows it not connected; `muxscope providers connect github`
 prints the device code and address, and the stand-in's pending, slow-down,
 and approval end in "connected as" the account; the token is kept 0600 in the
 person's state alone; the worker's git plumbing includes the provider's
@@ -189,11 +189,17 @@ git = "http://127.0.0.1:{port}"
             control = owned_worker.Control(env, 'github-test')
 
             def github():
-                listed = control.call('providers')
-                return next((p for p in listed['providers'] if p['id'] == 'github'), None)
+                try:
+                    page = control.call('ui_page', {'plugin': 'github', 'page': 'github'})
+                except AssertionError:
+                    return None
+                node = dict(page['nodes']['provider'])
+                node['actions'] = [action['id'] for action in node['actions']]
+                return node
             provider = wait(github, lambda: f'No github provider:\n{log.read_text()[-2000:]}')
             assert provider['state']['status'] == 'not_connected' and provider['actions'] == ['connect'], provider
-            assert {o['kind'] for o in provider['offers']} == {'project_source', 'git_host'}, provider
+            slots = {c['slot'] for c in control.call('ui_contributions')['contributions'] if c['plugin'] == 'github'}
+            assert slots == {'connections'}, slots
             print('PASS the GitHub provider is declared, not connected')
 
             def cli(*args, ok=True, timeout=60):
@@ -216,6 +222,8 @@ git = "http://127.0.0.1:{port}"
             provider = wait(lambda: (lambda p: p if p['state']['status'] == 'connected' else None)(github()),
                             lambda: github(), timeout=40)
             assert provider['state']['account'] == LOGIN and provider['actions'] == ['disconnect'], provider
+            sources = [c for c in control.call('ui_contributions')['contributions'] if c['slot'] == 'new_project']
+            assert [(c['plugin'], c['label']) for c in sources] == [('github', 'Copy from GitHub')], sources
             assert state['slowed'], 'slow_down was never sent'
             stored = stateroot / 'muxscope/github/account.json'
             assert stat.S_IMODE(stored.stat().st_mode) == 0o600, oct(stored.stat().st_mode)

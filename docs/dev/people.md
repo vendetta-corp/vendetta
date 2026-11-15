@@ -4,8 +4,8 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
 
 ## Files
 
-- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
-- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), their repositories as a project source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the Claude proxy serves the admin's git login.
+- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, what the admin gives a person published as the worker's own `connections` UI, people's summaries for the admin (read from their `connections` pages), and `muxscope providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
+- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the Claude proxy serves the admin's git login.
 - `src/peers/`: people and shares on this computer: `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
@@ -62,14 +62,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   person, the same update as a job). The admin's credentials never leave the admin: the person's
   side gets a socket, a link method, or a marker, never a token or key. A person's own setting,
   where they have one, wins. `instance list` and the People screen show each person's. These are
-  providers with `origin: "admin"`; the apps render every provider from data alone and name none.
+  the worker's own `connections` pages on a person's worker (`origin: "admin"`); the apps draw
+  them as any plugin page and name none.
 - A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
   what the admin shares: each person connects their own account, its credential stays in their
   folder (0600, in memory, never logged; the admin's own agents could read it, which the owner
   accepts), and never reaches their worker's other callers, the link, the admin's worker, or
   another's container; there is no `instance` flag for it. The admin sees only its status and
-  account name. A provider call is never resent, and the CLI (`muxscope providers`) drives every
-  flow, agents included.
+  account name. A call is never resent, and the CLI (`muxscope providers`) drives every
+  flow, agents included. What the admin shares with people (the Claude proxy's picker) only the
+  owner changes: the plugin refuses an agent's `ui_call`.
 - Voice for people: the admin's worker transcribes and narrates only for people its registry gives
   voice, named by the socket their link arrives on, within bounds per person (one transcription, 16 MiB, two readings
   idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
@@ -107,9 +109,9 @@ client against such a machine: the badge, the read-only preview, Enter to the at
 restore and delete from the history, an unreachable and a stopped machine, and refusals' sentences.
 
 Providers layer changes also run `python3 tests/providers.py`, which has an owned worker supervise a
-scripted provider plugin: listing with only known fields, routing a call to its owner, a timeout never
-resent, one call per action at a time, the CLI driving a secret flow from stdin, and the plugin's end
-taking its providers. GitHub provider changes also run `python3 tests/github.py`, which has an owned
+scripted provider plugin: a declaration of a git host alone, its connections and new project
+contributions, a call with typed context reaching it, a timeout never resent, one call per node at a
+time, the CLI driving a secret flow from stdin and listing a source, and the plugin's end taking its UI. GitHub provider changes also run `python3 tests/github.py`, which has an owned
 worker supervise the real plugin against a loopback stand-in GitHub (device flow, API, `git http-backend`):
 connect by device code through `muxscope providers`, clone and push github.com through the person's own
 token, repositories with a search, a refused token, disconnect, and no token in any log;

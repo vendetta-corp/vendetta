@@ -18,7 +18,10 @@ app doesn't know is skipped.
 |---|---|---|
 | `nav` | Sidebar (web), tab bar or sidebar (iOS), where Overview sat | none |
 | `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
-| later: `project_page`, `chat_header`, `settings`, `connections`, `new_project`, `people` | as named | the project, the chat, or nothing |
+| `connections` | Settings → Connections (both modes): each contribution's page (`on: {page}`) drawn inline by `order`, under "Yours" or "From the admin" by its `provider` node's `origin` | `{secret}` from a secret flow's `submit` |
+| `new_project` | New project: a source per contribution; `on: {action}` lists it, the reply `{items: [{id, title, subtitle?, private?, updated_ms?, clone_url}], cursor?}` | `{query?, cursor?}` |
+| `people` | The admin's People: a row per contribution for each person and "Your container projects"; `on: {page: PREFIX}` opens `PREFIX-NAME` (`PREFIX-_machines`), built on request | none |
+| later: `project_page`, `chat_header`, `settings` | as named | the project, the chat, or nothing |
 
 A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
 
@@ -65,16 +68,23 @@ and `required: true`.
 | `header` | `title`, `subtitle` (wide only), `search: true` (the page's query field), `search_label?`, `trailing` (keys). Narrow, with a `filter_bar` on the page, it adds a Filter button opening the bar in a sheet. |
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
-| `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first) |
+| `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?` |
 | `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?` |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
 | `filter_bar` | `facets: [{id, label, style: chips\|menu, icon?, options: [{value, label, project?, provider?}]}]` |
 | `empty` | `title`, `text?` |
 | `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on, aria?}]` (`aria`: its accessible name, `{title}` the agent's) |
 | `usage` | none: the app's usage summary |
+| `provider` | `name`, `description?`, `icon` (`{symbol}` or a PNG/SVG data URL `{image}`), `origin` (`own`, `admin`), `state {status, account?, detail?, flow?}`, `actions: [{id, on}]`, `items?`: a provider as Connections draws it ([app protocol](../app-protocol.md#providers)) |
+| `toggle_row` | `title`, `detail?`, `status?`, `tone?`, `value` (the switch), `locked?`, `on?` (what flipping runs; no switch without it), `ask?`, `actions?: [{label, icon?, pressed?, aria?, on, ask?}]` (small buttons in the row) |
 
 Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.md).
 
+- `ask` (`button`, `toggle_row`, a row's action): `{title?, text, note?, cancel?,
+  choices: [{label, style?, on?}]}`, a dialog asked before acting: `text`, `note` in small
+  type, Cancel (`cancel`, default "Cancel"), and each choice, which runs its own `on`
+  (`ui_call` with `choice`, and `item` for an action's); one without `on` closes it. A
+  `toggle_row`'s call shows busy, and the page's next patch shows what changed.
 - `spans`: inline parts, each `{text, tone?, mono?, faint?}` or `{time: MS, style: run|due|age,
   all_day?, zone?}`, a time the app words and keeps current (a run's "14:30", a task's
   due, an age).
@@ -144,8 +154,11 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 - No plugin code runs in any app: pages are data drawn by the app's own pieces. Text is
   plain text, never Markdown or markup; icons are symbols.
 - Only supervised plugins publish; the worker bounds and checks every page.
-- Actions are authorised as provider calls are: this person's callers, the owning plugin
-  alone answers, arguments fixed by the plugin, context checked by messaging.
+- Actions are this person's callers', agents included: the owning plugin alone answers,
+  arguments fixed by the plugin, context checked and bounded by messaging (`topic` this
+  person's chat; `secret`, `query`, `cursor` text). `ui_take` names the `caller`; a plugin
+  changing what only the owner decides (the Claude proxy's picker) refuses a caller without
+  `owner`.
 - Owner decisions stay the owner's: the agent element's answers, Stop, and Resume are
   the app's own requests, never a plugin action.
 - Agent text in pages is untrusted and shown as text.
@@ -168,16 +181,25 @@ columns from 100 columns, else one under tabs, and a page without lanes as one
 scrolling column; Advanced mode's `nav` entries as tabs; `chat_menu` in an agent card's
 actions, with its `conversation_key`. `chat` and `terminal` open the agent bound to the
 topic (asking the plugins that serve `bound_topics`) in its pane; `settings` and `url`
-say where to go, since a terminal has neither. It skips `usage` and animation.
+say where to go, since a terminal has neither. It skips `usage`, `connections`, `new_project`, `people`, and animation.
 
 ## Providers
 
-The next step moves the providers' UI onto these slots: [plans/plugin-providers.md](plans/plugin-providers.md).
+The providers are on these slots. GitHub (`plugins/github`) contributes `github`
+(`connections`, page `github`) and, while connected, `github-source` (`new_project`, "Copy
+from GitHub"). On a person's worker, the worker publishes what the admin gives them as
+plugin `muxscope` (`src/connections.rs`): a `connections` contribution and page per thing
+given, built again every 2 s and published only when changed. The Claude proxy contributes
+`shared-tools` (`people`) and builds `share-NAME`: a `header` with the picker's state,
+search, and Reload (`ask`); a `section` per kind with a `toggle_row` per skill or server
+and its Everyone action (`ask`); it calls `instance_share_item` and `instance_reload`.
+`set_providers` keeps only a plugin's `git_host` and `inherit`.
 
 ## Validation
 
-Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui` and
-`plugin_calls` tests, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
+Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui`,
+`plugin_calls`, and `connections` tests, `cargo test -p muxscope-claude-proxy people`,
+`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
 `python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
 renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`

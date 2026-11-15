@@ -730,9 +730,10 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, port, web_url, state,
   worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?,
-  providers: [Provider]}]}`: each person's projects and machines, never their chats.
-  `providers` are first what the admin gives them ([providers](#providers) with
-  `origin: "admin"`, `status` `shared` or `off`, a `detail` such as "Pending update" or
+  providers: [{id, name, description?, icon, origin, state: {status, account?, detail?},
+  actions, confirm_off?}]}]}`: each person's projects and machines, never their chats.
+  `providers` are first what the admin gives them (`icon` and `status` as a
+  [provider node's](#providers), `origin: "admin"`, `status` `shared` or `off`, a `detail` such as "Pending update" or
   "Not set up on your side", and the switch's action, `share` or `unshare`), then their own
   providers' state as their Muxscope last said (`origin: "own"`, no actions): show a switch
   for each with `share`/`unshare`, and a status line ("GitHub: connected as octocat") for
@@ -750,16 +751,9 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   them, as `muxscope instance update NAME --claude-login|--git|--services proxy|own` (or
   `--master on|off`, provider `master`) does; a provider with `confirm_off` asks before off.
   Follow its job, then `instances` again.
-- Skills and MCP servers (provider `shared-tools`, with `items`): nothing is shared until
-  picked. `share {name, provider: "shared-tools", item, on, reload?}` turns one item on or
-  off for that person at once (no job); `share {provider: "shared-tools", item, everyone:
-  true, on}` for everyone. The provider's `reload` action is `reload {name}`: their Claude
-  sessions that predate the servers shared now reload, each once idle (`{name, sessions}`).
-  Turning on an item with `reload: true` (an MCP server), or `reload` on the provider, asks first: "Their running
-  conversations get it after a reload. Reload them now?" (Now sends `reload: true`).
-  `instances` also carries `machines_shared`, the same provider for your own container
-  projects: show it as "Your container projects" above the people, with `name: "_machines"`. A refusal (`unknown_capability`)
-  is shown as its message; the switch stays as `instances` says.
+- Skills and MCP servers come from the Claude proxy's `people` [contribution](#plugin-ui):
+  for each person, and "Your container projects" (`_machines`), open its page
+  `PREFIX-NAME` and draw it as any plugin page.
 - `remove_plan {name}` → `{plan, lines}`; show the lines (their folder goes: their
   conversations, chats, paired devices, and container projects), have the name typed,
   then `remove {plan}` → `{job}`.
@@ -834,53 +828,36 @@ alerts this person's devices as their own chats do, with their own mutes.
 
 ### Providers
 
-What this person can connect or is given, declared by plugins and the worker
-([protocol](protocol.md#providers)) and rendered from this data alone: no client names a
-provider. `features.providers` is the layer's version (1); without it, hide these screens.
+What a person connects is plugin UI ([Plugin UI](#plugin-ui), [slots](dev/plugin-ui.md#slots)):
+Settings → **Connections** (Simple and Advanced) draws each `connections` contribution's
+page inline, own ones under "Yours" and the admin's under "From the admin" (by the
+origin of its `provider` node), "Nothing to connect here yet." without any; New project
+offers each `new_project` contribution as a source. No client names a provider.
 
-`providers {request, action, args?}` replies `providers_result {request, action, ok,
-value?, message?}` as `people` does; every device of the person may use it:
-
-- `list` → `{version, providers: [Provider]}`.
-- `call {provider, action, args?}` → the provider's answer: `connect`, `cancel`,
-  `disconnect` (`{}`), `submit {secret}` for a `secret` flow (the secret is passed to the
-  plugin and kept nowhere else), and `list {offer: "project_source", query?, cursor?}` →
-  `{items: [{id, title, subtitle?, private, updated_ms?, clone_url}], cursor?}`. Errors
-  such as `provider_busy`, `provider_timeout` (never resent), and `provider_unknown` are
-  shown as their message.
-
-A `providers {version, providers}` event follows each change, such as a code to show, a
-connection made, or what the admin gives changing: never poll.
-
-`Provider`: `{id, name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
-state: {status, account?, detail?, flow?}, actions, offers, items?, confirm_off?}`.
+The `provider` node: `{name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
+state: {status, account?, detail?, flow?}, actions: [{id, on}], items?}`.
 
 - `icon.symbol` is one of `code`, `git`, `cloud`, `key`, `mic`, `sparkles`, `server`,
-  `person`, `crown`, `box` (draw any other as `box`); `icon.image` a PNG or SVG data URL.
+  `person`, `crown`, `box` (draw any other as `box`); `icon.image` a PNG or SVG data URL
+  (draw anything else as `box`).
 - `status`: `not_connected`, `connecting`, `connected` (with `account`), `error`,
   `shared` (given by the admin), `off`, `unavailable`. Show an unknown one as its `detail`.
 - `flow`, while `connecting`: `device_code {code, url, expires_ms}` (show the code with
   Copy and open `url`), `open_url {url, expires_ms}` (open it), `secret {label,
-  placeholder?, help_url?}` (a password field, sent with `submit`). Each has Cancel. An
-  unknown kind says "Update the app to connect this".
-- `actions`: show a button for each known one (`connect`, `disconnect`, `cancel`); skip
-  the rest. Providers from the admin have none on a person's devices.
-- `confirm_off`: switching it off (`unshare`) asks first, with this sentence, as a
-  person's Master does: their Master stops, and its machine stays.
-- `offers`: `project_source {label}`: New project shows "label" for each connected one,
-  listing its items with a search box (`call` with `list`) and creating the project from
-  the picked item's `clone_url` (`projects create {from: {clone}}`), in Simple and Advanced.
-  `git_host {hosts}` needs nothing from clients. Skip unknown kinds.
+  placeholder?, help_url?}` (a password field, sent by the `submit` action with
+  `context: {secret}`; the secret is passed to the plugin and kept nowhere else). Each
+  has Cancel. Open only `https://` addresses, or `http://` on loopback. An unknown kind
+  says "Update the app to connect this".
+- `actions`: each `id` the client knows (`connect`, `disconnect` asking first, `cancel`,
+  `submit`) is a button with the client's own words, `ui_action` with `item` its index;
+  skip the rest.
+- `items`, when present: read-only rows `{id, title, subtitle?, status, detail?}`, on
+  their own screen, grouped by `subtitle` with a search box once there are more than 8.
 
-- `items`, when present: rows beneath the provider, each `{id, title, subtitle?, status,
-  detail?, everyone?, reload?, actions}`. Group them by `subtitle`, with a search box once there are
-  more than 8. Show `status` as for a provider (`own` reads "Theirs wins") and `detail`
-  under the title. A row with `share`/`unshare` has a switch; `share_all`/`unshare_all`
-  is "Share with everyone" (shown on, and the row's switch locked on, while `everyone`).
-  Skip unknown actions.
-
-Settings → **Connections** (Simple and Advanced) lists every provider: icon, name, status
-line, its actions, or its flow, and its items (read-only on a person's devices).
+A `new_project` source lists with `ui_action` (no `page`) and `context: {query?,
+cursor?}`, answered with `items: [{id, title, subtitle?, private?, updated_ms?,
+clone_url}]` and `cursor?`; the picked item is made with `projects create {from: {clone:
+clone_url}}`.
 
 ### Plugin UI
 
@@ -897,10 +874,13 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   page that goes sends `ui_page {plugin, page, gone: true}`. `ui_close {plugin, page}`
   ends its patches.
 - `agent` nodes carry an `OverviewAgent`, its `topic` and `todo` filled in here.
-- `ui_action {request, plugin, page?, node, item?, context?}` replies `ui_action_result
-  {request, ok, notice?, on?, message?}`. `context` is `{topic}` from a chat's menu, a
-  chat of this person's; the plugin gets its conversation too. Show `notice`, follow
-  `on` (a `page` or a `navigate`).
+- `ui_action {request, plugin, page?, node, item?, choice?, context?}` replies
+  `ui_action_result {request, ok, notice?, on?, items?, cursor?, message?}`. `context`
+  is `{topic}` from a chat's menu, a chat of this person's (the plugin gets its
+  conversation too), `{secret}` from a secret flow, `{query?, cursor?}` from a source's
+  search; nothing else reaches the plugin. `choice` is the picked choice of the node's
+  (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
+  `navigate`).
 
 ### Claude login
 

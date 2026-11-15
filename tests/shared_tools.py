@@ -339,7 +339,7 @@ def main():
                                   if s['name'] == 'broken' and s['state'] == 'failed'), None),
                     'the picker never said the server would not start', timeout=15)
         assert item['reason'].startswith('Couldn\'t start') and 'BROKEN-PATH' not in item['reason'], item
-        row = next(i for i in georgi.call('instances')['machines_shared']['items'] if i['id'] == 'mcp:broken')
+        row = next(i for i in georgi.call('share_picker', {'name': '_machines'})['items'] if i['id'] == 'mcp:broken')
         assert row['status'] == 'unavailable' and row['detail'].startswith('Couldn\'t start'), row
         assert 'unshare' in row['actions'], 'a server that would not start can no longer be unshared'
         servers(mark='SECOND-MARK', broken='fixed')
@@ -386,7 +386,11 @@ def main():
         assert skills_of(ana_plugin) == ['notes'], 'the host\'s skill was taken as hers'
         shutil.rmtree(own_skills / 'notes')
         # Her Connections list what she is given, from her machine's shared folder.
-        given = next((p for p in ana.call('providers')['providers'] if p['id'] == 'shared-tools'), None)
+        given = wait(lambda: (lambda page: page['nodes']['provider'] if page else None)(
+            next((ana.call('ui_page', {'plugin': 'muxscope', 'page': c['on']['page']})
+                  for c in ana.call('ui_contributions')['contributions']
+                  if c['plugin'] == 'muxscope' and c['id'] == 'shared-tools'), None)),
+            'her Connections never listed what she is given', timeout=15)
         assert given and any(i['title'] == 'notes' for i in given['items']), given
         print('PASS the host\'s Claude folders are never hers; her Connections list what she is given')
 

@@ -692,11 +692,12 @@ fn run() -> Result<()> {
                 client.call("set_providers", json!({"providers": [provider]}))?;
                 declared = text;
             }
+            // The page first: a contribution never names a page not there yet.
+            client.call("ui_set_page", shared.page())?;
             client.call(
                 "ui_set_contributions",
                 json!({"contributions": shared.contributions()}),
             )?;
-            client.call("ui_set_page", shared.page())?;
             synced = Instant::now() - RESYNC;
         }
         if synced.elapsed() >= RESYNC {
