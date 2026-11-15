@@ -1,14 +1,18 @@
-// Plugin page elements for code changes (docs/dev/plugin-ui.md, "Diffs"): a file
-// tree, files with sticky headers, hunks drawn unified or side by side, and
-// threads under their lines. Nodes with `mark` can be marked by the owner, as
-// photos and videos are: drafts stay on this device per page until sent to the
-// page's chat as `page_marks`.
+// Plugin page elements for code changes (docs/dev/plugin-ui-diffs.md): a file
+// tree (sent in parts when long), files with sticky headers, hunks drawn unified
+// or side by side, and threads under their lines. A lazy file's hunks are asked
+// for when it opens; a hunk's lines draw once it nears the screen, so a long diff
+// scrolls without drawing what is far away. Nodes with `mark` can be marked by
+// the owner, as photos and videos are: drafts stay on this device per page until
+// sent to the page's chat as `page_marks`.
 import { ChevronDown, ChevronRight, FileText, Folder, MessageSquarePlus, Send, Trash2 } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   type DiffLine,
   type HunkStart,
   type PageMarkDraft,
+  type TreeRow,
   type UiMark,
   type UiNode,
   type UiPage,
@@ -16,15 +20,18 @@ import {
   chatOf,
   childrenOf,
   hunkLines,
+  isLazy,
   keptPageMarks,
   knownOn,
   markOf,
   markRange,
   markWhere,
   marksKey,
+  nodeActions,
   pageMarksOf,
   pageMarksProblem,
   splitRows,
+  treeEntries,
   treeFiles,
   treeRows,
 } from "../../kit/ui";
@@ -46,6 +53,10 @@ export interface DiffHost {
   /** Whether a node draws (kind, width, filter). */
   shows: (key: string) => UiNode | undefined;
   open: (key: string) => void;
+  /** Calls a node's action by its index; whether the plugin took it. */
+  act: (key: string, item: number) => Promise<boolean>;
+  /** Few lines on the page: every hunk draws at once, rather than as it nears the screen. */
+  eager: boolean;
 }
 
 const Host = createContext<DiffHost | null>(null);
@@ -85,11 +96,8 @@ interface Place {
   endLine?: number;
 }
 
-interface Marks {
-  enabled: boolean;
-  drafts: PageMarkDraft[];
-  /** The place whose note is being written: a new one, or a draft's (`id`). */
-  editing?: Place & { id?: string };
+/** What marking does: the same functions for the page's life, so hunks drawn once need not draw again for them. */
+interface MarkActions {
   /** Lines picked by dragging, while the pointer is down. */
   pick: (node: string, line: number, extend: boolean) => void;
   dragTo: (node: string, line: number) => void;
@@ -98,10 +106,20 @@ interface Marks {
   save: (note: string) => void;
   cancel: () => void;
   remove: (id: string) => void;
-  numberOf: (id: string) => number;
 }
 
-const NO_MARKS: Marks = { enabled: false, drafts: [], pick: () => {}, dragTo: () => {}, markNode: () => {}, edit: () => {}, save: () => {}, cancel: () => {}, remove: () => {}, numberOf: () => 0 };
+interface Marks extends MarkActions {
+  enabled: boolean;
+  drafts: PageMarkDraft[];
+  /** The place whose note is being written: a new one, or a draft's (`id`). */
+  editing?: Place & { id?: string };
+  numberOf: (id: string) => number;
+  /** The functions above, kept the same. */
+  actions: MarkActions;
+}
+
+const NO_ACTIONS: MarkActions = { pick: () => {}, dragTo: () => {}, markNode: () => {}, edit: () => {}, save: () => {}, cancel: () => {}, remove: () => {} };
+const NO_MARKS: Marks = { enabled: false, drafts: [], numberOf: () => 0, ...NO_ACTIONS, actions: NO_ACTIONS };
 const MarksContext = createContext<Marks>(NO_MARKS);
 const useMarks = () => useContext(MarksContext);
 
@@ -157,6 +175,20 @@ export function PageMarks({ plugin, pageId, page, children }: { plugin: string; 
     store.showToast(kept.marks.length - placed.length === 1 ? "A mark's place left the page." : "Some marks' places left the page.");
   }, [placed, kept.marks.length]);
 
+  // Stable functions that call the newest marks.
+  const latest = useRef<Marks>(NO_MARKS);
+  const actions = useMemo<MarkActions>(
+    () => ({
+      pick: (node, line, extend) => latest.current.pick(node, line, extend),
+      dragTo: (node, line) => latest.current.dragTo(node, line),
+      markNode: (node) => latest.current.markNode(node),
+      edit: (id) => latest.current.edit(id),
+      save: (note) => latest.current.save(note),
+      cancel: () => latest.current.cancel(),
+      remove: (id) => latest.current.remove(id),
+    }),
+    [],
+  );
   const marks = useMemo<Marks>(() => {
     if (!enabled) return NO_MARKS;
     const lineMark = (node: string) => markOf(page.nodes[node]);
@@ -198,8 +230,10 @@ export function PageMarks({ plugin, pageId, page, children }: { plugin: string; 
         if (editing?.id === id) setEditing(undefined);
       },
       numberOf: (id) => kept.marks.findIndex((m) => m.id === id) + 1,
+      actions,
     };
-  }, [enabled, page, kept.marks, editing]);
+  }, [enabled, page, kept.marks, editing, actions]);
+  latest.current = marks;
 
   const send = useCallback(() => {
     const topic = chatOf(page);
@@ -337,6 +371,80 @@ function NoteComposer({ mark, place }: { mark: UiMark; place: Place & { id?: str
   );
 }
 
+// MARK: Near the screen
+
+/** How far past the scrolled view a hunk starts to draw, and a lazy file to load. */
+const NEAR_MARGIN = "2400px 0px";
+
+/** One observer per scrolling element, for every hunk and file in it. */
+const watchers = new WeakMap<Element | Document, { observer: IntersectionObserver; seen: Map<Element, () => void> }>();
+
+/**
+ * What came near and waits to draw. Each frame draws the nearest to the middle of
+ * the screen first, for at most DRAW_BUDGET ms, so a jump that brings many near at
+ * once draws over a few frames rather than in one long task.
+ */
+const waiting = new Map<Element, () => void>();
+let draining = false;
+const DRAW_BUDGET = 12;
+
+function drain() {
+  draining = false;
+  const started = performance.now();
+  const middle = window.innerHeight / 2;
+  const order = [...waiting].map(([el, near]) => ({ el, near, away: Math.abs(el.getBoundingClientRect().top - middle) })).sort((a, b) => a.away - b.away);
+  for (const { el, near } of order) {
+    waiting.delete(el);
+    flushSync(near);
+    if (performance.now() - started > DRAW_BUDGET) break;
+  }
+  if (waiting.size && !draining) {
+    draining = true;
+    requestAnimationFrame(drain);
+  }
+}
+
+function watchNear(el: Element, near: () => void): () => void {
+  const root = el.closest(".ui-scroll") ?? document;
+  let watcher = watchers.get(root);
+  if (!watcher) {
+    const seen = new Map<Element, () => void>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const call = entry.isIntersecting ? seen.get(entry.target) : undefined;
+          if (call) waiting.set(entry.target, call);
+        }
+        if (waiting.size && !draining) {
+          draining = true;
+          requestAnimationFrame(drain);
+        }
+      },
+      { root: root === document ? null : root, rootMargin: NEAR_MARGIN },
+    );
+    watchers.set(root, (watcher = { observer, seen }));
+  }
+  const { observer, seen } = watcher;
+  seen.set(el, near);
+  observer.observe(el);
+  return () => {
+    seen.delete(el);
+    waiting.delete(el);
+    observer.unobserve(el);
+  };
+}
+
+/** Whether an element has come near the screen; once it has, it stays so. */
+function useNear(ref: React.RefObject<Element | null>, active = true): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (near || !active || !el) return;
+    return watchNear(el, () => setNear(true));
+  }, [ref, near, active]);
+  return near;
+}
+
 // MARK: File tree
 
 const STATUS: Record<string, { letter: string; tone: string; word: string }> = {
@@ -345,6 +453,9 @@ const STATUS: Record<string, { letter: string; tone: string; word: string }> = {
   renamed: { letter: "R", tone: "is-moved", word: "renamed" },
   binary: { letter: "B", tone: "is-other", word: "binary" },
   modified: { letter: "M", tone: "is-other", word: "modified" },
+  staged: { letter: "S", tone: "is-add", word: "staged" },
+  unstaged: { letter: "U", tone: "is-other", word: "unstaged" },
+  untracked: { letter: "?", tone: "is-moved", word: "untracked" },
 };
 const statusOf = (s: unknown) => STATUS[text(s)] ?? STATUS.modified;
 
@@ -357,49 +468,85 @@ function Stats({ add, del }: { add: number; del: number }) {
   );
 }
 
+/** A tree this long scrolls in a box of its own, so the diffs stay near. */
+const LONG_TREE = 40;
+
 export function FileTreeNode({ node }: { node: UiNode }) {
   const host = useHost();
   const opened = useContext(OpenFiles);
-  const rows = useMemo(() => treeRows(treeFiles(node.entries)), [node.entries]);
-  const go = (key: string) => {
-    const file = host.page.nodes[key];
-    if (file?.kind === "diff_file") opened.set(key, true);
+  // Its parts are drawn through it, as one tree; it reads them again only when one changes.
+  const parts = (Array.isArray(node.parts) ? node.parts : []).map((key) => host.page.nodes[String(key)]);
+  const held = useRef<{ node: UiNode; parts: (UiNode | undefined)[]; rows: TreeRow[] } | undefined>(undefined);
+  const same = held.current && held.current.node === node && held.current.parts.length === parts.length && held.current.parts.every((p, i) => p === parts[i]);
+  if (!same) held.current = { node, parts, rows: treeRows(treeFiles(treeEntries(host.page, node))) };
+  const rows = held.current!.rows;
+  const now = useRef({ page: host.page, opened });
+  now.current = { page: host.page, opened };
+  const go = useCallback((key: string) => {
+    const file = now.current.page.nodes[key];
+    if (file?.kind === "diff_file") now.current.opened.set(key, true);
     // After it opens, so the scroll lands where it draws.
     requestAnimationFrame(() => {
       const el = document.getElementById(domId(key));
       el?.scrollIntoView({ block: "start", behavior: "smooth" });
       el?.querySelector<HTMLElement>(".ui-file__toggle")?.focus({ preventScroll: true });
     });
-  };
+  }, []);
   return (
-    <nav className="ui-tree" aria-label={text(node.label) || "Files"}>
-      <ul>
-        {rows.map((row) =>
-          row.kind === "folder" ? (
-            <li key={row.key} className="ui-tree__folder" style={{ paddingLeft: `${row.depth * 16}px` }}>
-              <Folder size={14} aria-hidden />
-              <span className="ui-tree__name">{row.name}</span>
-            </li>
-          ) : (
-            <li key={row.key} style={{ paddingLeft: `${row.depth * 16}px` }}>
-              <button type="button" className="ui-tree__file" onClick={() => row.file.node && go(row.file.node)} disabled={!row.file.node} title={row.file.path}>
-                <span className={cx("ui-status", statusOf(row.file.status).tone)} aria-label={statusOf(row.file.status).word}>
-                  {statusOf(row.file.status).letter}
-                </span>
-                <span className="ui-tree__name">{row.name}</span>
-                <Stats add={row.file.add} del={row.file.del} />
-              </button>
-            </li>
-          ),
-        )}
-      </ul>
+    <nav className={cx("ui-tree", rows.length > LONG_TREE && "is-long")} aria-label={text(node.label) || "Files"}>
+      <TreeRows rows={rows} go={go} long={rows.length > LONG_TREE} />
     </nav>
   );
 }
 
+/** A long tree's rows, each this tall, drawn only around what its box shows. */
+const TREE_ROW_PX = 28;
+const TREE_OVERSCAN = 30;
+
+const TreeRows = memo(function TreeRows({ rows, go, long }: { rows: TreeRow[]; go: (key: string) => void; long: boolean }) {
+  const box = useRef<HTMLUListElement>(null);
+  const [first, setFirst] = useState(0);
+  const [shown, setShown] = useState(80);
+  const measure = useCallback(() => {
+    const el = box.current;
+    if (!el || !long) return;
+    setFirst(Math.max(0, Math.floor(el.scrollTop / TREE_ROW_PX) - TREE_OVERSCAN));
+    setShown(Math.ceil(el.clientHeight / TREE_ROW_PX) + 2 * TREE_OVERSCAN);
+  }, [long]);
+  useLayoutEffect(measure, [measure, rows.length]);
+  const row = (row: TreeRow, index: number) =>
+    row.kind === "folder" ? (
+      <li key={row.key} className="ui-tree__folder" style={{ paddingLeft: `${row.depth * 16}px` }} aria-setsize={long ? rows.length : undefined} aria-posinset={long ? index + 1 : undefined}>
+        <Folder size={14} aria-hidden />
+        <span className="ui-tree__name">{row.name}</span>
+      </li>
+    ) : (
+      <li key={row.key} style={{ paddingLeft: `${row.depth * 16}px` }} aria-setsize={long ? rows.length : undefined} aria-posinset={long ? index + 1 : undefined}>
+        <button type="button" className="ui-tree__file" onClick={() => row.file.node && go(row.file.node)} disabled={!row.file.node} title={row.file.path}>
+          <span className={cx("ui-status", statusOf(row.file.status).tone)} aria-label={statusOf(row.file.status).word} title={statusOf(row.file.status).word}>
+            {statusOf(row.file.status).letter}
+          </span>
+          <span className="ui-tree__name">{row.name}</span>
+          <Stats add={row.file.add} del={row.file.del} />
+        </button>
+      </li>
+    );
+  if (!long) return <ul>{rows.map(row)}</ul>;
+  const last = Math.min(rows.length, first + shown);
+  return (
+    <ul ref={box} onScroll={measure}>
+      {first > 0 && <li className="ui-tree__gap" aria-hidden style={{ height: first * TREE_ROW_PX }} />}
+      {rows.slice(first, last).map((r, i) => row(r, first + i))}
+      {last < rows.length && <li className="ui-tree__gap" aria-hidden style={{ height: (rows.length - last) * TREE_ROW_PX }} />}
+    </ul>
+  );
+});
+
 // MARK: Files
 
 const REASON: Record<string, string> = { lockfile: "Lockfile", generated: "Generated", large: "Large", binary: "Binary" };
+const NO_PINS: Pin[] = [];
+const NO_THREADS: ThreadAt[] = [];
 
 export function DiffFileNode({ k, node }: { k: string; node: UiNode }) {
   const host = useHost();
@@ -414,24 +561,49 @@ export function DiffFileNode({ k, node }: { k: string; node: UiNode }) {
   const kids = childrenOf(host.page, node).filter((key) => !!host.shows(key));
   const hunks = kids.filter((key) => host.page.nodes[key].kind === "diff_hunk");
   const threads = kids.filter((key) => host.page.nodes[key].kind === "thread");
+  const actions = nodeActions(node);
+  // A lazy file's hunks are asked for when it opens near the screen, and come by patch.
+  const lazy = isLazy(node) && !hunks.length;
+  const [load, setLoad] = useState<"idle" | "loading" | "failed">("idle");
+  const section = useRef<HTMLElement>(null);
+  // On a long page, a file far from the screen holds its room until it nears it.
+  const near = useNear(section, !host.eager || (lazy && open));
+  const drawn = host.eager || near;
+  // Its first action loads it; the rest are the plugin's own buttons.
+  const loadOn = isLazy(node) ? actions.find((a) => a.item === 0) : undefined;
+  const extra = actions.filter((a) => a !== loadOn);
+  useEffect(() => {
+    if (!lazy) {
+      setLoad("idle");
+      return;
+    }
+    if (!open || !near || load !== "idle" || !loadOn) return;
+    setLoad("loading");
+    void host.act(k, loadOn.item).then((ok) => !ok && setLoad("failed"));
+  }, [lazy, open, near, load, loadOn, host, k]);
   // Threads under their lines, by hunk and line; the rest under the file's header.
-  const placed = new Map<string, Map<number, string[]>>();
+  const placed = new Map<string, ThreadAt[]>();
   const loose: string[] = [];
   for (const key of threads) {
-    const anchor = host.page.nodes[key].anchor as { node?: unknown; line?: unknown } | undefined;
+    const thread = host.page.nodes[key];
+    const anchor = thread.anchor as { node?: unknown; line?: unknown } | undefined;
     const target = text(anchor?.node);
-    if (hunks.includes(target) && typeof anchor?.line === "number") {
-      const lines = placed.get(target) ?? new Map<number, string[]>();
-      lines.set(anchor.line, [...(lines.get(anchor.line) ?? []), key]);
-      placed.set(target, lines);
-    } else loose.push(key);
+    if (hunks.includes(target) && typeof anchor?.line === "number") placed.set(target, [...(placed.get(target) ?? []), { key, line: anchor.line, node: thread }]);
+    else loose.push(key);
   }
   const fileDrafts = marks.drafts.filter((d) => d.node === k);
   const composing = marks.editing && marks.editing.node === k && mark;
+  const pinsOf = (key: string): Pin[] => {
+    const mine = marks.drafts.filter((d) => d.node === key && d.line !== undefined);
+    return mine.length ? mine.map((d) => ({ id: d.id, number: marks.numberOf(d.id), line: d.line!, endLine: d.endLine })) : NO_PINS;
+  };
+  const editingOf = (key: string) => (marks.editing?.node === key && marks.editing.line !== undefined ? marks.editing : undefined);
+  if (!drawn)
+    return <section ref={section} className={cx("ui-file is-far", !open && "is-collapsed")} id={domId(k)} data-node={k} aria-label={path} style={{ height: fileHeight(host.page, node, open) }} />;
   // A headerless hunk continues the one before it: its numbers go on from there.
   let from: HunkStart | undefined;
   return (
-    <section className={cx("ui-file", !open && "is-collapsed")} id={domId(k)} data-node={k} aria-label={path}>
+    <section ref={section} className={cx("ui-file", !open && "is-collapsed")} id={domId(k)} data-node={k} aria-label={path}>
       <header className="ui-file__head">
         <button type="button" className="ui-file__toggle" aria-expanded={open} onClick={() => opened.set(k, !open)} aria-label={`${open ? "Collapse" : "Expand"} ${path}`}>
           {open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
@@ -475,16 +647,49 @@ export function DiffFileNode({ k, node }: { k: string; node: UiNode }) {
           {hunks.map((key) => {
             const hunk = host.page.nodes[key];
             const continued = !text(hunk.header) && from !== undefined;
-            const read = hunkLines(hunk, from);
-            from = read.next;
-            return <Hunk key={key} k={key} node={hunk} lines={read.lines} continued={continued} threads={placed.get(key)} />;
+            const start = from;
+            from = nextStart(hunk, from);
+            return (
+              <Hunk
+                key={key}
+                k={key}
+                node={hunk}
+                fromOld={start?.old}
+                fromNew={start?.new}
+                continued={continued}
+                split={host.split}
+                eager={host.eager}
+                markable={marks.enabled && !!markOf(hunk)}
+                editing={editingOf(key)}
+                pins={pinsOf(key)}
+                threads={placed.get(key) ?? NO_THREADS}
+                actions={marks.actions}
+              />
+            );
           })}
-          {!hunks.length && <p className="ui-file__none">{node.status === "binary" ? "Binary file: no lines to show." : "No lines to show here."}</p>}
-          {on && (
+          {lazy && load !== "failed" && loadOn && (
+            <p className="ui-file__loading" role="status" aria-busy="true">
+              Loading the diff…
+            </p>
+          )}
+          {lazy && load === "failed" && loadOn && (
             <div className="ui-file__more">
-              <Button size="sm" variant="secondary" icon={<FileText size={14} />} onClick={() => host.open(k)}>
-                Open the whole file
+              <Button size="sm" variant="secondary" onClick={() => setLoad("idle")}>
+                {loadOn.label}
               </Button>
+            </div>
+          )}
+          {!hunks.length && !(lazy && loadOn) && <p className="ui-file__none">{node.status === "binary" ? "Binary file: no lines to show." : "No lines to show here."}</p>}
+          {(on || extra.length > 0) && (
+            <div className="ui-file__more">
+              {on && (
+                <Button size="sm" variant="secondary" icon={<FileText size={14} />} onClick={() => host.open(k)}>
+                  Open the whole file
+                </Button>
+              )}
+              {extra.map((a) => (
+                <FileAction key={a.item} k={k} label={a.label} item={a.item} />
+              ))}
             </div>
           )}
         </div>
@@ -493,7 +698,87 @@ export function DiffFileNode({ k, node }: { k: string; node: UiNode }) {
   );
 }
 
+/** The room a file not drawn yet holds: its header, and its lines when open. */
+function fileHeight(page: UiPage, node: UiNode, open: boolean): number {
+  if (!open) return FILE_HEAD_PX;
+  const hunks = childrenOf(page, node).filter((key) => page.nodes[key].kind === "diff_hunk");
+  if (!hunks.length) return FILE_HEAD_PX + 44;
+  return FILE_HEAD_PX + hunks.reduce((n, key) => n + HUNK_HEAD_PX + (Array.isArray(page.nodes[key].lines) ? page.nodes[key].lines.length : 0) * LINE_PX, 0);
+}
+
+function FileAction({ k, label, item }: { k: string; label: string; item: number }) {
+  const host = useHost();
+  return (
+    <Button size="sm" variant="ghost" onClick={() => void host.act(k, item)}>
+      {label}
+    </Button>
+  );
+}
+
+/** Where the hunk after this one starts, should it continue it. */
+function nextStart(node: UiNode, from: HunkStart | undefined): HunkStart {
+  let old = typeof node.old_start === "number" ? node.old_start : (from?.old ?? 1);
+  let now = typeof node.new_start === "number" ? node.new_start : (from?.new ?? 1);
+  for (const entry of Array.isArray(node.lines) ? node.lines : []) {
+    if (!Array.isArray(entry)) continue;
+    if (entry[0] === " " || entry[0] === "-") old++;
+    if (entry[0] === " " || entry[0] === "+") now++;
+  }
+  return { old, new: now };
+}
+
 // MARK: Hunks
+
+/** A draft's place on a hunk, numbered. */
+interface Pin {
+  id: string;
+  number: number;
+  line: number;
+  endLine?: number;
+}
+
+/** A thread under one of a hunk's lines. */
+interface ThreadAt {
+  key: string;
+  line: number;
+  node: UiNode;
+}
+
+interface HunkProps {
+  k: string;
+  node: UiNode;
+  /** Where a part that continues a hunk starts numbering. */
+  fromOld?: number;
+  fromNew?: number;
+  continued: boolean;
+  split: boolean;
+  /** Draw at once rather than when near the screen. */
+  eager: boolean;
+  markable: boolean;
+  editing?: Place & { id?: string };
+  pins: Pin[];
+  threads: ThreadAt[];
+  actions: MarkActions;
+}
+
+const samePins = (a: Pin[], b: Pin[]) => a === b || (a.length === b.length && a.every((p, i) => p.id === b[i].id && p.number === b[i].number && p.line === b[i].line && p.endLine === b[i].endLine));
+const sameThreads = (a: ThreadAt[], b: ThreadAt[]) => a === b || (a.length === b.length && a.every((t, i) => t.key === b[i].key && t.line === b[i].line && t.node === b[i].node));
+const samePlace = (a: HunkProps["editing"], b: HunkProps["editing"]) => a === b || (!!a && !!b && a.node === b.node && a.line === b.line && a.endLine === b.endLine && a.id === b.id);
+
+/** A hunk draws again only when what it shows changed: its node, its marks, its threads, or the layout. */
+const hunkEqual = (a: HunkProps, b: HunkProps) =>
+  a.k === b.k &&
+  a.node === b.node &&
+  a.fromOld === b.fromOld &&
+  a.fromNew === b.fromNew &&
+  a.continued === b.continued &&
+  a.split === b.split &&
+  a.eager === b.eager &&
+  a.markable === b.markable &&
+  a.actions === b.actions &&
+  samePlace(a.editing, b.editing) &&
+  samePins(a.pins, b.pins) &&
+  sameThreads(a.threads, b.threads);
 
 interface LineState {
   selected: boolean;
@@ -502,28 +787,41 @@ interface LineState {
   marked: boolean;
 }
 
-function Hunk({ k, node, lines, continued, threads }: { k: string; node: UiNode; lines: DiffLine[]; continued: boolean; threads?: Map<number, string[]> }) {
-  const host = useHost();
-  const marks = useMarks();
+/** A line's height in a hunk, for the room a hunk not drawn yet holds. */
+const LINE_PX = 19;
+const HUNK_HEAD_PX = 26;
+const FILE_HEAD_PX = 42;
+const THREAD_PX = 96;
+
+const Hunk = memo(function Hunk({ k, node, fromOld, fromNew, continued, split, eager, markable, editing, pins, threads, actions }: HunkProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const near = useNear(box, !eager);
+  const drawn = eager || near;
+  const lines = useMemo(() => hunkLines(node, fromOld !== undefined && fromNew !== undefined ? { old: fromOld, new: fromNew } : undefined).lines, [node, fromOld, fromNew]);
+  const rows = useMemo(() => (split ? splitRows(lines) : undefined), [split, lines]);
+  const header = text(node.header);
+  const height = (rows?.length ?? lines.length) * LINE_PX + threads.length * THREAD_PX;
   const mark = markOf(node);
-  const markable = marks.enabled && !!mark;
-  const editing = marks.editing?.node === k && marks.editing.line !== undefined ? marks.editing : undefined;
-  const drafts = marks.drafts.filter((d) => d.node === k && d.line !== undefined);
+  const byLine = useMemo(() => {
+    const at = new Map<number, ThreadAt[]>();
+    for (const t of threads) at.set(t.line, [...(at.get(t.line) ?? []), t]);
+    return at;
+  }, [threads]);
   const lastOf = (p: { line?: number; endLine?: number }) => p.endLine ?? p.line!;
   const stateOf = (index: number): LineState => {
     const inside = (p: { line?: number; endLine?: number }) => p.line !== undefined && index >= p.line && index <= lastOf(p);
-    const first = drafts.find((d) => d.line === index);
-    return { selected: !!editing && inside(editing), marked: drafts.some(inside), ...(first ? { pin: { id: first.id, number: marks.numberOf(first.id) } } : {}) };
+    const first = pins.find((d) => d.line === index);
+    return { selected: !!editing && inside(editing), marked: pins.some(inside), ...(first ? { pin: { id: first.id, number: first.number } } : {}) };
   };
   // What goes under a line: its threads, then the note being written when the selection ends there.
   const after = (index: number) => {
-    const here = threads?.get(index) ?? [];
+    const here = byLine.get(index) ?? [];
     const composing = editing && mark && lastOf(editing) === index;
     if (!here.length && !composing) return null;
     return (
       <div className="ui-hunk__after">
-        {here.map((key) => (
-          <ThreadNode key={key} node={host.page.nodes[key]} />
+        {here.map((thread) => (
+          <ThreadNode key={thread.key} node={thread.node} />
         ))}
         {composing && <NoteComposer key={editing.id ?? "new"} mark={mark} place={editing} />}
       </div>
@@ -545,8 +843,8 @@ function Hunk({ k, node, lines, continued, threads }: { k: string; node: UiNode;
         {state.pin.number}
       </span>
     );
-    if (!markable) return <span className="ui-line__nums">{numbers}</span>;
-    const label = mark!.labels[line.index] ?? `line ${line.index + 1}`;
+    if (!markable || !mark) return <span className="ui-line__nums">{numbers}</span>;
+    const label = mark.labels[line.index] ?? `line ${line.index + 1}`;
     return (
       <button
         type="button"
@@ -557,15 +855,15 @@ function Hunk({ k, node, lines, continued, threads }: { k: string; node: UiNode;
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
-          if (state.pin && !e.shiftKey) return marks.edit(state.pin.id);
-          marks.pick(k, line.index, e.shiftKey);
+          if (state.pin && !e.shiftKey) return actions.edit(state.pin.id);
+          actions.pick(k, line.index, e.shiftKey);
         }}
-        onPointerEnter={(e) => e.buttons === 1 && marks.dragTo(k, line.index)}
+        onPointerEnter={(e) => e.buttons === 1 && actions.dragTo(k, line.index)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" && e.key !== " ") return;
           e.preventDefault();
-          if (state.pin && !e.shiftKey) return marks.edit(state.pin.id);
-          marks.pick(k, line.index, e.shiftKey);
+          if (state.pin && !e.shiftKey) return actions.edit(state.pin.id);
+          actions.pick(k, line.index, e.shiftKey);
         }}
       >
         {pin}
@@ -585,47 +883,53 @@ function Hunk({ k, node, lines, continued, threads }: { k: string; node: UiNode;
       <span className="ui-line__code is-empty" />
     );
   const tone = (line: DiffLine | undefined) => (line?.op === "+" ? "is-add" : line?.op === "-" ? "is-del" : line ? "is-ctx" : "is-none");
-  const header = text(node.header);
+  let body: React.ReactNode;
+  if (!drawn) body = <div className="ui-hunk__skip" style={{ height }} aria-hidden />;
+  else if (rows)
+    body = rows.map((row, i) => {
+      const shown = [row.left?.index, row.right?.index].filter((x): x is number => x !== undefined);
+      const states = shown.map(stateOf);
+      return (
+        <div key={i}>
+          <div className={cx("ui-line is-pair", states.some((s) => s.selected) && "is-selected", states.some((s) => s.marked) && "is-marked")}>
+            <div className={cx("ui-side", tone(row.left), row.left && stateOf(row.left.index).selected && "is-selected")}>
+              {row.left ? gutter(row.left, "old") : <span className="ui-line__nums" />}
+              {cell(row.left)}
+            </div>
+            <div className={cx("ui-side", tone(row.right), row.right && stateOf(row.right.index).selected && "is-selected")}>
+              {row.right && row.right !== row.left ? gutter(row.right, "new") : row.right ? <span className="ui-line__nums">{row.right.new}</span> : <span className="ui-line__nums" />}
+              {cell(row.right)}
+            </div>
+          </div>
+          {[...new Set(shown)].map((index) => (
+            <div key={index}>{after(index)}</div>
+          ))}
+        </div>
+      );
+    });
+  else
+    body = lines.map((line) => {
+      const state = stateOf(line.index);
+      return (
+        <div key={line.index}>
+          <div className={cx("ui-line", tone(line), state.selected && "is-selected", state.marked && "is-marked")}>
+            {gutter(line, "both")}
+            {cell(line)}
+          </div>
+          {after(line.index)}
+        </div>
+      );
+    });
   return (
-    <div className={cx("ui-hunk", host.split ? "is-split" : "is-unified", continued && "is-continued")} role="group" aria-label={header || "Lines, continued"} data-node={k} id={domId(k)}>
+    <div className={cx("ui-hunk", split ? "is-split" : "is-unified", continued && "is-continued")} role="group" aria-label={header || "Lines, continued"} data-node={k} id={domId(k)}>
       {header && <div className="ui-hunk__head num">{header}</div>}
-      {host.split
-        ? splitRows(lines).map((row, i) => {
-            const shown = [row.left?.index, row.right?.index].filter((x): x is number => x !== undefined);
-            const states = shown.map(stateOf);
-            return (
-              <div key={i}>
-                <div className={cx("ui-line is-pair", states.some((s) => s.selected) && "is-selected", states.some((s) => s.marked) && "is-marked")}>
-                  <div className={cx("ui-side", tone(row.left), row.left && stateOf(row.left.index).selected && "is-selected")}>
-                    {row.left ? gutter(row.left, "old") : <span className="ui-line__nums" />}
-                    {cell(row.left)}
-                  </div>
-                  <div className={cx("ui-side", tone(row.right), row.right && stateOf(row.right.index).selected && "is-selected")}>
-                    {row.right && row.right !== row.left ? gutter(row.right, "new") : row.right ? <span className="ui-line__nums">{row.right.new}</span> : <span className="ui-line__nums" />}
-                    {cell(row.right)}
-                  </div>
-                </div>
-                {[...new Set(shown)].map((index) => (
-                  <div key={index}>{after(index)}</div>
-                ))}
-              </div>
-            );
-          })
-        : lines.map((line) => {
-            const state = stateOf(line.index);
-            return (
-              <div key={line.index}>
-                <div className={cx("ui-line", tone(line), state.selected && "is-selected", state.marked && "is-marked")}>
-                  {gutter(line, "both")}
-                  {cell(line)}
-                </div>
-                {after(line.index)}
-              </div>
-            );
-          })}
+      {/* Drawn, it is still skipped while off the screen; the room it holds is what it last took. */}
+      <div ref={box} className={cx("ui-hunk__lines", drawn && !eager && "is-watched")} style={drawn && !eager ? { containIntrinsicSize: `auto ${height}px` } : undefined}>
+        {body}
+      </div>
     </div>
   );
-}
+}, hunkEqual);
 
 // MARK: Threads
 
