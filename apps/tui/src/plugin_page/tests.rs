@@ -604,3 +604,27 @@ fn test_look() -> Look<'static> {
         ANSWERED.get_or_init(HashSet::new),
     )
 }
+
+#[test]
+fn a_long_notice_wraps_under_its_kicker_in_a_document() {
+    let mut page = change();
+    page.nodes.insert(
+        "note".into(),
+        json!({"kind": "notice", "kicker": "Not committed yet", "tone": "ask",
+            "text": "Staged, unstaged, and untracked changes in the work tree. They are never part of a revision."}),
+    );
+    page.nodes.get_mut("top").unwrap()["children"] = json!(["head", "note", "files"]);
+    let view = View::new(page, Filter::default());
+    let shown = screen(&view, 60, 30);
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains("Not committed yet"))
+        .unwrap();
+    assert!(lines[at].contains("Staged, unstaged"), "{shown}");
+    assert!(
+        lines[at + 1].starts_with(&" ".repeat(" Not committed yet ".len())),
+        "its next line sits under the text\n{shown}"
+    );
+    assert!(shown.contains("revision."), "nothing is cut\n{shown}");
+}

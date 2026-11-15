@@ -251,13 +251,42 @@ impl View {
             }
             "notice" => {
                 let line = self.notice_line(key, node, look);
-                out.push(match node.get("on").filter(|on| !on.is_null()) {
-                    Some(_) => focusable(line, key, None, width),
-                    None => Row {
-                        line,
-                        ..Row::default()
-                    },
-                });
+                let on = node.get("on").is_some_and(|on| !on.is_null());
+                if line.width() <= usize::from(width) {
+                    out.push(match on {
+                        true => focusable(line, key, None, width),
+                        false => Row {
+                            line,
+                            ..Row::default()
+                        },
+                    });
+                    return;
+                }
+                // Too long for a row: its text wraps under its kicker.
+                let kicker = text(&node["kicker"]);
+                let color = tone(&node["tone"]).unwrap_or(YELLOW);
+                let lead = dialog::width(kicker) + 2;
+                let lines = wrap(
+                    &dialog::one_line(text(&node["text"])),
+                    usize::from(width).saturating_sub(lead + 1),
+                );
+                for (index, words) in lines.into_iter().enumerate() {
+                    let first = if index == 0 {
+                        Span::styled(format!(" {kicker} "), Style::default().fg(color).bold())
+                    } else {
+                        Span::raw(" ".repeat(lead))
+                    };
+                    let line =
+                        Line::from(vec![first, Span::styled(words, Style::default().fg(FG))]);
+                    out.push(if on && index == 0 {
+                        focusable(line, key, None, width)
+                    } else {
+                        Row {
+                            line,
+                            ..Row::default()
+                        }
+                    });
+                }
             }
             "text" => {
                 let style = match text(&node["style"]) {
