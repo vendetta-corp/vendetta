@@ -188,22 +188,26 @@ pub fn segmented(
     commits: usize,
     uncommitted: Option<usize>,
 ) -> Value {
-    let option = |view: View, label: &str, page: &str, count: Option<usize>| {
-        let mut option = json!({"label": label});
-        if let Some(count) = count {
-            option["count"] = json!(count);
-        }
-        if view == selected {
-            option["selected"] = json!(true);
-        } else {
-            option["on"] = json!({"page": page});
-        }
-        option
-    };
+    let option =
+        |view: View, label: &str, short: Option<&str>, page: &str, count: Option<usize>| {
+            let mut option = json!({"label": label});
+            if let Some(short) = short {
+                option["short"] = json!(short);
+            }
+            if let Some(count) = count {
+                option["count"] = json!(count);
+            }
+            if view == selected {
+                option["selected"] = json!(true);
+            } else {
+                option["on"] = json!({"page": page});
+            }
+            option
+        };
     json!({"kind": "segmented", "label": "Views", "options": [
-        option(View::Branch, &format!("Branch vs {base}"), pages[0], None),
-        option(View::Commits, "Commits", pages[1], Some(commits)),
-        option(View::Uncommitted, "Uncommitted", pages[2], uncommitted),
+        option(View::Branch, &format!("Branch vs {base}"), Some("Branch"), pages[0], None),
+        option(View::Commits, "Commits", None, pages[1], Some(commits)),
+        option(View::Uncommitted, "Uncommitted", None, pages[2], uncommitted),
     ]})
 }
 
@@ -304,7 +308,8 @@ pub struct Page<'a> {
     pub id: &'a str,
     pub title: &'a str,
     pub header: Value,
-    pub segmented: Value,
+    /// The views' control; a commit's page, reached from Commits, has none.
+    pub segmented: Option<Value>,
     pub notices: Vec<(String, Value)>,
     pub tree: Vec<(String, &'static str, u32, u32)>,
     pub files: &'a [ViewFile],
@@ -321,8 +326,11 @@ pub fn page(view: Page, item: impl Fn(&str) -> String) -> Value {
         nodes.insert(key, node);
     }
     nodes.insert("head".into(), view.header);
-    nodes.insert("views".into(), view.segmented);
-    let mut top = vec!["head".to_owned(), "views".to_owned()];
+    let mut top = vec!["head".to_owned()];
+    if let Some(segmented) = view.segmented {
+        nodes.insert("views".into(), segmented);
+        top.push("views".to_owned());
+    }
     for (key, node) in view.notices {
         nodes.insert(key.clone(), node);
         top.push(key);

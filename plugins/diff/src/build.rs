@@ -378,23 +378,9 @@ impl Plugin {
         });
         let state = pages::state_words(change);
         let branch = change.branch.as_deref().unwrap_or("fixed range");
-        let mut subtitle = format!(
-            "{} · {branch} → {} · {state} · r{}{}",
-            self.context.title_of(change),
-            change.base,
-            revision.n,
-            if latest > 1 {
-                format!(" of {latest}")
-            } else {
-                String::new()
-            }
-        );
+        let mut subtitle = format!("{branch} → {} · {state}", change.base);
         if ahead > 0 {
-            subtitle.push_str(&format!(
-                " · {} is {} ahead",
-                change.base,
-                plural(ahead as usize, "commit", "commits")
-            ));
+            subtitle.push_str(&format!(" · {} is {ahead} ahead", change.base));
         }
         let mut header = json!({"kind": "header", "title": Self::header_title(change), "subtitle": subtitle, "trailing": []});
         let mut notices = Vec::new();
@@ -407,12 +393,10 @@ impl Plugin {
             ));
             header["trailing"] = json!(["pr"]);
         }
-        notices.extend(pages::change_notices(change, revision.n, latest));
-        if change.revisions.len() > 1 {
-            let (key, list, rows) = pages::revision_rows(change, revision.n);
-            extra.extend(rows);
-            notices.push((key, list));
+        if let Some(picker) = pages::revision_picker(change, revision.n, View::Branch) {
+            notices.push(("revisions".into(), picker));
         }
+        notices.extend(pages::change_notices(change, revision.n, latest));
         let segmented = self.segmented(change, n, View::Branch, revision.commits.len());
         let tree: Vec<(String, &'static str, u32, u32)> = view_files
             .iter()
@@ -423,7 +407,7 @@ impl Plugin {
                 id: page,
                 title: &change.title,
                 header,
-                segmented,
+                segmented: Some(segmented),
                 notices,
                 tree,
                 files: &view_files,
@@ -446,29 +430,17 @@ impl Plugin {
         let commits = self
             .cache
             .commits(mirror, &revision.merge_base, &revision.tip)?;
-        let local = if change.repo.remote.is_some() {
-            Some(self.cache.not_on_remote(mirror, &revision.tip)?)
-        } else {
-            None
-        };
         let limit = self.more.get(page).copied().unwrap_or(COMMITS);
         let mut nodes = Vec::new();
         let mut keys = Vec::new();
         for commit in commits.iter().take(limit) {
             let short = &commit.sha[..12.min(commit.sha.len())];
             let key = format!("commit:{short}");
-            let mut spans = vec![
-                json!({"text": commit.author, "faint": true}),
+            let spans = vec![
+                json!({"text": &commit.sha[..8.min(commit.sha.len())], "mono": true, "faint": true}),
                 json!({"text": format!("+{} −{}", commit.add, commit.del), "mono": true}),
                 json!({"time": commit.time_ms, "style": "age"}),
             ];
-            if local.as_ref().is_some_and(|l| !l.contains(&commit.sha)) {
-                spans.insert(1, json!({"text": "pushed", "faint": true}));
-            }
-            spans.insert(
-                0,
-                json!({"text": &commit.sha[..8.min(commit.sha.len())], "mono": true}),
-            );
             nodes.push((
                 key.clone(),
                 json!({"kind": "row",
@@ -487,16 +459,20 @@ impl Plugin {
             "children": keys, "empty": "No commits"});
         let header = json!({"kind": "header", "title": Self::header_title(change), "search": true,
             "search_label": "Search commits",
-            "subtitle": format!("{} · {} → {} · r{}", self.context.title_of(change),
-                change.branch.as_deref().unwrap_or("fixed range"), change.base, revision.n)});
+            "subtitle": format!("{} → {} · {}",
+                change.branch.as_deref().unwrap_or("fixed range"), change.base, pages::state_words(change))});
         let segmented = self.segmented(change, n, View::Commits, commits.len());
-        let notices = vec![("commits".to_owned(), list)];
+        let mut notices = Vec::new();
+        if let Some(picker) = pages::revision_picker(change, revision.n, View::Commits) {
+            notices.push(("revisions".to_owned(), picker));
+        }
+        notices.push(("commits".to_owned(), list));
         let built = views::page(
             views::Page {
                 id: page,
                 title: &change.title,
                 header,
-                segmented,
+                segmented: Some(segmented),
                 notices,
                 tree: Vec::new(),
                 files: &[],
@@ -596,12 +572,12 @@ impl Plugin {
             .map(|s| (s.subject, s.author, s.add, s.del))
             .unwrap_or_else(|| (sha.clone(), String::new(), 0, 0));
         let mut header = json!({"kind": "header", "title": subject,
-            "subtitle": format!("{short8} · {author} · +{add} −{del} · in {}", change.title), "trailing": []});
+            "subtitle": format!("{short8} · {author} · +{add} −{del}"), "trailing": []});
         let mut notices = Vec::new();
         let mut extra = Vec::new();
         notices.push((
             "back".to_owned(),
-            json!({"kind": "button", "label": "Back to commits", "style": "ghost",
+            json!({"kind": "button", "label": "Back to commits", "style": "ghost", "back": true,
             "on": {"page": format!("commits-{}", change.id)}}),
         ));
         if let (Some(base), Some(local)) = (
@@ -613,7 +589,6 @@ impl Plugin {
                 "icon": {"symbol": "git"}, "style": "secondary", "on": {"url": format!("{base}/commit/{sha}")}})));
             header["trailing"] = json!(["forge"]);
         }
-        let segmented = self.segmented(change, None, View::Commits, revision.commits.len());
         let tree: Vec<(String, &'static str, u32, u32)> = view_files
             .iter()
             .map(|f| (f.path.clone(), f.status, f.add, f.del))
@@ -623,7 +598,7 @@ impl Plugin {
                 id: page,
                 title: &change.title,
                 header,
-                segmented,
+                segmented: None,
                 notices,
                 tree,
                 files: &view_files,
@@ -687,7 +662,7 @@ impl Plugin {
                     id: page,
                     title: &change.title,
                     header,
-                    segmented,
+                    segmented: Some(segmented),
                     notices: vec![("missing".into(), notice)],
                     tree: Vec::new(),
                     files: &[],
@@ -779,7 +754,7 @@ impl Plugin {
                 id: page,
                 title: &change.title,
                 header,
-                segmented,
+                segmented: Some(segmented),
                 notices,
                 tree,
                 files: &view_files,

@@ -189,7 +189,11 @@ def main():
                                 nodes[k] = node
                     rev = frame['rev']
 
-            follow(lambda n: 'rev:2' in n and n['rev:2'].get('kicker') == 'Showing', 'revision 2 by patch')
+            def picked(n):
+                options = n.get('revisions', {}).get('options', [])
+                return [o['label'] for o in options] == ['Revision 2 · latest', 'Revision 1'] and options[0].get('selected')
+            follow(picked, 'revision 2 by patch, picked in the revision picker')
+            assert nodes['revisions']['options'][1]['on'] == {'page': f'{page_id}-r1'}, nodes['revisions']
             device.send({'type': 'ui_open', 'request': 'r1', 'plugin': 'diff', 'page': f'{page_id}-r1'})
             first = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == 'r1', 'revision 1')
             assert any(['+', '    let tries = 3;'] in n.get('lines', []) for n in first['nodes'].values()), first
@@ -230,6 +234,7 @@ def main():
             # Branch vs base has the views' control, and says how far the base moved on.
             views = next(n for n in nodes.values() if n['kind'] == 'segmented')
             assert [o['label'] for o in views['options']] == ['Branch vs main', 'Commits', 'Uncommitted'], views
+            assert views['options'][0]['short'] == 'Branch', views
             assert views['options'][0].get('selected') and views['options'][1]['on'] == {'page': f'commits-{change["id"]}'}, views
             assert views['options'][1]['count'] == 3, views
             # Commits, newest first; one opens its own diff, marks on it name that commit.
@@ -243,6 +248,12 @@ def main():
             hunks = [n for n in one['nodes'].values() if n['kind'] == 'diff_hunk']
             assert len(hunks) == 1 and ['+', '    let tries = 5;'] in hunks[0]['lines'], hunks
             assert ' commit ' in hunks[0]['mark']['item'], hunks[0]['mark']
+            # A commit is a page of its own, reached from Commits: no views' control, and its way back is marked one.
+            assert not any(n['kind'] == 'segmented' for n in one['nodes'].values()), one['nodes'].keys()
+            back = one['nodes']['back']
+            assert back.get('back') and back['on'] == {'page': f'commits-{change["id"]}'}, back
+            # Each row reads subject, then short hash, counts, and age.
+            assert rows[0]['spans'][0].get('mono') and len(rows[0]['spans'][0]['text']) == 8, rows[0]
             print('PASS the Branch view has the views control; Commits lists them newest first; a commit opens its own diff')
 
             # A lockfile starts collapsed with its hunks off the page; opening it patches in only its nodes.

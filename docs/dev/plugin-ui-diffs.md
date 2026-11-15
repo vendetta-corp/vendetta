@@ -8,6 +8,8 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
 
 - `on: {url: "https://…"}` opens that web page outside the app (https only, at most
   2,000 characters), such as a commit or pull request on a git host.
+- A `button` with `back: true` goes back to the page this one was opened from, such as
+  a commit's to Commits; an app with its own back button leaves it out.
 - `muxscope://page/PLUGIN/PAGE`, in a chat message's Markdown, is a link the apps open
   as that plugin's `{page: PAGE}`.
 
@@ -15,7 +17,8 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
 
 | Kind | Fields |
 |---|---|
-| `segmented` | `label`, `options: [{label, count?, selected?, on?}]`: a segmented control whose options open other views, such as pages (`on: {page}`); the `selected` one is this page's and has no `on` |
+| `segmented` | `label`, `options: [{label, short?, count?, selected?, on?}]`: a segmented control whose options open other views, such as pages (`on: {page}`); the `selected` one is this page's and has no `on`; `short` is the label where room is short, such as a phone |
+| `picker` | `label`, `options: [{label, spans?, selected?, on?}]`: one choice among many of the same view, such as a change's revisions, drawn as the platform's menu or sheet of whole rows, the `selected` one's label shown closed; the others open their pages in this one's place |
 | `file_tree` | `entries: [{path, status, add, del, node}]` (`status` as `diff_file`'s, or `staged`, `unstaged`, `untracked`), `parts?` (keys of further `file_tree` nodes whose `entries` continue the list, drawn only through this one, so no node passes 16 KiB): folders folded to their common path, counts per file; a click scrolls to `node` |
 | `diff_file` | `path`, `old_path?`, `status` (`added`, `modified`, `deleted`, `renamed`, `binary`), `add`, `del`, `collapsed?`, `reason?` (`lockfile`, `generated`, `large`, `binary`: why it starts collapsed), `lazy?`, `children` (its `diff_hunk` and `thread` nodes), `actions?: [{label, on}]`, `on?` (opens what is not inline, such as a page of its own), `mark?` |
 | `diff_hunk` | `header?`, `old_start`, `new_start`, `lines: [[op, text]]` (`op` `" "`, `"+"`, `"-"`; numbers counted from the starts), `mark?` |

@@ -4,6 +4,7 @@
 //! the apps draw; marks on hunks and files come back as page marks.
 
 use crate::store::{Change, CommentState, State};
+use crate::views::View;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -26,6 +27,14 @@ pub fn change_page(id: &str, n: Option<u32>) -> String {
     match n {
         Some(n) => format!("change-{id}-r{n}"),
         None => format!("change-{id}"),
+    }
+}
+
+/// A change's Commits at revision `n`; `None` for its latest.
+pub fn commits_page(id: &str, n: Option<u32>) -> String {
+    match n {
+        Some(n) => format!("commits-{id}-r{n}"),
+        None => format!("commits-{id}"),
     }
 }
 
@@ -100,23 +109,19 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 /// A change's row in a list.
 fn row(change: &Change, context: &Context) -> Value {
     let latest = change.latest();
-    let mut spans = vec![state_span(change)];
+    let title = context.title(change);
+    let branch = change.branch.as_deref().unwrap_or("fixed range");
+    let mut spans = vec![json!({"text": branch, "faint": true}), state_span(change)];
     if let Some(latest) = latest {
-        spans.push(
-            json!({"text": plural(latest.commits.len(), "commit", "commits"), "faint": true}),
-        );
         spans.push(json!({"text": format!("+{} −{}", latest.add, latest.del), "mono": true}));
     }
     let open = change.open_comments();
     if open > 0 {
-        spans.push(json!({"text": plural(open, "open comment", "open comments"), "tone": "ask"}));
+        spans.push(json!({"text": plural(open, "comment", "comments"), "tone": "ask"}));
     }
     spans.push(json!({"time": change.active_ms.max(change.created_ms), "style": "age"}));
-    let title = context.title(change);
-    let branch = change.branch.as_deref().unwrap_or("fixed range");
     json!({
         "kind": "row",
-        "kicker": format!("{title} · {branch}"),
         "title": change.title,
         "spans": spans,
         "project": {"name": change.project},
@@ -351,26 +356,39 @@ pub fn change_notices(change: &Change, n: u32, latest: u32) -> Vec<(String, Valu
     out
 }
 
-/// The revisions as a list, the one shown marked: its key, the list, and its rows.
-pub fn revision_rows(change: &Change, n: u32) -> (String, Value, Vec<(String, Value)>) {
-    let mut rows = Vec::new();
-    for r in change.revisions.iter().rev() {
-        let key = format!("rev:{}", r.n);
-        let mut row = json!({"kind": "row", "title": format!("r{}", r.n),
-            "spans": [{"text": plural(r.commits.len(), "commit", "commits"), "faint": true},
-                {"text": format!("+{} −{}", r.add, r.del), "mono": true},
-                {"time": r.seen_ms, "style": "age"}]});
-        if r.n == n {
-            row["tone"] = json!("accent");
-            row["kicker"] = json!("Showing");
-        } else {
-            row["on"] = json!({"page": change_page(&change.id, Some(r.n))});
-        }
-        rows.push((key, row));
+/// The revisions to pick from, newest first, the one shown selected; none
+/// for a change of one revision. Each opens the same view of its revision.
+pub fn revision_picker(change: &Change, n: u32, view: View) -> Option<Value> {
+    if change.revisions.len() < 2 {
+        return None;
     }
-    let keys: Vec<&String> = rows.iter().map(|(k, _)| k).collect();
-    let list = json!({"kind": "list", "title": "Revisions", "children": keys});
-    ("revisions".into(), list, rows)
+    let latest = change.latest().map_or(0, |r| r.n);
+    let options: Vec<Value> = change
+        .revisions
+        .iter()
+        .rev()
+        .map(|r| {
+            let mut label = format!("Revision {}", r.n);
+            if r.n == latest {
+                label.push_str(" · latest");
+            }
+            let mut option = json!({"label": label,
+                "spans": [{"text": plural(r.commits.len(), "commit", "commits"), "faint": true},
+                    {"text": format!("+{} −{}", r.add, r.del), "mono": true},
+                    {"time": r.seen_ms, "style": "age"}]});
+            if r.n == n {
+                option["selected"] = json!(true);
+            } else {
+                let page = match view {
+                    View::Commits => commits_page(&change.id, Some(r.n)),
+                    _ => change_page(&change.id, Some(r.n)),
+                };
+                option["on"] = json!({"page": page});
+            }
+            option
+        })
+        .collect();
+    Some(json!({"kind": "picker", "label": "Revision", "options": options}))
 }
 
 /// The nav entry and the chat menu's.
