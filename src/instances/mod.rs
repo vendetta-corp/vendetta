@@ -2025,7 +2025,6 @@ fn providers(instance: &Instance) -> serde_json::Value {
                     "origin": "admin",
                     "state": state,
                     "actions": [if on { "unshare" } else { "share" }],
-                    "offers": [],
                 });
                 if let Some(confirm) = capability.confirm_off() {
                     provider["confirm_off"] = confirm.into();

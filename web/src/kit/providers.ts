@@ -1,5 +1,5 @@
 // Providers: what a person can connect or is given, drawn from a plugin page's
-// `provider` node (docs/dev/plans/plugin-providers.md), and the admin's view of
+// `provider` node (docs/dev/plugin-ui-providers.md), and the admin's view of
 // a person's providers in `instances`. Nothing here names a provider: labels,
 // icons, statuses, flows, and actions all come from the data, and what this
 // client does not know is skipped or shown plainly, never guessed.

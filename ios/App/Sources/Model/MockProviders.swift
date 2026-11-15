@@ -5,7 +5,7 @@ import MuxscopeKit
 
 /// The mock's providers, made up so the app is seen to know none, each a
 /// plugin with a `connections` page whose root is a `provider` node
-/// (docs/dev/plans/plugin-providers.md): Lantern connects with a device code
+/// (docs/dev/plugin-ui-providers.md): Lantern connects with a device code
 /// and, connected, offers New project its repositories; Quill takes a secret
 /// ("bad" is refused); Orbit connects by a flow this app does not know and
 /// has an action it skips; Beacon is connected, with an unknown symbol and a

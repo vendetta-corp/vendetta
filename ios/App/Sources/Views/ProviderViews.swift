@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 // Providers, drawn from plugin UI slots and their data alone: no screen here
-// names one (docs/dev/plans/plugin-providers.md).
+// names one (docs/dev/plugin-ui-providers.md).
 
 /// A provider's icon: its small picture, else its symbol, in the row mark's circle.
 struct ConnectionIcon: View {

@@ -402,14 +402,6 @@ fn strs(list: &[String]) -> Vec<&str> {
 }
 
 #[uniffi::export]
-pub fn provider_known_actions(actions: Vec<String>) -> Vec<String> {
-    providers::known_actions(&strs(&actions))
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
-
-#[uniffi::export]
 pub fn provider_buttons(origin: String, actions: Vec<String>, showing_flow: bool) -> Vec<String> {
     providers::buttons(&origin, &strs(&actions), showing_flow)
         .into_iter()
@@ -490,21 +482,6 @@ pub fn provider_expiry(expires_ms: Option<i64>, now_ms: f64) -> Option<String> {
 }
 
 #[uniffi::export]
-pub fn provider_project_source(
-    status: String,
-    name: String,
-    kinds: Vec<String>,
-    labels: Vec<Option<String>>,
-) -> Option<String> {
-    let offers: Vec<(&str, Option<&str>)> = kinds
-        .iter()
-        .map(String::as_str)
-        .zip(labels.iter().map(Option::as_deref))
-        .collect();
-    providers::project_source(&status, &name, &offers).map(str::to_owned)
-}
-
-#[uniffi::export]
 pub fn provider_entry_status(status: String) -> Option<String> {
     providers::entry_status(&status).map(str::to_owned)
 }
@@ -512,16 +489,6 @@ pub fn provider_entry_status(status: String) -> Option<String> {
 #[uniffi::export]
 pub fn provider_entry_detail(status: String, detail: Option<String>) -> Option<String> {
     providers::entry_detail(&status, detail.as_deref()).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn provider_entry_switch(actions: Vec<String>, everyone: bool) -> Option<bool> {
-    providers::entry_switch(&strs(&actions), everyone)
-}
-
-#[uniffi::export]
-pub fn provider_entry_everyone(actions: Vec<String>) -> Option<bool> {
-    providers::entry_everyone(&strs(&actions))
 }
 
 #[derive(uniffi::Record)]
@@ -558,11 +525,6 @@ pub fn provider_entry_groups(
             rows: rows.into_iter().map(|i| i as u32).collect(),
         })
         .collect()
-}
-
-#[uniffi::export]
-pub fn provider_reload_summary(states: Vec<String>) -> String {
-    providers::reload_summary(&strs(&states))
 }
 
 /// "12s", "1m 20s", "1h 3m".

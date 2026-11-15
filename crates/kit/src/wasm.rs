@@ -454,22 +454,6 @@ pub fn provider_expiry(expires_ms: Option<f64>, now_ms: f64) -> Option<String> {
     providers::expiry(expires_ms.map(|ms| ms as i64), now_ms)
 }
 
-/// `labels` empty strings for none.
-#[wasm_bindgen(js_name = providerProjectSource)]
-pub fn provider_project_source(
-    status: &str,
-    name: &str,
-    kinds: Vec<String>,
-    labels: Vec<String>,
-) -> Option<String> {
-    let offers: Vec<(&str, Option<&str>)> = kinds
-        .iter()
-        .zip(&labels)
-        .map(|(kind, label)| (kind.as_str(), (!label.is_empty()).then_some(label.as_str())))
-        .collect();
-    providers::project_source(status, name, &offers).map(str::to_owned)
-}
-
 #[wasm_bindgen(js_name = providerEntryStatus)]
 pub fn provider_entry_status(status: &str) -> Option<String> {
     providers::entry_status(status).map(str::to_owned)
@@ -478,16 +462,6 @@ pub fn provider_entry_status(status: &str) -> Option<String> {
 #[wasm_bindgen(js_name = providerEntryDetail)]
 pub fn provider_entry_detail(status: &str, detail: Option<String>) -> Option<String> {
     providers::entry_detail(status, detail.as_deref()).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = providerEntrySwitch)]
-pub fn provider_entry_switch(actions: Vec<String>, everyone: bool) -> Option<bool> {
-    providers::entry_switch(&strs(&actions), everyone)
-}
-
-#[wasm_bindgen(js_name = providerEntryEveryone)]
-pub fn provider_entry_everyone(actions: Vec<String>) -> Option<bool> {
-    providers::entry_everyone(&strs(&actions))
 }
 
 /// For each row, the index of its group (`-1` when the query leaves it out);
@@ -522,11 +496,6 @@ pub fn provider_entry_groups(
         }
     }
     group
-}
-
-#[wasm_bindgen(js_name = providerReloadSummary)]
-pub fn provider_reload_summary(states: Vec<String>) -> String {
-    providers::reload_summary(&strs(&states))
 }
 
 #[wasm_bindgen(js_name = elapsedText)]

@@ -1,4 +1,4 @@
-// The mock's providers as plugins publish them (docs/dev/plans/plugin-providers.md):
+// The mock's providers as plugins publish them (docs/dev/plugin-ui-providers.md):
 // each a `connections` contribution whose page holds a `provider` node, all made
 // up so the client is shown to draw them from data alone. Acme Code (a device
 // code, and while connected a `new_project` source), Vault (a secret), Weather

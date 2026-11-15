@@ -5062,13 +5062,12 @@ public struct KitScalars {
     public var voiceMaxSeconds: UInt32?
     public var webPushKey: String?
     public var admin: Bool
-    public var providersVersion: UInt32
     public var masterProject: String?
     public var awaitingCopies: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, providersVersion: UInt32, masterProject: String?, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, masterProject: String?, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
@@ -5080,7 +5079,6 @@ public struct KitScalars {
         self.voiceMaxSeconds = voiceMaxSeconds
         self.webPushKey = webPushKey
         self.admin = admin
-        self.providersVersion = providersVersion
         self.masterProject = masterProject
         self.awaitingCopies = awaitingCopies
     }
@@ -5126,9 +5124,6 @@ extension KitScalars: Equatable, Hashable {
         if lhs.admin != rhs.admin {
             return false
         }
-        if lhs.providersVersion != rhs.providersVersion {
-            return false
-        }
         if lhs.masterProject != rhs.masterProject {
             return false
         }
@@ -5150,7 +5145,6 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(voiceMaxSeconds)
         hasher.combine(webPushKey)
         hasher.combine(admin)
-        hasher.combine(providersVersion)
         hasher.combine(masterProject)
         hasher.combine(awaitingCopies)
     }
@@ -5176,7 +5170,6 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 voiceMaxSeconds: FfiConverterOptionUInt32.read(from: &buf), 
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
-                providersVersion: FfiConverterUInt32.read(from: &buf), 
                 masterProject: FfiConverterOptionString.read(from: &buf), 
                 awaitingCopies: FfiConverterUInt32.read(from: &buf)
         )
@@ -5194,7 +5187,6 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.voiceMaxSeconds, into: &buf)
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)
-        FfiConverterUInt32.write(value.providersVersion, into: &buf)
         FfiConverterOptionString.write(value.masterProject, into: &buf)
         FfiConverterUInt32.write(value.awaitingCopies, into: &buf)
     }
@@ -8988,13 +8980,6 @@ public func providerEntryDetail(status: String, detail: String?) -> String?  {
     )
 })
 }
-public func providerEntryEveryone(actions: [String]) -> Bool?  {
-    return try!  FfiConverterOptionBool.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_entry_everyone(
-        FfiConverterSequenceString.lower(actions),$0
-    )
-})
-}
 /**
  * Rows as their titles, subtitles, and details in parallel.
  */
@@ -9015,14 +9000,6 @@ public func providerEntryStatus(status: String) -> String?  {
     )
 })
 }
-public func providerEntrySwitch(actions: [String], everyone: Bool) -> Bool?  {
-    return try!  FfiConverterOptionBool.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_entry_switch(
-        FfiConverterSequenceString.lower(actions),
-        FfiConverterBool.lower(everyone),$0
-    )
-})
-}
 public func providerExpiry(expiresMs: Int64?, nowMs: Double) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_provider_expiry(
@@ -9038,13 +9015,6 @@ public func providerFlow(flow: KitFlow) -> KitFlow  {
     )
 })
 }
-public func providerKnownActions(actions: [String]) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_known_actions(
-        FfiConverterSequenceString.lower(actions),$0
-    )
-})
-}
 public func providerPersonLine(name: String, status: String, account: String?, detail: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_provider_person_line(
@@ -9052,23 +9022,6 @@ public func providerPersonLine(name: String, status: String, account: String?, d
         FfiConverterString.lower(status),
         FfiConverterOptionString.lower(account),
         FfiConverterOptionString.lower(detail),$0
-    )
-})
-}
-public func providerProjectSource(status: String, name: String, kinds: [String], labels: [String?]) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_project_source(
-        FfiConverterString.lower(status),
-        FfiConverterString.lower(name),
-        FfiConverterSequenceString.lower(kinds),
-        FfiConverterSequenceOptionString.lower(labels),$0
-    )
-})
-}
-public func providerReloadSummary(states: [String]) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_muxscope_kit_fn_func_provider_reload_summary(
-        FfiConverterSequenceString.lower(states),$0
     )
 })
 }
@@ -9992,16 +9945,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_provider_entry_detail() != 43044) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_muxscope_kit_checksum_func_provider_entry_everyone() != 51191) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_muxscope_kit_checksum_func_provider_entry_groups() != 39621) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_provider_entry_status() != 51357) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_provider_entry_switch() != 55360) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_provider_expiry() != 47755) {
@@ -10010,16 +9957,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_provider_flow() != 40271) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_muxscope_kit_checksum_func_provider_known_actions() != 16097) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_muxscope_kit_checksum_func_provider_person_line() != 13857) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_provider_project_source() != 10463) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_muxscope_kit_checksum_func_provider_reload_summary() != 41758) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_provider_status_line() != 10169) {

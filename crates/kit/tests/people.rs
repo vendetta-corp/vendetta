@@ -95,21 +95,10 @@ fn providers_read_as_on_ios() {
             case["switch_on"].as_bool(),
             "{p}"
         );
-        let offers: Vec<(&str, Option<&str>)> = p["offers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|o| (o["kind"].as_str().unwrap(), o["label"].as_str()))
-            .collect();
-        assert_eq!(
-            providers::project_source(status, name, &offers),
-            case["project_source"].as_str(),
-            "{p}"
-        );
     }
     for case in cases["entries"].as_array().unwrap() {
         let e = &case["entry"];
-        let (status, actions) = (e["status"].as_str().unwrap(), strs(&e["actions"]));
+        let status = e["status"].as_str().unwrap();
         assert_eq!(
             providers::entry_status(status),
             case["status"].as_str(),
@@ -118,16 +107,6 @@ fn providers_read_as_on_ios() {
         assert_eq!(
             providers::entry_detail(status, e["detail"].as_str()),
             case["detail"].as_str(),
-            "{e}"
-        );
-        assert_eq!(
-            providers::entry_switch(&actions, e["everyone"] == true),
-            case["switch_on"].as_bool(),
-            "{e}"
-        );
-        assert_eq!(
-            providers::entry_everyone(&actions),
-            case["everyone_on"].as_bool(),
             "{e}"
         );
     }
@@ -151,12 +130,6 @@ fn providers_read_as_on_ios() {
             .map(|(title, ids)| json!({"title": title, "ids": ids.iter().map(|i| &rows[*i]["id"]).collect::<Vec<_>>()}))
             .collect();
         assert_eq!(Value::from(groups), case["groups"], "{case}");
-    }
-    for case in cases["reloads"].as_array().unwrap() {
-        assert_eq!(
-            providers::reload_summary(&strs(&case["states"])),
-            case["summary"]
-        );
     }
 }
 
