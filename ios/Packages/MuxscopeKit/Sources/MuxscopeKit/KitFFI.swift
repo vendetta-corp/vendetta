@@ -3382,7 +3382,7 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 
 /**
  * A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
- * `origin`, `marks`, `spoken`, `page_marks`, and `mentions` as their JSON.
+ * `origin`, `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON.
  */
 public struct KitMessage {
     public var id: String
@@ -3427,11 +3427,12 @@ public struct KitMessage {
     public var spoken: String?
     public var pageMarks: String?
     public var mentions: String?
+    public var note: String?
     public var rev: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3474,6 +3475,7 @@ public struct KitMessage {
         self.spoken = spoken
         self.pageMarks = pageMarks
         self.mentions = mentions
+        self.note = note
         self.rev = rev
     }
 }
@@ -3611,6 +3613,9 @@ extension KitMessage: Equatable, Hashable {
         if lhs.mentions != rhs.mentions {
             return false
         }
+        if lhs.note != rhs.note {
+            return false
+        }
         if lhs.rev != rhs.rev {
             return false
         }
@@ -3660,6 +3665,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(spoken)
         hasher.combine(pageMarks)
         hasher.combine(mentions)
+        hasher.combine(note)
         hasher.combine(rev)
     }
 }
@@ -3715,6 +3721,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 spoken: FfiConverterOptionString.read(from: &buf), 
                 pageMarks: FfiConverterOptionString.read(from: &buf), 
                 mentions: FfiConverterOptionString.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf), 
                 rev: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -3762,6 +3769,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.spoken, into: &buf)
         FfiConverterOptionString.write(value.pageMarks, into: &buf)
         FfiConverterOptionString.write(value.mentions, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
         FfiConverterUInt64.write(value.rev, into: &buf)
     }
 }
@@ -8828,6 +8836,36 @@ public func nameSharedWith(names: [String]) -> String?  {
 })
 }
 /**
+ * A note's heading, from its `note` JSON: "Ana to you".
+ */
+public func noteHeading(note: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_note_heading(
+        FfiConverterString.lower(note),$0
+    )
+})
+}
+/**
+ * The people of a shared chat a message names, as indexes into `names`.
+ */
+public func notePeopleNamed(text: String, names: [String]) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_note_people_named(
+        FfiConverterString.lower(text),
+        FfiConverterSequenceString.lower(names),$0
+    )
+})
+}
+/**
+ * What the composer says while a message in a shared chat names a person.
+ */
+public func noteWarning() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_note_warning($0
+    )
+})
+}
+/**
  * `kind` as the wire names it; one the kit does not know reads as an agent's.
  */
 public func originLabel(kind: String, name: String?) -> KitOriginLabel  {
@@ -9873,6 +9911,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_name_shared_with() != 42422) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_note_heading() != 42761) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_note_people_named() != 21849) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_note_warning() != 43984) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_origin_label() != 49723) {

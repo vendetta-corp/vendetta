@@ -679,6 +679,22 @@ RustBuffer uniffi_muxscope_kit_fn_func_name_machine(RustBuffer typed, RustCallSt
 RustBuffer uniffi_muxscope_kit_fn_func_name_shared_with(RustBuffer names_, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NOTE_HEADING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NOTE_HEADING
+RustBuffer uniffi_muxscope_kit_fn_func_note_heading(RustBuffer note, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NOTE_PEOPLE_NAMED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NOTE_PEOPLE_NAMED
+RustBuffer uniffi_muxscope_kit_fn_func_note_people_named(RustBuffer text, RustBuffer names, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NOTE_WARNING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_NOTE_WARNING
+RustBuffer uniffi_muxscope_kit_fn_func_note_warning(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_ORIGIN_LABEL
 RustBuffer uniffi_muxscope_kit_fn_func_origin_label(RustBuffer kind, RustBuffer name, RustCallStatus *_Nonnull out_status
@@ -1780,6 +1796,24 @@ uint16_t uniffi_muxscope_kit_checksum_func_name_machine(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NAME_SHARED_WITH
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NAME_SHARED_WITH
 uint16_t uniffi_muxscope_kit_checksum_func_name_shared_with(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NOTE_HEADING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NOTE_HEADING
+uint16_t uniffi_muxscope_kit_checksum_func_note_heading(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NOTE_PEOPLE_NAMED
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NOTE_PEOPLE_NAMED
+uint16_t uniffi_muxscope_kit_checksum_func_note_people_named(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NOTE_WARNING
+#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_NOTE_WARNING
+uint16_t uniffi_muxscope_kit_checksum_func_note_warning(void
     
 );
 #endif
