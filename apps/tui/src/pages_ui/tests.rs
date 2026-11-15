@@ -273,6 +273,23 @@ fn a_plugin_action_is_called_with_its_node_and_a_filter_picks_options() {
         wait(&log, "ui_call"),
         json!({"plugin": "dashboard", "page": "overview", "node": "agent:one", "item": 1})
     );
+    // Before the card's own, the plugins' chat menu items, called with its chat.
+    press(&mut screen, KeyCode::Char('a'));
+    let menu = screen.menu.as_ref().unwrap();
+    let chat = menu
+        .items
+        .iter()
+        .position(|(item, _, _)| matches!(item, Item::Chat(_)))
+        .unwrap();
+    assert_eq!(menu.items[chat].1, "Pin");
+    assert!(matches!(menu.items[chat + 1].0, Item::Plugin(..)));
+    screen.menu.as_mut().unwrap().selected = chat;
+    log.lock().unwrap().clear();
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "ui_call"),
+        json!({"plugin": "dashboard", "node": "menu", "context": {"conversation_key": "c:one"}})
+    );
     until(&mut screen, |screen| screen.status.is_some());
     assert_eq!(screen.status, Some(("Done".into(), false)));
     // Show team narrows the page by its facets.

@@ -123,7 +123,9 @@ fn team_keys_act_in_the_tree_only_and_yield_to_a_custom_binding() {
     let char = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
     assert_eq!(keys.action(char('m')), Some(Action::Absorb));
     assert_eq!(keys.action(char('M')), Some(Action::Release));
-    assert_eq!(keys.page_action(char('M')), None);
+    // On a page, m marks a diff's line and M sends the marks.
+    assert_eq!(keys.page_action(char('m')), Some(Action::Mark));
+    assert_eq!(keys.page_action(char('M')), Some(Action::SendMarks));
     assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('m')));
     // A page's own key on m leaves the tree's.
     let keys: Keys = toml::from_str("filter = ['m']").unwrap();
@@ -234,15 +236,17 @@ fn page_keys_share_tree_keys_without_reserving_hints() {
     assert_eq!(keys.page_action(char('x')), Some(Action::Close));
     assert_eq!(keys.page_action(char('/')), Some(Action::Search));
     // Tree-only keys mean nothing on a page.
-    assert_eq!(keys.page_action(char('m')), None);
     assert_eq!(keys.page_action(char('+')), None);
+    assert_eq!(keys.page_action(char('m')), Some(Action::Mark));
     // Page letters the tree leaves alone stay hint prefixes there.
     for letter in ['i', 'a'] {
         assert!(keys.prefixes.contains(letter), "{letter}");
     }
     // A page key may reuse a tree-only key, never one the pages share.
+    // The marking key yields to it.
     let keys: Keys = toml::from_str("filter = ['m']").unwrap();
     assert_eq!(keys.page_action(char('m')), Some(Action::Filter));
+    assert_eq!(keys.label(Action::Mark), "");
     assert_eq!(keys.action(char('m')), Some(Action::Absorb));
     let Err(error) = toml::from_str::<Keys>("filter = ['x']") else {
         panic!("a page key took the pages' close");

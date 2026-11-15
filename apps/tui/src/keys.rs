@@ -93,6 +93,10 @@ actions! {
     Interrupt: "Interrupt the selected agent's running turn" => [],
     ProjectColor: "Choose the selected card's project color" => ["c"],
     Filter: "Narrow the page by its filters" => ["f"],
+    Mark: "Mark the selected diff line or file for its agent; again on a line, write the note" => ["m"],
+    SendMarks: "Send the page's marks to its agent, with a message" => ["M"],
+    NextFile: "The next file of a diff" => ["]"],
+    PreviousFile: "The previous file of a diff" => ["["],
 }
 
 use Action::*;
@@ -100,7 +104,17 @@ use Action::*;
 /// Keys only the overview's pages take. They may share a key with a tree
 /// action, never with one another or with the tree actions the pages also
 /// take, and never reserve hint letters.
-const PAGE: &[Action] = &[Prompt, Actions, Interrupt, ProjectColor, Filter];
+const PAGE: &[Action] = &[
+    Prompt,
+    Actions,
+    Interrupt,
+    ProjectColor,
+    Filter,
+    Mark,
+    SendMarks,
+    NextFile,
+    PreviousFile,
+];
 
 /// The tree's actions the overview takes too.
 const SHARED: &[Action] = &[
@@ -340,6 +354,25 @@ impl<'de> Deserialize<'de> for Keys {
                 .any(|value| parse(value).ok() == parse("d").ok())
         {
             keys.bindings.insert(Action::Mute, Vec::new());
+        }
+        // The pages' newer keys yield to another page action, or one the
+        // pages share, already bound to theirs.
+        for (action, key) in [
+            (Action::Mark, "m"),
+            (Action::SendMarks, "M"),
+            (Action::NextFile, "]"),
+            (Action::PreviousFile, "["),
+        ] {
+            if !overrides.bindings.contains_key(&action)
+                && overrides
+                    .bindings
+                    .iter()
+                    .filter(|(bound, _)| PAGE.contains(bound) || SHARED.contains(bound))
+                    .flat_map(|(_, values)| values)
+                    .any(|value| parse(value).ok() == parse(key).ok())
+            {
+                keys.bindings.insert(action, Vec::new());
+            }
         }
         // The team keys yield to a tree action already bound to theirs; the
         // pages' own keys share them.

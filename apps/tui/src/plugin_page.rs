@@ -11,12 +11,19 @@ use muxscope_kit::ui::{Filter, Page, Visible};
 use muxscope_protocol::{Provider, State};
 use muxscope_ui_common::icons::{Icon, IconSet};
 use muxscope_ui_common::team;
-use ratatui::{prelude::*, widgets::Paragraph};
+use ratatui::{
+    prelude::*,
+    widgets::{Paragraph, Widget},
+};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
 };
+
+fn render(buf: &mut Buffer, widget: impl Widget, area: Rect) {
+    widget.render(area.intersection(buf.area), buf);
+}
 
 /// Below this width a page draws narrow: one lane at a time, `show: narrow`.
 pub(crate) const NARROW_BELOW: u16 = 100;
@@ -41,6 +48,11 @@ const KINDS: &[&str] = &[
     "empty",
     "agent",
     "usage",
+    "segmented",
+    "file_tree",
+    "diff_file",
+    "diff_hunk",
+    "thread",
 ];
 
 /// The app pages a `navigate` may open here.
@@ -52,6 +64,9 @@ const ROUTES: &[&str] = &[
     "task",
     "project",
     "home",
+    "chat",
+    "terminal",
+    "settings",
 ];
 
 fn text(value: &Value) -> &str {
@@ -73,6 +88,8 @@ pub(crate) enum On {
     Navigate(Route),
     Action,
     Filter(BTreeMap<String, Vec<String>>),
+    /// An https page outside the chooser.
+    Url(String),
 }
 
 /// An app page a `navigate` names, as the chooser opens it.
@@ -88,6 +105,10 @@ pub(crate) enum Route {
         person: Option<String>,
     },
     Home,
+    /// A chat of the apps, by its topic: here, its agent's pane.
+    Chat(String),
+    Terminal(String),
+    Settings,
 }
 
 /// An `on` this client can follow, or none.
@@ -98,6 +119,9 @@ pub(crate) fn on(value: &Value) -> Option<On> {
     }
     if object.contains_key("action") {
         return Some(On::Action);
+    }
+    if let Some(url) = object.get("url").and_then(Value::as_str) {
+        return url.starts_with("https://").then(|| On::Url(url.to_owned()));
     }
     if let Some(filter) = object.get("filter").and_then(Value::as_object) {
         return Some(On::Filter(
@@ -122,6 +146,9 @@ pub(crate) fn on(value: &Value) -> Option<On> {
             person: field("person"),
         },
         "home" => Route::Home,
+        "chat" => Route::Chat(field("topic")?),
+        "terminal" => Route::Terminal(field("topic")?),
+        "settings" => Route::Settings,
         _ => return None,
     }))
 }
@@ -291,6 +318,8 @@ pub(crate) enum Act {
     Follow(On, String, Option<usize>),
     /// Ask first, then follow.
     Confirm(String, On, String),
+    /// Mark the focused line: start picking, or write the note.
+    Mark,
 }
 
 /// A page as this viewer sees it: the page, the filter, what has the focus,
@@ -313,6 +342,34 @@ pub(crate) struct View {
     narrow: std::cell::Cell<bool>,
     visible: Visible,
     hidden: HashSet<String>,
+    /// In a document, the focused node's item: a hunk's line, a tree's
+    /// file, a control's option.
+    pub cursor: Option<usize>,
+    /// The files folded or opened here.
+    opened: HashMap<String, bool>,
+    /// The lazy files whose lines were asked for.
+    pub loading: HashSet<String>,
+    /// The owner's marks drafted on this page, numbered in order.
+    pub drafts: Vec<muxscope_kit::diffs::Draft>,
+    /// A mark being picked: its node and the line it started on.
+    pub marking: Option<(String, usize)>,
+    /// Rises with each change the document's rows show.
+    generation: u64,
+    built: RefCell<document::Built>,
+    /// Building the document's rows, which show no focus.
+    building: Cell<bool>,
+    /// Whether the last drawing was a document, where, and from which row.
+    document: Cell<bool>,
+    document_area: Cell<Rect>,
+    offset: Cell<usize>,
+    /// The focus moved by a key: the next drawing brings it into view.
+    follow: Cell<bool>,
+    /// The lazy files in view that are open and want their lines.
+    pub wanted: RefCell<Vec<String>>,
+    /// A file opened from its tree, to come on top once drawn.
+    pending_top: Option<String>,
+    /// What took the focus in the last document drawing, with its item.
+    spots: RefCell<Vec<(String, Option<usize>, Rect)>>,
 }
 
 impl View {
@@ -330,6 +387,17 @@ impl View {
     /// it shows.
     pub(crate) fn set_page(&mut self, page: Page) {
         self.page = page;
+        // A lazy file loads no longer once its lines came.
+        let nodes = &self.page.nodes;
+        self.loading.retain(|key| {
+            nodes.get(key).is_some_and(|node| {
+                !strings(&node["children"]).any(|child| {
+                    nodes
+                        .get(child)
+                        .is_some_and(|child| child["kind"] == "diff_hunk")
+                })
+            })
+        });
         self.refilter();
     }
 
@@ -341,6 +409,13 @@ impl View {
     fn refilter(&mut self) {
         self.visible = muxscope_kit::ui::visible(&self.page, &self.filter);
         self.hidden = self.visible.hidden.iter().cloned().collect();
+        self.changed();
+    }
+
+    /// Whether `key` has the focus, as drawn: never while the document's
+    /// rows are built, which show the focus over them.
+    fn focused(&self, key: &str) -> bool {
+        !self.building.get() && self.focus.as_deref() == Some(key)
     }
 
     pub(crate) fn node(&self, key: &str) -> Option<&Value> {
@@ -460,10 +535,16 @@ impl View {
     // MARK: Drawing
 
     pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, look: &Look) {
+        self.draw_into(frame.buffer_mut(), area, look);
+    }
+
+    pub(crate) fn draw_into(&self, buf: &mut Buffer, area: Rect, look: &Look) {
         self.narrow.set(area.width < NARROW_BELOW);
         self.drawn.borrow_mut().clear();
+        self.document.set(false);
         if needs_update(&self.page) {
-            frame.render_widget(
+            render(
+                buf,
                 Paragraph::new(Line::styled(
                     "Update Muxscope to see this page.",
                     Style::default().fg(MUTED),
@@ -472,7 +553,13 @@ impl View {
             );
             return;
         }
-        self.draw_node(frame, area, &self.page.root, look);
+        if self.is_document(look) {
+            self.document.set(true);
+            self.spots.borrow_mut().clear();
+            self.draw_document(buf, area, look);
+            return;
+        }
+        self.draw_node(buf, area, &self.page.root, look);
     }
 
     /// The nodes that take the focus, as last drawn.
@@ -534,7 +621,7 @@ impl View {
         }
     }
 
-    fn draw_node(&self, frame: &mut Frame, area: Rect, key: &str, look: &Look) {
+    fn draw_node(&self, buf: &mut Buffer, area: Rect, key: &str, look: &Look) {
         if area.is_empty() {
             return;
         }
@@ -542,7 +629,7 @@ impl View {
             return;
         };
         match text(&node["kind"]) {
-            "stack" if node["style"] == "strip" => self.draw_strip(frame, area, node, look),
+            "stack" if node["style"] == "strip" => self.draw_strip(buf, area, node, look),
             "stack" if node["axis"] == "row" => {
                 let children = self.children(node, "children", look);
                 let parts = Layout::horizontal(
@@ -554,13 +641,13 @@ impl View {
                 .spacing(2)
                 .split(area);
                 for (child, part) in children.iter().zip(parts.iter()) {
-                    self.draw_node(frame, *part, child, look);
+                    self.draw_node(buf, *part, child, look);
                 }
             }
-            "stack" | "tab" => self.draw_column(frame, area, node, look),
-            "lanes" => self.draw_lanes(frame, area, key, node, look),
-            "lane" => self.draw_lane(frame, area, key, node, look, true),
-            "list" => self.draw_list(frame, area, node, look),
+            "stack" | "tab" => self.draw_column(buf, area, node, look),
+            "lanes" => self.draw_lanes(buf, area, key, node, look),
+            "lane" => self.draw_lane(buf, area, key, node, look, true),
+            "list" => self.draw_list(buf, area, node, look),
             "grid" => {
                 let min = node["min_width"].as_u64().unwrap_or(30).max(10) as u16;
                 let columns = (area.width / min).max(1);
@@ -577,13 +664,14 @@ impl View {
                         row_height,
                     )
                     .intersection(area);
-                    self.draw_node(frame, cell, child, look);
+                    self.draw_node(buf, cell, child, look);
                 }
             }
-            "sections" => self.draw_column(frame, area, node, look),
+            "sections" => self.draw_column(buf, area, node, look),
             "section" => {
                 let title = Rect { height: 1, ..area };
-                frame.render_widget(
+                render(
+                    buf,
                     Paragraph::new(Line::styled(
                         text(&node["title"]).to_owned(),
                         Style::default().fg(FG).bold(),
@@ -595,10 +683,10 @@ impl View {
                     height: area.height.saturating_sub(1),
                     ..area
                 };
-                self.draw_column(frame, rest, node, look);
+                self.draw_column(buf, rest, node, look);
             }
-            "tabs" => self.draw_tabs(frame, area, key, node, look),
-            "header" => self.draw_header(frame, area, node, look),
+            "tabs" => self.draw_tabs(buf, area, key, node, look),
+            "header" => self.draw_header(buf, area, node, look),
             "text" => {
                 let style = match text(&node["style"]) {
                     "title" => Style::default().fg(FG).bold(),
@@ -606,7 +694,8 @@ impl View {
                     _ => Style::default().fg(FG),
                 };
                 let style = tone(&node["tone"]).map_or(style, |color| style.fg(color));
-                frame.render_widget(
+                render(
+                    buf,
                     Paragraph::new(Line::styled(
                         dialog::one_line(text(&node["text"])).into_owned(),
                         style,
@@ -619,7 +708,8 @@ impl View {
                     Some(count) => count.to_string(),
                     None => text(&node["text"]).to_owned(),
                 };
-                frame.render_widget(
+                render(
+                    buf,
                     Paragraph::new(Span::styled(
                         shown,
                         Style::default().fg(tone(&node["tone"]).unwrap_or(MUTED)),
@@ -635,12 +725,12 @@ impl View {
                     height: 1,
                     ..area
                 };
-                frame.render_widget(Paragraph::new(line), at);
+                render(buf, Paragraph::new(line), at);
                 self.drawn.borrow_mut().push((key.to_owned(), at));
             }
-            "row" => self.draw_row(frame, area, key, node, look, false),
-            "notice" => self.draw_notice(frame, area, key, node, look),
-            "filter_bar" => self.draw_filter_bar(frame, area, look),
+            "row" => self.draw_row(buf, area, key, node, look, false),
+            "notice" => self.draw_notice(buf, area, key, node, look),
+            "filter_bar" => self.draw_filter_bar(buf, area, look),
             "empty" => {
                 let mut lines = vec![Line::styled(
                     text(&node["title"]).to_owned(),
@@ -652,16 +742,16 @@ impl View {
                         Style::default().fg(MUTED),
                     ));
                 }
-                frame.render_widget(Paragraph::new(lines), area);
+                render(buf, Paragraph::new(lines), area);
             }
-            "agent" => self.draw_card(frame, area, key, node, look),
+            "agent" => self.draw_card(buf, area, key, node, look),
             _ => {}
         }
     }
 
     /// Children one under another, each its height and those that fill
     /// sharing the rest.
-    fn draw_column(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+    fn draw_column(&self, buf: &mut Buffer, area: Rect, node: &Value, look: &Look) {
         let children = self.children(node, "children", look);
         let heights: Vec<Height> = children
             .iter()
@@ -676,11 +766,11 @@ impl View {
             .collect();
         let parts = Layout::vertical(constraints).split(area);
         for (child, part) in children.iter().zip(parts.iter()) {
-            self.draw_node(frame, *part, child, look);
+            self.draw_node(buf, *part, child, look);
         }
     }
 
-    fn draw_header(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+    fn draw_header(&self, buf: &mut Buffer, area: Rect, node: &Value, look: &Look) {
         let mut spans = vec![Span::styled(
             text(&node["title"]).to_owned(),
             Style::default().fg(FG).bold(),
@@ -713,7 +803,8 @@ impl View {
             .iter()
             .map(|(_, line)| line.width() as u16 + 1)
             .sum();
-        frame.render_widget(
+        render(
+            buf,
             Paragraph::new(Line::from(spans)),
             Rect {
                 width: area.width.saturating_sub(right),
@@ -725,14 +816,14 @@ impl View {
         for (key, line) in buttons {
             let width = line.width() as u16;
             let at = Rect::new(x, area.y, width, 1).intersection(area);
-            frame.render_widget(Paragraph::new(line), at);
+            render(buf, Paragraph::new(line), at);
             self.drawn.borrow_mut().push((key, at));
             x += width + 1;
         }
     }
 
     fn button_line(&self, key: &str, node: &Value) -> Line<'static> {
-        let focused = self.focus.as_deref() == Some(key);
+        let focused = self.focused(key);
         let label = text(&node["label"]);
         let style = match text(&node["style"]) {
             "primary" => Style::default().fg(dialog::BG).bg(BLUE).bold(),
@@ -752,7 +843,7 @@ impl View {
         Line::from(Span::styled(format!(" {icon}{label} "), style))
     }
 
-    fn draw_filter_bar(&self, frame: &mut Frame, area: Rect, _look: &Look) {
+    fn draw_filter_bar(&self, buf: &mut Buffer, area: Rect, _look: &Look) {
         let mut spans = Vec::new();
         for facet in self.facets() {
             let picked = self
@@ -788,14 +879,15 @@ impl View {
             ));
             spans.push(Span::raw("   "));
         }
-        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        render(buf, Paragraph::new(Line::from(spans)), area);
     }
 
-    fn draw_list(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+    fn draw_list(&self, buf: &mut Buffer, area: Rect, node: &Value, look: &Look) {
         let mut area = area;
         let title = text(&node["title"]);
         if !title.is_empty() {
-            frame.render_widget(
+            render(
+                buf,
                 Paragraph::new(Line::styled(
                     title.to_owned(),
                     Style::default().fg(FG).bold(),
@@ -807,7 +899,8 @@ impl View {
         }
         let children = self.children(node, "children", look);
         if children.is_empty() {
-            frame.render_widget(
+            render(
+                buf,
                 Paragraph::new(Line::styled(
                     format!("  {}", text(&node["empty"])),
                     Style::default().fg(MUTED),
@@ -827,9 +920,9 @@ impl View {
             }
             match self.page.nodes.get(child) {
                 Some(child_node) if child_node["kind"] == "row" => {
-                    self.draw_row(frame, line, child, child_node, look, true)
+                    self.draw_row(buf, line, child, child_node, look, true)
                 }
-                _ => self.draw_node(frame, line, child, look),
+                _ => self.draw_node(buf, line, child, look),
             }
         }
     }
@@ -864,14 +957,22 @@ impl View {
 
     fn draw_row(
         &self,
-        frame: &mut Frame,
+        buf: &mut Buffer,
         area: Rect,
         key: &str,
         node: &Value,
         look: &Look,
         listed: bool,
     ) {
-        let focused = self.focus.as_deref() == Some(key);
+        let line = self.row_line(key, node, look, listed);
+        render(buf, Paragraph::new(line), area);
+        if node.get("on").is_some_and(|on| !on.is_null()) {
+            self.drawn.borrow_mut().push((key.to_owned(), area));
+        }
+    }
+
+    fn row_line(&self, key: &str, node: &Value, look: &Look, listed: bool) -> Line<'static> {
+        let focused = self.focused(key);
         let mut spans = vec![Span::styled(
             if focused { "▌" } else { " " },
             Style::default().fg(BLUE),
@@ -912,19 +1013,25 @@ impl View {
             ));
         }
         let line = Line::from(spans);
-        let line = if focused {
+        if focused {
             line.style(Style::default().bg(SURFACE))
         } else {
             line
-        };
-        frame.render_widget(Paragraph::new(line), area);
-        if node.get("on").is_some_and(|on| !on.is_null()) {
-            self.drawn.borrow_mut().push((key.to_owned(), area));
         }
     }
 
-    fn draw_notice(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
-        let focused = self.focus.as_deref() == Some(key);
+    fn draw_notice(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value, look: &Look) {
+        let line = self.notice_line(key, node, look);
+        render(buf, Paragraph::new(line), Rect { height: 1, ..area });
+        if node.get("on").is_some_and(|on| !on.is_null()) {
+            self.drawn
+                .borrow_mut()
+                .push((key.to_owned(), Rect { height: 1, ..area }));
+        }
+    }
+
+    fn notice_line(&self, key: &str, node: &Value, look: &Look) -> Line<'static> {
+        let focused = self.focused(key);
         let color = tone(&node["tone"]).unwrap_or(YELLOW);
         let mut spans = vec![
             Span::styled(if focused { "▌" } else { " " }, Style::default().fg(BLUE)),
@@ -942,21 +1049,15 @@ impl View {
             spans.push(Span::styled(name, Style::default().fg(MUTED)));
         }
         let line = Line::from(spans);
-        let line = if focused {
+        if focused {
             line.style(Style::default().bg(SURFACE))
         } else {
             line
-        };
-        frame.render_widget(Paragraph::new(line), Rect { height: 1, ..area });
-        if node.get("on").is_some_and(|on| !on.is_null()) {
-            self.drawn
-                .borrow_mut()
-                .push((key.to_owned(), Rect { height: 1, ..area }));
         }
     }
 
     /// A footer bar: each part a kicker and its parts, `│` between them.
-    fn draw_strip(&self, frame: &mut Frame, area: Rect, node: &Value, look: &Look) {
+    fn draw_strip(&self, buf: &mut Buffer, area: Rect, node: &Value, look: &Look) {
         let mut x = area.x;
         for (index, child) in self.children(node, "children", look).iter().enumerate() {
             let Some(part) = self.page.nodes.get(child) else {
@@ -965,7 +1066,7 @@ impl View {
             if part["kind"] != "row" {
                 continue;
             }
-            let focused = self.focus.as_deref() == Some(child.as_str());
+            let focused = self.focused(child);
             let mut spans = Vec::new();
             if index > 0 {
                 spans.push(Span::styled(" │ ", Style::default().fg(SURFACE)));
@@ -992,7 +1093,7 @@ impl View {
             } else {
                 line
             };
-            frame.render_widget(Paragraph::new(line), at);
+            render(buf, Paragraph::new(line), at);
             if part.get("on").is_some_and(|on| !on.is_null()) {
                 self.drawn.borrow_mut().push((child.clone(), at));
             }
@@ -1003,7 +1104,7 @@ impl View {
         }
     }
 
-    fn draw_tabs(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+    fn draw_tabs(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value, look: &Look) {
         let tabs: Vec<String> = self
             .children(node, "children", look)
             .into_iter()
@@ -1025,7 +1126,8 @@ impl View {
                 }
             })
             .collect();
-        frame.render_widget(
+        render(
+            buf,
             Paragraph::new(Line::from(spans)),
             Rect { height: 1, ..area },
         );
@@ -1034,10 +1136,10 @@ impl View {
             height: area.height.saturating_sub(1),
             ..area
         };
-        self.draw_node(frame, rest, &tabs[open], look);
+        self.draw_node(buf, rest, &tabs[open], look);
     }
 
-    fn draw_lanes(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+    fn draw_lanes(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value, look: &Look) {
         let lanes: Vec<String> = self
             .children(node, "children", look)
             .into_iter()
@@ -1056,7 +1158,7 @@ impl View {
             .spacing(1)
             .split(area);
             for (lane, part) in lanes.iter().zip(parts.iter()) {
-                self.draw_lane(frame, *part, lane, &self.page.nodes[lane], look, true);
+                self.draw_lane(buf, *part, lane, &self.page.nodes[lane], look, true);
             }
             return;
         }
@@ -1081,7 +1183,8 @@ impl View {
             };
             spans.push(Span::styled(format!(" {title}{count} "), style));
         }
-        frame.render_widget(
+        render(
+            buf,
             Paragraph::new(Line::from(spans)),
             Rect { height: 1, ..area },
         );
@@ -1090,7 +1193,7 @@ impl View {
             height: area.height.saturating_sub(1),
             ..area
         };
-        self.draw_lane(frame, rest, &open, &self.page.nodes[&open], look, false);
+        self.draw_lane(buf, rest, &open, &self.page.nodes[&open], look, false);
     }
 
     /// The lane a narrow page shows: the one chosen, else the page's `open`.
@@ -1117,7 +1220,7 @@ impl View {
 
     fn draw_lane(
         &self,
-        frame: &mut Frame,
+        buf: &mut Buffer,
         area: Rect,
         key: &str,
         node: &Value,
@@ -1150,7 +1253,8 @@ impl View {
                     Style::default().fg(MUTED),
                 ));
             }
-            frame.render_widget(
+            render(
+                buf,
                 Paragraph::new(Line::from(spans)),
                 Rect { height: 1, ..area },
             );
@@ -1171,7 +1275,8 @@ impl View {
             ..area
         };
         if children.is_empty() {
-            frame.render_widget(
+            render(
+                buf,
                 Paragraph::new(Line::styled(
                     text(&node["empty"]).to_owned(),
                     Style::default().fg(MUTED),
@@ -1179,7 +1284,7 @@ impl View {
                 Rect { height: 1, ..body },
             );
         } else {
-            self.draw_cards(frame, body, key, &children, look);
+            self.draw_cards(buf, body, key, &children, look);
         }
         let mut y = area.y + body.height;
         for child in footer {
@@ -1192,7 +1297,7 @@ impl View {
                 height: rows.min(area.bottom().saturating_sub(y)),
                 ..area
             };
-            self.draw_node(frame, at, &child, look);
+            self.draw_node(buf, at, &child, look);
             y += rows;
         }
     }
@@ -1201,7 +1306,7 @@ impl View {
     /// focus in view, with a line saying how many more lie above or below.
     fn draw_cards(
         &self,
-        frame: &mut Frame,
+        buf: &mut Buffer,
         area: Rect,
         lane: &str,
         children: &[String],
@@ -1242,7 +1347,8 @@ impl View {
         self.scroll.borrow_mut().insert(lane.to_owned(), first);
         let mut y = area.y;
         if first > 0 {
-            frame.render_widget(
+            render(
+                buf,
                 Paragraph::new(Line::styled(
                     format!("  ↑ {} more", first),
                     Style::default().fg(MUTED),
@@ -1257,7 +1363,8 @@ impl View {
             let room = area.bottom().saturating_sub(y + u16::from(!last));
             if rows > room {
                 let rest = children.len() - index;
-                frame.render_widget(
+                render(
+                    buf,
                     Paragraph::new(Line::styled(
                         format!("  ↓ {rest} more"),
                         Style::default().fg(MUTED),
@@ -1266,7 +1373,7 @@ impl View {
                 );
                 break;
             }
-            self.draw_node(frame, Rect::new(area.x, y, area.width, rows), child, look);
+            self.draw_node(buf, Rect::new(area.x, y, area.width, rows), child, look);
             y += rows;
         }
     }
@@ -1274,7 +1381,7 @@ impl View {
     fn card_height(&self, key: &str, node: &Value, look: &Look) -> u16 {
         let agent = &node["agent"];
         let detail = u16::from(!detail_of(agent).is_empty());
-        let answers = u16::from(self.focus.as_deref() == Some(key) && look.answers.is_some());
+        let answers = u16::from(self.focused(key) && look.answers.is_some());
         // Its title, its project and provider, what it does, and a gap.
         2 + detail + answers + 1
     }
@@ -1282,9 +1389,9 @@ impl View {
     /// The chooser's agent card: the state glyph, title, and age; its
     /// project's mark, provider, team, and mute; what it asks or does; and,
     /// focused, the answers it can take here.
-    fn draw_card(&self, frame: &mut Frame, area: Rect, key: &str, node: &Value, look: &Look) {
+    fn draw_card(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value, look: &Look) {
         let agent = &node["agent"];
-        let focused = self.focus.as_deref() == Some(key);
+        let focused = self.focused(key);
         let width = usize::from(area.width.saturating_sub(1));
         let glyph = state(text(&agent["state"]));
         let icon = glyph.map_or(look.icons.get(Icon::Exited), |s| look.icons.state(s));
@@ -1381,7 +1488,7 @@ impl View {
             height: area.height.saturating_sub(1),
             ..area
         };
-        frame.render_widget(Paragraph::new(lines), card);
+        render(buf, Paragraph::new(lines), card);
         self.drawn.borrow_mut().push((key.to_owned(), card));
     }
 
@@ -1404,7 +1511,13 @@ impl View {
                 })
                 .map(|(key, _)| key.clone())
         };
-        first("agent").or_else(|| first("notice"))
+        let opened = first("agent").or_else(|| first("notice"));
+        if self.document.get() {
+            return opened
+                .or_else(|| first("row"))
+                .or_else(|| first("diff_file"));
+        }
+        opened
     }
 
     /// Selects what the page opens on once it is drawn, while nothing is
@@ -1416,6 +1529,9 @@ impl View {
     }
 
     pub(crate) fn step(&mut self, direction: Direction, look: &Look) {
+        if self.document.get() {
+            return self.document_step(direction);
+        }
         let drawn = self.focusable();
         let lanes = self.lanes(look);
         let Some(focus) = self.focus.clone().filter(|focus| {
@@ -1513,6 +1629,9 @@ impl View {
 
     /// The first or last card of the focused card's lane.
     pub(crate) fn end(&mut self, last: bool, look: &Look) {
+        if self.document.get() {
+            return self.document_end(last);
+        }
         let lanes = self.lanes(look);
         let lane = self
             .focus
@@ -1524,8 +1643,34 @@ impl View {
         }
     }
 
+    /// A page on or back: in a document a screenful of rows, else five steps.
+    pub(crate) fn page(&mut self, down: bool, look: &Look) {
+        if self.document.get() {
+            return self.document_page(down);
+        }
+        let direction = if down { Direction::Down } else { Direction::Up };
+        for _ in 0..5 {
+            self.step(direction, look);
+        }
+    }
+
+    /// The wheel: a document scrolls, a page with lanes moves the focus.
+    pub(crate) fn wheel(&mut self, down: bool, look: &Look) {
+        if self.document.get() {
+            return self.document_scroll(if down { 3 } else { -3 });
+        }
+        self.step(if down { Direction::Down } else { Direction::Up }, look);
+    }
+
     /// What Enter does on the focused node.
     pub(crate) fn activate(&mut self) -> Option<Act> {
+        if self.document.get() {
+            return self.document_activate();
+        }
+        self.activate_node()
+    }
+
+    fn activate_node(&mut self) -> Option<Act> {
         let key = self.focus.clone()?;
         let node = self.page.nodes.get(&key)?;
         if node["kind"] == "agent" {
@@ -1541,6 +1686,9 @@ impl View {
 
     /// The node a click at this cell lands on, which takes the focus.
     pub(crate) fn click(&mut self, column: u16, row: u16) -> Option<String> {
+        if self.document.get() {
+            return self.document_click(column, row);
+        }
         let position = Position::new(column, row);
         let hit = self
             .focusable()
@@ -1629,6 +1777,9 @@ pub(crate) enum Direction {
     Left,
     Right,
 }
+
+mod document;
+pub(crate) use document::wrap;
 
 #[cfg(test)]
 pub(crate) mod tests;
