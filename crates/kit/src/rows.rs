@@ -131,7 +131,7 @@ pub fn chat_rows(messages: &[Message], options: &RowsOptions) -> ChatRows {
                 .map(|(index, _)| index)
         })
         .flatten();
-    let interrupted = interrupted_at(&expanded, &shown);
+    let interrupted = interrupted_at(&messages[start..], &shown);
     ChatRows {
         start,
         earlier: start > 0,
@@ -382,14 +382,21 @@ fn folding_responses(messages: &[Message]) -> Vec<Row> {
 }
 
 /// The shown messages an "Interrupted" mark goes under: each interrupted
-/// message's own place, or, for one not shown, the last shown at or before it.
-fn interrupted_at(all: &[Message], shown: &[Message]) -> Vec<String> {
+/// message's own place (a running turn's last response's), or, for one not
+/// shown (a status, or a response thinking or tool calls hide), the last
+/// shown at or before it.
+fn interrupted_at(window: &[Message], shown: &[Message]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    for message in all.iter().filter(|message| message.interrupted) {
+    for message in window.iter().filter(|message| message.interrupted) {
+        // As `Message::displayed` marks it.
+        let id = match message.responses.as_ref().filter(|list| !list.is_empty()) {
+            Some(responses) => format!("{}~{}", message.id, responses.len() - 1),
+            None => message.id.clone(),
+        };
         if let Some(at) = shown
             .iter()
             .rev()
-            .find(|m| m.id == message.id || m.ts <= message.ts)
+            .find(|m| m.id == id || m.ts <= message.ts)
             && !ids.contains(&at.id)
         {
             ids.push(at.id.clone());
