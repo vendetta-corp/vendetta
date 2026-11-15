@@ -485,10 +485,10 @@ for count in range(900):
         drain()
         wire.clear()
         raw(b"\x1bw")
-        # The board's frames, or the panel or the note that no agents run.
+        # The dashboard plugin's page: its lanes.
         wait_for(lambda: b"Overview" in wire and any(mark in wire for mark in (
-            "●".encode(), b"Coming up", b"No agents are running")), "installed Alt+w overview popup failed")
-        overview = ["pgrep", "-f", "--", f"--client {re.escape(client_name)} --overview"]
+            b"Needs you", b"Working", b"Ready")), "installed Alt+w overview popup failed")
+        overview = ["pgrep", "-f", "--", f"--overview .*--client {re.escape(client_name)}( |$)"]
         assert subprocess.run(overview, capture_output=True).returncode == 0, "no overview chooser runs"
         raw(b"\x1b")
         wait_for(lambda: subprocess.run(overview, capture_output=True).returncode != 0,
