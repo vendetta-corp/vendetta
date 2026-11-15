@@ -1,7 +1,9 @@
 // Diff elements on plugin pages against the mock's diff plugin: the Changes nav and
-// its list, a change's files drawn unified or side by side, a collapsed lockfile,
-// the file tree, page marks drafted and sent to the change's chat, threads, and
-// web links.
+// its list, a change's files drawn unified or side by side, a collapsed lockfile
+// loaded on request, the file tree (in parts when long), page marks drafted and
+// sent to the change's chat, threads, web links, and a change's three views
+// (Branch vs main, Commits and each commit, Uncommitted) joined by a segmented control.
+import { inflateRawSync } from "node:zlib";
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK, open, row, sentFrames } from "./helpers";
 
@@ -10,6 +12,23 @@ const list = (page: Page) => page.getByRole("main", { name: "Changes" });
 const change = (page: Page) => page.getByRole("main", { name: TITLE });
 const file = (page: Page, path: string) => change(page).getByRole("region", { name: path, exact: true });
 const changeRows = (page: Page) => list(page).locator(".ui-row");
+const views = (page: Page) => page.getByRole("main").getByRole("navigation", { name: "Views" });
+const option = (page: Page, name: string) => views(page).getByRole("button", { name: new RegExp(`^${name}`) });
+const work = (page: Page) => page.getByRole("main", { name: `Uncommitted · ${TITLE}` });
+
+/** The plugin UI frames the page receives; long ones come deflated. */
+function receivedUi(page: Page) {
+  const frames: Record<string, any>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framereceived", ({ payload }) => {
+      try {
+        const frame = JSON.parse(typeof payload === "string" ? payload : inflateRawSync(payload).toString());
+        if (String(frame.type).startsWith("ui")) frames.push(frame);
+      } catch {}
+    }),
+  );
+  return frames;
+}
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -160,8 +179,8 @@ test("two page marks, a range and a file, go in one send to the change's chat an
   await chat.getByRole("link", { name: "Open the page" }).last().click();
   await expect(change(page).getByRole("heading", { name: TITLE })).toBeVisible();
   await expect(page.getByRole("region", { name: "Marks to send" })).toHaveCount(0);
-  await expect(session.getByRole("group", { name: "Comment 3" })).toContainText("Name the timer after what it waits for");
-  await expect(session.getByRole("group", { name: "Comment 3" })).toContainText("On it");
+  const made = session.getByRole("group", { name: /^Comment \d+$/ }).filter({ hasText: "Name the timer after what it waits for" });
+  await expect(made).toContainText("On it");
 });
 
 test("a web link opens in a new tab, without a way back to the app", async ({ page }) => {
@@ -196,4 +215,159 @@ test("jump mode gives the Changes nav entry a letter that opens it", async ({ pa
   for (const key of letters) await page.keyboard.press(key);
   await expect(page.locator(".jump-hint:not(.is-out)")).toHaveCount(0);
   await expect(changeRows(page)).toHaveCount(5);
+});
+
+test("the segmented control switches between a change's views, and back", async ({ page }) => {
+  await open(page, "#/p/diff/change-c7f3a");
+  await expect(option(page, "Branch vs main")).toHaveAttribute("aria-current", "page");
+  await expect(change(page).locator(".dash-verdict")).toHaveText("link-backoff → main · main is 12 commits ahead");
+  // The commits are a view of their own now.
+  await expect(change(page).getByRole("region", { name: "3 commits" })).toHaveCount(0);
+  await expect(option(page, "Commits")).toContainText("3");
+  await expect(option(page, "Uncommitted")).toContainText("3");
+  await option(page, "Commits").click();
+  await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a$/);
+  const commits = page.getByRole("main", { name: `Commits · ${TITLE}` });
+  await expect(commits.locator(".ui-row")).toHaveCount(3);
+  // Newest first: short sha, subject, author and counts.
+  await expect(commits.locator(".ui-row").first()).toContainText("c51e7a0");
+  await expect(commits.locator(".ui-row").first()).toContainText("Docs: the retry cap");
+  await expect(commits.locator(".ui-row").first()).toContainText("Claude");
+  await expect(commits.locator(".ui-row").last()).toContainText("3f2a1c9");
+  await expect(option(page, "Commits")).toHaveAttribute("aria-current", "page");
+  // By keyboard: the arrows move between the options, Enter opens one.
+  await option(page, "Commits").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(option(page, "Uncommitted")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/p\/diff\/work-c7f3a$/);
+  await expect(option(page, "Uncommitted")).toHaveAttribute("aria-current", "page");
+  await option(page, "Branch vs main").click();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a$/);
+  await expect(change(page).getByRole("heading", { name: TITLE })).toBeVisible();
+});
+
+test("a commit opens from its row, with its own files, marks, and thread", async ({ page }) => {
+  await open(page, "#/p/diff/commits-c7f3a");
+  const subject = "Link: retry with exponential backoff and jitter";
+  await page.getByRole("main").locator(".ui-row", { hasText: subject }).click();
+  await expect(page).toHaveURL(/#\/p\/diff\/commit-c7f3a-3f2a1c9[0-9a-f]{5}$/);
+  const commit = page.getByRole("main", { name: subject });
+  await expect(commit.getByRole("heading", { name: subject })).toBeVisible();
+  await expect(option(page, "Commits")).toHaveAttribute("aria-current", "page");
+  const tree = commit.getByRole("navigation", { name: "Files" });
+  await expect(tree.getByRole("button")).toHaveCount(2);
+  const link = commit.getByRole("region", { name: "plugins/messaging/src/link.rs", exact: true });
+  await expect(link.getByRole("group", { name: "Comment 6" })).toContainText("Does reset() also clear the jitter?");
+  await expect(link.getByRole("group", { name: "Comment 6" })).toContainText("jitter and all");
+  await expect(link.getByRole("button", { name: "Mark new 41" })).toBeVisible();
+  await commit.getByRole("button", { name: "Back to commits" }).click();
+  await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a$/);
+});
+
+test("a lazy file asks for its hunks when expanded, and only its new nodes arrive by patch", async ({ page }) => {
+  const frames = receivedUi(page);
+  const actions = sentFrames(page, ["ui_action"]);
+  await open(page, "#/p/diff/change-c7f3a");
+  const lock = file(page, "Cargo.lock");
+  await expect(lock).toHaveClass(/is-collapsed/);
+  expect(actions).toHaveLength(0);
+  await lock.getByRole("button", { name: "Expand Cargo.lock" }).click();
+  await expect(lock.getByRole("status")).toHaveText("Loading the diff…");
+  await expect(lock.locator(".ui-hunk")).toContainText('name = "backon"');
+  await expect(lock.getByRole("status")).toHaveCount(0);
+  expect(actions).toEqual([expect.objectContaining({ type: "ui_action", plugin: "diff", page: "change-c7f3a", node: "f:3", item: 0 })]);
+  const patches = frames.filter((f) => f.type === "ui_patch" && f.page === "change-c7f3a");
+  expect(patches).toHaveLength(1);
+  expect(Object.keys(patches[0].set).sort()).toEqual(["f:3", "h:3:0"]);
+  expect(patches[0].set["f:3"]).toMatchObject({ kind: "diff_file", children: ["h:3:0"] });
+  expect(patches[0].set["f:3"].lazy).toBeUndefined();
+  // Loaded: folding and opening it again asks for nothing.
+  await lock.getByRole("button", { name: "Collapse Cargo.lock" }).click();
+  await lock.getByRole("button", { name: "Expand Cargo.lock" }).click();
+  await expect(lock.locator(".ui-hunk")).toBeVisible();
+  expect(actions).toHaveLength(1);
+});
+
+test("a file tree sent in parts draws as one tree, and its last file opens from it", async ({ page }) => {
+  const frames = receivedUi(page);
+  await open(page, "#/p/diff/change-cbig1");
+  // Plain selectors: this page is big, and finding by role walks all of it.
+  const tree = page.locator("main nav.ui-tree");
+  await expect(tree).toHaveCount(1);
+  const sent = frames.find((f) => f.type === "ui_page" && f.page === "change-cbig1")!;
+  const parts: string[] = sent.nodes.tree.parts;
+  expect(parts.length).toBeGreaterThan(5);
+  const entries = [sent.nodes.tree, ...parts.map((k) => sent.nodes[k])].reduce((n, node) => n + node.entries.length, 0);
+  expect(entries).toBe(2501);
+  // One list of every row, in one box that scrolls: folders and all 2,501 files.
+  const setsize = Number(await tree.locator("li[aria-setsize]").first().getAttribute("aria-setsize"));
+  expect(setsize).toBeGreaterThan(2501);
+  await expect(tree.locator("li[aria-posinset='1']")).toContainText("packages");
+  await tree.locator("ul").evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const last = tree.locator(`li[aria-posinset='${setsize}'] button`);
+  await expect(last).toContainText("format.ts");
+  await last.click();
+  const target = page.locator('main section.ui-file[aria-label="packages/web/src/util/format.ts"]');
+  await expect(target).toBeInViewport();
+  await expect(target.locator(".ui-line").first()).toBeVisible();
+});
+
+test("Uncommitted says what it is, its tree's states, and its threads; a machine's says only where it is", async ({ page }) => {
+  await open(page, "#/p/diff/work-c7f3a");
+  const note = work(page).getByRole("note");
+  await expect(note).toContainText("Not committed yet");
+  await expect(note).toContainText(/Staged, unstaged and untracked changes in \/home\/owner\/projects\/muxscope-wt\/link-backoff, read at \d\d:\d\d\./);
+  await expect(note).toContainText("They are never part of a revision or merged state.");
+  const tree = work(page).getByRole("navigation", { name: "Files" });
+  for (const state of ["staged", "unstaged", "untracked"]) await expect(tree.getByLabel(state, { exact: true })).toHaveCount(1);
+  const asked = work(page).getByRole("group", { name: "Comment 4" });
+  await expect(asked).toContainText("Say how long it was offline");
+  await expect(asked).toContainText("back after 12 s");
+  const outdated = work(page).getByRole("group", { name: "Comment 5, outdated" });
+  await expect(outdated).toContainText("on an earlier read");
+  await expect(outdated).toHaveCSS("opacity", "0.6");
+  // The thread made here before the agent committed is on the branch, saying so.
+  await option(page, "Branch vs main").click();
+  const carried = change(page).getByRole("group", { name: "Comment 3, addressed" });
+  await expect(carried).toContainText("from uncommitted");
+  await expect(file(page, "web/src/model/backoff.ts").getByRole("group", { name: "Comment 3, addressed" })).toBeVisible();
+
+  await page.evaluate(() => (location.hash = "#/p/diff/work-c0e55"));
+  const machine = page.getByRole("main", { name: "Uncommitted · Ledger test fixtures from one builder" });
+  await expect(machine.getByRole("note")).toContainText("This work tree is on the machine build-box, not on this computer");
+  await expect(machine.locator(".ui-tree, .ui-file")).toHaveCount(0);
+  await expect(option(page, "Uncommitted")).toHaveText("Uncommitted");
+});
+
+test("a mark drafted on Uncommitted goes to the change's chat, naming the work tree's page", async ({ page }) => {
+  const sent = sentFrames(page, ["send"]);
+  await open(page, "#/p/diff/work-c7f3a");
+  const session = work(page).getByRole("region", { name: "web/src/model/session.ts", exact: true });
+  await session.getByRole("button", { name: "Mark new 98" }).click();
+  await work(page).getByRole("textbox", { name: "Note", exact: true }).fill("Say it once the link is back, not before");
+  await work(page).getByRole("button", { name: "Add mark" }).click();
+  const tray = page.getByRole("region", { name: "Marks to send" });
+  await expect(tray.getByTestId("page-mark-1")).toContainText("web/src/model/session.ts · new 98");
+  await tray.getByRole("button", { name: "Send 1 mark" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t1$/);
+  await expect.poll(() => sent.filter((f) => "page_marks" in f).length).toBe(1);
+  expect(sent.find((f) => "page_marks" in f)).toMatchObject({
+    topic: "t1",
+    page_marks: [{ number: 1, plugin: "diff", page: "work-c7f3a", node: "h:1:0", line: 3, note: "Say it once the link is back, not before" }],
+  });
+  await page.getByRole("main").getByRole("link", { name: "Open the page" }).last().click();
+  const made = work(page).getByRole("group", { name: /^Comment \d+$/ }).filter({ hasText: "Say it once the link is back" });
+  await expect(made).toContainText("On it");
+});
+
+test("jump mode gives the segmented options letters that open their views", async ({ page }) => {
+  await open(page, "#/p/diff/change-c7f3a");
+  await expect(option(page, "Commits")).toBeVisible();
+  await page.keyboard.press("Alt+g");
+  await expect(option(page, "Commits")).toHaveAttribute("data-jump-label", /^\w{1,2}$/);
+  await expect(option(page, "Uncommitted")).toHaveAttribute("data-jump-label", /^\w{1,2}$/);
+  const letters = (await option(page, "Commits").getAttribute("data-jump-label"))!.toLowerCase();
+  for (const key of letters) await page.keyboard.press(key);
+  await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a$/);
 });
