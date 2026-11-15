@@ -230,9 +230,6 @@ fn write_private(directory: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// What the service worker shows: the APNs notice's wording and chat.
 pub(crate) fn payload(preview: bool, notice: &crate::apns::Notice) -> String {
-    if notice.is_clear() {
-        return json!({"clear": notice.clear, "badge": notice.badge}).to_string();
-    }
     let (title, body) = crate::apns::wording(preview, notice);
     json!({
         "title": title,
@@ -353,6 +350,12 @@ fn worker(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        // Browsers must show every push (Safari revokes a subscription that
+        // shows none), so a clear never goes to one: an open page closes stale
+        // notices itself as reads and answers reach it.
+        if notice.is_clear() {
+            continue;
+        }
         let Ok(devices) = store.read() else {
             continue;
         };

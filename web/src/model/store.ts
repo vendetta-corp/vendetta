@@ -1099,6 +1099,14 @@ export class AppStore {
       const state = this.state.topics[voice.topic]?.state;
       if (state) voice.agentState(state);
     }
+    // Read here or anywhere, or answered: those notices are done.
+    const clears = events.flatMap((e): webPush.Cleared[] => {
+      const topic = typeof e.topic === "string" ? e.topic : null;
+      if (e.type === "read" && typeof e.upto === "string") return [{ topic, upto: e.upto }];
+      if (e.type === "buttons_cleared" && typeof e.id === "string") return [{ topic, message: e.id }];
+      return [];
+    });
+    webPush.closeShown(clears).catch(() => {});
     this.updateBadge();
     this.scheduleSave();
     this.changed();

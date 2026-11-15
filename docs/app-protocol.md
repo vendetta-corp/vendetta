@@ -1227,10 +1227,12 @@ One rule makes them agree:
   marker, not history copies, in agent chats that are not muted (a timer from its
   start); never the root chat.
 - A read (from any device, Mark all as read included) and an answered question or
-  approval send every device a **clear**: APNs `{aps: {badge, content-available: 1},
-  clear}` (push type `alert`, priority 5), Web Push `{clear, badge}`. `clear` lists
-  `{topic, upto}` (that chat's notices up to that message) or `{topic, message}` (that
-  one). The badge updates as it lands; the app or service worker removes those notices.
+  approval send every iPhone a **clear**: APNs `{aps: {badge, content-available: 1},
+  clear}` (push type `alert`, priority 5). `clear` lists `{topic, upto}` (that chat's
+  notices up to that message) or `{topic, message}` (that one). The badge updates as it
+  lands; the app removes those notices. Browsers must show every push, so they get no
+  clear: an open web page closes them as the `read` and `buttons_cleared` events
+  arrive, and a chat's newer notice replaces its older one.
 - The home screen counts the Overview's lanes: the `lanes {asking, approvals,
   working}` frame comes after a connection's snapshot or welcome and on each change,
   counted as the status Live Activity counts them.
@@ -1253,5 +1255,5 @@ from `subject` or the `public_url`'s origin), `TTL` a day, `Urgency: high` for
 questions and alerts. It is never retried. Its plaintext is JSON:
 `{title, subtitle, body, topic, message, question, alert, badge}`, `topic` the chat
 (`null` the root chat), `message` its message, and `alert` the alert's sound or
-`null`; a clear's is `{clear, badge}`.
+`null`.
 

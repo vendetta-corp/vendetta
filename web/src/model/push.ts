@@ -60,3 +60,32 @@ export function onOpen(open: (topic: string | undefined) => void) {
     if (data?.type === "muxscope-open") open(data.topic ?? undefined);
   });
 }
+
+/** Notices a read or an answer makes stale: a chat's up to a message, or one message. */
+export interface Cleared {
+  topic: string | null;
+  upto?: string;
+  message?: string;
+}
+
+/** Whether a shown notice, by its data, is one `clear` removes. */
+export function cleared(data: { topic?: string | null; message?: string | null }, clear: Cleared): boolean {
+  if ((data.topic ?? null) !== (clear.topic ?? null)) return false;
+  if (clear.message) return data.message === clear.message;
+  if (!clear.upto) return false;
+  // A notice that names no message is the chat's older kind: it goes with the chat.
+  return !data.message || BigInt(data.message) <= BigInt(clear.upto);
+}
+
+/**
+ * Closes the service worker's notices that reads and answers here or anywhere
+ * made stale. Browsers must show every push, so the server sends them no clear;
+ * an open page closes them as the events arrive.
+ */
+export async function closeShown(clears: Cleared[]): Promise<void> {
+  if (!clears.length) return;
+  const registration = await navigator.serviceWorker?.getRegistration("./");
+  for (const shown of (await registration?.getNotifications()) ?? []) {
+    if (clears.some((clear) => cleared(shown.data ?? {}, clear))) shown.close();
+  }
+}
