@@ -584,43 +584,6 @@ export function withoutTools(text: string): string {
   return value;
 }
 
-/**
- * How the chat shows a message. Each response of a running turn becomes its
- * own agent message, followed by the status and plan. Thinking is plain text,
- * and left out entirely when it is hidden; hidden tool calls leave a response
- * without its tool lines, or out when it held only those.
- */
-export function displayed(message: Message, showThinking = true, showToolCalls = true): Message[] {
-  if (!message.responses?.length) return [message];
-  const shown: Message[] = message.responses.flatMap((said, index): Message[] => {
-    const thought = isThinking(message, index);
-    if (thought && !showThinking) return [];
-    const text = showToolCalls || thought ? said : withoutTools(said);
-    if (!text) return [];
-    return [
-      {
-        ...message,
-        id: `${message.id}~${index}`,
-        text,
-        format: thought ? "plain" : "markdown",
-        responses: undefined,
-        thinking: undefined,
-        plan: undefined,
-        footer: undefined,
-        buttons: [],
-        step: true,
-        thought: thought || undefined,
-        isStatus: message.parts?.[index]?.isStatus,
-        mayBeSpoken: message.parts?.[index]?.mayBeSpoken,
-        parts: undefined,
-      },
-    ];
-  });
-  const status = message.parts?.at(-1);
-  shown.push({ ...message, text: "", responses: undefined, thinking: undefined, isStatus: status?.isStatus, mayBeSpoken: status?.mayBeSpoken, parts: undefined });
-  return shown;
-}
-
 /** Shown between a prompt and its final reply: a turn's response or live progress. */
 export function isInBetween(message: Message): boolean {
   return message.step === true || (message.format === "progress" && !!message.text);
@@ -642,58 +605,8 @@ export function notifies(message: Message): boolean {
   return !(message.format === "progress" || !!message.step || !!message.responses?.length);
 }
 
-/** A chat row: one message, or a run of in-between responses shown folded. */
+/** A chat row: one message, or a run of in-between responses shown folded, as the kit's rows give them. */
 export type ChatRow = { id: string; message: Message } | { id: string; responses: Message[] };
-
-/** Runs of in-between responses fold into one row; everything else stays a message. */
-export function foldingResponses(messages: Message[]): ChatRow[] {
-  const rows: ChatRow[] = [];
-  for (const message of messages) {
-    const last = rows[rows.length - 1];
-    if (!isInBetween(message)) rows.push({ id: message.id, message });
-    else if (last && "responses" in last) last.responses.push(message);
-    else rows.push({ id: `responses-${message.id}`, responses: [message] });
-  }
-  return rows;
-}
-
-/**
- * Where a chat's window starts so it draws `rows` rows: counted as the chat draws
- * them, so a message that shows nothing (a status, hidden thinking or tool calls)
- * takes no room, and with `fold` a run of in-between responses is one row however
- * long. 0 when the whole chat fits, so "Show earlier" shows only when an older
- * row really exists.
- */
-export function windowStart(list: readonly Message[], rows: number, show: (message: Message) => Message[], fold: boolean): number {
-  let counted = 0;
-  // Counting back from the newest: whether the row last counted is a run of in-between responses.
-  let inRun = false;
-  for (let i = list.length - 1; i >= 0; i--) {
-    const shown = show(list[i]).filter((m) => !m.isStatus);
-    for (let j = shown.length - 1; j >= 0; j--) {
-      const between = fold && isInBetween(shown[j]);
-      if (!between || !inRun) counted++;
-      inRun = between;
-    }
-    if (counted > rows) return i + 1;
-  }
-  return 0;
-}
-
-/** How many rows `list` draws from `from` on, counted as `windowStart` counts them. */
-export function rowsFrom(list: readonly Message[], from: number, show: (message: Message) => Message[], fold: boolean): number {
-  let counted = 0;
-  let inRun = false;
-  for (let i = list.length - 1; i >= from; i--) {
-    const shown = show(list[i]).filter((m) => !m.isStatus);
-    for (let j = shown.length - 1; j >= 0; j--) {
-      const between = fold && isInBetween(shown[j]);
-      if (!between || !inRun) counted++;
-      inRun = between;
-    }
-  }
-  return counted;
-}
 
 /** The messages a row shows, oldest first. */
 export function rowMessages(row: ChatRow): Message[] {
@@ -703,30 +616,6 @@ export function rowMessages(row: ChatRow): Message[] {
 /** The newest line a message says, as plain text: what a working agent is on. */
 export function latestLine(message: Message): string {
   return kitLatestLine(message.responses?.at(-1) ?? message.text);
-}
-
-/**
- * Runs of image-only messages from one sender become one album, so photos sent
- * one after another share a single block. Anything else in between starts a new one.
- */
-export function groupingImages(messages: Message[]): Message[] {
-  const grouped: Message[] = [];
-  for (const message of messages) {
-    const last = grouped[grouped.length - 1];
-    if (
-      last &&
-      isImagesOnly(message) &&
-      isImagesOnly(last) &&
-      last.from === message.from &&
-      !last.delivery &&
-      !message.delivery
-    ) {
-      grouped[grouped.length - 1] = { ...last, kind: "album", blobs: [...last.blobs, ...message.blobs], ts: message.ts };
-    } else {
-      grouped.push(message);
-    }
-  }
-  return grouped;
 }
 
 /** A text message without text, media, marks, or buttons. */
@@ -757,21 +646,6 @@ export function sameRun(a: Message, b: Message): boolean {
     a.format !== "progress" &&
     b.format !== "progress"
   );
-}
-
-/**
- * The shown messages an "Interrupted" mark goes under: each interrupted
- * message's own place, or, for one not shown (the working line's status),
- * the last shown message at or before it.
- */
-export function interruptedAt(all: readonly Message[], shown: readonly Message[]): Set<string> {
-  const ids = new Set<string>();
-  for (const message of all) {
-    if (!message.interrupted) continue;
-    const at = [...shown].reverse().find((m) => m.id === message.id || m.ts <= message.ts);
-    if (at) ids.add(at.id);
-  }
-  return ids;
 }
 
 /**

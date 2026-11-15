@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
-import { type Message, displayed, foldingResponses, fromWire, latestLine, rowMessages, notifies, rowsFrom, windowStart } from "./models";
+import { type Message, fromWire, latestLine, rowMessages, notifies } from "./models";
 import type * as Wire from "./wire";
-import { engineMessage, engineState } from "../test/messages";
+import { engineMessage, engineRows, engineState } from "../test/messages";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
   return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
@@ -23,12 +23,13 @@ const turn: Message = engineMessage(turnWire);
 describe("thinking", () => {
   it("marks which responses are thinking as they become rows", () => {
     expect(turn.thinking).toEqual([0, 2]);
-    const shown = displayed(turn);
+    const drawn = engineRows([turnWire]);
+    const shown = [...drawn.shown, drawn.status!];
     expect(shown.map((m) => m.id)).toEqual(["7~0", "7~1", "7~2", "7~3", "7"]);
     expect(shown.map((m) => !!m.thought)).toEqual([true, false, true, false, false]);
-    expect(shown[0].format).toBe("plain");
+    expect(shown[0].format).toBe("markdown");
     expect(shown[1].format).toBe("markdown");
-    expect(shown.every((m) => m.thinking === undefined)).toBe(true);
+    expect(drawn.shown.every((m) => m.thinking === undefined)).toBe(true);
     expect(shown.map((m) => !!m.isStatus)).toEqual([false, false, false, false, true]);
     expect(shown.map((m) => !!m.mayBeSpoken)).toEqual([false, true, false, true, false]);
     expect(shown[4].plan?.title).toBe("Todo");
@@ -37,21 +38,21 @@ describe("thinking", () => {
   });
 
   it("leaves thinking out entirely when it is hidden", () => {
-    const shown = displayed(turn, false);
-    expect(shown.map((m) => m.id)).toEqual(["7~1", "7~3", "7"]);
-    const rows = foldingResponses(shown.filter((m) => !m.isStatus));
-    expect(rows).toHaveLength(1);
-    expect(rowMessages(rows[0]).map((m) => m.text)).toEqual(["Reading the logs", "Found it\n\nin `cache.rs`"]);
+    const drawn = engineRows([turnWire], { showThinking: false, foldResponses: true });
+    expect(drawn.shown.map((m) => m.id)).toEqual(["7~1", "7~3"]);
+    expect(drawn.status?.id).toBe("7");
+    expect(drawn.rows).toHaveLength(1);
+    expect(rowMessages(drawn.rows[0]).map((m) => m.text)).toEqual(["Reading the logs", "Found it\n\nin `cache.rs`"]);
     // A history copy of thinking alone leaves only its empty status, which the chat drops.
-    const copy = engineMessage(wire({ id: "9", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0], history: true }));
-    expect(displayed(copy, false).filter((m) => !m.isStatus)).toEqual([]);
-    expect(displayed(copy).filter((m) => !m.isStatus).map((m) => m.thought)).toEqual([true]);
+    const copy = wire({ id: "9", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0], history: true });
+    expect(engineRows([copy], { showThinking: false }).shown).toEqual([]);
+    expect(engineRows([copy]).shown.map((m) => m.thought)).toEqual([true]);
   });
 
   it("never reads thinking aloud", () => {
     const state = engineState([turnWire]);
     expect(chat.spokenText(state, turn)).toBe("Reading the logs. Found it. in cache.rs.");
-    const [thought, said] = displayed(turn);
+    const [thought, said] = engineRows([turnWire]).shown;
     expect(chat.spokenText(state, thought)).toBe("");
     expect(chat.spokenText(state, said)).toBe("Reading the logs.");
     const copy = wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0], history: true });
@@ -65,7 +66,7 @@ describe("thinking", () => {
     expect(latestLine(engineMessage(thinkingLast))).toBe("And whether the TTL is wrong");
     const onlyThinking = wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0] });
     expect(chat.preview(engineState([onlyThinking]), engineMessage(onlyThinking))).toBe("Thinking…");
-    expect(chat.preview(engineState([turnWire]), displayed(turn)[0])).toBe("Thinking…");
+    expect(chat.preview(engineState([turnWire]), engineRows([turnWire]).shown[0])).toBe("Thinking…");
   });
 
   it("never previews tool calls, so a turn of only those previews nothing", () => {
@@ -87,30 +88,31 @@ describe("thinking", () => {
 });
 
 describe("the chat's window", () => {
-  const plain = (id: string, from: "owner" | "agent" = "agent") => fromWire(wire({ id, from, text: `said ${id}` }));
-  const step = (id: string) => fromWire(wire({ id, from: "agent", format: "progress", text: `step ${id}` }));
-  const shown = (m: Message) => displayed(m);
+  const plain = (n: number, from: "owner" | "agent" = "agent") => wire({ id: String(n), topic: "t", ts: n, from, text: `said ${n}`, history: true });
+  const step = (n: number) => wire({ id: String(n), topic: "t", ts: n, from: "agent", format: "progress", text: `step ${n}`, history: true });
+  const start = (list: Wire.Message[], rows: number, options: Partial<chat.RowsOptions> = {}) => engineRows(list, { rows, foldResponses: true, ...options }).start;
 
   it("counts a folded run of in-between responses as one row, so a short chat shows whole", () => {
     // The brief, a manager's message, then 60 in-between responses: three rows, all shown.
-    const list = [plain("brief", "owner"), plain("manager"), ...Array.from({ length: 60 }, (_, i) => step(`s${i}`))];
-    expect(windowStart(list, 60, shown, true)).toBe(0);
+    const list = [plain(1, "owner"), plain(2), ...Array.from({ length: 60 }, (_, i) => step(i + 3))];
+    expect(start(list, 60)).toBe(0);
     // Unfolded, each response is a row: the window takes the newest 60.
-    expect(windowStart(list, 60, shown, false)).toBe(2);
+    expect(start(list, 60, { foldResponses: false })).toBe(2);
   });
 
   it("takes no room for what shows nothing, and starts after the newest rows only when older ones exist", () => {
-    const hidden = engineMessage(wire({ id: "h", from: "agent", format: "progress", responses: ["Considering"], thinking: [0], history: true }));
-    const list = [plain("a"), hidden, hidden, plain("b"), plain("c")];
-    expect(windowStart(list, 2, (m) => displayed(m, false), true)).toBe(1);
-    expect(windowStart(list, 3, (m) => displayed(m, false), true)).toBe(0);
-    expect(windowStart([plain("a"), plain("b")], 60, shown, true)).toBe(0);
+    const hidden = (n: number) => wire({ id: String(n), topic: "t", ts: n, from: "agent", format: "progress", responses: ["Considering"], thinking: [0], history: true });
+    const list = [plain(1), hidden(2), hidden(3), plain(4), plain(5)];
+    expect(start(list, 2, { showThinking: false })).toBe(1);
+    expect(start(list, 3, { showThinking: false })).toBe(0);
+    expect(start([plain(1), plain(2)], 60)).toBe(0);
   });
 
   it("counts the rows from a message on, so a jump there fits in the window", () => {
-    const list = [plain("a"), step("1"), step("2"), plain("b"), plain("c")];
-    expect(rowsFrom(list, 1, shown, true)).toBe(3);
-    expect(windowStart(list, rowsFrom(list, 1, shown, true), shown, true)).toBeLessThanOrEqual(1);
+    const list = [plain(1), step(2), step(3), plain(4), plain(5)];
+    const counted = chat.rowCount(engineState(list), "t", 1, { showThinking: true, showToolCalls: true, foldResponses: true });
+    expect(counted).toBe(3);
+    expect(start(list, counted)).toBeLessThanOrEqual(1);
   });
 });
 
