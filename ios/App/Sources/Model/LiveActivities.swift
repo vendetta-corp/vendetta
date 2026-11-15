@@ -169,14 +169,27 @@ final class LiveActivities {
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
     /// The status activity's first content, from the chats the app holds,
-    /// until the server's first update refines it.
-    static func status(_ topics: [Topic]) -> LiveContent {
+    /// until the server's first update counts the Overview's lanes:
+    /// `project` names each chat's project and colour.
+    static func status(_ topics: [Topic], project: (Topic) -> (name: String, color: Int?)) -> LiveContent {
         let live = topics.filter { $0.state != .exited }
         let asking = live.filter { $0.state.needsAttention }
         let working = live.filter { $0.state == .running || $0.state == .starting }
-        let ready = live.filter { $0.state == .idle }
-        let summary = LiveContent.Summary(needs: asking.count, working: working.count, ready: ready.count)
-        let title = asking.first?.title ?? working.first?.title ?? "All quiet"
-        return LiveContent(title: String(title.prefix(40)), summary: summary, topic: asking.first?.id ?? working.first?.id)
+        var rows: [LiveContent.ProjectRow] = []
+        for topic in asking + working {
+            let (name, color) = project(topic)
+            let index = rows.firstIndex { $0.name == name } ?? {
+                rows.append(.init(name: String(name.prefix(32)), color: color, needs: 0, working: 0))
+                return rows.count - 1
+            }()
+            if topic.state.needsAttention { rows[index].needs += 1 } else { rows[index].working += 1 }
+        }
+        rows.sort { ($0.needs, $0.needs + $0.working) > ($1.needs, $1.needs + $1.working) }
+        let shown = Array(rows.prefix(4))
+        return LiveContent(
+            title: shown.first.map { $0.name } ?? "All quiet",
+            summary: .init(needs: asking.count, working: working.count),
+            projects: shown, more: rows.count > shown.count ? rows.count - shown.count : nil,
+            topic: asking.first?.id ?? working.first?.id)
     }
 }

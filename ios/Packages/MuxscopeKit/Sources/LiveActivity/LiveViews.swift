@@ -49,37 +49,38 @@ public struct LivePresentation {
     public let focus: Focus
     public let title: String
     public let secondary: String?
-    /// A short note beside the title: the status's other counts.
-    public let meta: String?
     public let progress: LiveContent.Progress?
     public let symbol: String
     public let tone: String?
+    /// The status activity's busy projects and how many more there are.
+    public let rows: [LiveContent.ProjectRow]
+    public let more: Int
+    /// What the agent waiting longest asks, shown after the rows when they leave room.
+    public let question: String?
 
     public init(kind: LiveKind, content: LiveContent) {
         title = content.title
         progress = content.progress
+        rows = kind == .status ? content.projects ?? [] : []
+        more = kind == .status ? max(content.more ?? 0, 0) : 0
         let symbolOK = content.icon.map { UIImage(systemName: $0) != nil } ?? false
         switch kind {
         case .status:
-            let summary = content.summary ?? .init(needs: 0, working: 0, ready: 0)
+            let summary = content.summary ?? .init(needs: 0, working: 0)
+            question = summary.needs > 0 ? content.subtitle : nil
+            secondary = nil
             if summary.needs > 0 {
                 focus = .count(summary.needs, label: "needs you")
                 tone = "ask"
                 symbol = symbolOK ? content.icon! : "exclamationmark.bubble.fill"
-                secondary = content.subtitle
-                meta = Self.join([summary.working > 0 ? "\(summary.working) working" : nil])
             } else if summary.working > 0 {
                 focus = .count(summary.working, label: "working")
                 tone = "live"
                 symbol = "circle.dotted"
-                secondary = Self.join([summary.ready > 0 ? "\(summary.ready) ready" : nil])
-                meta = nil
             } else {
                 focus = .glyph
                 tone = "muted"
                 symbol = "checkmark"
-                secondary = Self.join([summary.ready > 0 ? "\(summary.ready) ready" : nil])
-                meta = nil
             }
         case .agent:
             tone = content.tone ?? content.status?.tone
@@ -93,7 +94,7 @@ public struct LivePresentation {
             }
             let counters = (content.counters ?? []).map { "\($0.label) \($0.value)" }
             secondary = content.subtitle ?? Self.join(counters)
-            meta = nil
+            question = nil
         }
     }
 
@@ -106,19 +107,99 @@ public struct LivePresentation {
     var segmented: Bool { (progress?.total ?? 0) <= 12 }
 }
 
+extension LivePalette {
+    /// The colour in either appearance; a project without one is muted.
+    public static func color(_ color: Int?) -> Color {
+        guard let color else { return LiveTone.color("muted") }
+        return Color(UIColor { trait in
+            let shown = Self.rgb(color, dark: trait.userInterfaceStyle == .dark)
+            return UIColor(red: CGFloat(shown.r) / 255, green: CGFloat(shown.g) / 255, blue: CGFloat(shown.b) / 255, alpha: 1)
+        })
+    }
+
+    /// The island is always dark.
+    public static func island(_ color: Int?) -> Color {
+        guard let color else { return LiveTone.island("muted") }
+        let shown = Self.rgb(color, dark: true)
+        return Color(red: Double(shown.r) / 255, green: Double(shown.g) / 255, blue: Double(shown.b) / 255)
+    }
+
+}
+
+/// The status activity's busy projects: a colour mark, the name, and its
+/// counts, needs you in the attention tone and working in the working tone,
+/// in columns that line up; then "+N more", and what the longest wait asks
+/// when the rows leave room for it.
+struct LiveProjectRows: View {
+    let presentation: LivePresentation
+    let island: Bool
+    /// Rows shown; the rest join "+N more".
+    var limit = 3
+    /// Lines the rows, "+N more", and the question may take together.
+    var lines = 4
+
+    var body: some View {
+        let shown = Array(presentation.rows.prefix(limit))
+        let more = presentation.rows.count - shown.count + presentation.more
+        let needsColumn = shown.contains { $0.needs > 0 }
+        let used = shown.count + (more > 0 ? 1 : 0)
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(island ? LivePalette.island(row.color) : LivePalette.color(row.color))
+                        .frame(width: 8, height: 8)
+                    LiveLine(row.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(island ? Color.white : Color.primary)
+                    Spacer(minLength: 8)
+                    if needsColumn {
+                        count(row.needs, tone: "ask")
+                    }
+                    count(row.working, tone: "live")
+                }
+            }
+            if more > 0 {
+                Text("+\(more) more")
+                    .font(.footnote)
+                    .foregroundStyle(island ? Color.white.opacity(0.6) : Color.secondary)
+            }
+            if let question = presentation.question, used < lines {
+                LiveLine(question)
+                    .font(.footnote)
+                    .foregroundStyle(island ? Color.white.opacity(0.6) : Color.secondary)
+            }
+        }
+    }
+
+    /// A count in its tone, in a column as wide as two digits; empty at zero.
+    private func count(_ value: Int, tone: String) -> some View {
+        Text(value > 0 ? "\(value)" : "")
+            .font(.subheadline.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(island ? LiveTone.island(tone) : LiveTone.color(tone))
+            .frame(minWidth: 20, alignment: .trailing)
+    }
+}
+
 /// One line that drops whole words, with an ellipsis, before it would cut one.
 public struct LiveLine: View {
     let text: String
     public init(_ text: String) { self.text = text }
 
+    /// The text, then shorter at each word break, newest break first: a
+    /// space, or after a hyphen, underscore, or slash, as in project names.
     private var candidates: [String] {
-        var words = text.split(separator: " ").map(String.init)
+        var breaks: [String.Index] = []
+        for index in text.indices where index != text.startIndex {
+            let before = text[text.index(before: index)]
+            if text[index] == " " || "-_/".contains(before) { breaks.append(index) }
+        }
         var out = [text]
-        while words.count > 1 && out.count < 12 {
-            words.removeLast()
-            var last = words.joined(separator: " ")
-            while let end = last.last, " ·/-—,:".contains(end) { last.removeLast() }
-            out.append(last + "…")
+        for end in breaks.reversed() where out.count < 12 {
+            var kept = String(text[..<end])
+            while let last = kept.last, " ·/-_—,:".contains(last) { kept.removeLast() }
+            if !kept.isEmpty, !out.contains(kept + "…") { out.append(kept + "…") }
         }
         return out
     }
@@ -250,20 +331,16 @@ public struct LiveLockScreenView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
                 LiveFocus(presentation: presentation, size: 40, tint: tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    // The note beside the title goes before the title loses a word.
-                    ViewThatFits(in: .horizontal) {
-                        if let meta = presentation.meta {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(presentation.title).font(.headline).lineLimit(1).fixedSize()
-                                Spacer(minLength: 0)
-                                Text(meta).font(.footnote).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                Group {
+                    if presentation.rows.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            LiveLine(presentation.title).font(.headline)
+                            if let secondary = presentation.secondary {
+                                LiveLine(secondary).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
-                        LiveLine(presentation.title).font(.headline)
-                    }
-                    if let secondary = presentation.secondary {
-                        LiveLine(secondary).font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        LiveProjectRows(presentation: presentation, island: false)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -298,8 +375,10 @@ public struct LiveExpandedTrailing: View {
         presentation = LivePresentation(kind: kind, content: content)
     }
     public var body: some View {
-        // A glyph already leading is not repeated.
+        // A glyph already leading is not repeated, and project rows need the room.
         if case .glyph = presentation.focus {
+            EmptyView()
+        } else if !presentation.rows.isEmpty {
             EmptyView()
         } else {
             Image(systemName: presentation.symbol)
@@ -310,20 +389,23 @@ public struct LiveExpandedTrailing: View {
     }
 }
 
-/// Expanded, center: the title, the secondary line, and the meta.
+/// Expanded, center: the status's project rows, else the title and the secondary line.
 public struct LiveExpandedCenter: View {
     let presentation: LivePresentation
     public init(kind: LiveKind, content: LiveContent) {
         presentation = LivePresentation(kind: kind, content: content)
     }
     public var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            LiveLine(presentation.title).font(.headline).foregroundStyle(.white)
-            if let secondary = presentation.secondary {
-                LiveLine(secondary).font(.subheadline).foregroundStyle(.white.opacity(0.6))
-            }
-            if let meta = presentation.meta {
-                Text(meta).font(.footnote).monospacedDigit().foregroundStyle(.white.opacity(0.6))
+        Group {
+            if presentation.rows.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    LiveLine(presentation.title).font(.headline).foregroundStyle(.white)
+                    if let secondary = presentation.secondary {
+                        LiveLine(secondary).font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+            } else {
+                LiveProjectRows(presentation: presentation, island: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

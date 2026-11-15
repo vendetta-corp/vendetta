@@ -1817,7 +1817,11 @@ final class AppModel {
     /// none runs, with what the app holds, until the server updates it.
     private func ensureLiveStatus() {
         guard foreground, liveSupported, !MuxscopeApp.testing else { return }
-        liveActivities.ensureStatus(LiveActivities.status(chat.topics.values.map { $0 }))
+        liveActivities.ensureStatus(
+            LiveActivities.status(chat.topics.values.map { $0 }) { [self] topic in
+                let name = listing.projectName(topic)
+                return (name.isEmpty ? "No project" : name, projectColor(name, group: topic.group).map { Int($0) })
+            })
     }
 
     func open(topic: String?) {
