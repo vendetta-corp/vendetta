@@ -46,7 +46,8 @@ extension AppModelTests {
         addTeardownBlock { UserDefaults.standard.set(simple, forKey: AppModel.simpleKey) }
         model.simple = false
         let nav = model.uiSlot("nav")
-        XCTAssertEqual(nav.map(\.label), ["Overview"])
+        // The diff plugin's Changes follows it, as the real plugin orders them.
+        XCTAssertEqual(nav.map(\.label), ["Overview", "Changes"])
         XCTAssertEqual(nav.first?.on, .page("overview"))
         XCTAssertEqual(nav.first?.badge, MockSocket.uiOwner?.overview()["attention"].array?.count, "the agents needing the owner")
         XCTAssertGreaterThan(nav.first?.badge ?? 0, 0)

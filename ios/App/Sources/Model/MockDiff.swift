@@ -32,7 +32,7 @@ extension MockSocket {
 
     var diffContributions: [JSON] {
         [
-            ["plugin": "diff", "id": "changes", "slot": "nav", "label": "Changes", "icon": ["symbol": "git"], "order": 5, "badge": 1,
+            ["plugin": "diff", "id": "changes", "slot": "nav", "label": "Changes", "icon": ["symbol": "git"], "modes": ["advanced"], "order": 20, "badge": 1,
              "on": ["page": "changes"]],
             ["plugin": "diff", "id": "changes", "slot": "chat_menu", "label": "Changes", "icon": ["symbol": "git"], "on": ["action": "changes"]],
         ]
