@@ -114,8 +114,8 @@
           {
             "name": "Claude",
             "left": 62,
-            "window": "5h",
-            "resets": 1800007200000
+            "window": "wk",
+            "resets": 1800259200000
           },
           {
             "name": "Codex",
@@ -398,7 +398,7 @@
   ],
   "usage": [
     {
-      "name": "five hours binds",
+      "name": "weekly first, then five hours",
       "provider": "Claude",
       "limits": [
         {
@@ -414,60 +414,23 @@
           "resets_at_ms": 1800086400000
         }
       ],
-      "usage": {
-        "name": "Claude",
-        "left": 62,
-        "window": "5h",
-        "resets": 1800003600000
-      }
-    },
-    {
-      "name": "weekly binds",
-      "provider": "Claude",
-      "limits": [
+      "usage": [
         {
-          "name": "5-hour",
-          "used_percent": 12,
-          "window_minutes": 300,
-          "resets_at_ms": 1800003600000
+          "name": "Claude",
+          "left": 79,
+          "window": "wk",
+          "resets": 1800086400000
         },
         {
-          "name": "Weekly",
-          "used_percent": 81.5,
-          "window_minutes": 10080,
-          "resets_at_ms": 1800086400000
+          "name": "Claude",
+          "left": 62,
+          "window": "5h",
+          "resets": 1800003600000
         }
-      ],
-      "usage": {
-        "name": "Claude",
-        "left": 18,
-        "window": "wk",
-        "resets": 1800086400000
-      }
+      ]
     },
     {
-      "name": "a tie goes to the shorter window",
-      "provider": "Codex",
-      "limits": [
-        {
-          "name": "Weekly",
-          "used_percent": 50,
-          "window_minutes": 10080
-        },
-        {
-          "name": "5-hour",
-          "used_percent": 50,
-          "window_minutes": 300
-        }
-      ],
-      "usage": {
-        "name": "Codex",
-        "left": 50,
-        "window": "5h"
-      }
-    },
-    {
-      "name": "a model's own limit binds only without others",
+      "name": "a model's own limit only without others",
       "provider": "Claude",
       "limits": [
         {
@@ -480,29 +443,58 @@
           "name": "5-hour",
           "used_percent": 40,
           "window_minutes": 300
+        },
+        {
+          "name": "Weekly",
+          "used_percent": 81.5,
+          "window_minutes": 10080
         }
       ],
-      "usage": {
-        "name": "Claude",
-        "left": 60,
-        "window": "5h"
-      }
+      "usage": [
+        {
+          "name": "Claude",
+          "left": 18,
+          "window": "wk"
+        },
+        {
+          "name": "Claude",
+          "left": 60,
+          "window": "5h"
+        }
+      ]
     },
     {
-      "name": "critical, a day's window",
+      "name": "without a week, the shortest windows",
       "provider": "Codex",
       "limits": [
+        {
+          "name": "Monthly",
+          "used_percent": 10,
+          "window_minutes": 43200
+        },
         {
           "name": "Daily",
           "used_percent": 95.5,
           "window_minutes": 1440
+        },
+        {
+          "name": "5-hour",
+          "used_percent": 50,
+          "window_minutes": 300
         }
       ],
-      "usage": {
-        "name": "Codex",
-        "left": 4,
-        "window": "day"
-      }
+      "usage": [
+        {
+          "name": "Codex",
+          "left": 50,
+          "window": "5h"
+        },
+        {
+          "name": "Codex",
+          "left": 4,
+          "window": "day"
+        }
+      ]
     },
     {
       "name": "no window",
@@ -513,17 +505,19 @@
           "used_percent": 10
         }
       ],
-      "usage": {
-        "name": "Claude",
-        "left": 90,
-        "window": "monthly"
-      }
+      "usage": [
+        {
+          "name": "Claude",
+          "left": 90,
+          "window": "monthly"
+        }
+      ]
     },
     {
       "name": "no limits",
       "provider": "Claude",
       "limits": [],
-      "usage": null
+      "usage": []
     }
   ]
 }

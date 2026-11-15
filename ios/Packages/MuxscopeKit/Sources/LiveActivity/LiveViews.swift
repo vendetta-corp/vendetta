@@ -190,29 +190,37 @@ struct LiveProjectRows: View {
     }
 }
 
-/// The status activity's usage: per provider its name, a thin bar of what is
-/// left, the percent left, and the window with its reset; quiet unless under
-/// 20% left, then in the attention tone. Two providers share the line,
-/// dropping resets, then bars, before they wrap.
+/// The status activity's usage: one provider's weekly then 5-hour window, or
+/// several providers' weekly ones, each a thin bar of what is left, the
+/// percent left, and the window with its reset, the provider named once.
+/// Quiet unless under 20% left, then in the attention tone. Short of room it
+/// drops the later resets, then all, then the bars, before it wraps.
 struct LiveUsageLine: View {
     let usage: [LiveContent.Usage]
     let island: Bool
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            line(resets: true, bars: true)
-            line(resets: false, bars: true)
-            line(resets: false, bars: false)
+            line(resets: usage.count, bars: true)
+            line(resets: 1, bars: true)
+            line(resets: 0, bars: true)
+            line(resets: 0, bars: false)
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(usage, id: \.self) { item($0, resets: false, bars: true) }
+                ForEach(Array(usage.enumerated()), id: \.offset) { index, shown in
+                    item(shown, named: true, resets: index == 0, bars: true)
+                }
             }
         }
         .font(.footnote)
     }
 
-    private func line(resets: Bool, bars: Bool) -> some View {
+    /// The first `resets` windows show when they reset.
+    private func line(resets: Int, bars: Bool) -> some View {
         HStack(spacing: 14) {
-            ForEach(usage, id: \.self) { item($0, resets: resets, bars: bars) }
+            ForEach(Array(usage.enumerated()), id: \.offset) { index, shown in
+                item(shown, named: index == 0 || usage[index - 1].name != shown.name,
+                     resets: index < resets, bars: bars)
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -224,9 +232,11 @@ struct LiveUsageLine: View {
         return island ? .white.opacity(0.45) : Color.primary.opacity(0.4)
     }
 
-    private func item(_ usage: LiveContent.Usage, resets: Bool, bars: Bool) -> some View {
+    private func item(_ usage: LiveContent.Usage, named: Bool, resets: Bool, bars: Bool) -> some View {
         HStack(spacing: 6) {
-            Text(usage.name).foregroundStyle(faint)
+            if named {
+                Text(usage.name).foregroundStyle(faint)
+            }
             if bars {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {

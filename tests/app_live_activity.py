@@ -13,7 +13,8 @@ updates at once, and ends with its dismissal; work updates the status at low
 priority; a token APNs disowns is dropped and the status activity starts again;
 a device that turns it off gets it ended and never restarted. The status
 carries each provider's usage left, the figures the apps' usage strip draws from
-the same `agent_info`; usage moving alone pushes nothing until it crosses 20%.
+the same `agent_info` (one provider's week and 5 hours, two providers' weeks); usage
+moving alone pushes nothing until it crosses 20%.
 Never reaches Apple. No credentials, tmux, or network.
 """
 import argparse
@@ -61,7 +62,7 @@ LIMITS = {
 def strip(provider, info):
     """What the apps' usage strip shows of an `agent_info` reply (web/src/ui/plugin/UsagePart.tsx,
     kit/usage.ts): the provider's name, and per limit its rounded used percent (Math.round) and
-    short window; the Live Activity carries the tightest of them as left."""
+    short window. The Live Activity carries them as left: the weekly window, then the 5-hour one."""
     def short(limit):
         minutes = limit.get('window_minutes')
         if not minutes:
@@ -71,13 +72,10 @@ def strip(provider, info):
         if minutes == 1440:
             return 'day'
         return f'{minutes}m' if minutes < 60 else f'{round(minutes / 60)}h' if minutes < 1440 else f'{round(minutes / 1440)}d'
-    shown = [(math.floor(limit['used_percent'] + 0.5), short(limit), limit.get('resets_at_ms'))
-             for limit in info['limits']]
-    used, window, resets = max(shown, key=lambda s: s[0])
-    usage = {'name': {'claude': 'Claude', 'codex': 'Codex'}[provider], 'left': 100 - used, 'window': window}
-    if resets:
-        usage['resets'] = resets
-    return usage
+    name = {'claude': 'Claude', 'codex': 'Codex'}[provider]
+    ordered = sorted(info['limits'], key=lambda l: (l['window_minutes'] != 10_080, l['window_minutes'] != 300))
+    return [{'name': name, 'left': 100 - math.floor(l['used_percent'] + 0.5), 'window': short(l),
+             'resets': l['resets_at_ms']} for l in ordered]
 
 
 def lanes(overview):
@@ -256,7 +254,9 @@ def main():
             client.send({'type': 'agents', 'request': 'usage-1', 'action': 'info', 'args': {'topic': chat['id']}})
             info = client.until(lambda f: f['type'] == 'agents_result' and f.get('request') == 'usage-1', 'agent info')
             assert info['ok'], info
-            assert aps['content-state']['usage'] == [strip('claude', info['value'])] == [
+            weekly = info['value']['limits'][1]['resets_at_ms']
+            assert aps['content-state']['usage'] == strip('claude', info['value']) == [
+                {'name': 'Claude', 'left': 79, 'window': 'wk', 'resets': weekly},
                 {'name': 'Claude', 'left': 62, 'window': '5h', 'resets': info['value']['limits'][0]['resets_at_ms']}], aps
             assert 'sound' not in aps['alert'] and aps['stale-date'] > time.time(), aps
             status_key = aps['attributes']['key']
@@ -323,7 +323,7 @@ def main():
                                  for p in worker.called('agent_info')[asked:]), 'Codex usage was not read', timeout=20)
             time.sleep(5)
             assert len(apns.live()) == seen, apns.live()[seen:]
-            # It goes and comes back with 15% left of its week: one push, at priority 5, both providers.
+            # It goes and comes back with 15% left of its week: one push, at priority 5, both weeks.
             worker.codex = None
             worker.emit('agents')
             time.sleep(4)
@@ -335,10 +335,11 @@ def main():
             assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
             usage = body['aps']['content-state']['usage']
             codex_info = {'limits': worker.limits['codex']}
-            assert [u['name'] for u in usage] == ['Claude', 'Codex'], usage
-            assert usage[1] == strip('codex', codex_info) and usage[1]['left'] == 15 and usage[1]['window'] == 'wk', usage
+            assert [(u['name'], u['window']) for u in usage] == [('Claude', 'wk'), ('Codex', 'wk')], usage
+            assert usage == [strip('claude', {'limits': worker.limits['claude']})[0], strip('codex', codex_info)[0]], usage
+            assert usage[1]['left'] == 15, usage
             assert len(json.dumps(body)) < 4096
-            print('PASS the status carries each provider\'s usage as the apps show it, and pushes for it '
+            print('PASS the status carries usage as the apps show it, weeks first, and pushes for it '
                   'only when it crosses 20%')
 
             # The agent and a muted team start work, beside 30 ready (21 of them muted): the

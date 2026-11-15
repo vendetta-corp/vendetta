@@ -22,7 +22,7 @@ public struct LiveContent: Codable, Hashable, Sendable {
     public var projects: [ProjectRow]?
     /// How many more busy projects there are than `projects` lists.
     public var more: Int?
-    /// The status activity's provider usage: each provider's tightest window, Claude first.
+    /// The status activity's usage: one provider's weekly then 5-hour window, or each provider's weekly, Claude first.
     public var usage: [Usage]?
     /// The chat a tap opens.
     public var topic: String?
@@ -111,7 +111,7 @@ public struct LiveContent: Codable, Hashable, Sendable {
         }
     }
 
-    /// How much of one provider's tightest limit is left, as the Overview's
+    /// How much of one provider's limit is left, as the Overview's
     /// usage strip reads it: whole percent left, the window as the strip
     /// labels it ("5h", "wk"), and when it resets.
     public struct Usage: Codable, Hashable, Sendable {

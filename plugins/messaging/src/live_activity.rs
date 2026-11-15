@@ -215,25 +215,22 @@ pub(crate) fn plan_prompt(
     (pushes, next)
 }
 
-/// Only usage changed, and no provider's crossed the low or critical mark:
+/// Only usage changed, and no window crossed the low or critical mark:
 /// usage alone never pushes, so the phone keeps the last figures until
 /// something else changes.
 fn only_usage_moved(last: &Content, now: &Content) -> bool {
-    let band = |content: &Content, name: &str| {
+    let band = |content: &Content, shown: &kit::Usage| {
         content
             .usage
             .iter()
-            .find(|usage| usage.name == name)
+            .find(|usage| usage.name == shown.name && usage.window == shown.window)
             .map_or(0, |usage| kit::usage_band(usage.left))
     };
-    let names = last
+    let same_bands = last
         .usage
         .iter()
         .chain(&now.usage)
-        .map(|usage| usage.name.as_str());
-    let same_bands = names
-        .into_iter()
-        .all(|name| band(last, name) == band(now, name));
+        .all(|shown| band(last, shown) == band(now, shown));
     same_bands
         && Content {
             usage: Vec::new(),
