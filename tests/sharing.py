@@ -11,7 +11,8 @@ Claude proxy; ana's machine asks that proxy for its socket (`claude_target`).
 Checks: the directory and links; a project share, in full; what stays with the
 sharer refused before sending and by the sharer; the sender line first and
 lookalike lines quoted; the person starting an agent in the shared project;
-revocation; leaving; a person who sees nothing; what a link's raw caller may and
+notes between people kept at the sharer, reaching the other person's worker and never
+the agent; revocation; leaving; a person who sees nothing; what a link's raw caller may and
 may not do; the sharer's worker going away and coming back; a shared agent's
 finished turn and question alerting the person, who answers it, and their mute
 silencing only their alerts; and that nothing
@@ -29,6 +30,7 @@ import shutil
 import socket as sockets
 import subprocess
 import sys
+import select
 import tempfile
 import time
 
@@ -260,6 +262,66 @@ for path in {paths!r}:
         wait(lambda: len(shared_agents(ana)) == 2, 'ana\'s new agent, shared by the project share',
              timeout=120)
         print('PASS ana starts an agent in the shared project')
+
+        # Notes between people: kept at the sharer, never the agent's.
+        events = owned_worker.Control(envs['ana'])
+        events.call('subscribe', {'topics': ['transcripts']})
+        ana_app = Owner(ana_relay)
+        shared_key = seen['conversation_key']
+        refused = ana.call('chat_people', {'conversation_key': shared_key}, error=True)
+        assert 'not agents' in refused, refused
+        people_seen = ana_app.call('chat_people', {'conversation_key': shared_key})['people']
+        assert people_seen == [{'name': ADMIN, 'display_name': 'Georgi'},
+                               {'name': 'ana', 'display_name': 'Ana'}], people_seen
+        refused = ana_app.call('add_person_note', {'conversation_key': shared_key,
+                                                   'text': 'hi @Carol', 'mentions': ['carol']},
+                               error=True)
+        assert refused.startswith('not_in_chat'), refused
+        refused = ana_app.call('add_person_note', {'conversation_key': shared_key,
+                                                   'text': 'just me', 'mentions': ['ana']},
+                               error=True)
+        assert 'at least one person' in refused, refused
+        added = ana_app.call('add_person_note', {'conversation_key': shared_key,
+                                                 'text': 'Check the dough first @Georgi',
+                                                 'mentions': [ADMIN]})['note']
+        assert added['from'] == {'name': 'ana', 'display_name': 'Ana'}, added
+        notes_here = owner.call('person_notes', {'conversation_key': mine['conversation_key']})['notes']
+        assert [n['text'] for n in notes_here] == ['Check the dough first @Georgi'], notes_here
+        assert notes_here[0]['mentions'] == [{'name': ADMIN, 'display_name': 'Georgi'}], notes_here
+        owner.call('add_person_note', {'conversation_key': mine['conversation_key'],
+                                       'text': 'Done @Ana', 'mentions': ['ana']})
+
+        def note_event():
+            frames = []
+            while b'\n' in events.buffer or select.select([events.socket], [], [], .2)[0]:
+                if b'\n' not in events.buffer:
+                    chunk = events.socket.recv(1 << 20)
+                    assert chunk, 'ana\'s worker closed the events connection'
+                    events.buffer.extend(chunk)
+                    continue
+                line, _, rest = events.buffer.partition(b'\n')
+                events.buffer = bytearray(rest)
+                frames.append(json.loads(line))
+            return any(f.get('type') == 'event' and f['event'].get('kind') == 'person_notes'
+                       and f['event'].get('conversation_key') == shared_key for f in frames)
+        wait(note_event, 'georgi\'s note reaching ana\'s worker as an event', timeout=30)
+        listed = ana_app.call('person_notes', {'conversation_key': shared_key})['notes']
+        assert [(n['from']['name'], n['text']) for n in listed] == [
+            ('ana', 'Check the dough first @Georgi'), (ADMIN, 'Done @Ana')], listed
+        kept = list((scratch / 'georgi/state/muxscope/person-notes').iterdir())
+        assert len(kept) == 1 and kept[0].stat().st_mode & 0o777 == 0o600, kept
+        assert not (people.root('ana') / 'state/muxscope/person-notes').exists(), 'ana kept a copy'
+        history = owner.call('read_agent_history', {'id': mine['id']})
+        assert not any('dough' in m['text'] or 'Done @Ana' in m['text'] for m in history['messages']), \
+            'a note reached the agent'
+        assert 'dough' not in (scratch / 'model.log').read_text(), 'a note reached the model'
+        call, connection = raw(links / ADMIN / 'carol.sock', 'carol')
+        error = call('person_notes', {'conversation_key': mine['conversation_key']}).get('error', '')
+        assert error.startswith('share_none'), error
+        connection.close()
+        events.close()
+        ana_app.close()
+        print('PASS a note between people is kept at the sharer, reaches ana, and never the agent')
 
         # A link's caller gets only what a share offers.
         call, connection = raw(links / ADMIN / 'ana.sock', 'ana')
