@@ -69,13 +69,15 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
     public var order: Double
     /// `when.live`: only chats whose agent is live (true) or gone (false).
     public var live: Bool?
+    /// `inline` (`people`): its page is drawn in place, not a row opening it.
+    public var inline: Bool
     public var on: UiOn
 
     public var id: String { "\(plugin)/\(name)" }
 
     public init(
         plugin: String, name: String, slot: String, label: String, symbol: String? = nil, image: String? = nil, badge: Int = 0,
-        home: Bool = false, modes: [String]? = nil, order: Double = 0, live: Bool? = nil, on: UiOn
+        home: Bool = false, modes: [String]? = nil, order: Double = 0, live: Bool? = nil, inline: Bool = false, on: UiOn
     ) {
         self.plugin = plugin
         self.name = name
@@ -87,6 +89,7 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
         self.modes = modes
         self.order = order
         self.live = live
+        self.inline = inline
         self.on = on
     }
 
@@ -100,7 +103,7 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
                 plugin: plugin, name: name, slot: slot, label: label, symbol: item["icon"]["symbol"].string,
                 image: item["icon"]["image"].string, badge: max(0, item["badge"].int ?? 0), home: item["home"].bool ?? false,
                 modes: item["modes"].array.map { $0.compactMap(\.string) }, order: item["order"].number ?? 0,
-                live: item["when"]["live"].bool, on: on)
+                live: item["when"]["live"].bool, inline: item["inline"].bool ?? false, on: on)
         }
     }
 
@@ -422,8 +425,9 @@ public struct UiAsk: Equatable, Sendable {
 
 /// A `toggle_row`: a row with a switch showing `value`; flipping it runs `on`
 /// (whose arguments the plugin published for the flip), after `ask` when
-/// present. Without `on` it has no switch; `locked` shows it disabled.
-/// `actions` are small buttons in the row.
+/// present, or, flipped off, after `confirm_off`. Without `on` it has no
+/// switch; `locked` shows it disabled, `busy` with a spinner while the
+/// plugin applies it. `actions` are small buttons in the row.
 public struct UiToggleRow: Equatable, Sendable {
     public struct Action: Equatable, Sendable, Identifiable {
         /// Its place in `actions`, which `ui_action`'s `item` names.
@@ -446,7 +450,11 @@ public struct UiToggleRow: Equatable, Sendable {
     /// Its switch, when it has one: an `on` this app can follow.
     public var switchable: Bool
     public var locked: Bool
+    /// The plugin is still applying it: a spinner, the switch disabled.
+    public var busy: Bool
     public var ask: UiAsk?
+    /// The sentence asked before flipping it off: "Turn off TITLE?", Cancel, Turn off.
+    public var confirmOff: String?
     public var actions: [Action]
 
     public init(_ node: JSON) {
@@ -457,7 +465,9 @@ public struct UiToggleRow: Equatable, Sendable {
         value = node["value"] == true
         switchable = UiOn(node["on"]) != nil
         locked = node["locked"] == true
+        busy = node["busy"] == true
         ask = UiAsk(node["ask"])
+        confirmOff = node["confirm_off"].string.flatMap { $0.isEmpty ? nil : $0 }
         actions = (node["actions"].array ?? []).enumerated().compactMap { item, action in
             guard let label = action["label"].string, let on = UiOn(action["on"]) else { return nil }
             return Action(

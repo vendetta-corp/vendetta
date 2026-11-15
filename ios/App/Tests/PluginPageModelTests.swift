@@ -199,11 +199,13 @@ extension AppModelTests {
         MockProviders.shared.reset()
         MockSharing.testing = sharing
         MockSharedItems.shared.reset()
+        MockGiven.shared.reset()
         addTeardownBlock { @MainActor in
             MockProviders.testing = false
             MockSharing.testing = false
             MockProviders.shared.reset()
             MockSharedItems.shared.reset()
+            MockGiven.shared.reset()
             MockSocket.uiSent = [:]
             MockSocket.uiOwner = nil
         }
@@ -278,8 +280,9 @@ extension AppModelTests {
     func testThePeoplePickerTogglesThroughAsksAndRowActions() async throws {
         let model = try await providersModel(sharing: true)
         let people = model.peoplePages
-        XCTAssertEqual(people.map(\.contribution.id), ["claude-proxy/shared-tools"])
-        XCTAssertEqual(people.first?.prefix, "share")
+        XCTAssertEqual(people.map(\.contribution.id), ["muxscope/given", "claude-proxy/shared-tools"])
+        XCTAssertEqual(people.map(\.contribution.inline), [true, false])
+        XCTAssertEqual(people.last?.prefix, "share")
         let key = AppModel.uiKey("claude-proxy", "share-ana")
         model.openUiPage("claude-proxy", "share-ana")
         _ = await wait { model.uiPages[key]?.data != nil }
@@ -313,5 +316,38 @@ extension AppModelTests {
         XCTAssertTrue(flipped)
         XCTAssertTrue(MockSharedItems.shared.picked["ana"]?.contains("skill:trip-packer") == true)
         model.closeUiPage("claude-proxy", "share-ana")
+    }
+
+    /// The worker's switches: `people-NAME` per person (empty for the
+    /// container projects), each capability a switch with its note, the
+    /// Master's asking before off; a flip starts a titled update job, during
+    /// which the switches are busy.
+    func testPeoplesSwitchesComeFromTheWorkersPageAndAFlipStartsATitledJob() async throws {
+        let model = try await providersModel(sharing: true)
+        let key = AppModel.uiKey("muxscope", "people-ana")
+        model.openUiPage("muxscope", "people-ana")
+        model.openUiPage("muxscope", "people-_machines")
+        _ = await wait { model.inlinePage("muxscope", "people-ana") != nil }
+        XCTAssertNil(model.inlinePage("muxscope", "people-_machines"), "an empty page draws nothing")
+        let page = try XCTUnwrap(model.uiPages[key]?.data)
+        XCTAssertEqual(page.keys(page.nodes[page.root] ?? .null), ["caption", "claude-login", "git-proxy", "services", "master", "own:0", "own:1"])
+        let master = UiToggleRow(try XCTUnwrap(page.nodes["master"]))
+        XCTAssertTrue(master.value)
+        XCTAssertNotNil(master.confirmOff)
+        XCTAssertFalse(master.busy)
+        XCTAssertEqual(UiToggleRow(try XCTUnwrap(page.nodes["git-proxy"])).status, "Pending update")
+        XCTAssertEqual(UiToggleRow(try XCTUnwrap(page.nodes["services"])).status, "Not set up on your side")
+        XCTAssertEqual(page.nodes["own:1"]?["text"], "Quill: Token expired")
+
+        let flipped = await model.uiAction("muxscope", node: "master", page: "people-ana")
+        XCTAssertTrue(flipped)
+        _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["busy"] == true }
+        _ = await wait { model.jobs.all.contains { $0.kind == .instanceUpdate && $0.target == "ana" } }
+        let job = try XCTUnwrap(model.jobs.all.first { $0.kind == .instanceUpdate && $0.target == "ana" })
+        XCTAssertEqual(model.jobs.title(job), "Turn off Master for Ana")
+        _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["value"] == false }
+        XCTAssertFalse(model.uiPages[key]?.data?.nodes["master"]?["busy"] == true, "not busy once the job ended")
+        model.closeUiPage("muxscope", "people-ana")
+        model.closeUiPage("muxscope", "people-_machines")
     }
 }

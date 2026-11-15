@@ -13,6 +13,8 @@ struct PeopleView: View {
     @State private var newName = ""
     @State private var removal: PersonRemoval?
     @State private var machine: MachineFor?
+    /// The inline `people` pages this screen opened, by `plugin/page`.
+    @State private var opened: [String: (plugin: String, page: String)] = [:]
 
     struct PairingFor: Identifiable {
         var name: String
@@ -40,18 +42,19 @@ struct PeopleView: View {
                 Section("In Progress") {
                     ForEach(jobs.filter { $0.running || $0.state == .failed }, id: \.id) { job in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(title(job)).font(.body.weight(.medium))
+                            Text(model.jobs.title(job)).font(.body.weight(.medium))
                             JobProgressView(job: job) { retry(job) }
                         }
                     }
                 }
             }
             let pages = model.peoplePages
-            if !pages.isEmpty {
+            // The container projects' own: shown when one is a row or its page has something.
+            if pages.contains(where: { page in
+                !page.contribution.inline || model.inlinePage(page.contribution.plugin, "\(page.prefix)-\(WireInstance.machines)") != nil
+            }) {
                 Section {
-                    ForEach(pages, id: \.contribution.id) { page in
-                        PeoplePageLink(contribution: page.contribution, prefix: page.prefix, owner: WireInstance.machines)
-                    }
+                    contributed(pages, owner: WireInstance.machines)
                 } header: {
                     Text("Your container projects")
                 }
@@ -70,23 +73,8 @@ struct PeopleView: View {
                 ForEach(instances, id: \.name) { person in
                     Section {
                         PersonRow(person: person, simple: model.simple)
-                        ForEach(person.givenProviders, id: \.id) { provider in
-                            ProviderToggle(person: person, provider: provider, simple: model.simple)
-                        }
-                        ForEach(person.otherProviders, id: \.id) { provider in
-                            ProviderStatusLine(person: person, provider: provider)
-                        }
-                        // What plugins give them, such as the admin's tools picked one by one: each its own page.
-                        ForEach(pages, id: \.contribution.id) { page in
-                            PeoplePageLink(contribution: page.contribution, prefix: page.prefix, owner: person.name)
-                        }
-                        if let refusal = model.providerSwitches.refusals[person.name] {
-                            Text(refusal)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("person-provider-refusal-\(person.name)")
-                        }
+                        // What plugins give them: what they take from the admin drawn here, the rest each its own page.
+                        contributed(pages, owner: person.name)
                         // Simple mode counts their projects instead of listing each machine.
                         ForEach(model.simple ? [] : person.projects, id: \.name) { project in
                             Button {
@@ -142,8 +130,17 @@ struct PeopleView: View {
                 .accessibilityIdentifier("people-add")
             }
         }
-        .refreshable { await model.refreshInstances() }
+        .refreshable {
+            await model.refreshInstances()
+            for page in opened.values { model.askUiPage(page.plugin, page.page) }
+        }
         .task { await model.refreshInstances() }
+        .onAppear(perform: sync)
+        .onChange(of: inlinePages.map { AppModel.uiKey($0.plugin, $0.page) }) { sync() }
+        .onDisappear {
+            for page in opened.values { model.closeUiPage(page.plugin, page.page) }
+            opened = [:]
+        }
         // A finished job changed someone: read them again.
         .onChange(of: model.jobs.all.filter { !$0.running }.count) { Task { await model.refreshInstances() } }
         .sheet(isPresented: $adding) { AddPersonSheet().environment(model) }
@@ -208,15 +205,42 @@ struct PeopleView: View {
         Task { await model.startJob(.update(name: name)) }
     }
 
-    /// A share job started here says what it switches; the worker calls it an update.
-    private func title(_ job: WireJob) -> String {
-        guard let share = model.providerSwitches.started[job.id] else { return job.title }
-        return share.title(model.instances?.first { $0.name == share.instance }?.display_name ?? share.instance)
+    /// Each `people` contribution for one owner: an `inline` one's page in place, any other a row opening it.
+    @ViewBuilder
+    private func contributed(_ pages: [(contribution: UiContribution, prefix: String)], owner: String) -> some View {
+        ForEach(pages, id: \.contribution.id) { page in
+            if page.contribution.inline {
+                PeopleInlinePage(plugin: page.contribution.plugin, page: "\(page.prefix)-\(owner)")
+            } else {
+                PeoplePageLink(contribution: page.contribution, prefix: page.prefix, owner: owner)
+            }
+        }
     }
 
+    /// The inline pages People shows: each `inline` contribution's for the container projects and each person.
+    private var inlinePages: [(plugin: String, page: String)] {
+        let owners = [WireInstance.machines] + (model.instances ?? []).map(\.name)
+        return model.peoplePages.filter(\.contribution.inline).flatMap { page in
+            owners.map { (page.contribution.plugin, "\(page.prefix)-\($0)") }
+        }
+    }
+
+    /// Opens each inline page not yet open, and closes those no longer shown.
+    private func sync() {
+        let wanted = Dictionary(inlinePages.map { (AppModel.uiKey($0.plugin, $0.page), $0) }, uniquingKeysWith: { first, _ in first })
+        for (key, page) in opened where wanted[key] == nil {
+            model.closeUiPage(page.plugin, page.page)
+            opened[key] = nil
+        }
+        for (key, page) in wanted where opened[key] == nil {
+            model.openUiPage(page.plugin, page.page)
+            opened[key] = page
+        }
+    }
+
+    /// A failed job tries again as it started: a switch's job as any update.
     private func retry(_ job: WireJob) {
         Task {
-            if let share = model.providerSwitches.started[job.id] { return await model.shareProvider(share) }
             switch job.kind {
             case .instanceAdd: await model.startJob(.addPerson(name: job.target, displayName: nil))
             case .instanceUpdate: await model.startJob(.update(name: job.target.isEmpty ? nil : job.target))
@@ -293,7 +317,7 @@ struct AddPersonSheet: View {
         NavigationStack {
             Form {
                 if let added {
-                    Section(added.title) {
+                    Section(model.jobs.title(added)) {
                         JobProgressView(job: added) { start() }
                     }
                     if added.state == .done {

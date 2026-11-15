@@ -1349,8 +1349,9 @@ extension AppModel {
 // MARK: Toggle rows
 
 /// A `toggle_row`: its title and status, its detail and small buttons
-/// beneath, and its switch. Flipping runs its `on` (after its `ask`), busy
-/// while the call runs; the page's next patch shows the result.
+/// beneath, and its switch. Flipping runs its `on` (after its `ask`, or,
+/// turning it off, its `confirm_off`), busy while the call runs or while the
+/// plugin says it is; the page's next patch shows the result.
 struct UiToggleRowView: View {
     @Environment(AppModel.self) private var model
     var key: String
@@ -1361,10 +1362,14 @@ struct UiToggleRowView: View {
     /// A row action's call on its way.
     @State private var acting: Int?
     @State private var asking: UiAsking?
+    @State private var confirmingOff = false
+
+    /// Its accessibility identifiers' stem: the page's too, as a screen may draw several pages.
+    private var id: String { "toggle-\(scope.pageID)-\(key)" }
 
     var body: some View {
         let row = UiToggleRow(node)
-        let busy = flipped != nil || acting != nil
+        let busy = flipped != nil || acting != nil || row.busy
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1376,7 +1381,7 @@ struct UiToggleRowView: View {
                         Text(status)
                             .font(Quiet.Fonts.meta)
                             .foregroundStyle(UiTone.color(row.tone) ?? Quiet.faint)
-                            .accessibilityIdentifier("toggle-\(key)-status")
+                            .accessibilityIdentifier("\(id)-status")
                     }
                     if busy { ProgressView().controlSize(.mini) }
                 }
@@ -1404,7 +1409,7 @@ struct UiToggleRowView: View {
                     .disabled(busy)
                     .accessibilityLabel(action.aria ?? action.label)
                     .accessibilityAddTraits(action.pressed ? .isSelected : [])
-                    .accessibilityIdentifier("toggle-\(key)-action-\(action.item)")
+                    .accessibilityIdentifier("\(id)-action-\(action.item)")
                     .padding(.top, 2)
                 }
             }
@@ -1413,7 +1418,7 @@ struct UiToggleRowView: View {
                 Toggle(row.title, isOn: Binding(get: { flipped ?? row.value }, set: { flip(row, to: $0) }))
                     .labelsHidden()
                     .disabled(row.locked || busy)
-                    .accessibilityIdentifier("toggle-\(key)")
+                    .accessibilityIdentifier(id)
             }
         }
         .padding(.vertical, 10)
@@ -1421,11 +1426,20 @@ struct UiToggleRowView: View {
         .uiAsk($asking) { choice, item in
             Task { await call(item: item, choice: choice, value: item == nil ? !row.value : nil) }
         }
+        .confirmationDialog("Turn off \(row.title)?", isPresented: $confirmingOff, titleVisibility: .visible) {
+            Button("Turn off", role: .destructive) { Task { await call(item: nil, choice: nil, value: false) } }
+                .accessibilityIdentifier("\(id)-turn-off")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(row.confirmOff ?? "")
+        }
     }
 
     private func flip(_ row: UiToggleRow, to value: Bool) {
         Haptics.select()
-        if let ask = row.ask {
+        if !value, row.confirmOff != nil {
+            confirmingOff = true
+        } else if let ask = row.ask {
             asking = UiAsking(ask: ask)
         } else {
             Task { await call(item: nil, choice: nil, value: value) }

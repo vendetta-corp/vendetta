@@ -111,7 +111,9 @@ final class PluginUITests: XCTestCase {
               {"plugin": "github", "id": "github-source", "slot": "new_project", "label": "Copy from GitHub",
                "icon": {"symbol": "git", "image": "data:image/png;base64,iVBORw0KGgo="}, "on": {"action": "list"}},
               {"plugin": "claude-proxy", "id": "shared-tools", "slot": "people", "label": "Skills and MCP servers",
-               "icon": {"symbol": "box", "image": "https://example.test/x.png"}, "on": {"page": "share"}}
+               "icon": {"symbol": "box", "image": "https://example.test/x.png"}, "on": {"page": "share"}},
+              {"plugin": "muxscope", "id": "given", "slot": "people", "label": "Takes from you", "inline": true,
+               "order": -1, "on": {"page": "people"}}
             ]
             """))
         XCTAssertEqual(UiContribution.slotted(list, slot: "connections", simple: true).map(\.name), ["claude-login", "github"])
@@ -119,7 +121,10 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(source.on, .action("list"))
         XCTAssertEqual(source.symbol, "git")
         XCTAssertNotNil(source.icon.pngData)
-        let people = try XCTUnwrap(UiContribution.slotted(list, slot: "people", simple: false).first)
+        let slot = UiContribution.slotted(list, slot: "people", simple: false)
+        XCTAssertEqual(slot.map(\.name), ["given", "shared-tools"])
+        XCTAssertEqual(slot.map(\.inline), [true, false])
+        let people = try XCTUnwrap(slot.last)
         XCTAssertEqual(people.on, .page("share"))
         XCTAssertNil(people.icon.image, "a picture that is not a data URL is dropped")
         XCTAssertTrue(UiPage.drawable(["kind": "provider", "name": "GitHub"]))
@@ -175,5 +180,17 @@ final class PluginUITests: XCTestCase {
         let unavailable = UiToggleRow(["title": "x", "status": "Unavailable", "tone": "muted", "value": false])
         XCTAssertFalse(unavailable.switchable, "without `on`, no switch")
         XCTAssertFalse(unavailable.locked)
+        XCTAssertFalse(row.busy)
+        XCTAssertNil(row.confirmOff)
+    }
+
+    func testAToggleRowBusyAndItsConfirmationBeforeOff() {
+        let master = UiToggleRow([
+            "kind": "toggle_row", "title": "Master", "value": true, "busy": true, "on": ["action": "share"],
+            "confirm_off": "Their Master stops.",
+        ])
+        XCTAssertTrue(master.busy)
+        XCTAssertEqual(master.confirmOff, "Their Master stops.")
+        XCTAssertNil(UiToggleRow(["title": "x", "value": true, "confirm_off": ""]).confirmOff)
     }
 }

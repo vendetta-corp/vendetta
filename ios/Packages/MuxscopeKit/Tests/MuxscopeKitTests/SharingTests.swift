@@ -201,7 +201,8 @@ final class SharingTests: XCTestCase {
         let running = try job("image", "running").decode(WireJob.self)
         XCTAssertEqual(running.progress.map(\.status), [.done, .running, .waiting, .waiting])
         XCTAssertEqual(running.progress.map(\.title), ["Write the configuration", "Build the image", "Create the machine", "Ready"])
-        XCTAssertEqual(running.title, "Creating groceries")
+        XCTAssertEqual(running.kindTitle, "Creating groceries")
+        XCTAssertEqual(Jobs([running]).title(running), "Creating groceries")
         let failed = try job("create", "failed", error: "podman: no space left").decode(WireJob.self)
         XCTAssertEqual(failed.progress.map(\.status), [.done, .done, .failed, .waiting])
         let done = try job("ready", "done").decode(WireJob.self)
@@ -255,6 +256,25 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(jobs["j0"]?.state, .done)
     }
 
+    /// A job started for a switch carries its title, which its row shows in
+    /// place of what its kind does.
+    func testAJobsTitleTakesThePlaceOfItsKindsWords() throws {
+        var titled = job("image", "running")
+        if case .object(var object) = titled {
+            object["id"] = "j2"
+            object["kind"] = "instance_update"
+            object["target"] = "ana"
+            object["title"] = "Turn on Claude for Ana"
+            titled = .object(object)
+        }
+        let jobs = Jobs(json: ["jobs": [titled, job("ready", "done")]])
+        let switched = try XCTUnwrap(jobs.all.first { $0.kind == .instanceUpdate })
+        XCTAssertEqual(jobs.title(switched), "Turn on Claude for Ana")
+        XCTAssertEqual(switched.kindTitle, "Updating ana")
+        let plain = try XCTUnwrap(jobs.all.first { $0.kind == .projectCreate })
+        XCTAssertEqual(jobs.title(plain), "Creating groceries")
+    }
+
     // MARK: People and instances
 
     func testInstancesSayWhetherTheyAreUpAndCurrent() throws {
@@ -264,12 +284,11 @@ final class SharingTests: XCTestCase {
                     "name": "ana", "display_name": "Ana", "port": 8744, "web_url": "https://desk:8744",
                     "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                     "projects": [["name": "garden", "machine": ["name": "garden", "state": "stopped"]], ["name": "notes"]],
-                    "providers": [],
                 ],
                 [
                     "name": "ben", "display_name": "Ben", "port": 8745, "web_url": "https://desk:8745",
                     "state": "incomplete: service", "worker_running": false, "endpoint_up": false, "current": false,
-                    "link": "unreachable", "projects": [], "providers": [],
+                    "link": "unreachable", "projects": [],
                     "address": [
                         "state": "waiting", "service": "svc:muxscope-ben", "web_url": "https://desk:8745/",
                         "port_web_url": "https://desk:8745/", "service_web_url": nil,

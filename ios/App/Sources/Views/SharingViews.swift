@@ -790,7 +790,7 @@ struct NewContainerProjectSheet: View {
                     Section {
                         JobProgressView(job: job) { if let sent { create(sent, makeGit: false) } }
                     } header: {
-                        Text(job.title)
+                        Text(model.jobs.title(job))
                     } footer: {
                         if job.state == .done { Text("\(job.target) is ready. New agents in it start in its machine.") }
                     }

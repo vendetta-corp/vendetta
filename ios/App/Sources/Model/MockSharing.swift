@@ -15,7 +15,7 @@ import MuxscopeKit
 ///   -UITestJobFail image          the next job fails at that step
 ///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
 ///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
-///   -UITestShareRefuse            switching a provider is refused: their Muxscope is out of reach (MUX_SHARE_REFUSE)
+///   -UITestShareRefuse            flipping a People switch is refused: their Muxscope is out of reach (MUX_SHARE_REFUSE)
 final class MockSharing: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockSharing()
 
@@ -89,7 +89,6 @@ final class MockSharing: @unchecked Sendable {
                 "name": "ana", "display_name": "Ana", "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
                 "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                 "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
-                "providers": MockProviders.peopleProviders(gitApplied: false, own: "ana-lee"),
                 "address": [
                     "state": "waiting", "service": "svc:muxscope-ana", "web_url": "https://host.tailnet.ts.net:8798/",
                     "note": "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
@@ -99,7 +98,7 @@ final class MockSharing: @unchecked Sendable {
             [
                 "name": "boris", "display_name": "Boris", "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
                 "state": "ready", "worker_running": false, "endpoint_up": false, "current": false, "link": "unreachable",
-                "projects": [], "providers": MockProviders.peopleProviders(model: false),
+                "projects": [],
             ],
         ]
         projects = [
@@ -359,9 +358,11 @@ final class MockSharing: @unchecked Sendable {
     }
 
     /// Starts a job whose steps each take `stepSeconds`; `-UITestJobFail` fails the first at a step.
-    /// As the worker's: no `instance` on the admin's own machine, a null `step` before the first.
+    /// As the worker's: no `instance` on the admin's own machine, a null `step` before the first,
+    /// and a `title` when its starter gave one.
     func startJob(
-        _ socket: MockSocket, kind: String, instance: String?, target: String, steps: [String], done: @escaping () -> Void = {}
+        _ socket: MockSocket, kind: String, instance: String?, target: String, steps: [String], title: String? = nil,
+        done: @escaping () -> Void = {}
     ) -> String {
         let id = "job-\(nextJob)"
         nextJob += 1
@@ -373,6 +374,7 @@ final class MockSharing: @unchecked Sendable {
                 "target": .string(target), "step": .null, "steps": .array(steps.map(JSON.string)), "state": "running",
                 "started_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
             ], at: 0)
+        if let title { jobs[0]["title"] = .string(title) }
         announceJobs(socket)
         Task { @MainActor in
             for (index, step) in steps.enumerated() {
@@ -506,8 +508,8 @@ final class MockSharing: @unchecked Sendable {
                     "name": .string(name), "display_name": .string(display),
                     "port": .number(Double(port)), "web_url": .string("https://host.tailnet.ts.net:\(port)"), "state": "ready",
                     "worker_running": true, "endpoint_up": true, "current": true, "link": "linked", "projects": [],
-                    "providers": MockProviders.peopleProviders(),
                 ])
+                MockGiven.shared.added(name)
                 self.people.append(["name": .string(name), "display_name": .string(display), "admin": false, "me": false, "state": "linked"])
                 self.projects[name] = []
                 // As the worker: Done carries the first code once their Muxscope linked;
@@ -541,29 +543,6 @@ final class MockSharing: @unchecked Sendable {
             let job = startJob(socket, kind: "instance_update", instance: nil, target: target, steps: Self.updateSteps) {
                 for index in self.instances.indices where name.isEmpty || self.instances[index]["name"]?.string == name {
                     self.instances[index]["current"] = true
-                }
-            }
-            ok(["job": .string(job)])
-        case "share":
-            guard instance(name) != nil else { return fail("unknown", "No such person.") }
-            let provider = args["provider"].string ?? ""
-            let given = instance(name)?["providers"]?.array ?? []
-            guard given.contains(where: { $0["id"].string == provider && $0["origin"].string == "admin" }) else {
-                return fail("unknown_capability", "\(provider) is not one people take.")
-            }
-            let on = args["on"].bool ?? true
-            if MockSharing.option("-UITestShareRefuse", "MUX_SHARE_REFUSE") != nil {
-                return fail("peer_unreachable", "\(instance(name)?["display_name"]?.string ?? name)'s Muxscope is not reachable.")
-            }
-            let job = startJob(socket, kind: "instance_update", instance: nil, target: name, steps: Self.updateSteps) {
-                for index in self.instances.indices where self.instances[index]["name"]?.string == name {
-                    let list = self.instances[index]["providers"]?.array ?? []
-                    self.instances[index]["providers"] = .array(list.map { entry in
-                        guard entry["id"].string == provider, case .object(var fields) = entry else { return entry }
-                        fields["state"] = ["status": .string(on ? "shared" : "off")]
-                        fields["actions"] = [.string(on ? "unshare" : "share")]
-                        return .object(fields)
-                    })
                 }
             }
             ok(["job": .string(job)])

@@ -344,8 +344,6 @@ final class AppModel {
     /// Every person's instance, as the admin's People screen last read them.
     var instances: [WireInstance]?
     var instancesError: String?
-    /// The People screen's provider switches being switched, their jobs, and refusals.
-    var providerSwitches = ProviderSwitches()
     /// Plugin page nodes with a call on its way, by `busyKey`.
     var providerBusy: Set<String> = []
     /// Container projects by person: "" for this person's own.

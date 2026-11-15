@@ -688,73 +688,19 @@ struct SourceItemsPicker: View {
 
 // MARK: People
 
-/// A capability the admin gives a person: on, they take it from the admin.
-/// Switching sends `share` and waits for its job; the switch shows the
-/// registry again once the job ended. One with `confirm_off` asks before off.
-struct ProviderToggle: View {
+/// A `people` contribution with `inline` for a person (or `_machines`): its
+/// page `PREFIX-NAME`, which People opens while it shows, drawn in place;
+/// nothing until it is held, or when its root has no children.
+struct PeopleInlinePage: View {
     @Environment(AppModel.self) private var model
-    var person: WireInstance
-    var provider: WireProvider
-    /// Simple: the name and its hint, without what it gives.
-    var simple = false
-    @State private var confirmingOff = false
+    var plugin: String
+    var page: String
 
     var body: some View {
-        let shown = model.providerSwitches.shown(provider, instance: person.name, jobs: model.jobs)
-        Toggle(isOn: Binding(get: { shown.on }, set: { on in
-            if !on, provider.confirm_off != nil {
-                confirmingOff = true
-            } else {
-                share(on)
-            }
-        })) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(provider.name)
-                    if shown.busy { ProgressView().controlSize(.mini) }
-                }
-                if !simple, let description = provider.description, !description.isEmpty {
-                    Text(description).font(.caption).foregroundStyle(.secondary)
-                }
-                if !shown.busy, let hint = provider.state.detail, !hint.isEmpty {
-                    Text(hint).font(.caption).foregroundStyle(.secondary)
-                }
-            }
+        if let data = model.inlinePage(plugin, page) {
+            UiNodeView(key: data.root, scope: .plain(plugin: plugin, page: page, data: data))
+                .accessibilityIdentifier("people-inline-\(page)")
         }
-        .disabled(shown.busy)
-        .accessibilityIdentifier("person-provider-\(person.name)-\(provider.id)")
-        .confirmationDialog(
-            "Turn off \(provider.name) for \(person.display_name)?", isPresented: $confirmingOff, titleVisibility: .visible
-        ) {
-            Button("Turn Off", role: .destructive) { share(false) }
-        } message: {
-            Text(provider.confirm_off ?? "")
-        }
-    }
-
-    private func share(_ on: Bool) {
-        let share = ProviderShare(instance: person.name, provider: provider.id, name: provider.name, on: on)
-        Task { await model.shareProvider(share) }
-    }
-}
-
-/// A person's own provider, as their Muxscope last said: a status line the admin cannot change.
-struct ProviderStatusLine: View {
-    var person: WireInstance
-    var provider: WireProvider
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ConnectionIcon(icon: provider.drawnIcon, size: 24)
-            Text(provider.personLine)
-                .font(.subheadline)
-                .foregroundStyle(provider.troubled ? Color.red : Color.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("person-provider-\(person.name)-\(provider.id)")
     }
 }
 
@@ -778,7 +724,16 @@ struct PeoplePageLink: View {
 }
 
 extension AppModel {
-    /// The `people` contributions in this mode, each with its page prefix.
+    /// A page held to draw in place: open, drawable, and with something under its root.
+    func inlinePage(_ plugin: String, _ page: String) -> UiPage? {
+        guard let held = uiPages[Self.uiKey(plugin, page)], held.status == .open, let data = held.data, !data.needsUpdate,
+            !data.keys(data.nodes[data.root] ?? .null).isEmpty
+        else { return nil }
+        return data
+    }
+
+    /// The `people` contributions in this mode, each with its page prefix:
+    /// one with `inline` is drawn in each person's card, any other a row opening it.
     var peoplePages: [(contribution: UiContribution, prefix: String)] {
         uiSlot("people").compactMap { contribution in
             guard case .page(let prefix) = contribution.on else { return nil }
