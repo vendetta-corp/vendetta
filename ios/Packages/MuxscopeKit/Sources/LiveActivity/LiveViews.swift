@@ -482,7 +482,8 @@ public struct LiveExpandedCenter: View {
                     }
                 }
             } else {
-                LiveProjectRows(presentation: presentation, island: true)
+                // Two usage rows below take a project row's room in the island.
+                LiveProjectRows(presentation: presentation, island: true, limit: presentation.usage.count > 1 ? 2 : 3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
