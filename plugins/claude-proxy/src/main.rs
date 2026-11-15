@@ -17,9 +17,11 @@ use muxscope_claude_proxy::{
     token,
 };
 
+mod people;
+
 use anyhow::{Context, Result};
 use clap::Parser;
-use muxscope_protocol::{Client, Heartbeat, Topic};
+use muxscope_protocol::{Client, Event, Heartbeat, Topic};
 use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -409,7 +411,7 @@ fn run() -> Result<()> {
     let person = config.person.is_some();
     let settings = config.plugins.proxy;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    let client = Client::from_env("claude-proxy")?;
+    let client = Arc::new(Client::from_env("claude-proxy")?);
     let heartbeat = Heartbeat::new("Claude proxy", Duration::from_secs(120));
     if person {
         client.call("report_health", json!({"state": "unavailable"}))?;
@@ -453,8 +455,12 @@ fn run() -> Result<()> {
         &home,
         &muxscope_protocol::state_directory(),
     );
-    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
+    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People, Topic::UiCalls])?;
     client.call("report_health", json!({"state": "running"}))?;
+    // The People screen's pickers: each person's skills and servers.
+    let people = Arc::new(std::sync::Mutex::new(people::People::default()));
+    people.lock().unwrap().contribute(&client)?;
+    let mut pickers_built = Instant::now();
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
     let mut synced = Instant::now() - RESYNC;
@@ -467,6 +473,51 @@ fn run() -> Result<()> {
         heartbeat.beat();
         anyhow::ensure!(!client.closed(), "Control connection closed");
         let event = client.next_event(Duration::from_millis(500))?;
+        match &event {
+            Some(Event::UiWanted { plugin, page }) if plugin == people::PLUGIN => {
+                if let Err(error) = people.lock().unwrap().wanted(&client, page) {
+                    eprintln!("muxscope-claude-proxy: build {page}: {error:#}");
+                }
+                continue;
+            }
+            Some(Event::UiCall { call, plugin }) if plugin == people::PLUGIN => {
+                // A share with a reload waits for it: never in this loop.
+                let (client, people, call) = (client.clone(), people.clone(), *call);
+                thread::Builder::new()
+                    .name("people-call".into())
+                    .spawn(move || {
+                        let Ok(taken) = client.call("ui_take", json!({"call": call})) else {
+                            return;
+                        };
+                        let reply = match people::call(&client, &taken) {
+                            Ok((result, person)) => {
+                                if let Err(error) = people.lock().unwrap().changed(&client, &person)
+                                {
+                                    eprintln!(
+                                        "muxscope-claude-proxy: {person}'s picker: {error:#}"
+                                    );
+                                }
+                                json!({"call": call, "result": result})
+                            }
+                            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+                        };
+                        if let Err(error) = client.call("ui_reply", reply) {
+                            eprintln!("muxscope-claude-proxy: answer a call: {error:#}");
+                        }
+                    })
+                    .context("Start a call")?;
+                continue;
+            }
+            Some(Event::UiCall { .. } | Event::UiWanted { .. }) => continue,
+            Some(Event::People) => pickers_built = Instant::now() - RESYNC,
+            _ => {}
+        }
+        if pickers_built.elapsed() >= RESYNC {
+            pickers_built = Instant::now();
+            if let Ok(picker) = people.try_lock() {
+                picker.refresh(&client);
+            }
+        }
         if event.is_some() || synced.elapsed() >= RESYNC {
             synced = Instant::now();
             let listed = client.call("proxy_targets", json!({}))?;
@@ -511,6 +562,7 @@ fn run() -> Result<()> {
         }
         if let Some(items) = sharing.refresh() {
             client.call("share_items_report", items)?;
+            pickers_built = Instant::now() - RESYNC;
         }
         for live in targets.values_mut() {
             let Some(bridge) = live.target.bridge.clone() else {
