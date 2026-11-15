@@ -1196,6 +1196,7 @@ mod tests {
                 "p-four",
                 &json!([{"id": "x", "slot": "nav", "label": "X",
             "inline": true, "on": {"page": "p"}}]),
+                &Value::Null,
                 &Value::Null
             )
             .is_err()
