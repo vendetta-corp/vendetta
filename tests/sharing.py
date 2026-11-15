@@ -437,6 +437,11 @@ for path in {paths!r}:
                             'state': {'status': 'connected', 'account': 'ana-acme'},
                             'actions': []}], summary
         admin_link.close()
+        georgi = owned_worker.Control(envs['georgi'])
+        wait(lambda: georgi.call('ui_page', {'plugin': 'muxscope', 'page': 'people-ana'})['nodes']
+             .get('own:acme', {}).get('text') == 'Acme Code: connected as ana-acme',
+             'the admin\'s People page never showed ana\'s own connection', timeout=30)
+        georgi.close()
         as_carol, carol_link = raw(links / 'ana' / 'carol.sock', 'carol')
         refused = as_carol('provider_summaries')
         assert 'admin_only' in (refused.get('error') or ''), refused
