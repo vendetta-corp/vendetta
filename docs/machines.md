@@ -227,6 +227,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   the host.
 - An agent's `muxscope alert` and `muxscope timer` stay inside its machine, and `[auto_delete]` deletes the host's
   conversations only.
+- `muxscope diff` works inside a machine: its worker hands the command to the host's
+  [changes](changes.md) plugin, which follows the clone's branches by fetching from it. A
+  change's Uncommitted view does not read a machine's work tree.
 - Telegram, Discord, and the apps send a machine agent photos and text, not documents.
   A page its reply links is copied from the machine as `NAME--page`.
 - A stopped machine's conversations show as exited. Resuming one, or starting an agent in

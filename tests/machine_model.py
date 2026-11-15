@@ -2,7 +2,8 @@
 """Synthetic Anthropic Messages endpoint: every turn answers SYNTHETIC REPLY <n>,
 with an image reference when the prompt says "send image", and a link to the
 machine's page `plan` when it says "send page". "ask question" asks one with
-AskUserQuestion, and "slow" makes the turn take three seconds.
+AskUserQuestion, "run: COMMAND" runs the rest of its line with Bash, and "slow"
+makes the turn take three seconds.
 
 Usage: model.py [HOST] [PORT]   (default 127.0.0.1 8765). Logs one line per request.
 """
@@ -64,6 +65,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             time.sleep(3)
         if 'ask question' in said and b'AskUserQuestion' in body:
             return self.ask()
+        if 'run: ' in said and b'"Bash"' in body:
+            command = said.split('run: ', 1)[1].splitlines()[0].strip()
+            return self.tool('Bash', {'command': command, 'description': 'Run what the test asked'})
         if 'send image' in said:
             text += '\n\n![plot](plot.png)'
         if 'send page' in said:
@@ -90,15 +94,18 @@ class Model(http.server.BaseHTTPRequestHandler):
                                     'multiSelect': False,
                                     'options': [{'label': 'Milk', 'description': 'Cow'},
                                                 {'label': 'Oat', 'description': 'Oat'}]}]}
+        self.tool('AskUserQuestion', questions)
+
+    def tool(self, name, arguments):
         self.reply('text/event-stream', b''.join([
             event('message_start', {'type': 'message_start', 'message': {
                 'id': f'msg_{count}', 'type': 'message', 'role': 'assistant', 'model': 'claude-sonnet-4-5',
                 'content': [], 'stop_reason': None, 'stop_sequence': None,
                 'usage': {'input_tokens': 1, 'output_tokens': 1}}}),
             event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': {
-                'type': 'tool_use', 'id': f'toolu_{count}', 'name': 'AskUserQuestion', 'input': {}}}),
+                'type': 'tool_use', 'id': f'toolu_{count}', 'name': name, 'input': {}}}),
             event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': {
-                'type': 'input_json_delta', 'partial_json': json.dumps(questions)}}),
+                'type': 'input_json_delta', 'partial_json': json.dumps(arguments)}}),
             event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
             event('message_delta', {'type': 'message_delta',
                                     'delta': {'stop_reason': 'tool_use', 'stop_sequence': None},
