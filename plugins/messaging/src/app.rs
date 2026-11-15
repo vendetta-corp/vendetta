@@ -284,6 +284,8 @@ pub(crate) struct State {
     pub live: Vec<live::AgentLive>,
     /// The Overview's live lanes, as the router last read them.
     pub lanes: Option<live::Lanes>,
+    /// A notice went out since the Live Activity thread last looked.
+    pub notice_sent: bool,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -397,6 +399,7 @@ impl Hub {
                 kept_master: String::new(),
                 live: Vec::new(),
                 lanes: None,
+                notice_sent: false,
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -2770,6 +2773,7 @@ fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
     for push in &state.push {
         let _ = push.try_send(notice.clone());
     }
+    state.notice_sent = true;
 }
 
 /// Split long Markdown at line boundaries, never inside a code fence.
