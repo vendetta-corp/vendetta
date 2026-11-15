@@ -296,7 +296,17 @@ struct UiDocumentView: View {
                             Text(text).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
                                 .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 8)
                         case .lead(let key):
-                            PhoneHeader(data: scope.page, header: scope.node(key), plugin: scope.plugin, page: scope.pageID)
+                            PhoneHeader(
+                                data: scope.page, header: scope.node(key), plugin: scope.plugin, page: scope.pageID,
+                                query: Binding(
+                                    get: { scope.filter.query },
+                                    set: { query in
+                                        var filter = scope.filter
+                                        filter.query = query
+                                        scope.setFilter(filter)
+                                    })
+                            )
+                            .padding(.bottom, 12)
                         case .node(let key):
                             DocNode(key: key, scope: scope, doc: doc) { file in
                                 doc.toggled[file] = true
@@ -373,6 +383,7 @@ private struct DocNode: View {
         Group {
             switch node["kind"].string {
             case "segmented": UiSegmented(node: node, scope: scope).padding(.top, 12)
+            case "picker": UiPicker(node: node, scope: scope).padding(.horizontal, 16).padding(.top, 12)
             case "file_tree": UiFileTree(node: node, scope: scope, go: go).padding(.top, 12)
             case "notice": DocNotice(node: node, scope: scope).padding(.top, 12)
             case "thread": UiThread(key: key, node: node).padding(.top, 8)
@@ -417,6 +428,100 @@ private struct DocNotice: View {
     }
 }
 
+// MARK: The picker
+
+/// A `picker` node: the selected option as a full-width button showing what
+/// is read; tapped, a sheet of every option as a whole row. Picking another
+/// opens its page in this one's place, as the views' control does.
+struct UiPicker: View {
+    @Environment(AppModel.self) private var model
+    var node: JSON
+    var scope: UiScope
+    @State private var open = false
+
+    var body: some View {
+        let options = UiPickOption.options(node)
+        let label = node["label"].string ?? "Choose"
+        if let selected = options.first(where: \.selected) ?? options.first {
+            Button {
+                Haptics.select()
+                open = true
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selected.label).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !selected.spans.isEmpty { UiSpanLine(spans: selected.spans, now: scope.now) }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Quiet.muted)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 52)
+                .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label), \(selected.label)")
+            .accessibilityHint("Shows every \(label.lowercased())")
+            .accessibilityIdentifier("ui-picker")
+            .sheet(isPresented: $open) {
+                PickerSheet(label: label, options: options, now: scope.now) { option in
+                    open = false
+                    guard let on = option.on else { return }
+                    Haptics.select()
+                    model.replace(on, plugin: scope.plugin)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
+/// Every option of a picker as a row of the system's list, the one shown checked.
+private struct PickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var label: String
+    var options: [UiPickOption]
+    var now: Date
+    var pick: (UiPickOption) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List(options) { option in
+                Button {
+                    option.selected ? dismiss() : pick(option)
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(option.label).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                            if !option.spans.isEmpty { UiSpanLine(spans: option.spans, now: now) }
+                        }
+                        Spacer(minLength: 0)
+                        if option.selected {
+                            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.app)
+                                .accessibilityLabel("Showing")
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ui-pick-\(option.item)")
+            }
+            .listStyle(.plain)
+            .navigationTitle(label)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .accessibilityIdentifier("ui-picker-sheet")
+    }
+}
+
 // MARK: The views' control
 
 /// A `segmented` node: the system's segmented control; picking another view opens its page in this one's place.
@@ -439,7 +544,7 @@ struct UiSegmented: View {
                 })
         ) {
             ForEach(options) { option in
-                Text(option.count.map { "\(option.label) \($0)" } ?? option.label).tag(option.item)
+                Text(option.title(narrow: !scope.wide)).tag(option.item)
             }
         }
         .pickerStyle(.segmented)
