@@ -828,7 +828,7 @@ alerts this person's devices as their own chats do, with their own mutes.
 
 ### Providers
 
-What a person connects is plugin UI ([Plugin UI](#plugin-ui), [slots](dev/plugin-ui.md#slots)):
+What a person connects is plugin UI ([Plugin UI](#plugin-ui), [slots](dev/plugin-ui-providers.md)):
 Settings → **Connections** (Simple and Advanced) draws each `connections` contribution's
 page inline, own ones under "Yours" and the admin's under "From the admin" (by the
 origin of its `provider` node), "Nothing to connect here yet." without any; New project
