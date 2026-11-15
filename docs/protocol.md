@@ -411,6 +411,15 @@ links each running machine and lists its agents and history beside its own; clie
 talk only to the host worker, with the methods above. Everything a machine reports is
 untrusted input from that machine.
 
+Inside a machine, `plugin_call` for a plugin its worker does not run, such as `muxscope
+diff`'s, waits for the host (40 s): the machine's worker publishes `host_call {call}`
+(topic `host_calls`), with the caller's work tree `top` and `branch` as its own git reads
+them, and the host's link reads it with `host_take {call}` and answers with `host_reply
+{call, result?, error?}` (both only for the host's link). The host asks its own plugin
+with the caller's key wrapped as this machine's, `machine` its name, and `cwd` and `top`
+only inside its clone; a call from no agent is refused. Shipped plugins with commands for
+machines register them inside one though no such plugin runs there.
+
 ### Keys
 
 ```

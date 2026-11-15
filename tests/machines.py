@@ -274,6 +274,8 @@ registry = ""
 prefix = "{prefix}"
 memory = "1g"
 
+[plugins.diff]
+
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
@@ -384,6 +386,48 @@ listen = "{relay_socket}"
                 return target.get('requests', 0) > 0 and target['state'] == 'active' and target
             wait(proxied, 'the proxy to report the machine\'s requests')
             print('PASS the machine\'s Claude reaches the API only through the Claude proxy, with the admin\'s token')
+
+            # muxscope diff inside the machine: the agent's own command reaches the host's plugin.
+            agent_git = [runtime, 'exec', '-u', 'agent', container, 'git', '-C', str(clone),
+                         '-c', 'user.name=a', '-c', 'user.email=a@example.invalid', '-c', 'commit.gpgsign=false']
+            run([*agent_git, 'checkout', '-q', '-b', 'machine-fix'])
+            run([runtime, 'exec', '-u', 'agent', container, 'sh', '-c', f'echo fixed > {clone}/fix.txt'])
+            run([*agent_git, 'add', 'fix.txt'])
+            run([*agent_git, 'commit', '-q', '-m', 'Fix it in the machine'])
+
+            def ran(text):
+                before = client.call('read_agent_messages', {'id': handle})['cursor']
+                assert 'error' not in client.call('send_message', {'id': handle, 'text': text})
+                return wait(lambda: (lambda listed: listed and listed[0]['state'] == 'idle'
+                                     and client.call('read_agent_messages', {'id': handle, 'cursor': before})['messages']
+                                     and True)([a for a in machine_agents(client) if a['process_key'] == agent['process_key']]),
+                            f'the agent to run {text}', timeout=120)
+
+            ran('run: muxscope diff open "Fix it in the machine"')
+            changes = wait(lambda: [c for c in client.call('plugin_call', {'plugin': 'diff', 'action': 'list',
+                                                                            'args': {'all': True}})['changes']
+                                    if c['title'] == 'Fix it in the machine'], 'the machine agent\'s change')
+            change = changes[0]
+            assert change['owner'] == agent['conversation_key'] and change['branch'] == 'machine-fix', change
+            assert change['commits'] == 1, change
+            work = client.call('ui_page', {'plugin': 'diff', 'page': f'work-{change["id"]}'})
+            notice = next(n for n in work['nodes'].values() if n.get('kind') == 'notice')
+            assert f'in the machine {name}' in notice['text'], notice
+            assert not any(n.get('kind') == 'diff_file' for n in work['nodes'].values()), 'a machine\'s work tree was read'
+            branch_page = client.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
+            assert any(n.get('kind') == 'diff_file' and n['path'] == 'fix.txt' for n in branch_page['nodes'].values())
+            print('PASS muxscope diff inside a machine opens the agent\'s change on the host; its work tree stays unread')
+
+            # A turn ending on a branch whose commit is in no change: the agent is told, as Changes.
+            run([*agent_git, 'checkout', '-q', '-b', 'machine-other'])
+            run([runtime, 'exec', '-u', 'agent', container, 'sh', '-c', f'echo more > {clone}/more.txt'])
+            run([*agent_git, 'add', 'more.txt'])
+            run([*agent_git, 'commit', '-q', '-m', 'More, in no change'])
+            ran('slow, then nothing')
+            told = wait(lambda: [p for p in owner.call('prompts', {'conversation_key': agent['conversation_key']})['prompts']
+                                 if p.get('origin', {}).get('kind') == 'plugin'], 'the Changes reminder', timeout=60)
+            assert told[0]['origin']['name'] == 'Changes', told
+            print('PASS a machine agent ending its turn with commits in no change is told so, as Changes')
 
             # Images and pages are the machine's to load: they arrive as bytes.
             png = tiny_png()
