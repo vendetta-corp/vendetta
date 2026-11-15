@@ -46,8 +46,8 @@ On the admin's worker, plugin `muxscope` contributes `given` (`people`, "Takes f
 note such as "Pending update" or "Not set up on your side" as `status`, `busy` while an
 update job for that person runs, `confirm_off` for the Master), and a `text` caption per
 provider of their own ("GitHub: connected as octocat"). Flipping runs `share {capability,
-on}`: the worker starts `instance update` as `instance_share` did, its job titled ("Turn
-on Claude for Ana"), and answers at once; the page shows the rest. The worker answers
+on}`: the worker starts `instance update NAME --claude-login|--git|--services|--master`
+in a job titled with what it switches ("Turn on Claude for Ana"), and answers at once; the page shows the rest. The worker answers
 `ui_call`s on its own nodes itself, the owner's alone. `instances` carries no `providers`.
 
 ## Security

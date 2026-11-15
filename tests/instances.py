@@ -461,9 +461,26 @@ def worker_scenario(fixture):
         job = admin.call('instance_update', {'name': 'ana'})['job']
         ended, steps = wait_job(admin, job)
         check(ended['state'] == 'done' and ended['target'] == 'ana', ended)
-        job = admin.call('instance_share', {'name': 'ana', 'capability': 'services', 'on': False})['job']
+        # The switch is the worker's People page, as the apps draw it.
+        given = next(c for c in admin.call('ui_contributions')['contributions']
+                     if c['plugin'] == 'muxscope' and c['slot'] == 'people')
+        check(given['inline'] is True and given['on'] == {'page': 'people'}, given)
+        page = admin.call('ui_page', {'plugin': 'muxscope', 'page': 'people-ana'})
+        rows = page['nodes']
+        check(rows['cap:services']['value'] is True and rows['cap:services']['kind'] == 'toggle_row', rows)
+        check('not deleted' in rows['cap:master'].get('confirm_off', ''), rows['cap:master'])
+        check(admin.call('ui_call', {'plugin': 'muxscope', 'page': 'people-ana', 'node': 'cap:services'}) == {},
+              'the switch did not start')
+        titled = lambda: next((j for j in admin.call('jobs')['jobs']
+                               if j.get('title') == 'Turn off Services for Ana B'), None)
+        wait(titled, 'no titled job for the switch')
+        job = titled()
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
+        wait(lambda: admin.call('ui_page', {'plugin': 'muxscope', 'page': 'people-ana'})['nodes']
+             ['cap:services']['value'] is False, 'the page never showed the switch off')
+        check('ui_unknown' in admin.call('ui_call', {'plugin': 'muxscope', 'page': 'people-ana',
+                                                     'node': 'takes'}, error=True), 'a caption acted')
         modes = json.loads((fixture.root_of('ana') / 'state/muxscope/shared.json').read_text())
         check(modes['services'] == 'own', modes)
         fixture.actions()

@@ -733,15 +733,8 @@ whom a share can name; a `people {people}` event follows each change. The rest a
 elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, port, web_url, state,
-  worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?,
-  providers: [{id, name, description?, icon, origin, state: {status, account?, detail?},
-  actions, confirm_off?}]}]}`: each person's projects and machines, never their chats.
-  `providers` are first what the admin gives them (`icon` and `status` as a
-  [provider node's](#providers), `origin: "admin"`, `status` `shared` or `off`, a `detail` such as "Pending update" or
-  "Not set up on your side", and the switch's action, `share` or `unshare`), then their own
-  providers' state as their Muxscope last said (`origin: "own"`, no actions): show a switch
-  for each with `share`/`unshare`, and a status line ("GitHub: connected as octocat") for
-  the rest. `address`, while the
+  worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}],
+  address?}]}`: each person's projects and machines, never their chats. `address`, while the
   [Tailscale plugin](plugins.md#tailscale) runs: `{state: "answering"|"waiting"|"unavailable"|"off",
   service?, web_url?, port_web_url?, service_web_url?, note, policy?}`; show `note` as is,
   say "Waiting for approval" while `waiting`, and `policy` as code.
@@ -751,13 +744,11 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 - `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
-- `share {name, provider, on}` → `{job}`: turns a provider the admin gives on or off for
-  them, as `muxscope instance update NAME --claude-login|--git|--services proxy|own` (or
-  `--master on|off`, provider `master`) does; a provider with `confirm_off` asks before off.
-  Follow its job, then `instances` again.
-- Skills and MCP servers come from the Claude proxy's `people` [contribution](#plugin-ui):
-  for each person, and "Your container projects" (`_machines`), open its page
-  `PREFIX-NAME` and draw it as any plugin page.
+- What a person takes from the admin (Claude, Git, Services, their Master, each a switch)
+  and their own connections' state come from the worker's `people`
+  [contribution](#plugin-ui), drawn in their card; their skills and MCP servers from the
+  Claude proxy's, a row opening its page. For each person, and "Your container projects"
+  (`_machines`), open `PREFIX-NAME` ([the `people` slot](dev/plugin-ui-providers.md)).
 - `remove_plan {name}` → `{plan, lines}`; show the lines (their folder goes: their
   conversations, chats, paired devices, and container projects), have the name typed,
   then `remove {plan}` → `{job}`.
@@ -797,7 +788,8 @@ linked again): read the container projects shown again.
   `topic_deleted`.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
-steps, labels, step_label, state, error?, started_ms, ended_ms?, pairing?}]`: show each
+steps, labels, step_label, state, error?, started_ms, ended_ms?, title?, pairing?}]`: show
+`title` ("Turn on Claude for Ana") in place of the kind's words when present, each
 step by its `labels` entry (the words for that step in this kind of job) and the current
 one by `step_label` ("Starting" before the first), the failing one's
 `error`, and offer Retry, the same request again. A job with no `instance` acts on the
