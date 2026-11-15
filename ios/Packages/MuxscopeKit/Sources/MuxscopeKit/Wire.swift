@@ -939,11 +939,14 @@ public struct WireJob: Codable, Equatable, Sendable {
 	public let error: String?
 	public let started_ms: Int64
 	public let ended_ms: Int64?
+	/// What it does in words, when its kind's are not enough: "Turn on
+	/// Claude for Ana". Shown in place of the kind's.
+	public let title: String?
 	/// An added person's first pairing code, on their `instance_add` once
 	/// done and their Muxscope linked; `pair` makes a new one.
 	public let pairing: WirePairing?
 
-	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], labels: [String]?, step_label: String?, state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, pairing: WirePairing?) {
+	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], labels: [String]?, step_label: String?, state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, title: String?, pairing: WirePairing?) {
 		self.id = id
 		self.kind = kind
 		self.instance = instance
@@ -956,6 +959,7 @@ public struct WireJob: Codable, Equatable, Sendable {
 		self.error = error
 		self.started_ms = started_ms
 		self.ended_ms = ended_ms
+		self.title = title
 		self.pairing = pairing
 	}
 }
@@ -1001,6 +1005,49 @@ public struct WireInstanceAddress: Codable, Equatable, Sendable {
 		self.service_web_url = service_web_url
 		self.note = note
 		self.policy = policy
+	}
+}
+
+/// One person, as the admin's People screen lists it.
+public struct WireInstance: Codable, Equatable, Sendable {
+	public let name: String
+	public let display_name: String
+	public let port: UInt16
+	/// Their web client's address.
+	public let web_url: String
+	/// `ready`, `incomplete: STEP`, or `removing: STEP`.
+	public let state: String
+	public let worker_running: Bool
+	public let endpoint_up: Bool
+	/// Their installed Muxscope matches the admin's.
+	public let current: Bool
+	public let link: WirePeerState
+	/// Their projects' names and machines; never their chats.
+	public let projects: [WireInstanceProject]
+	/// Their tailnet address, while the Tailscale plugin serves it.
+	public let address: WireInstanceAddress?
+
+	public init(name: String, display_name: String, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?) {
+		self.name = name
+		self.display_name = display_name
+		self.port = port
+		self.web_url = web_url
+		self.state = state
+		self.worker_running = worker_running
+		self.endpoint_up = endpoint_up
+		self.current = current
+		self.link = link
+		self.projects = projects
+		self.address = address
+	}
+}
+
+/// The People `instances` answer: each person's instance.
+public struct WireInstancesResult: Codable, Equatable, Sendable {
+	public let instances: [WireInstance]
+
+	public init(instances: [WireInstance]) {
+		self.instances = instances
 	}
 }
 
@@ -1082,54 +1129,6 @@ public struct WireProvider: Codable, Equatable, Sendable {
 		self.state = state
 		self.actions = actions
 		self.confirm_off = confirm_off
-	}
-}
-
-/// One person, as the admin's People screen lists it.
-public struct WireInstance: Codable, Equatable, Sendable {
-	public let name: String
-	public let display_name: String
-	public let port: UInt16
-	/// Their web client's address.
-	public let web_url: String
-	/// `ready`, `incomplete: STEP`, or `removing: STEP`.
-	public let state: String
-	public let worker_running: Bool
-	public let endpoint_up: Bool
-	/// Their installed Muxscope matches the admin's.
-	public let current: Bool
-	public let link: WirePeerState
-	/// Their projects' names and machines; never their chats.
-	public let projects: [WireInstanceProject]
-	/// Their tailnet address, while the Tailscale plugin serves it.
-	public let address: WireInstanceAddress?
-	/// What the admin gives them (`origin: "admin"`, each with its switch,
-	/// `share` or `unshare`), then their own providers' state, as their
-	/// worker last said (`origin: "own"`, no actions).
-	public let providers: [WireProvider]
-
-	public init(name: String, display_name: String, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?, providers: [WireProvider]) {
-		self.name = name
-		self.display_name = display_name
-		self.port = port
-		self.web_url = web_url
-		self.state = state
-		self.worker_running = worker_running
-		self.endpoint_up = endpoint_up
-		self.current = current
-		self.link = link
-		self.projects = projects
-		self.address = address
-		self.providers = providers
-	}
-}
-
-/// The People `instances` answer: each person's instance.
-public struct WireInstancesResult: Codable, Equatable, Sendable {
-	public let instances: [WireInstance]
-
-	public init(instances: [WireInstance]) {
-		self.instances = instances
 	}
 }
 

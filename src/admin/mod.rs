@@ -30,7 +30,6 @@ const METHODS: &[&str] = &[
     "instance_add",
     "instance_pair",
     "instance_update",
-    "instance_share",
     "share_items",
     "share_picker",
     "instance_share_item",
@@ -153,11 +152,6 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_owner(control, name)?;
             require_admin(name)?;
             instance_update(args)
-        }
-        "instance_share" => {
-            require_owner(control, name)?;
-            require_admin(name)?;
-            instance_share(args)
         }
         // The admin's skills and MCP servers, one by one: names and states.
         "share_items" => {
@@ -383,12 +377,6 @@ fn instances() -> Result<Value> {
         map.insert("endpoint_up".into(), json!(map["endpoint"] == "up"));
         map.insert("link".into(), json!(state));
         map.insert("projects".into(), projects);
-        // Their own providers, as their worker last said: status only.
-        if let Some(link) = &link
-            && let Some(providers) = map.get_mut("providers").and_then(Value::as_array_mut)
-        {
-            providers.extend(link.snapshot().providers);
-        }
     }
     Ok(json!({"instances": rows}))
 }
@@ -470,17 +458,18 @@ fn instance_update(args: &Value) -> Result<Value> {
 
 /// Turns one of the admin's capabilities on or off for a person: the same
 /// `instance update NAME --FLAG proxy|own` a terminal runs, as a job.
-fn instance_share(args: &Value) -> Result<Value> {
+/// Turns one of the admin's capabilities on or off for a person, as
+/// `instance update` does, in a job titled with what it switches. The People
+/// page's switches (`crate::connections`) start it; the job is returned at once.
+pub(crate) fn share_capability(name: &str, capability: &str, on: bool) -> Result<jobs::Job> {
     use crate::instances::registry::Capability;
-    let name = instance_name(args)?.to_owned();
-    let capability = text(args, "capability")?;
+    ensure!(crate::instances::valid_name(name), "No such person");
+    require_admin("share")?;
     let capability = Capability::parse(capability)
         .with_context(|| format!("unknown_capability: {capability} is not one people take"))?;
-    let on = args["on"].as_bool().context("on is true or false")?;
-    let known = crate::instances::list_rows()?
-        .iter()
-        .any(|row| row["name"] == name.as_str());
-    ensure!(known, "{name} is not a person Muxscope added");
+    let name = name.to_owned();
+    let (display, _) = crate::instances::given(&name)?
+        .with_context(|| format!("{name} is not a person Muxscope added"))?;
     let argv = [
         "instance",
         "update",
@@ -489,12 +478,19 @@ fn instance_share(args: &Value) -> Result<Value> {
         "--",
         name.as_str(),
     ];
-    let job = jobs::begin(Kind::InstanceUpdate, None, &name, &UPDATE_STEPS)?;
+    let mut job = jobs::begin(Kind::InstanceUpdate, None, &name, &UPDATE_STEPS)?;
+    let title = format!(
+        "Turn {} {} for {display}",
+        if on { "on" } else { "off" },
+        capability.shown().0
+    );
+    jobs::update(&job.id, |job| job.title = Some(title.clone()));
+    job.title = Some(title);
     jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
         publish(Event::People);
         None
     })?;
-    Ok(json!({ "job": job }))
+    Ok(job)
 }
 
 fn instance_remove(args: &Value) -> Result<Value> {

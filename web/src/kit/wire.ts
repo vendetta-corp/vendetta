@@ -573,6 +573,11 @@ export interface Job {
 	started_ms: number;
 	ended_ms?: number;
 	/**
+	 * What it does in words, when its kind's are not enough: "Turn on
+	 * Claude for Ana". Shown in place of the kind's.
+	 */
+	title?: string;
+	/**
 	 * An added person's first pairing code, on their `instance_add` once
 	 * done and their Muxscope linked; `pair` makes a new one.
 	 */
@@ -615,6 +620,31 @@ export interface InstanceAddress {
 	 * at once, to show as code.
 	 */
 	policy?: string;
+}
+
+/** One person, as the admin's People screen lists it. */
+export interface Instance {
+	name: string;
+	display_name: string;
+	port: number;
+	/** Their web client's address. */
+	web_url: string;
+	/** `ready`, `incomplete: STEP`, or `removing: STEP`. */
+	state: string;
+	worker_running: boolean;
+	endpoint_up: boolean;
+	/** Their installed Muxscope matches the admin's. */
+	current: boolean;
+	link: PeerState;
+	/** Their projects' names and machines; never their chats. */
+	projects: InstanceProject[];
+	/** Their tailnet address, while the Tailscale plugin serves it. */
+	address?: InstanceAddress;
+}
+
+/** The People `instances` answer: each person's instance. */
+export interface InstancesResult {
+	instances: Instance[];
 }
 
 /**
@@ -671,37 +701,6 @@ export interface Provider {
 	actions: string[];
 	/** Turning it off (`unshare`) asks first, with this sentence. */
 	confirm_off?: string;
-}
-
-/** One person, as the admin's People screen lists it. */
-export interface Instance {
-	name: string;
-	display_name: string;
-	port: number;
-	/** Their web client's address. */
-	web_url: string;
-	/** `ready`, `incomplete: STEP`, or `removing: STEP`. */
-	state: string;
-	worker_running: boolean;
-	endpoint_up: boolean;
-	/** Their installed Muxscope matches the admin's. */
-	current: boolean;
-	link: PeerState;
-	/** Their projects' names and machines; never their chats. */
-	projects: InstanceProject[];
-	/** Their tailnet address, while the Tailscale plugin serves it. */
-	address?: InstanceAddress;
-	/**
-	 * What the admin gives them (`origin: "admin"`, each with its switch,
-	 * `share` or `unshare`), then their own providers' state, as their
-	 * worker last said (`origin: "own"`, no actions).
-	 */
-	providers: Provider[];
-}
-
-/** The People `instances` answer: each person's instance. */
-export interface InstancesResult {
-	instances: Instance[];
 }
 
 /** One item of a `new_project` source, from its `ui_action` reply. */

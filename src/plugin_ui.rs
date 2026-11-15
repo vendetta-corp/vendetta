@@ -244,6 +244,13 @@ fn contribution(value: &Value) -> Result<Value> {
             json!(value["order"].as_i64().context("order is a number")?),
         );
     }
+    if value["inline"] == true {
+        ensure!(
+            slot == "people",
+            "Only a people contribution is drawn inline"
+        );
+        out.insert("inline".into(), json!(true));
+    }
     if let Some(live) = value["when"]["live"].as_bool() {
         out.insert("when".into(), json!({"live": live}));
     }
@@ -559,7 +566,11 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
 /// The worker's own contributions and pages, as a plugin's would be,
 /// replacing what it published before; whether anything changed. Its nodes
 /// call no action.
-pub fn publish_worker(contributions: &Value, pages: &[(String, Value)]) -> Result<bool> {
+pub fn publish_worker(
+    contributions: &Value,
+    on_demand: &Value,
+    pages: &[(String, Value)],
+) -> Result<bool> {
     // Pages first: a contribution never names a page not there yet.
     let mut changed = false;
     for (id, page) in pages {
@@ -571,7 +582,7 @@ pub fn publish_worker(contributions: &Value, pages: &[(String, Value)]) -> Resul
         WORKER_CONNECTION,
         WORKER,
         contributions,
-        &Value::Null,
+        on_demand,
         &Value::Null,
     )?;
     let mut registry = registry().lock().unwrap();
@@ -756,6 +767,7 @@ pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Dura
         page.unwrap_or_default(),
         params["item"]
     );
+    // The worker's own nodes it answers itself (`worker_action`).
     ensure!(
         owner != WORKER_CONNECTION,
         "ui_unknown: {node} calls no action"
@@ -768,6 +780,38 @@ pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Dura
         &format!("doing {action}"),
     )?;
     Ok((call, plugin.to_owned(), answer, time))
+}
+
+/// A `ui_call` on one of the worker's own nodes: its page, and the action
+/// and arguments it published, which the worker then runs itself.
+pub fn worker_action(params: &Value) -> Result<(String, String, Value)> {
+    let node = params["node"].as_str().context("ui_call names a node")?;
+    let page = params["page"]
+        .as_str()
+        .context("ui_unknown: the worker's actions are on its pages")?;
+    let registry = registry().lock().unwrap();
+    let found = registry
+        .plugins
+        .get(WORKER)
+        .and_then(|published| published.pages.get(page))
+        .and_then(|held| held.page.nodes.get(node))
+        .with_context(|| format!("ui_unknown: no node {node}"))?;
+    let picked = match params["item"].as_u64() {
+        Some(item) => &found["actions"][usize::try_from(item)?],
+        None => found,
+    };
+    let on = match params["choice"].as_u64() {
+        Some(choice) => &picked["ask"]["choices"][usize::try_from(choice)?]["on"],
+        None => &picked["on"],
+    };
+    let action = on["action"]
+        .as_str()
+        .with_context(|| format!("ui_unknown: {node} calls no action"))?;
+    Ok((
+        page.to_owned(),
+        action.to_owned(),
+        on.get("args").cloned().unwrap_or_else(|| json!({})),
+    ))
 }
 
 /// The owning plugin reads an action announced to it.
@@ -1106,14 +1150,56 @@ mod tests {
             "provider": {"kind": "provider", "name": "Claude", "origin": "admin",
                 "state": {"status": "shared"}}}}),
         )];
-        assert!(publish_worker(&given, &pages).unwrap());
-        assert!(!publish_worker(&given, &pages).unwrap());
+        assert!(publish_worker(&given, &Value::Null, &pages).unwrap());
+        assert!(!publish_worker(&given, &Value::Null, &pages).unwrap());
         assert!(
             connected_providers()
                 .iter()
                 .all(|(id, _)| id != "claude-login")
         );
         assert!(read_page(WORKER, "claude-login", None).is_ok());
+        // The worker's own switch: its page's action, run by the worker itself.
+        let mut switches = pages.clone();
+        switches.push((
+            "people-ana".to_owned(),
+            json!({"root": "row", "nodes": {"row": {
+            "kind": "toggle_row", "title": "Master", "value": true,
+            "confirm_off": "Their Master stops.",
+            "on": {"action": "share", "args": {"capability": "master", "on": false}}}}}),
+        ));
+        let mut with_people = given.as_array().unwrap().clone();
+        with_people.push(
+            json!({"id": "given", "slot": "people", "label": "Takes from you",
+            "inline": true, "on": {"page": "people"}}),
+        );
+        assert!(
+            publish_worker(&Value::Array(with_people), &json!(["people-"]), &switches).unwrap()
+        );
+        assert_eq!(
+            worker_action(&json!({"plugin": WORKER, "page": "people-ana", "node": "row"})).unwrap(),
+            (
+                "people-ana".to_owned(),
+                "share".to_owned(),
+                json!({"capability": "master", "on": false})
+            )
+        );
+        assert!(
+            contributions()["contributions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == "given" && c["inline"] == true)
+        );
+        assert!(
+            set_contributions(
+                904,
+                "p-four",
+                &json!([{"id": "x", "slot": "nav", "label": "X",
+            "inline": true, "on": {"page": "p"}}]),
+                &Value::Null
+            )
+            .is_err()
+        );
         assert!(
             begin(
                 &json!({"plugin": WORKER, "page": "claude-login", "node": "provider"}),
@@ -1121,7 +1207,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(publish_worker(&json!([]), &[]).unwrap());
+        assert!(publish_worker(&json!([]), &Value::Null, &[]).unwrap());
         assert!(read_page(WORKER, "claude-login", None).is_err());
         forget(904);
     }

@@ -457,7 +457,7 @@ fn given() -> Vec<(String, Value)> {
 }
 
 /// The worker's `connections` contributions and their pages, one each.
-fn given_ui() -> (Value, Vec<(String, Value)>) {
+fn given_ui() -> (Vec<Value>, Vec<(String, Value)>) {
     let mut contributions = Vec::new();
     let mut pages = Vec::new();
     for (order, (id, node)) in given().into_iter().enumerate() {
@@ -470,23 +470,188 @@ fn given_ui() -> (Value, Vec<(String, Value)>) {
             json!({"title": node["name"], "root": "provider", "nodes": {"provider": node}}),
         ));
     }
-    (Value::Array(contributions), pages)
+    (contributions, pages)
 }
 
-/// Keeps the worker's own connections current: built again every couple of
-/// seconds, and a `ui` event only when they changed.
+// What the admin gives each person, as switches on People.
+
+/// The People pages the worker builds on request: `people-NAME`.
+pub const PEOPLE_PAGE: &str = "people-";
+/// People pages kept at once; the least recently opened goes first.
+const PEOPLE_KEPT: usize = 24;
+
+fn opened() -> &'static Mutex<BTreeMap<String, std::time::Instant>> {
+    static OPENED: OnceLock<Mutex<BTreeMap<String, std::time::Instant>>> = OnceLock::new();
+    OPENED.get_or_init(Default::default)
+}
+
+/// A device opened `page`: whether it is a People page of the worker's,
+/// which it builds from now on.
+pub fn open(page: &str) -> bool {
+    let Some(person) = page.strip_prefix(PEOPLE_PAGE) else {
+        return false;
+    };
+    if !crate::admin::is_admin() || person.is_empty() {
+        return false;
+    }
+    let mut opened = opened().lock().unwrap();
+    opened.insert(person.to_owned(), std::time::Instant::now());
+    while opened.len() > PEOPLE_KEPT {
+        let oldest = opened
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(person, _)| person.clone())
+            .expect("over the limit");
+        opened.remove(&oldest);
+    }
+    true
+}
+
+/// One person's switches and own connections: a caption, a `toggle_row`
+/// per capability, and a line per provider of their own. Empty for anyone
+/// Muxscope did not add, such as `_machines`.
+fn person_page(person: &str) -> Value {
+    let mut nodes = Map::new();
+    let mut children = Vec::new();
+    let given = crate::instances::given(person).ok().flatten();
+    if let Some((_, providers)) = &given {
+        // An update for them under way: every switch waits for it.
+        let busy = crate::admin::jobs::list().iter().any(|job| {
+            job.target == person
+                && job.instance.is_none()
+                && matches!(job.state, crate::admin::jobs::State::Running)
+                && matches!(job.kind, crate::admin::jobs::Kind::InstanceUpdate)
+        });
+        children.push("takes".to_owned());
+        nodes.insert(
+            "takes".into(),
+            json!({"kind": "text", "text": "Takes from you", "style": "caption"}),
+        );
+        for provider in providers.as_array().into_iter().flatten() {
+            let Some(id) = provider["id"].as_str() else {
+                continue;
+            };
+            let on = provider["state"]["status"] == "shared";
+            let mut row = json!({"kind": "toggle_row", "title": provider["name"],
+                "detail": provider["description"], "value": on,
+                "on": {"action": "share", "args": {"capability": id, "on": !on}}});
+            if let Some(note) = provider["state"]["detail"].as_str() {
+                row["status"] = json!(note);
+                row["tone"] = json!("muted");
+            }
+            if busy {
+                row["busy"] = json!(true);
+            }
+            if on && let Some(confirm) = provider["confirm_off"].as_str() {
+                row["confirm_off"] = json!(confirm);
+            }
+            let key = format!("cap:{id}");
+            nodes.insert(key.clone(), row);
+            children.push(key);
+        }
+    }
+    // Their own connections, as their worker last said: status only.
+    let theirs = crate::peers::peers()
+        .and_then(|peers| {
+            peers
+                .links
+                .get(person)
+                .map(|link| link.snapshot().providers)
+        })
+        .unwrap_or_default();
+    if given.is_some() {
+        for provider in theirs {
+            let (Some(id), Some(name)) = (provider["id"].as_str(), provider["name"].as_str())
+            else {
+                continue;
+            };
+            let state = &provider["state"];
+            let line = muxscope_kit::providers::person_line(
+                name,
+                state["status"].as_str().unwrap_or_default(),
+                state["account"].as_str(),
+                state["detail"].as_str(),
+            );
+            let key = format!("own:{id}");
+            nodes.insert(
+                key.clone(),
+                json!({"kind": "text", "text": line, "style": "caption"}),
+            );
+            children.push(key);
+        }
+    }
+    nodes.insert(
+        "top".into(),
+        json!({"kind": "stack", "axis": "column", "children": children}),
+    );
+    json!({"title": "Takes from you", "root": "top", "nodes": nodes})
+}
+
+/// The People contribution and each page a device opened: the admin's only.
+fn people_ui() -> (Vec<Value>, Vec<(String, Value)>) {
+    if !crate::admin::is_admin() {
+        return (Vec::new(), Vec::new());
+    }
+    let contribution = json!({"id": "given", "slot": "people", "label": "Takes from you",
+        "icon": {"symbol": "person"}, "inline": true, "order": -10,
+        "on": {"page": PEOPLE_PAGE.trim_end_matches('-')}});
+    let people: Vec<String> = opened().lock().unwrap().keys().cloned().collect();
+    let pages = people
+        .into_iter()
+        .map(|person| (format!("{PEOPLE_PAGE}{person}"), person_page(&person)))
+        .collect();
+    (vec![contribution], pages)
+}
+
+/// Builds the worker's own UI again and publishes what changed: whether
+/// anything did, for the `ui` event.
+pub fn republish() -> Result<bool> {
+    let (mut contributions, mut pages) = given_ui();
+    let (people, people_pages) = people_ui();
+    let on_demand = if people.is_empty() {
+        Value::Null
+    } else {
+        json!([PEOPLE_PAGE])
+    };
+    contributions.extend(people);
+    pages.extend(people_pages);
+    crate::plugin_ui::publish_worker(&Value::Array(contributions), &on_demand, &pages)
+}
+
+/// A device's call on one of the worker's own nodes: a People switch. The
+/// owner's alone; it starts the update and answers at once.
+pub fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Result<Value> {
+    ensure!(
+        caller["owner"] == true,
+        "Only you change what people take from you, from the apps or a terminal"
+    );
+    let person = page
+        .strip_prefix(PEOPLE_PAGE)
+        .context("ui_unknown: no such page")?;
+    match action {
+        "share" => {
+            let capability = args["capability"].as_str().context("Which capability")?;
+            let on = args["on"].as_bool().context("on is true or false")?;
+            crate::admin::share_capability(person, capability, on)?;
+            Ok(json!({}))
+        }
+        other => bail!("ui_unknown: no action {other}"),
+    }
+}
+
+/// Keeps the worker's own UI current: built again every couple of seconds,
+/// and a `ui` event only when it changed.
 pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("connections".into())
         .spawn(move || {
             loop {
-                let (contributions, pages) = given_ui();
-                match crate::plugin_ui::publish_worker(&contributions, &pages) {
+                match republish() {
                     Ok(true) => publish(&muxscope_protocol::Event::Ui {
                         plugin: crate::plugin_ui::WORKER.to_owned(),
                     }),
                     Ok(false) => {}
-                    Err(error) => eprintln!("The admin's connections: {error:#}"),
+                    Err(error) => eprintln!("The worker's own UI: {error:#}"),
                 }
                 std::thread::sleep(TICK);
             }
