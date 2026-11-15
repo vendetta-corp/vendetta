@@ -221,6 +221,71 @@ def main():
             assert message['text'] == 'Two things', message
             print('PASS page marks reach the chat as the owner\'s message; a mark off the page is refused')
 
+            def opened(page_name, request):
+                device.send({'type': 'ui_open', 'request': request, 'plugin': 'diff', 'page': page_name})
+                got = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == request, page_name)
+                assert not got.get('gone'), got
+                return got
+
+            # Branch vs base has the views' control, and says how far the base moved on.
+            views = next(n for n in nodes.values() if n['kind'] == 'segmented')
+            assert [o['label'] for o in views['options']] == ['Branch vs base', 'Commits', 'Uncommitted'], views
+            assert views['options'][0].get('selected') and views['options'][1]['on'] == {'page': f'commits-{change["id"]}'}, views
+            assert views['options'][1]['count'] == 3, views
+            # Commits, newest first; one opens its own diff, marks on it name that commit.
+            commits = opened(f'commits-{change["id"]}', 'commits')
+            rows = [commits['nodes'][k] for k in commits['nodes'][next(k for k, n in commits['nodes'].items()
+                                                                      if n['kind'] == 'list')]['children']]
+            assert [r['title'] for r in rows] == ['Five tries', 'Lock', 'Retry three times'], rows
+            first = rows[0]['on']['page']
+            assert first.startswith(f'commit-{change["id"]}-'), first
+            one = opened(first, 'commit')
+            hunks = [n for n in one['nodes'].values() if n['kind'] == 'diff_hunk']
+            assert len(hunks) == 1 and ['+', '    let tries = 5;'] in hunks[0]['lines'], hunks
+            assert ' commit ' in hunks[0]['mark']['item'], hunks[0]['mark']
+            print('PASS the Branch view has the views control; Commits lists them newest first; a commit opens its own diff')
+
+            # A lockfile starts collapsed with its hunks off the page; opening it patches in only its nodes.
+            lock_key = next(k for k, n in nodes.items() if n['kind'] == 'diff_file' and n['path'] == 'Cargo.lock')
+            assert nodes[lock_key].get('lazy') and nodes[lock_key]['children'] == [], nodes[lock_key]
+            device.send({'type': 'ui_action', 'request': 'load', 'plugin': 'diff', 'page': page_id, 'node': lock_key, 'item': 0})
+            done = device.until(lambda f: f['type'] == 'ui_action_result' and f['request'] == 'load', 'the load')
+            assert done['ok'], done
+            before = set(nodes)
+            follow(lambda n: n[lock_key]['children'], 'the lockfile\'s hunks')
+            # What arrived is the file's hunks, nothing else of the page.
+            added = set(nodes) - before
+            assert added and all(k.startswith('h:') for k in added), sorted(added)
+            assert set(nodes[lock_key]['children']) == added, nodes[lock_key]
+            print('PASS opening a lazy file patches in only its hunks')
+
+            # Uncommitted: staged, unstaged, and untracked, read when opened, marked like any page.
+            (project / 'app.rs').write_text('fn main() {\n    let tries = 5;\n    run(tries); // not yet\n}\n')
+            (project / 'notes.txt').write_text('an untracked note\n')
+            work = opened(f'work-{change["id"]}', 'work')
+            notice = next(n for n in work['nodes'].values() if n['kind'] == 'notice')
+            assert notice['kicker'] == 'Not committed yet', notice
+            tree = next(n for n in work['nodes'].values() if n['kind'] == 'file_tree')
+            assert {(e['path'], e['status']) for e in tree['entries']} == {('app.rs', 'unstaged'), ('notes.txt', 'untracked')}, tree
+            work_hunk = next(k for k, n in work['nodes'].items() if n['kind'] == 'diff_hunk'
+                             and ['+', '    run(tries); // not yet'] in n['lines'])
+            assert ' uncommitted ' in work['nodes'][work_hunk]['mark']['item'], work['nodes'][work_hunk]
+            line = work['nodes'][work_hunk]['lines'].index(['+', '    run(tries); // not yet'])
+            device.send({'type': 'send', 'client_id': 'work-mark', 'topic': chat, 'page_marks': [
+                {'number': 1, 'plugin': 'diff', 'page': f'work-{change["id"]}', 'node': work_hunk, 'line': line,
+                 'note': 'Commit this with a test'}]})
+            sent = device.until(lambda f: f.get('client_id') == 'work-mark' and f['type'] in ('sent', 'send_failed'), 'the work mark')
+            assert sent['type'] == 'sent', sent
+            # Closed and opened again, it reads the work tree again.
+            device.send({'type': 'ui_close', 'plugin': 'diff', 'page': f'work-{change["id"]}'})
+            (project / 'notes.txt').unlink()
+            time.sleep(3)
+            again = opened(f'work-{change["id"]}', 'work-again')
+            tree = next(n for n in again['nodes'].values() if n['kind'] == 'file_tree')
+            assert [e['path'] for e in tree['entries']] == ['app.rs'], tree
+            git(project, 'checkout', '--', 'app.rs')
+            print('PASS Uncommitted shows staged, unstaged, and untracked work, takes marks, and reads again when opened')
+
             git(project, 'checkout', '-q', 'main')
             git(project, 'merge', '-q', '--ff-only', 'retry')
             follow(lambda n: n.get('merged', {}).get('kicker') == 'Merged', 'the change merged')
