@@ -1622,18 +1622,7 @@ fn shared_command(command: Command) -> Result<()> {
         Command::Shared { name, json } => {
             let listing = client.call("share_items", serde_json::json!({}))?;
             let picker = match &name {
-                Some(name) => client.call("instances", serde_json::json!({}))?["instances"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|row| row["name"] == name.as_str())
-                    .and_then(|row| {
-                        row["providers"]
-                            .as_array()?
-                            .iter()
-                            .find(|provider| provider["id"] == crate::shared_tools::PROVIDER)
-                            .cloned()
-                    }),
+                Some(name) => Some(client.call("share_picker", serde_json::json!({"name": name}))?),
                 None => None,
             };
             if json {

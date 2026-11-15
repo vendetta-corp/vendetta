@@ -488,6 +488,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             }
             // This user's sessions kept in step with what the admin shares.
             crate::shared_reload::start(server.publisher());
+            // What the admin gives this person, on their Connections.
+            crate::connections::start(server.publisher());
             crate::capabilities::serve();
             Some(server)
         }

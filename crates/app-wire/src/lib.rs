@@ -1696,10 +1696,6 @@ pub struct Features {
     /// This device's person is the admin: it manages instances (People).
     #[serde(default)]
     pub admin: bool,
-    /// The providers layer's version (Settings → Connections, project
-    /// sources); absent from a server without it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub providers: Option<u32>,
     /// The project the Master runs in: the apps list it as no project, as the
     /// Master's own row stands for it. Absent without a Master.
     #[serde(default, skip_serializing_if = "Option::is_none")]

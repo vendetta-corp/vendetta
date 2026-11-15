@@ -37,7 +37,7 @@ const TOPICS: [Topic; 7] = [
     Topic::Prompts,
     Topic::Shares,
     Topic::People,
-    Topic::Providers,
+    Topic::Ui,
 ];
 
 /// How long a write to, or a connect to, another person's worker may wait:

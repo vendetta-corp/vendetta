@@ -568,8 +568,8 @@ impl Plugin {
         let mut changed = false;
         for (id, repo, branch) in due {
             let Ok(found) = self.client.call_timeout(
-                "provider_call",
-                json!({"provider": "github", "action": "pulls", "args": {"repo": repo, "branch": branch}}),
+                "plugin_call",
+                json!({"plugin": "github", "action": "pulls", "args": {"repo": repo, "branch": branch}}),
                 Duration::from_secs(15),
             ) else {
                 continue;

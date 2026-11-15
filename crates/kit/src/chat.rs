@@ -34,8 +34,6 @@ pub struct Features {
     pub voice_max_seconds: Option<u32>,
     pub web_push_key: Option<String>,
     pub admin: bool,
-    /// The providers layer's version; 0 when the server has none.
-    pub providers_version: u32,
     /// The project the Master runs in, which the lists show as no project.
     pub master_project: Option<String>,
 }
@@ -51,7 +49,6 @@ impl Features {
         }
         self.web_push_key = features.web_push_key;
         self.admin = features.admin;
-        self.providers_version = features.providers.unwrap_or(0);
         self.master_project = features.master_project;
     }
 }
@@ -483,7 +480,7 @@ impl Chat {
                 }
                 vec![]
             }
-            "tasks" | "jobs" | "shares" | "people" | "claude_login" | "machines" | "providers" => {
+            "tasks" | "jobs" | "shares" | "people" | "claude_login" | "machines" => {
                 // Pushed whole, so a replayed one only repeats what is held.
                 if self.newer(frame) { pass } else { vec![] }
             }
@@ -503,7 +500,6 @@ impl Chat {
             | "shares_result"
             | "jobs_result"
             | "claude_login_result"
-            | "providers_result"
             | "media_result"
             | "push_registered"
             | "web_push_registered"
@@ -1235,12 +1231,11 @@ impl Chat {
     // MARK: Saving
 
     /// Everything but the messages, as saved: live state (tool calls, pending
-    /// reloads, admin, providers) is never saved.
+    /// reloads, admin) is never saved.
     pub fn save_meta(&self) -> String {
         let mut state = self.state.clone();
         state.format = FORMAT;
         state.features.admin = false;
-        state.features.providers_version = 0;
         for topic in state.topics.values_mut() {
             topic.tools.clear();
             topic.reload_pending = false;

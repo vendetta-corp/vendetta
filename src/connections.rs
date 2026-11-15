@@ -1,34 +1,29 @@
-//! Providers (docs/protocol.md, "Providers"): what a person can connect or is
-//! given, declared by plugins (`set_providers`) and by the worker itself for
-//! what the admin shares, and carried to the apps as data. A call from a
-//! device or the CLI (`provider_call`) goes to the plugin that owns the
-//! provider: the worker announces it by number (`provider_call` event), the
-//! plugin reads it (`provider_take`) and answers (`provider_reply`). The
-//! worker also does the git plumbing for providers that serve a git host:
-//! their folders, the includes, and each machine's mounted folder.
+//! Providers (docs/protocol.md, "Providers"): what plugins declare for the
+//! worker (`set_providers`: a git host they serve, the settings people's
+//! copies of them take), the git plumbing for those git hosts, and what the
+//! admin gives a person, published as the worker's own `connections`
+//! contributions. What the apps show of a provider is the plugin's UI
+//! (docs/dev/plugin-ui.md, `connections`); the CLI drives it through `ui_call`.
 
-use crate::plugin_calls::Calls;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, mpsc::Receiver},
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
-/// The layer's version, which `providers` and the apps' features carry.
-pub const VERSION: u32 = 1;
 /// The icons every app draws; any other is drawn as `box`.
-pub const SYMBOLS: [&str; 9] = [
-    "code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "box",
+pub const SYMBOLS: [&str; 10] = [
+    "code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box",
 ];
 const MAX_PER_PLUGIN: usize = 8;
 const MAX_IMAGE: usize = 22 * 1024;
-const MAX_OFFER: usize = 2048;
-/// How long a call waits for its plugin.
-pub const LIST_TIME: Duration = Duration::from_secs(30);
-pub const CALL_TIME: Duration = Duration::from_secs(10);
+/// How long the CLI waits for a call.
+const CALL_TIME: Duration = Duration::from_secs(35);
+/// How often the worker's own connections are built again.
+const TICK: Duration = Duration::from_secs(2);
 /// Where a machine sees its providers' folders.
 pub const MOUNT: &str = "/run/muxscope-providers";
 const GITCONFIG: &str = "gitconfig";
@@ -67,15 +62,6 @@ pub fn valid_id(id: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn valid_url(url: &str) -> bool {
-    let loopback = ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
-        .iter()
-        .any(|prefix| url.starts_with(prefix));
-    url.len() <= 2048
-        && (url.starts_with("https://") || loopback)
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
-}
-
 fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 253
@@ -87,95 +73,32 @@ fn valid_host(host: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-.".contains(&byte))
 }
 
-/// A provider as declared, checked and rebuilt with only its known fields;
-/// offers keep theirs, as an app that knows a kind may need them.
-pub fn validate(provider: &Value, origin: &str) -> Result<Value> {
+/// A provider as declared: its `id` and `offers` (`git_host {hosts}` only),
+/// rebuilt with those alone.
+pub fn validate(provider: &Value) -> Result<Value> {
     let id = provider["id"].as_str().unwrap_or_default();
     ensure!(valid_id(id), "provider id: a lowercase name of up to 32");
-    let mut out = Map::new();
-    out.insert("id".into(), json!(id));
-    out.insert("name".into(), json!(text(provider, "name", 40, true)?));
-    if let Some(description) = text(provider, "description", 120, false)? {
-        out.insert("description".into(), json!(description));
-    }
-    let icon = &provider["icon"];
-    let icon = if let Some(symbol) = icon["symbol"].as_str() {
-        json!({"symbol": if SYMBOLS.contains(&symbol) { symbol } else { "box" }})
-    } else if let Some(image) = icon["image"].as_str() {
-        ensure!(
-            image.len() <= MAX_IMAGE
-                && (image.starts_with("data:image/png;base64,")
-                    || image.starts_with("data:image/svg+xml;base64,")),
-            "provider icon: a PNG or SVG data URL of at most 16 KiB"
-        );
-        json!({"image": image})
-    } else {
-        json!({"symbol": "box"})
-    };
-    out.insert("icon".into(), icon);
-    out.insert("origin".into(), json!(origin));
-    let state = &provider["state"];
-    let mut checked = Map::new();
-    checked.insert("status".into(), json!(word(state, "status")?));
-    if let Some(account) = text(state, "account", 64, false)? {
-        checked.insert("account".into(), json!(account));
-    }
-    if let Some(detail) = text(state, "detail", 120, false)? {
-        checked.insert("detail".into(), json!(detail));
-    }
-    if let Some(flow) = state.get("flow").filter(|flow| !flow.is_null()) {
-        let mut out_flow = Map::new();
-        out_flow.insert("kind".into(), json!(word(flow, "kind")?));
-        for (field, max) in [("code", 64), ("label", 80), ("placeholder", 80)] {
-            if let Some(value) = text(flow, field, max, false)? {
-                out_flow.insert(field.into(), json!(value));
-            }
-        }
-        for field in ["url", "help_url"] {
-            if let Some(url) = flow.get(field).and_then(Value::as_str) {
-                ensure!(valid_url(url), "provider flow {field}: an https:// address");
-                out_flow.insert(field.into(), json!(url));
-            }
-        }
-        if let Some(expires) = flow.get("expires_ms").and_then(Value::as_u64) {
-            out_flow.insert("expires_ms".into(), json!(expires));
-        }
-        checked.insert("flow".into(), Value::Object(out_flow));
-    }
-    out.insert("state".into(), Value::Object(checked));
-    let actions = provider["actions"].as_array().cloned().unwrap_or_default();
-    ensure!(actions.len() <= 8, "provider actions: at most 8");
-    let actions = actions
-        .iter()
-        .map(|action| word(&json!({"action": action}), "action"))
-        .collect::<Result<Vec<_>>>()?;
-    out.insert("actions".into(), json!(actions));
     let offers = provider["offers"].as_array().cloned().unwrap_or_default();
     ensure!(offers.len() <= 8, "provider offers: at most 8");
+    let mut checked = Vec::new();
     for offer in &offers {
-        word(offer, "kind")?;
         ensure!(
-            offer.to_string().len() <= MAX_OFFER,
-            "provider offer: at most 2 KiB"
+            offer["kind"] == "git_host",
+            "provider offers: only git_host is declared to the worker"
         );
-        if let Some(label) = offer.get("label") {
-            text(&json!({"label": label}), "label", 60, true)?;
-        }
-        if offer["kind"] == "git_host" {
-            let hosts = offer["hosts"]
-                .as_array()
-                .context("git_host offers name hosts")?;
-            ensure!(
-                (1..=8).contains(&hosts.len())
-                    && hosts
-                        .iter()
-                        .all(|host| host.as_str().is_some_and(valid_host)),
-                "git_host hosts: 1 to 8 lowercase host names"
-            );
-        }
+        let hosts = offer["hosts"]
+            .as_array()
+            .context("git_host offers name hosts")?;
+        ensure!(
+            (1..=8).contains(&hosts.len())
+                && hosts
+                    .iter()
+                    .all(|host| host.as_str().is_some_and(valid_host)),
+            "git_host hosts: 1 to 8 lowercase host names"
+        );
+        checked.push(json!({"kind": "git_host", "hosts": hosts}));
     }
-    out.insert("offers".into(), json!(offers));
-    Ok(Value::Object(out))
+    Ok(json!({"id": id, "offers": checked}))
 }
 
 struct Registry {
@@ -183,7 +106,6 @@ struct Registry {
     plugins: BTreeMap<u64, (String, Vec<Value>)>,
     /// Each plugin connection's settings people's copies of it take, by name.
     inherits: BTreeMap<u64, (String, Map<String, Value>)>,
-    calls: Calls,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -192,7 +114,6 @@ fn registry() -> &'static Mutex<Registry> {
         Mutex::new(Registry {
             plugins: BTreeMap::new(),
             inherits: BTreeMap::new(),
-            calls: Calls::new("provider"),
         })
     })
 }
@@ -252,10 +173,7 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
     for provider in listed {
         inherited.extend(inherit(provider)?);
     }
-    let providers = listed
-        .iter()
-        .map(|provider| validate(provider, "own"))
-        .collect::<Result<Vec<_>>>()?;
+    let providers = listed.iter().map(validate).collect::<Result<Vec<_>>>()?;
     ensure!(
         providers.len() <= MAX_PER_PLUGIN,
         "A plugin declares at most {MAX_PER_PLUGIN} providers"
@@ -268,7 +186,6 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
     sorted.sort_unstable();
     sorted.dedup();
     ensure!(sorted.len() == ids.len(), "Provider ids repeat");
-    let own: Vec<String> = worker_ids();
     let mut registry = registry().lock().unwrap();
     for (other, (_, theirs)) in &registry.plugins {
         if *other == connection {
@@ -281,12 +198,6 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
                 "provider_taken: another plugin declares {id}"
             );
         }
-    }
-    for id in &ids {
-        ensure!(
-            !own.iter().any(|own| own == id),
-            "provider_taken: {id} is the worker's own"
-        );
     }
     if inherited.is_empty() {
         registry.inherits.remove(&connection);
@@ -305,33 +216,11 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
     Ok(())
 }
 
-/// A plugin's connection ended: its providers go, and its calls fail.
+/// A plugin's connection ended: its providers go.
 pub fn forget(connection: u64) -> bool {
     let mut registry = registry().lock().unwrap();
-    registry
-        .calls
-        .forget(connection, "provider_gone: its plugin stopped");
     registry.inherits.remove(&connection);
     registry.plugins.remove(&connection).is_some()
-}
-
-/// Every provider: the worker's own first, then the plugins', by id.
-pub fn list() -> Value {
-    let mut providers = worker_providers();
-    // What the admin picked for this person: each shared skill and server.
-    if let Some(shared) = crate::shared_reload::provider(&admin_name()) {
-        providers.push(shared);
-    }
-    let mut theirs: Vec<Value> = registry()
-        .lock()
-        .unwrap()
-        .plugins
-        .values()
-        .flat_map(|(_, providers)| providers.iter().cloned())
-        .collect();
-    theirs.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    providers.extend(theirs);
-    json!({"version": VERSION, "providers": providers})
 }
 
 /// The plugins' providers that serve a git host, by id.
@@ -354,73 +243,6 @@ pub fn git_hosts() -> Vec<(String, Vec<String>)> {
             (!hosts.is_empty()).then_some((id, hosts))
         })
         .collect()
-}
-
-/// The connection that owns `provider`, if a plugin declares it.
-fn owner(registry: &Registry, provider: &str) -> Option<u64> {
-    registry
-        .plugins
-        .iter()
-        .find(|(_, (_, providers))| providers.iter().any(|p| p["id"] == provider))
-        .map(|(connection, _)| *connection)
-}
-
-/// Starts a call to a plugin's provider: its number, for the event, and where
-/// its answer comes. One call at a time per provider and action.
-pub fn begin(
-    provider: &str,
-    action: &str,
-    args: Value,
-) -> Result<(u64, Receiver<Result<Value, String>>)> {
-    ensure!(valid_id(provider), "No such provider");
-    word(&json!({"action": action}), "action")?;
-    ensure!(
-        args.is_null() || args.is_object(),
-        "provider_call args are an object"
-    );
-    ensure!(
-        args.to_string().len() <= 16 * 1024,
-        "provider_call args: at most 16 KiB"
-    );
-    let mut registry = registry().lock().unwrap();
-    let owner = owner(&registry, provider).with_context(|| {
-        if worker_ids().iter().any(|id| id == provider) {
-            format!("provider_unsupported: {provider} has no {action}")
-        } else {
-            format!("provider_unknown: no provider {provider}")
-        }
-    })?;
-    let args = if args.is_null() { json!({}) } else { args };
-    registry.calls.begin(
-        owner,
-        format!("{provider}\n{action}"),
-        json!({"provider": provider, "action": action, "args": args}),
-        &format!("{provider} is already doing {action}"),
-    )
-}
-
-/// The owning plugin reads a call announced to it.
-pub fn take(connection: u64, call: u64) -> Result<Value> {
-    registry().lock().unwrap().calls.take(connection, call)
-}
-
-/// The owning plugin answers a call it read.
-pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Result<()> {
-    registry()
-        .lock()
-        .unwrap()
-        .calls
-        .reply(connection, call, result)
-}
-
-/// Waits for a call's answer within `time`; past it the call is abandoned.
-pub fn wait(call: u64, answer: &Receiver<Result<Value, String>>, time: Duration) -> Result<Value> {
-    crate::plugin_calls::wait(
-        answer,
-        time,
-        || registry().lock().unwrap().calls.abandon(call),
-        "provider_timeout: the provider did not answer in time; nothing was resent",
-    )
 }
 
 /// This user's machines, by name, with their folders.
@@ -548,20 +370,7 @@ pub fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
     }
 }
 
-// The worker's own providers: what the admin gives this person.
-
-/// The ids of the worker's own providers, which no plugin may take.
-fn worker_ids() -> Vec<String> {
-    [
-        "claude-login",
-        "git-proxy",
-        "services",
-        crate::shared_tools::PROVIDER,
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect()
-}
+// What the admin gives this person, as the worker's own connections.
 
 /// The admin's name as this person sees it.
 fn admin_name() -> String {
@@ -577,23 +386,14 @@ fn admin_name() -> String {
         .unwrap_or_else(|| "the admin".into())
 }
 
-/// What the admin gives this person, as providers they see and cannot change:
-/// none on the admin's own worker.
-fn worker_providers() -> Vec<Value> {
+/// What the admin gives this person, as `provider` nodes they see and
+/// cannot change, by id: none on the admin's own worker.
+fn given() -> Vec<(String, Value)> {
     let state = muxscope_protocol::state_directory();
     let Some(modes) = crate::instances::setup::shared(&state) else {
         return Vec::new();
     };
-    let admin = crate::peers::peers()
-        .and_then(|peers| {
-            peers
-                .directory()
-                .people
-                .into_iter()
-                .find(|person| person.admin)
-                .map(|person| person.display_name)
-        })
-        .unwrap_or_else(|| "the admin".into());
+    let admin = admin_name();
     let given =
         |mode: crate::instances::registry::Mode| mode == crate::instances::registry::Mode::Proxy;
     let state_of = |on: bool, available: Option<bool>| -> Value {
@@ -608,27 +408,94 @@ fn worker_providers() -> Vec<Value> {
     let services_available = given(modes.services)
         .then(crate::shared_services::admin_shares_any)
         .flatten();
-    let git_hosts = git_proxy_hosts(&state);
-    let mut git = json!({"id": "git-proxy", "name": "Git", "description": "Git through the admin's login for their git hosts",
-        "icon": {"symbol": "git"}, "origin": "admin",
-        "state": state_of(given(modes.git), Some(!git_hosts.is_empty())), "actions": [], "offers": []});
-    if given(modes.git) && !git_hosts.is_empty() {
-        git["offers"] = json!([{"kind": "git_host", "hosts": git_hosts}]);
+    let git_hosts = git_proxy_hosts();
+    let node = |name: &str, description: &str, symbol: &str, state: Value| {
+        json!({"kind": "provider", "name": name, "description": description,
+            "icon": {"symbol": symbol}, "origin": "admin", "state": state, "actions": []})
+    };
+    let mut nodes = vec![
+        (
+            "claude-login".to_owned(),
+            node(
+                "Claude",
+                "Claude Code with the admin's login",
+                "sparkles",
+                state_of(given(modes.claude), None),
+            ),
+        ),
+        (
+            "git-proxy".to_owned(),
+            node(
+                "Git",
+                "Git through the admin's login for their git hosts",
+                "git",
+                state_of(given(modes.git), Some(!git_hosts.is_empty())),
+            ),
+        ),
+        (
+            "services".to_owned(),
+            node(
+                "Services",
+                "The admin's shared services, such as transcription and reading aloud",
+                "server",
+                state_of(given(modes.services), services_available),
+            ),
+        ),
+    ];
+    // What the admin picked for this person: each shared skill and server.
+    if let Some(shared) = crate::shared_reload::provider(&admin) {
+        let mut shared_node = node(
+            shared["name"].as_str().unwrap_or_default(),
+            shared["description"].as_str().unwrap_or_default(),
+            "box",
+            shared["state"].clone(),
+        );
+        shared_node["items"] = shared["items"].clone();
+        nodes.push((crate::shared_tools::PROVIDER.to_owned(), shared_node));
     }
-    vec![
-        json!({"id": "claude-login", "name": "Claude", "description": "Claude Code with the admin's login",
-            "icon": {"symbol": "sparkles"}, "origin": "admin",
-            "state": state_of(given(modes.claude), None), "actions": [], "offers": []}),
-        git,
-        json!({"id": "services", "name": "Services", "description": "The admin's shared services, such as transcription and reading aloud",
-            "icon": {"symbol": "server"}, "origin": "admin",
-            "state": state_of(given(modes.services), services_available), "actions": [], "offers": []}),
-    ]
+    nodes
+}
+
+/// The worker's `connections` contributions and their pages, one each.
+fn given_ui() -> (Value, Vec<(String, Value)>) {
+    let mut contributions = Vec::new();
+    let mut pages = Vec::new();
+    for (order, (id, node)) in given().into_iter().enumerate() {
+        contributions.push(json!({
+            "id": id, "slot": "connections", "label": node["name"],
+            "icon": node["icon"], "order": 100 + order, "on": {"page": id},
+        }));
+        pages.push((
+            id,
+            json!({"title": node["name"], "root": "provider", "nodes": {"provider": node}}),
+        ));
+    }
+    (Value::Array(contributions), pages)
+}
+
+/// Keeps the worker's own connections current: built again every couple of
+/// seconds, and a `ui` event only when they changed.
+pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
+    let _ = std::thread::Builder::new()
+        .name("connections".into())
+        .spawn(move || {
+            loop {
+                let (contributions, pages) = given_ui();
+                match crate::plugin_ui::publish_worker(&contributions, &pages) {
+                    Ok(true) => publish(&muxscope_protocol::Event::Ui {
+                        plugin: crate::plugin_ui::WORKER.to_owned(),
+                    }),
+                    Ok(false) => {}
+                    Err(error) => eprintln!("The admin's connections: {error:#}"),
+                }
+                std::thread::sleep(TICK);
+            }
+        });
 }
 
 /// The hosts the admin's git proxy serves this person, from the gitconfig it
 /// keeps in their machines' folders.
-fn git_proxy_hosts(_state: &Path) -> Vec<String> {
+fn git_proxy_hosts() -> Vec<String> {
     let Some(person) = crate::person::current() else {
         return Vec::new();
     };
@@ -646,126 +513,78 @@ fn git_proxy_hosts(_state: &Path) -> Vec<String> {
         .collect()
 }
 
-/// A person's own providers as the admin may see them: names, icons, and
-/// state only, never a flow, an offer, or an action.
+/// A person's own connections as the admin may see them: each plugin's
+/// `provider` node's name, icon, and state only, never a flow or an action.
 pub fn summaries() -> Vec<Value> {
-    registry()
-        .lock()
-        .unwrap()
-        .plugins
-        .values()
-        .flat_map(|(_, providers)| providers.iter())
-        .map(|provider| {
-            json!({
-                "id": provider["id"], "name": provider["name"], "icon": provider["icon"],
-                "origin": "own",
-                "state": {"status": provider["state"]["status"], "account": provider["state"]["account"]},
-                "actions": [], "offers": [],
-            })
+    crate::plugin_ui::connected_providers()
+        .into_iter()
+        .filter_map(|(id, node)| {
+            checked_summary(&json!({
+                "id": id, "name": node["name"], "icon": node["icon"],
+                "state": {"status": node["state"]["status"], "account": node["state"]["account"]},
+            }))
         })
         .collect()
 }
 
-/// A summary from another person's worker, checked as untrusted input.
+/// A summary from another person's worker, checked as untrusted input:
+/// `{id, name, icon, origin: "own", state: {status, account?}, actions: [],
+/// offers: []}`.
 pub fn checked_summary(value: &Value) -> Option<Value> {
-    let mut summary = validate(value, "own").ok()?;
-    summary["actions"] = json!([]);
-    summary["offers"] = json!([]);
-    if let Some(state) = summary["state"].as_object_mut() {
-        state.remove("flow");
-        state.remove("detail");
+    let id = value["id"].as_str().filter(|id| valid_id(id))?;
+    let name = text(value, "name", 40, true).ok()??;
+    let icon = &value["icon"];
+    let icon = if let Some(symbol) = icon["symbol"].as_str() {
+        json!({"symbol": if SYMBOLS.contains(&symbol) { symbol } else { "box" }})
+    } else if let Some(image) = icon["image"].as_str() {
+        (image.len() <= MAX_IMAGE
+            && (image.starts_with("data:image/png;base64,")
+                || image.starts_with("data:image/svg+xml;base64,")))
+        .then(|| json!({"image": image}))?
+    } else {
+        json!({"symbol": "box"})
+    };
+    let mut state = Map::new();
+    state.insert(
+        "status".into(),
+        json!(word(&value["state"], "status").ok()?),
+    );
+    if let Some(account) = text(&value["state"], "account", 64, false).ok()? {
+        state.insert("account".into(), json!(account));
     }
-    Some(summary)
+    Some(
+        json!({"id": id, "name": name, "icon": icon, "origin": "own",
+        "state": state, "actions": [], "offers": []}),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn github() -> Value {
-        json!({"id": "github", "name": "GitHub", "icon": {"symbol": "code"},
-            "state": {"status": "connecting", "flow": {"kind": "device_code", "code": "ABCD-1234",
-                "url": "https://github.com/login/device", "expires_ms": 5, "extra": "dropped"}},
-            "actions": ["cancel"],
-            "offers": [{"kind": "project_source", "label": "Copy from GitHub"},
-                       {"kind": "git_host", "hosts": ["github.com"]},
-                       {"kind": "someday", "whatever": [1, 2]}],
-            "secret": "never kept"})
-    }
-
     #[test]
-    fn providers_are_checked_and_rebuilt_with_known_fields_only() {
-        let checked = validate(&github(), "own").unwrap();
-        assert_eq!(checked["origin"], "own");
-        assert!(checked.get("secret").is_none());
-        assert!(checked["state"]["flow"].get("extra").is_none());
-        assert_eq!(checked["state"]["flow"]["code"], "ABCD-1234");
-        // An offer kind nobody knows yet is kept, as an app may know it.
-        assert_eq!(checked["offers"][2]["whatever"], json!([1, 2]));
-        let mut unknown_icon = github();
-        unknown_icon["icon"] = json!({"symbol": "rocket"});
+    fn declarations_keep_git_hosts_and_settings_only() {
+        let declared = json!({"id": "github", "name": "GitHub", "secret": "never kept",
+            "offers": [{"kind": "git_host", "hosts": ["github.com"], "extra": 1}],
+            "inherit": {"host": "github.com"}});
         assert_eq!(
-            validate(&unknown_icon, "own").unwrap()["icon"],
-            json!({"symbol": "box"})
+            validate(&declared).unwrap(),
+            json!({"id": "github", "offers": [{"kind": "git_host", "hosts": ["github.com"]}]})
         );
-        for (field, bad) in [
-            ("id", json!("GitHub")),
-            ("name", json!("x".repeat(41))),
-            ("icon", json!({"image": "data:text/html;base64,AAAA"})),
-            ("state", json!({"status": "Connected!"})),
-            (
-                "state",
-                json!({"status": "connecting", "flow": {"kind": "open_url", "url": "javascript:alert(1)"}}),
-            ),
-            (
-                "offers",
-                json!([{"kind": "git_host", "hosts": ["Not A Host"]}]),
-            ),
-            ("actions", json!(["connect", "Disconnect"])),
+        for bad in [
+            json!({"id": "GitHub"}),
+            json!({"id": "github", "offers": [{"kind": "project_source"}]}),
+            json!({"id": "github", "offers": [{"kind": "git_host", "hosts": ["Not A Host"]}]}),
         ] {
-            let mut provider = github();
-            provider[field] = bad;
-            assert!(validate(&provider, "own").is_err(), "{field}");
+            assert!(validate(&bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn calls_go_to_their_owner_once_and_end_with_it() {
         let (owner, other) = (9001, 9002);
-        set(owner, "github", &json!([github()])).unwrap();
-        let taken = set(other, "other", &json!([github()])).unwrap_err();
+        set(owner, "github", &json!([declared])).unwrap();
+        let taken = set(other, "other", &json!([{"id": "github"}])).unwrap_err();
         assert!(taken.to_string().contains("provider_taken"), "{taken}");
-        let (call, answer) = begin("github", "list", json!({"query": "x"})).unwrap();
-        let busy = begin("github", "list", json!({})).unwrap_err();
-        assert!(busy.to_string().contains("provider_busy"), "{busy}");
-        assert!(take(other, call).is_err(), "another plugin read the call");
-        let read = take(owner, call).unwrap();
-        assert_eq!(
-            (read["action"].as_str(), read["args"]["query"].as_str()),
-            (Some("list"), Some("x"))
-        );
-        assert!(take(owner, call).is_err(), "read twice");
-        reply(owner, call, Ok(json!({"items": []}))).unwrap();
-        assert_eq!(
-            wait(call, &answer, CALL_TIME).unwrap(),
-            json!({"items": []})
-        );
-        // Unanswered: a timeout, and the call is gone, never resent.
-        let (call, answer) = begin("github", "connect", Value::Null).unwrap();
-        let late = wait(call, &answer, Duration::from_millis(10)).unwrap_err();
-        assert!(late.to_string().contains("provider_timeout"), "{late}");
-        assert!(take(owner, call).is_err());
-        // Its plugin ends: its calls fail and its providers go.
-        let (_, answer) = begin("github", "disconnect", Value::Null).unwrap();
+        assert!(git_hosts().iter().any(|(id, _)| id == "github"));
+        assert_eq!(inherits()["plugins"]["github"]["host"], json!("github.com"));
         assert!(forget(owner));
-        assert!(
-            answer
-                .recv()
-                .unwrap()
-                .unwrap_err()
-                .contains("provider_gone")
-        );
-        assert!(begin("github", "connect", Value::Null).is_err());
         assert!(git_hosts().iter().all(|(id, _)| id != "github"));
     }
 
@@ -776,13 +595,34 @@ mod tests {
             text.contains("[include]\n\tpath = \"/run/muxscope-providers/github/gitconfig\"\n")
         );
         assert!(text.contains("/run/muxscope-providers/gitlab/gitconfig"));
-        let summary = checked_summary(&validate(&github(), "own").unwrap()).unwrap();
-        assert!(summary["state"].get("flow").is_none() && summary["offers"] == json!([]));
+    }
+
+    #[test]
+    fn summaries_keep_name_icon_and_state_only() {
+        let summary = checked_summary(&json!({"id": "github", "name": "GitHub",
+            "icon": {"symbol": "rocket"},
+            "state": {"status": "connecting", "account": "octo",
+                "flow": {"kind": "device_code", "code": "ABCD"}, "detail": "x"},
+            "actions": [{"id": "cancel"}]}))
+        .unwrap();
+        assert_eq!(
+            summary,
+            json!({"id": "github", "name": "GitHub", "icon": {"symbol": "box"}, "origin": "own",
+                "state": {"status": "connecting", "account": "octo"}, "actions": [], "offers": []})
+        );
+        for bad in [
+            json!({"id": "GitHub", "name": "x", "state": {"status": "ok"}}),
+            json!({"id": "x", "name": "x", "state": {"status": "Connected!"}}),
+            json!({"id": "x", "name": "x", "icon": {"image": "data:text/html;base64,AA"},
+                "state": {"status": "ok"}}),
+        ] {
+            assert!(checked_summary(&bad).is_none(), "{bad}");
+        }
     }
 }
 
 /// `muxscope providers`: what this person can connect or is given, and
-/// connecting, from a terminal or an agent alike.
+/// connecting, from a terminal or an agent alike, through the plugins' UI.
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Every provider and its state.
@@ -817,32 +657,100 @@ fn worker() -> Result<muxscope_protocol::Client> {
         .context("The worker is not running: muxscope notify start")
 }
 
-fn call(client: &muxscope_protocol::Client, id: &str, action: &str, args: Value) -> Result<Value> {
-    client.call_timeout(
-        "provider_call",
-        json!({"provider": id, "action": action, "args": args}),
-        LIST_TIME + Duration::from_secs(5),
-    )
+/// A `connections` contribution's provider node, where it lives.
+struct Found {
+    id: String,
+    plugin: String,
+    page: String,
+    node: String,
+    provider: Value,
 }
 
-fn find(client: &muxscope_protocol::Client, id: &str) -> Result<Value> {
-    let listed = client.call("providers", json!({}))?;
-    listed["providers"]
+fn contributions(client: &muxscope_protocol::Client, slot: &str) -> Result<Vec<Value>> {
+    Ok(client.call("ui_contributions", json!({}))?["contributions"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|provider| provider["id"] == id)
+        .filter(|contribution| contribution["slot"] == slot)
         .cloned()
+        .collect())
+}
+
+/// Every provider node of the `connections` slot, by contribution.
+fn providers(client: &muxscope_protocol::Client) -> Result<Vec<Found>> {
+    let mut found = Vec::new();
+    for contribution in contributions(client, "connections")? {
+        let (Some(id), Some(plugin), Some(page)) = (
+            contribution["id"].as_str(),
+            contribution["plugin"].as_str(),
+            contribution["on"]["page"].as_str(),
+        ) else {
+            continue;
+        };
+        let Ok(read) = client.call("ui_page", json!({"plugin": plugin, "page": page})) else {
+            continue;
+        };
+        let nodes = read["nodes"].as_object().cloned().unwrap_or_default();
+        let root = read["root"].as_str().unwrap_or_default();
+        let key = if nodes
+            .get(root)
+            .is_some_and(|node| node["kind"] == "provider")
+        {
+            Some(root.to_owned())
+        } else {
+            nodes
+                .iter()
+                .find(|(_, node)| node["kind"] == "provider")
+                .map(|(key, _)| key.clone())
+        };
+        if let Some(key) = key {
+            found.push(Found {
+                id: id.to_owned(),
+                plugin: plugin.to_owned(),
+                page: page.to_owned(),
+                provider: nodes[&key].clone(),
+                node: key,
+            });
+        }
+    }
+    Ok(found)
+}
+
+fn find(client: &muxscope_protocol::Client, id: &str) -> Result<Found> {
+    providers(client)?
+        .into_iter()
+        .find(|found| found.id == id)
         .with_context(|| format!("No provider {id}: muxscope providers lists them"))
 }
 
+/// Runs one of a provider node's actions by its id.
+fn call(
+    client: &muxscope_protocol::Client,
+    id: &str,
+    action: &str,
+    context: Value,
+) -> Result<Value> {
+    let found = find(client, id)?;
+    let item = found.provider["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .position(|candidate| candidate["id"] == action)
+        .with_context(|| format!("{id} offers no {action} now"))?;
+    client.call_timeout(
+        "ui_call",
+        json!({"plugin": found.plugin, "page": found.page, "node": found.node,
+            "item": item, "context": context}),
+        CALL_TIME,
+    )
+}
+
 /// One line for a provider: name, id, status, and what it says.
-pub fn describe(provider: &Value) -> String {
+pub fn describe(id: &str, provider: &Value) -> String {
     let state = &provider["state"];
     let mut line = format!(
-        "{} ({})  {}",
+        "{} ({id})  {}",
         provider["name"].as_str().unwrap_or_default(),
-        provider["id"].as_str().unwrap_or_default(),
         state["status"]
             .as_str()
             .unwrap_or_default()
@@ -858,7 +766,7 @@ pub fn describe(provider: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
+        .filter_map(|action| action["id"].as_str())
         .collect();
     if !actions.is_empty() {
         line.push_str(&format!("  [{}]", actions.join(", ")));
@@ -870,37 +778,62 @@ pub fn command(command: Command) -> Result<()> {
     let client = worker()?;
     match command {
         Command::List { json } => {
-            let listed = client.call("providers", json!({}))?;
+            let providers = providers(&client)?;
             if json {
+                let listed: Vec<Value> = providers
+                    .iter()
+                    .map(|found| {
+                        json!({"id": found.id, "plugin": found.plugin, "provider": found.provider})
+                    })
+                    .collect();
                 println!("{}", serde_json::to_string_pretty(&listed)?);
                 return Ok(());
             }
-            let providers = listed["providers"].as_array().cloned().unwrap_or_default();
             if providers.is_empty() {
                 println!("No providers: a plugin such as [plugins.github] declares one.");
             }
-            for provider in providers {
-                println!("{}", describe(&provider));
+            for found in providers {
+                println!("{}", describe(&found.id, &found.provider));
             }
             Ok(())
         }
         Command::Connect { id, no_wait } => connect(&client, &id, no_wait),
         Command::Disconnect { id } => {
             call(&client, &id, "disconnect", json!({}))?;
-            println!("{}", describe(&find(&client, &id)?));
+            println!("{}", describe(&id, &find(&client, &id)?.provider));
             Ok(())
         }
         Command::Cancel { id } => {
             call(&client, &id, "cancel", json!({}))?;
-            println!("{}", describe(&find(&client, &id)?));
+            println!("{}", describe(&id, &find(&client, &id)?.provider));
             Ok(())
         }
         Command::Items { id, query, json } => {
-            let items = call(
-                &client,
-                &id,
-                "list",
-                json!({"offer": "project_source", "query": query}),
+            // The source of that id, else the one its connection's plugin offers.
+            let sources = contributions(&client, "new_project")?;
+            let plugin = providers(&client)?
+                .into_iter()
+                .find(|found| found.id == id)
+                .map(|found| found.plugin);
+            let source = sources
+                .iter()
+                .find(|source| source["id"] == id.as_str())
+                .or_else(|| {
+                    sources.iter().find(|source| {
+                        plugin
+                            .as_deref()
+                            .is_some_and(|plugin| source["plugin"] == plugin)
+                    })
+                })
+                .with_context(|| format!("{id} offers no project source now"))?;
+            let mut context = json!({});
+            if let Some(query) = query {
+                context["query"] = json!(query);
+            }
+            let items = client.call_timeout(
+                "ui_call",
+                json!({"plugin": source["plugin"], "node": source["id"], "context": context}),
+                CALL_TIME,
             )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&items)?);
@@ -928,16 +861,16 @@ fn connect(client: &muxscope_protocol::Client, id: &str, no_wait: bool) -> Resul
     let started = std::time::Instant::now();
     let mut shown = false;
     loop {
-        let provider = find(client, id)?;
+        let provider = find(client, id)?.provider;
         let state = &provider["state"];
         match state["status"].as_str() {
             Some("connected") => {
-                println!("{}", describe(&provider));
+                println!("{}", describe(id, &provider));
                 return Ok(());
             }
             Some("connecting") => {}
             _ if shown || started.elapsed() > Duration::from_secs(10) => {
-                bail!("Not connected: {}", describe(&provider));
+                bail!("Not connected: {}", describe(id, &provider));
             }
             _ => {}
         }
