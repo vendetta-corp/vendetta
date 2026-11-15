@@ -188,7 +188,7 @@ export function peekOf(e: J): J[] {
 }
 
 /** Projects with live agents, as the worker gives them their first colours. */
-const liveProjects = () => [...new Set(historyEntries().filter((e) => !e.exited).map((e) => e.project))];
+const liveProjects = () => [...new Set(historyEntries().filter((e) => e.state !== "exited").map((e) => e.project))];
 
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 export function overview(): J {

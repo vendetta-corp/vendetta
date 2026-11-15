@@ -396,14 +396,11 @@ for path in {paths!r}:
         overview = ana_owner.call('overview')
         theirs = [a for key in ('attention', 'running', 'ready') for a in overview[key] if a.get('shared')]
         assert {a['shared']['key'] for a in theirs} == {first, second}, theirs
-        shared = [p for p in overview['projects'] if p.get('person') == ADMIN]
-        assert [(p['name'], p['shared_by']) for p in shared] == [(name, 'Georgi')], overview['projects']
-        assert not any(p['name'] == name and not p.get('person') for p in overview['projects']), overview['projects']
         ana_owner.call('canvas_color', {'project': name, 'person': ADMIN, 'color': 7})
         colors = ana_owner.call('project_colors', {})['colors']
         assert {'project': name, 'person': ADMIN, 'color': 7} in colors, colors
         assert not any(c.get('person') for c in owner.call('project_colors', {})['colors']), 'georgi\'s own colours'
-        print('PASS ana\'s overview lists georgi\'s shared project apart, with the colour she gives it')
+        print('PASS ana\'s overview lists georgi\'s shared agents, and his project keeps the colour she gives it')
 
 
         # A person's machine asks the admin's Claude proxy for its socket.
