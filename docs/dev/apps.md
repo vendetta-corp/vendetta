@@ -68,7 +68,8 @@ Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `we
 each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknown` target and
 `wasm-bindgen` at the version `crates/kit/Cargo.toml` pins (binaryen's `wasm-opt` shrinks it
 when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server against the mock
-endpoint with system Chrome.
+endpoint with system Chrome. `E2E_THROTTLE=6` slows each page's CPU six times, as a loaded
+machine does, to bring out timing flakes.
 iOS changes run `ios/scripts/kit-test.sh` on Linux, which builds the kit's Linux library and runs
 MuxscopeKit's `swift test` with the swift.org toolchain in `~/.local/share/swift-toolchains`
 (or `IOS_SWIFT`, or `swift` on `PATH`); on a Mac, `ios/scripts/kit.sh apple` first. CI runs the app's tests and builds an unsigned IPA.

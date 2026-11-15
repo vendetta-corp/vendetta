@@ -1,34 +1,7 @@
 // The web client against the mock endpoint: wp-chat's parity items (Share, Resend, and the home's).
 import { type Page, expect, test } from "@playwright/test";
+import { MOCK, open, sentFrames } from "./helpers";
 
-const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
-
-/** Opens the app on fresh fixtures. */
-async function open(page: Page, route = "#/", prefs: Record<string, string> = {}) {
-  await fetch(`${MOCK}/reset`);
-  await page.goto("/");
-  await page.evaluate((prefs) => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`muxscope.${k}`, v);
-  }, prefs);
-  await page.goto("/" + route);
-  await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
-}
-
-function sentFrames(page: Page, types: string[]) {
-  const frames: Record<string, unknown>[] = [];
-  page.on("websocket", (ws) =>
-    ws.on("framesent", ({ payload }) => {
-      try {
-        const frame = JSON.parse(String(payload));
-        if (types.includes(frame.type)) frames.push(frame);
-      } catch {}
-    }),
-  );
-  return frames;
-}
 
 /** A stand-in system share sheet that records what it was given. */
 async function shareSheet(page: Page) {
@@ -85,7 +58,8 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
-  await expect(mine.locator(".receipt")).toHaveText("Read");
+  // The mock reads it 1.3 s after it arrives; the page's own work on a busy machine comes on top.
+  await expect(mine.locator(".receipt")).toHaveText("Read", { timeout: 15_000 });
   const menu = async () => {
     await mine.hover();
     await mine.getByRole("button", { name: "More actions" }).click();
@@ -324,7 +298,8 @@ test("a message's menu stays open and with its message while the agent replies",
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
-  await expect(mine.locator(".receipt")).toHaveText("Waiting");
+  // Muxscope has it: waiting for 0.9 s, then read, which a slow page may go straight to.
+  await expect(mine.locator(".receipt")).toHaveText(/Waiting|Read/);
   await mine.click({ button: "right" });
   const menu = page.locator(".menu-layer");
   await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();

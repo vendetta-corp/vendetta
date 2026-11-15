@@ -42,10 +42,18 @@ test("refreshes a chat to bring back a reply it missed", async ({ page }) => {
   await open(page, "#/topic/t4");
   await fetch(`${MOCK}/missed?topic=t4&text=${encodeURIComponent("The reply that got lost")}`);
   await expect(page.getByText("The reply that got lost")).toHaveCount(0);
+  // The pill says how it went for 1.4 s: note every word it shows, so a slow check misses none.
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { pill: string[] }).pill = []);
+    new MutationObserver(() => {
+      const text = document.querySelector(".pull-up--pill")?.textContent;
+      if (text && seen.at(-1) !== text) seen.push(text);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
   await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Refresh" }).click();
   await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toBeVisible();
-  await expect(page.locator(".pull-up--pill")).toHaveText("Up to date");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { pill: string[] }).pill)).toContain("Up to date");
 });
 
 test("takes long frames deflated and shows what they carry", async ({ page }) => {

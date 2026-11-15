@@ -6,6 +6,8 @@ export const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 879
 /** Opens the app on fresh fixtures; `delays` holds the mock's replies to those requests, as "<type>.<action>" or "launch". */
 export async function open(page: Page, route = "#/", prefs: Record<string, string> = {}, delays: Record<string, number> = {}) {
   await fetch(`${MOCK}/reset`);
+  // E2E_THROTTLE=6 slows the page's CPU that many times, as a busy machine does: how load flakes show up.
+  if (process.env.E2E_THROTTLE) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.E2E_THROTTLE) });
   for (const [request, ms] of Object.entries(delays)) await fetch(`${MOCK}/delay?request=${request}&ms=${ms}`);
   await page.goto("/");
   await page.evaluate((prefs) => {
