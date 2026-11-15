@@ -381,6 +381,12 @@ paths = ["ios/App/Sources/Views/Composer.swift", "ios/App/Sources/Model/UITestSc
 needs = "isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
 note = "Each case is its own isim process under MemoryMax=8G."
 
+[[test]]
+run = "ios/scripts/isim-diff.sh --build"
+paths = ["ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/MarkedReply.swift", "ios/App/Sources/Model/MockDiff.swift", "ios/App/Sources/Model/PluginUIModel.swift", "ios/Packages/MuxscopeKit/Sources/MuxscopeKit/DiffUI.swift", "ios/scripts/isim-diff.sh"]
+needs = "isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
+note = "Each case is its own isim process under MemoryMax=8G."
+
 # Claude (integrations/claude/AGENTS.md)
 
 [[test]]

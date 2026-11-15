@@ -137,6 +137,11 @@ struct PluginPageScreen: View {
             }
             .onAppear { model.openUiPage(plugin, page) }
             .onDisappear { model.closeUiPage(plugin, page) }
+            // The same screen showing another of the plugin's pages, as a view of a change does.
+            .onChange(of: page) { old, new in
+                model.closeUiPage(plugin, old)
+                model.openUiPage(plugin, new)
+            }
             .accessibilityIdentifier("plugin-page-\(plugin)-\(page)")
     }
 
@@ -155,17 +160,9 @@ struct PluginPageScreen: View {
                     if data.first("lanes") != nil {
                         // Lanes fill the screen and scroll on their own.
                         UiNodeView(key: data.root, scope: scope)
-                    } else if UiDocumentKind.applies(data) {
-                        // Code changes: a document that draws only what nears the screen.
-                        UiDocumentView(scope: scope, split: width >= 700)
                     } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 0) {
-                                // A phone's bar has no room for the header's subtitle and buttons: they lead the page.
-                                if !wide, let header = data.first("header")?.node { PhoneHeader(data: data, header: header, plugin: plugin, page: page) }
-                                UiNodeView(key: data.root, scope: scope).padding(.bottom, 24)
-                            }
-                        }
+                        // Any other page is a document that draws only what nears the screen, such as a diff.
+                        UiDocumentView(scope: scope, split: width >= 700).id(page)
                     }
                 }
             }
@@ -200,7 +197,7 @@ struct PluginPageScreen: View {
 
 /// A phone's lane-less page leads with its header's subtitle and the buttons
 /// meant for a phone (Reload, say), as the bar has room for neither.
-private struct PhoneHeader: View {
+struct PhoneHeader: View {
     var data: UiPage
     var header: JSON
     var plugin: String
@@ -892,12 +889,15 @@ struct UiRow: View {
                 .contentShape(Rectangle())
             } else {
                 VStack(alignment: .leading, spacing: 2) {
+                    // On a phone, a row with many parts gives its title the line and its parts the next.
+                    let below = !scope.wide && spans.count > 2
                     HStack(alignment: .firstTextBaseline) {
                         Text(node["title"].string ?? "").font(Quiet.Fonts.rowSecondary.weight(.medium)).foregroundStyle(tone ?? Quiet.ink)
-                            .lineLimit(1)
+                            .lineLimit(below ? 2 : 1)
                         Spacer(minLength: 8)
-                        UiSpans(spans: spans, now: scope.now, strip: false)
+                        if !below { UiSpans(spans: spans, now: scope.now, strip: false) }
                     }
+                    if below { UiSpans(spans: spans, now: scope.now, strip: false) }
                     if let project = node["project"]["name"].string {
                         ProjectMark(project: project).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                     }

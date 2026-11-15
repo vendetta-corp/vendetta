@@ -35,6 +35,10 @@ struct UITestScenario {
             factory: MockServer(), keychain: MemoryCredentialStore(credentials),
             persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
+        // Each launch starts with no page marks drafted, as kept drafts outlive the mock's data.
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("ui-marks:") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         // The scenarios show Advanced, all of it, unless `-UITestSimple 1` (MUX_SIMPLE=1) tests Simple.
         model.simple = MockSharing.option("-UITestSimple", "MUX_SIMPLE") == "1"
         // `MUX_DRAFT=TEXT` starts the running chat with TEXT typed, for isim, whose keyboard covers the composer.
