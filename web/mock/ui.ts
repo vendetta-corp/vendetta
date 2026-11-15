@@ -1,12 +1,15 @@
-// Plugin UI (docs/dev/plugin-ui.md): the mock's two plugins. `dashboard` builds the
+// Plugin UI (docs/dev/plugin-ui.md): the mock's plugins. `dashboard` builds the
 // Overview page from the mock world's overview, as plugins/dashboard does, and its
-// `nav` contribution; `notes` adds "Add note" to chats' menus. Open pages get
-// patches, diffed by node key, whenever the world changes.
+// `nav` contribution; `notes` adds "Add note" to chats' menus; the providers'
+// plugins (mock/providers.ts) publish Connections, New project's sources, and
+// People's pickers. Open pages get patches, diffed by node key, whenever the
+// world changes. An action runs the `on` the plugin published for the node, its
+// `item`, and its `choice`, as the worker looks it up.
 
 import { type J, sockets } from "./base";
 import { emitted, out } from "./engine";
 import { overview } from "./agents";
-import { topics } from "./world";
+import { connections, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
@@ -191,6 +194,7 @@ export function contributions(): J[] {
     ...(uiWorld.dashboard ? [{ plugin: "dashboard", id: "overview", slot: "nav", label: "Overview", icon: { symbol: "grid" }, home: true, modes: ["advanced"], order: 0, badge: o.attention.length, on: { page: "overview" } }] : []),
     { plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } },
     ...diffContributions(),
+    ...connections.contributions(),
   ];
 }
 
@@ -203,6 +207,7 @@ let lastContributions = "";
 function build(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
   if (plugin === "diff") return diffPage(page);
+  if (connections.owns(plugin)) return connections.page(plugin, page);
   return plugin === "dashboard" && page === "overview" && uiWorld.dashboard ? dashboardPage(overview()) : undefined;
 }
 
@@ -256,6 +261,14 @@ export function worldChanged() {
 }
 emitted.add(worldChanged);
 diffHooks.changed = worldChanged;
+connections.hooks.changed = worldChanged;
+
+/** The `on` a `ui_action` runs: the node's (a page's) or the contribution's, its `actions[item]`, then its `ask.choices[choice]`. */
+function publishedOn(frame: J): J | undefined {
+  const found = frame.page ? held.get(`${frame.plugin}/${frame.page}`)?.nodes[frame.node] : contributions().find((c) => c.plugin === frame.plugin && c.id === frame.node);
+  const picked = typeof frame.item === "number" ? found?.actions?.[frame.item] : found;
+  return typeof frame.choice === "number" ? picked?.ask?.choices?.[frame.choice]?.on : picked?.on;
+}
 
 /** Sent right after a snapshot or welcome. */
 export function sendUi(ws: any) {
@@ -277,9 +290,16 @@ export function handleUi(ws: any, frame: J): boolean {
       openOn(ws).delete(`${frame.plugin}/${frame.page}`);
       return true;
     case "ui_action": {
-      uiActions.push({ plugin: frame.plugin, page: frame.page, node: frame.node, context: frame.context });
+      uiActions.push({ plugin: frame.plugin, page: frame.page, node: frame.node, ...(frame.item !== undefined ? { item: frame.item } : {}), ...(frame.choice !== undefined ? { choice: frame.choice } : {}), context: frame.context });
       if (frame.plugin === "diff") {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...diffAction(frame) }));
+        return true;
+      }
+      if (connections.owns(frame.plugin)) {
+        const on = publishedOn(frame);
+        const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
+        if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
+        void Promise.resolve(connections.act(frame.plugin, frame.page, on.action, on.args ?? {}, frame.context ?? {})).then((body) => setTimeout(() => reply(body), 100));
         return true;
       }
       const known = frame.plugin === "notes" && frame.node === "note";

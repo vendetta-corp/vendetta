@@ -684,15 +684,15 @@ export const INITIAL_PROJECT_FILES: J[] = [
 ];
 export const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
 
-export const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true, providers: 1 };
+export const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true };
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 export const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, container projects, jobs, and the Claude login (mock/sharing.ts). */
 export const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, machines });
-/** Made-up providers for Settings → Connections and New project (mock/providers.ts). */
-export const connections = createProviders({ emit, out });
+/** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
+export const connections = createProviders({ tools: sharing.tools });
 sharing.install();
 
 // MARK: The demo world

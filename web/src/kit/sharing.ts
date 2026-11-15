@@ -3,7 +3,7 @@
 // rather than guessed (docs/app-protocol.md, People through Claude login).
 import * as kit from "./rust";
 import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
-import { parseProvider, parseProviderList } from "./providers";
+import { parseProviderList } from "./providers";
 import type * as Wire from "./wire";
 
 export type PeerState = Wire.PeerState;
@@ -188,12 +188,7 @@ export function parseInstances(value: unknown): Instance[] {
   });
 }
 
-/** `instances`' `machines_shared`: what the admin picks for their own container projects (`name: "_machines"`). */
-export function parseMachinesShared(value: unknown): Wire.InstancesResult["machines_shared"] {
-  return parseProvider(obj(value).machines_shared);
-}
-
-/** The name `people` share and reload take for the admin's own container projects. */
+/** The name `people` pages take for the admin's own container projects. */
 export const OWN_MACHINES = "_machines";
 
 /** An instance's tailnet address from the Tailscale plugin, when it runs. */

@@ -1,10 +1,9 @@
-// People, shares, jobs, instances, container projects, providers, and the Claude login.
+// People, shares, jobs, instances, container projects, and the Claude login.
 
 import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
-import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseClaudeLogin, parseContainerProjects, parseInstances, parseMachinesShared, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
-import { parseProviders } from "../../kit/providers";
+import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { AppStore, RequestOutcome } from "../store";
 
 export class SharingSlice {
@@ -87,7 +86,6 @@ export class SharingSlice {
     const outcome = await this.call("people", "instances", undefined, 30);
     if (outcome.kind === "done") {
       this.instances = parseInstances(outcome.value);
-      this.machinesShared = parseMachinesShared(outcome.value);
       this.instancesError = undefined;
     } else {
       this.instancesError = outcome.message;
@@ -115,48 +113,6 @@ export class SharingSlice {
   launchPlace(this: AppStore, project: string): LaunchPlace {
     const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
     return launchPlace(this.state.admin, container);
-  }
-
-  // MARK: Providers
-
-  /** What this person can connect or is given; `providers` events keep it current after. */
-  async refreshProviders(this: AppStore): Promise<void> {
-    this.providersAsked = true;
-    const before = this.state.providers;
-    this.providersError = undefined;
-    this.changed();
-    const outcome = await this.call("providers", "list", undefined, 20);
-    if (outcome.kind !== "done") {
-      if (!this.state.providers) this.providersError = outcome.message;
-      this.changed();
-      return;
-    }
-    // An event since it was asked for is newer than this reply.
-    if (this.state.providers !== before) return;
-    const parsed = parseProviders(outcome.value);
-    if (!parsed) {
-      if (!this.state.providers) this.providersError = "Muxscope sent a list this app cannot read.";
-      this.changed();
-      return;
-    }
-    this.state = chat.withLists(this.state, { providers: parsed.providers });
-    this.changed();
-  }
-
-  /**
-   * One provider call, never resent. The caller shows a refusal where it was
-   * asked; the provider's new state arrives as a `providers` event.
-   */
-  async providerCall(this: AppStore, provider: string, action: string, args?: Record<string, unknown>): Promise<RequestOutcome> {
-    const busy = `${provider}:${action}`;
-    this.providerBusy = new Set(this.providerBusy).add(busy);
-    this.changed();
-    const outcome = await this.call("providers", "call", { provider, action, ...(args ? { args } : {}) }, action === "list" ? 35 : 15);
-    const left = new Set(this.providerBusy);
-    left.delete(busy);
-    this.providerBusy = left;
-    this.changed();
-    return outcome;
   }
 
   async refreshClaudeLogin(this: AppStore): Promise<void> {

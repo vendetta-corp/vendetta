@@ -6,7 +6,6 @@ import * as kit from "./rust";
 import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
 import type { Launch } from "./support";
 import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares } from "./sharing";
-import { type Provider, parseProviders } from "./providers";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { foldText } from "./rust";
@@ -43,12 +42,8 @@ export interface ChatState {
   shares?: Shares;
   /** Slow jobs (people and container projects), as the newest `jobs` event said. */
   jobs?: Job[];
-  /** The providers layer's version (`features.providers`); without it the provider screens hide. */
-  providersVersion?: number;
   /** The project the Master runs in: the lists show it as no project, as the Master's own row stands for it. */
   masterProject?: string;
-  /** What this person can connect or is given, as the newest `providers` event or list said. */
-  providers?: Provider[];
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -86,7 +81,6 @@ interface Scalars {
   voiceMaxSeconds?: number;
   webPushKey?: string;
   admin: boolean;
-  providersVersion: number;
   masterProject?: string | null;
 }
 
@@ -130,7 +124,6 @@ function project(state: ChatState, report: Report): ChatState {
     voiceMaxSeconds: s.voiceMaxSeconds ?? undefined,
     webPushKey: s.webPushKey ?? undefined,
     admin: s.admin,
-    providersVersion: s.providersVersion > 0 ? s.providersVersion : undefined,
     masterProject: s.masterProject ?? undefined,
   };
   const same =
@@ -365,10 +358,6 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
       return [{ ...state, shares: parseShares(f) }, []];
     case "jobs":
       return [{ ...state, jobs: parseJobs(f) }, []];
-    case "providers": {
-      const providers = parseProviders(f);
-      return [providers ? { ...state, providers: providers.providers } : state, []];
-    }
     case "claude_login":
       return [state, [{ type: "claudeLogin" }]];
     case "machines":
@@ -407,8 +396,8 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
   return [state, [{ type: "result", result }]];
 }
 
-/** The state with the lists the app reads itself (people, shares, jobs, providers) changed. */
-export function withLists(state: ChatState, lists: Partial<Pick<ChatState, "people" | "shares" | "jobs" | "providers">>): ChatState {
+/** The state with the lists the app reads itself (people, shares, jobs) changed. */
+export function withLists(state: ChatState, lists: Partial<Pick<ChatState, "people" | "shares" | "jobs">>): ChatState {
   return own(engineOf(state), { ...state, ...lists });
 }
 

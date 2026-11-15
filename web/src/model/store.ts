@@ -41,7 +41,6 @@ import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "
 import { type KeptVoice, boundKept } from "../kit/voice";
 import { repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
-import { type Provider } from "../kit/providers";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
@@ -63,7 +62,7 @@ export type Route =
   | { kind: "settings"; section?: "connections" | "claude-login" | "shortcuts" }
   | { kind: "people" }
   | { kind: "sharing" }
-  | { kind: "items"; provider: string; owner: string };
+  | { kind: "items"; plugin: string; page: string };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
 export function applyAccent(choice: string, custom: string) {
@@ -92,7 +91,7 @@ export function routePath(route: Route): string {
     case "settings":
       return route.section ?? "settings";
     case "items":
-      return `items/${encodeURIComponent(route.provider)}${route.owner ? `/${encodeURIComponent(route.owner)}` : ""}`;
+      return `items/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     default:
@@ -148,8 +147,8 @@ export function parseRoute(hash: string): Route {
     case "shortcuts":
       return { kind: "settings", section: head };
     case "items":
-      // A provider's rows: one's own (from Connections), or a person's or the admin's machines' (from People).
-      return rest[0] ? { kind: "items", provider: decodeURIComponent(rest[0]), owner: rest[1] ? decodeURIComponent(rest[1]) : "" } : { kind: "settings", section: "connections" };
+      // A connection's rows, from its page on Connections: `items/<plugin>/<page>`.
+      return rest[0] && rest[1] ? { kind: "items", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "settings", section: "connections" };
     case "schedule":
       return tail ? { kind: "schedule", id: tail } : { kind: "schedules" };
     default:
@@ -425,8 +424,6 @@ export class AppStore {
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Every person's instance, as the admin's People screen last read them. */
   instances?: Instance[];
-  /** What the admin picks for their own container projects, with `instances`. */
-  machinesShared?: Provider;
   instancesError?: string;
   /** Container projects by person (`""` for this one's own), as last listed. */
   containers: Readonly<Record<string, ContainerProject[]>> = {};
@@ -436,12 +433,8 @@ export class AppStore {
   claudeLoginError?: string;
   /** Sharing and people requests waiting on Muxscope, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
-  /** Provider calls waiting on Muxscope, as `provider:action`. */
-  providerBusy: ReadonlySet<string> = new Set();
-  /** This connection asked for the providers list since the layer was offered. */
-  providersAsked = false;
-  /** Why the providers could not be read, while none are known. */
-  providersError: string | undefined;
+  /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
+  uiBusy: ReadonlySet<string> = new Set();
 
   /** The plugin UI's contributions, as the newest `ui` frame listed them; `uiContributions()` gives them while the layer is offered. */
   uiSlots: UiContribution[] = [];
@@ -884,8 +877,6 @@ export class AppStore {
       if (this.launchOptions) void this.refreshLaunchOptions();
       void this.refreshPeople();
       void this.refreshShares();
-      this.providersAsked = false;
-      if (this.state.providersVersion) void this.refreshProviders();
       void this.refreshJobs();
       // Home lists every container project, those without agents too.
       void this.refreshContainers();
@@ -994,8 +985,6 @@ export class AppStore {
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
     this.rememberVoiceLimit();
-    // The layer may be offered only once the worker answered: its list is read then.
-    if (this.state.providersVersion && !this.providersAsked && this.link.kind === "online") void this.refreshProviders();
     for (const effect of effects) {
       switch (effect.type) {
         case "resynced":
