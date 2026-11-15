@@ -1,4 +1,4 @@
-// The `provider` element (docs/dev/plans/plugin-providers.md): a connection as
+// The `provider` element (docs/dev/plugin-ui-providers.md): a connection as
 // Settings → Connections draws it, from its node alone: icon, name, status
 // line, Connect or Disconnect (asked first), and while connecting its flow
 // with Cancel. Its rows open on their own screen. Each action is the node's

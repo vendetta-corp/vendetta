@@ -54,7 +54,7 @@ const ACTIONS: [&str; 7] = [
 ];
 
 /// The actions the apps know, in the order given, each once.
-pub fn known_actions<'a>(actions: &[&'a str]) -> Vec<&'a str> {
+fn known_actions<'a>(actions: &[&'a str]) -> Vec<&'a str> {
     let mut seen: Vec<&str> = Vec::new();
     for action in actions {
         if ACTIONS.contains(action) && !seen.contains(action) {
@@ -179,20 +179,6 @@ pub fn expiry(expires_ms: Option<i64>, now_ms: f64) -> Option<String> {
     })
 }
 
-/// What a connected provider offers New project: its `project_source`
-/// offer's label, else the provider's name.
-pub fn project_source<'a>(
-    status: &str,
-    name: &'a str,
-    offers: &[(&str, Option<&'a str>)],
-) -> Option<&'a str> {
-    if status != "connected" {
-        return None;
-    }
-    let (_, label) = offers.iter().find(|(kind, _)| *kind == "project_source")?;
-    Some(label.filter(|l| !l.is_empty()).unwrap_or(name))
-}
-
 /// One row of a provider (a skill or MCP server), as its screen reads it.
 pub struct EntryIn<'a> {
     pub title: &'a str,
@@ -228,23 +214,6 @@ pub fn entry_detail<'a>(status: &str, detail: Option<&'a str>) -> Option<&'a str
     detail
 }
 
-/// A row's switch, from `share` (off) or `unshare` (on); on while it is shared
-/// with everyone. None: no switch.
-pub fn entry_switch(actions: &[&str], everyone: bool) -> Option<bool> {
-    if everyone || actions.contains(&"unshare") {
-        return Some(true);
-    }
-    actions.contains(&"share").then_some(false)
-}
-
-/// "Share with everyone", from `share_all` (off) or `unshare_all` (on); none without either.
-pub fn entry_everyone(actions: &[&str]) -> Option<bool> {
-    if actions.contains(&"unshare_all") {
-        return Some(true);
-    }
-    actions.contains(&"share_all").then_some(false)
-}
-
 /// The rows matching `query` (title, subtitle, or detail, ignoring case and
 /// diacritics), grouped by subtitle in the order the groups first appear:
 /// (group title, row indexes).
@@ -268,33 +237,4 @@ pub fn entry_groups(rows: &[EntryIn], query: &str) -> Vec<(Option<String>, Vec<u
         }
     }
     groups
-}
-
-/// `reload`'s answer in words, from its sessions' states: "2 reloaded · 1 reloads when idle".
-pub fn reload_summary(states: &[&str]) -> String {
-    let mut counts: Vec<(&str, usize)> = Vec::new();
-    for state in states {
-        match counts.iter_mut().find(|(s, _)| s == state) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((state, 1)),
-        }
-    }
-    if counts.is_empty() {
-        return "No running conversations to reload".to_owned();
-    }
-    counts
-        .iter()
-        .map(|(state, count)| match *state {
-            "reloaded" => format!("{count} reloaded"),
-            "pending" => format!(
-                "{count} {} when idle",
-                if *count == 1 { "reloads" } else { "reload" }
-            ),
-            "by_hand" => format!("{count} started by hand, told to restart"),
-            "uncertain" => format!("{count} uncertain"),
-            "failed" => format!("{count} failed"),
-            other => format!("{count} {}", other.replace('_', " ")),
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
 }

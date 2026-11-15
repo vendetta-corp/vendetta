@@ -435,7 +435,7 @@ for path in {paths!r}:
             as_admin('provider_summaries')), 'ana\'s provider summaries', timeout=30)
         assert summary == [{'id': 'acme', 'name': 'Acme Code', 'icon': {'symbol': 'code'}, 'origin': 'own',
                             'state': {'status': 'connected', 'account': 'ana-acme'},
-                            'actions': [], 'offers': []}], summary
+                            'actions': []}], summary
         admin_link.close()
         as_carol, carol_link = raw(links / 'ana' / 'carol.sock', 'carol')
         refused = as_carol('provider_summaries')

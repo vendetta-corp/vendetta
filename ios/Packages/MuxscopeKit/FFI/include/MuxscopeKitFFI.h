@@ -766,11 +766,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_provider_buttons(RustBuffer origin, RustB
 RustBuffer uniffi_muxscope_kit_fn_func_provider_entry_detail(RustBuffer status, RustBuffer detail, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_EVERYONE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_EVERYONE
-RustBuffer uniffi_muxscope_kit_fn_func_provider_entry_everyone(RustBuffer actions, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_GROUPS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_GROUPS
 RustBuffer uniffi_muxscope_kit_fn_func_provider_entry_groups(RustBuffer titles, RustBuffer subtitles, RustBuffer details, RustBuffer query, RustCallStatus *_Nonnull out_status
@@ -779,11 +774,6 @@ RustBuffer uniffi_muxscope_kit_fn_func_provider_entry_groups(RustBuffer titles, 
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_STATUS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_STATUS
 RustBuffer uniffi_muxscope_kit_fn_func_provider_entry_status(RustBuffer status, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_SWITCH
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_ENTRY_SWITCH
-RustBuffer uniffi_muxscope_kit_fn_func_provider_entry_switch(RustBuffer actions, int8_t everyone, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_EXPIRY
@@ -796,24 +786,9 @@ RustBuffer uniffi_muxscope_kit_fn_func_provider_expiry(RustBuffer expires_ms, do
 RustBuffer uniffi_muxscope_kit_fn_func_provider_flow(RustBuffer flow, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_KNOWN_ACTIONS
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_KNOWN_ACTIONS
-RustBuffer uniffi_muxscope_kit_fn_func_provider_known_actions(RustBuffer actions, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_PERSON_LINE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_PERSON_LINE
 RustBuffer uniffi_muxscope_kit_fn_func_provider_person_line(RustBuffer name, RustBuffer status, RustBuffer account, RustBuffer detail, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_PROJECT_SOURCE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_PROJECT_SOURCE
-RustBuffer uniffi_muxscope_kit_fn_func_provider_project_source(RustBuffer status, RustBuffer name, RustBuffer kinds, RustBuffer labels, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_RELOAD_SUMMARY
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_RELOAD_SUMMARY
-RustBuffer uniffi_muxscope_kit_fn_func_provider_reload_summary(RustBuffer states, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_FN_FUNC_PROVIDER_STATUS_LINE
@@ -1925,12 +1900,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_provider_entry_detail(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_EVERYONE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_EVERYONE
-uint16_t uniffi_muxscope_kit_checksum_func_provider_entry_everyone(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_GROUPS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_GROUPS
 uint16_t uniffi_muxscope_kit_checksum_func_provider_entry_groups(void
@@ -1940,12 +1909,6 @@ uint16_t uniffi_muxscope_kit_checksum_func_provider_entry_groups(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_STATUS
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_STATUS
 uint16_t uniffi_muxscope_kit_checksum_func_provider_entry_status(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_SWITCH
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_ENTRY_SWITCH
-uint16_t uniffi_muxscope_kit_checksum_func_provider_entry_switch(void
     
 );
 #endif
@@ -1961,27 +1924,9 @@ uint16_t uniffi_muxscope_kit_checksum_func_provider_flow(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_KNOWN_ACTIONS
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_KNOWN_ACTIONS
-uint16_t uniffi_muxscope_kit_checksum_func_provider_known_actions(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_PERSON_LINE
 #define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_PERSON_LINE
 uint16_t uniffi_muxscope_kit_checksum_func_provider_person_line(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_PROJECT_SOURCE
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_PROJECT_SOURCE
-uint16_t uniffi_muxscope_kit_checksum_func_provider_project_source(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_RELOAD_SUMMARY
-#define UNIFFI_FFIDEF_UNIFFI_MUXSCOPE_KIT_CHECKSUM_FUNC_PROVIDER_RELOAD_SUMMARY
-uint16_t uniffi_muxscope_kit_checksum_func_provider_reload_summary(void
     
 );
 #endif

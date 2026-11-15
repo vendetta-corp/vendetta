@@ -1057,52 +1057,9 @@ public struct WireProviderState: Codable, Equatable, Sendable {
 	}
 }
 
-/// What a provider serves: `project_source` (New project lists its items,
-/// `label`), `git_host` (`hosts`), or a kind a newer client knows.
-public struct WireProviderOffer: Codable, Equatable, Sendable {
-	public let kind: String
-	public let label: String?
-	public let hosts: [String]?
-
-	public init(kind: String, label: String?, hosts: [String]?) {
-		self.kind = kind
-		self.label = label
-		self.hosts = hosts
-	}
-}
-
-/// One row beneath a provider: grouped by `subtitle`, with a switch from
-/// `share`/`unshare` and "Share with everyone" from `share_all`/`unshare_all`
-/// (locked on while `everyone`). Clients skip actions they do not know and
-/// show an unknown `status` as its `detail`. With `reload`, turning it on asks
-/// whether to reload the person's running conversations now.
-public struct WireProviderEntry: Codable, Equatable, Sendable {
-	public let id: String
-	public let title: String
-	public let subtitle: String?
-	/// `shared`, `off`, `unavailable`, `own` (theirs wins), or one a newer client knows.
-	public let status: String
-	public let detail: String?
-	public let everyone: Bool?
-	public let reload: Bool?
-	public let actions: [String]
-
-	public init(id: String, title: String, subtitle: String?, status: String, detail: String?, everyone: Bool?, reload: Bool?, actions: [String]) {
-		self.id = id
-		self.title = title
-		self.subtitle = subtitle
-		self.status = status
-		self.detail = detail
-		self.everyone = everyone
-		self.reload = reload
-		self.actions = actions
-	}
-}
-
-/// Something a person can connect or is given (docs/app-protocol.md,
-/// "Providers"), rendered from this data alone. Clients skip offer kinds,
-/// actions, and flow kinds they do not know, and show an unknown status as
-/// its `detail`.
+/// What a person is given by the admin, or connected, as People shows it
+/// (docs/app-protocol.md, "People"). Clients skip actions they do not know,
+/// and show an unknown status as its `detail`.
 public struct WireProvider: Codable, Equatable, Sendable {
 	public let id: String
 	public let name: String
@@ -1111,16 +1068,12 @@ public struct WireProvider: Codable, Equatable, Sendable {
 	/// `own`: this person connects it; `admin`: the admin gives it.
 	public let origin: String
 	public let state: WireProviderState
-	/// What a device may do now: `connect`, `disconnect`, `cancel`, `submit`,
-	/// `share`, `unshare`, or ones a newer client knows.
+	/// What a device may do now: `share`, `unshare`, or ones a newer client knows.
 	public let actions: [String]
-	public let offers: [WireProviderOffer]
-	/// Rows beneath it, such as each skill and MCP server the admin may share.
-	public let items: [WireProviderEntry]?
 	/// Turning it off (`unshare`) asks first, with this sentence.
 	public let confirm_off: String?
 
-	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], offers: [WireProviderOffer], items: [WireProviderEntry]?, confirm_off: String?) {
+	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], confirm_off: String?) {
 		self.id = id
 		self.name = name
 		self.description = description
@@ -1128,8 +1081,6 @@ public struct WireProvider: Codable, Equatable, Sendable {
 		self.origin = origin
 		self.state = state
 		self.actions = actions
-		self.offers = offers
-		self.items = items
 		self.confirm_off = confirm_off
 	}
 }
@@ -1173,30 +1124,16 @@ public struct WireInstance: Codable, Equatable, Sendable {
 	}
 }
 
-/// The People `instances` answer: each person's instance, and the picker of
-/// what the admin shares with their own container projects (`name: "_machines"`).
+/// The People `instances` answer: each person's instance.
 public struct WireInstancesResult: Codable, Equatable, Sendable {
 	public let instances: [WireInstance]
-	public let machines_shared: WireProvider?
 
-	public init(instances: [WireInstance], machines_shared: WireProvider?) {
+	public init(instances: [WireInstance]) {
 		self.instances = instances
-		self.machines_shared = machines_shared
 	}
 }
 
-/// `providers` → `list`, and the `providers` event.
-public struct WireProviders: Codable, Equatable, Sendable {
-	public let version: UInt32
-	public let providers: [WireProvider]
-
-	public init(version: UInt32, providers: [WireProvider]) {
-		self.version = version
-		self.providers = providers
-	}
-}
-
-/// One item of a project source, from `call` with action `list`.
+/// One item of a `new_project` source, from its `ui_action` reply.
 public struct WireProviderItem: Codable, Equatable, Sendable {
 	public let id: String
 	public let title: String
@@ -1683,9 +1620,6 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let web_push_key: String?
 	/// This device's person is the admin: it manages instances (People).
 	public let admin: Bool?
-	/// The providers layer's version (Settings → Connections, project
-	/// sources); absent from a server without it.
-	public let providers: UInt32?
 	/// The project the Master runs in: the apps list it as no project, as the
 	/// Master's own row stands for it. Absent without a Master.
 	public let master_project: String?
@@ -1693,7 +1627,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// APNs (`[plugins.messaging.app.apns]` set).
 	public let live_activities: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?, master_project: String?, live_activities: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, master_project: String?, live_activities: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -1701,7 +1635,6 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.voice_max_seconds = voice_max_seconds
 		self.web_push_key = web_push_key
 		self.admin = admin
-		self.providers = providers
 		self.master_project = master_project
 		self.live_activities = live_activities
 	}

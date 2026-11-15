@@ -655,39 +655,9 @@ export interface ProviderState {
 }
 
 /**
- * What a provider serves: `project_source` (New project lists its items,
- * `label`), `git_host` (`hosts`), or a kind a newer client knows.
- */
-export interface ProviderOffer {
-	kind: string;
-	label?: string;
-	hosts?: string[];
-}
-
-/**
- * One row beneath a provider: grouped by `subtitle`, with a switch from
- * `share`/`unshare` and "Share with everyone" from `share_all`/`unshare_all`
- * (locked on while `everyone`). Clients skip actions they do not know and
- * show an unknown `status` as its `detail`. With `reload`, turning it on asks
- * whether to reload the person's running conversations now.
- */
-export interface ProviderEntry {
-	id: string;
-	title: string;
-	subtitle?: string;
-	/** `shared`, `off`, `unavailable`, `own` (theirs wins), or one a newer client knows. */
-	status: string;
-	detail?: string;
-	everyone?: boolean;
-	reload?: boolean;
-	actions: string[];
-}
-
-/**
- * Something a person can connect or is given (docs/app-protocol.md,
- * "Providers"), rendered from this data alone. Clients skip offer kinds,
- * actions, and flow kinds they do not know, and show an unknown status as
- * its `detail`.
+ * What a person is given by the admin, or connected, as People shows it
+ * (docs/app-protocol.md, "People"). Clients skip actions they do not know,
+ * and show an unknown status as its `detail`.
  */
 export interface Provider {
 	id: string;
@@ -697,14 +667,8 @@ export interface Provider {
 	/** `own`: this person connects it; `admin`: the admin gives it. */
 	origin: string;
 	state: ProviderState;
-	/**
-	 * What a device may do now: `connect`, `disconnect`, `cancel`, `submit`,
-	 * `share`, `unshare`, or ones a newer client knows.
-	 */
+	/** What a device may do now: `share`, `unshare`, or ones a newer client knows. */
 	actions: string[];
-	offers: ProviderOffer[];
-	/** Rows beneath it, such as each skill and MCP server the admin may share. */
-	items?: ProviderEntry[];
 	/** Turning it off (`unshare`) asks first, with this sentence. */
 	confirm_off?: string;
 }
@@ -735,22 +699,12 @@ export interface Instance {
 	providers: Provider[];
 }
 
-/**
- * The People `instances` answer: each person's instance, and the picker of
- * what the admin shares with their own container projects (`name: "_machines"`).
- */
+/** The People `instances` answer: each person's instance. */
 export interface InstancesResult {
 	instances: Instance[];
-	machines_shared?: Provider;
 }
 
-/** `providers` → `list`, and the `providers` event. */
-export interface Providers {
-	version: number;
-	providers: Provider[];
-}
-
-/** One item of a project source, from `call` with action `list`. */
+/** One item of a `new_project` source, from its `ui_action` reply. */
 export interface ProviderItem {
 	id: string;
 	title: string;
@@ -1053,11 +1007,6 @@ export interface Features {
 	web_push_key?: string;
 	/** This device's person is the admin: it manages instances (People). */
 	admin?: boolean;
-	/**
-	 * The providers layer's version (Settings → Connections, project
-	 * sources); absent from a server without it.
-	 */
-	providers?: number;
 	/**
 	 * The project the Master runs in: the apps list it as no project, as the
 	 * Master's own row stands for it. Absent without a Master.

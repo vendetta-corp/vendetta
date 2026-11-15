@@ -1,7 +1,7 @@
 import Foundation
 
 // Providers, rendered from the data alone: the plugin UI's `provider` element
-// (docs/dev/plans/plugin-providers.md) and the capabilities People shows for
+// (docs/dev/plugin-ui-providers.md) and the capabilities People shows for
 // each person (`instances`). Nothing here names a provider; actions, flows,
 // and statuses this app does not know are skipped or shown by their
 // `detail`, never refused.

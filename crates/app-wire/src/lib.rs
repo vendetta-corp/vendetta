@@ -942,14 +942,11 @@ pub enum JobState {
     Failed,
 }
 
-/// The People `instances` answer: each person's instance, and the picker of
-/// what the admin shares with their own container projects (`name: "_machines"`).
+/// The People `instances` answer: each person's instance.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstancesResult {
     pub instances: Vec<Instance>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machines_shared: Option<Provider>,
 }
 
 /// One person, as the admin's People screen lists it.
@@ -979,10 +976,9 @@ pub struct Instance {
     pub providers: Vec<Provider>,
 }
 
-/// Something a person can connect or is given (docs/app-protocol.md,
-/// "Providers"), rendered from this data alone. Clients skip offer kinds,
-/// actions, and flow kinds they do not know, and show an unknown status as
-/// its `detail`.
+/// What a person is given by the admin, or connected, as People shows it
+/// (docs/app-protocol.md, "People"). Clients skip actions they do not know,
+/// and show an unknown status as its `detail`.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Provider {
@@ -994,39 +990,11 @@ pub struct Provider {
     /// `own`: this person connects it; `admin`: the admin gives it.
     pub origin: String,
     pub state: ProviderState,
-    /// What a device may do now: `connect`, `disconnect`, `cancel`, `submit`,
-    /// `share`, `unshare`, or ones a newer client knows.
+    /// What a device may do now: `share`, `unshare`, or ones a newer client knows.
     pub actions: Vec<String>,
-    pub offers: Vec<ProviderOffer>,
-    /// Rows beneath it, such as each skill and MCP server the admin may share.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<ProviderEntry>>,
     /// Turning it off (`unshare`) asks first, with this sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_off: Option<String>,
-}
-
-/// One row beneath a provider: grouped by `subtitle`, with a switch from
-/// `share`/`unshare` and "Share with everyone" from `share_all`/`unshare_all`
-/// (locked on while `everyone`). Clients skip actions they do not know and
-/// show an unknown `status` as its `detail`. With `reload`, turning it on asks
-/// whether to reload the person's running conversations now.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderEntry {
-    pub id: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<String>,
-    /// `shared`, `off`, `unavailable`, `own` (theirs wins), or one a newer client knows.
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    #[serde(default)]
-    pub everyone: bool,
-    #[serde(default)]
-    pub reload: bool,
-    pub actions: Vec<String>,
 }
 
 /// A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,
@@ -1077,27 +1045,7 @@ pub struct ProviderFlow {
     pub help_url: Option<String>,
 }
 
-/// What a provider serves: `project_source` (New project lists its items,
-/// `label`), `git_host` (`hosts`), or a kind a newer client knows.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderOffer {
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hosts: Option<Vec<String>>,
-}
-
-/// `providers` → `list`, and the `providers` event.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Providers {
-    pub version: u32,
-    pub providers: Vec<Provider>,
-}
-
-/// One item of a project source, from `call` with action `list`.
+/// One item of a `new_project` source, from its `ui_action` reply.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderItem {

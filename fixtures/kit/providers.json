@@ -11,9 +11,7 @@
         "status" : "shared",
         "title" : "1"
       },
-      "everyone_on" : false,
-      "status" : "On",
-      "switch_on" : true
+      "status" : "On"
     },
     {
       "detail" : null,
@@ -26,68 +24,50 @@
         "status" : "off",
         "title" : "2"
       },
-      "everyone_on" : true,
-      "status" : "Off",
-      "switch_on" : false
+      "status" : "Off"
     },
     {
       "detail" : null,
       "entry" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "everyone" : true,
         "id" : "3",
         "status" : "shared",
         "title" : "3"
       },
-      "everyone_on" : null,
-      "status" : "On",
-      "switch_on" : true
+      "status" : "On"
     },
     {
       "detail" : "Needs X",
       "entry" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "detail" : "Needs X",
         "id" : "4",
         "status" : "weird",
         "title" : "4"
       },
-      "everyone_on" : null,
-      "status" : null,
-      "switch_on" : null
+      "status" : null
     },
     {
       "detail" : "Unavailable",
       "entry" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "id" : "5",
         "status" : "weird",
         "title" : "5"
       },
-      "everyone_on" : null,
-      "status" : null,
-      "switch_on" : null
+      "status" : null
     },
     {
       "detail" : null,
       "entry" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "detail" : "",
         "id" : "6",
         "status" : "own",
         "title" : "6"
       },
-      "everyone_on" : null,
-      "status" : "Theirs wins",
-      "switch_on" : null
+      "status" : "Theirs wins"
     },
     {
       "detail" : "broken",
@@ -100,23 +80,17 @@
         "status" : "error",
         "title" : "7"
       },
-      "everyone_on" : null,
-      "status" : "Error",
-      "switch_on" : false
+      "status" : "Error"
     },
     {
       "detail" : null,
       "entry" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "id" : "8",
         "status" : "connecting",
         "title" : "8"
       },
-      "everyone_on" : null,
-      "status" : "Connecting",
-      "switch_on" : null
+      "status" : "Connecting"
     }
   ],
   "groups" : [
@@ -187,9 +161,7 @@
       "query" : "  seo "
     },
     {
-      "groups" : [
-
-      ],
+      "groups" : [],
       "query" : "zzz"
     }
   ],
@@ -203,7 +175,6 @@
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "Github: connected as octo",
-      "project_source" : "From GitHub",
       "provider" : {
         "actions" : [
           "disconnect",
@@ -231,18 +202,13 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "Gitlab: connected · fine",
-      "project_source" : "Gitlab",
       "provider" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "icon" : {
           "symbol" : "git"
         },
@@ -263,14 +229,11 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "Gitea: connected",
-      "project_source" : "Gitea",
       "provider" : {
         "actions" : [
           "disconnect"
@@ -303,7 +266,6 @@
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "A: not connected",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "connect",
@@ -314,9 +276,7 @@
         },
         "id" : "a",
         "name" : "A",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "status" : "not_connected"
@@ -326,9 +286,7 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : "Expires in 5 min",
       "flow" : {
         "code" : "ABCD",
@@ -338,7 +296,6 @@
       },
       "now_ms" : 1000000000,
       "person_line" : "B: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -348,9 +305,7 @@
         },
         "id" : "b",
         "name" : "B",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -366,16 +321,13 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : {
         "kind" : "unknown"
       },
       "now_ms" : 1000000000,
       "person_line" : "C: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -385,9 +337,7 @@
         },
         "id" : "c",
         "name" : "C",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -402,16 +352,13 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : {
         "kind" : "unknown"
       },
       "now_ms" : 1000000000,
       "person_line" : "D: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -421,9 +368,7 @@
         },
         "id" : "d",
         "name" : "D",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -438,9 +383,7 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : "Expired",
       "flow" : {
         "expires_ms" : 999000000,
@@ -449,7 +392,6 @@
       },
       "now_ms" : 1000000000,
       "person_line" : "E: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel",
@@ -460,9 +402,7 @@
         },
         "id" : "e",
         "name" : "E",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -477,9 +417,7 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : {
         "help_url" : null,
@@ -489,7 +427,6 @@
       },
       "now_ms" : 1000000000,
       "person_line" : "F: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -499,9 +436,7 @@
         },
         "id" : "f",
         "name" : "F",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -517,9 +452,7 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : {
         "help_url" : "https://help.dev",
@@ -529,7 +462,6 @@
       },
       "now_ms" : 1000000000,
       "person_line" : "G: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -539,9 +471,7 @@
         },
         "id" : "g",
         "name" : "G",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -556,16 +486,13 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : {
         "kind" : "unknown"
       },
       "now_ms" : 1000000000,
       "person_line" : "H: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -575,9 +502,7 @@
         },
         "id" : "h",
         "name" : "H",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "flow" : {
@@ -597,7 +522,6 @@
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "I: connecting",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "cancel"
@@ -607,9 +531,7 @@
         },
         "id" : "i",
         "name" : "I",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "status" : "connecting"
@@ -619,26 +541,19 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "J: error · token expired",
-      "project_source" : null,
       "provider" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "icon" : {
           "symbol" : "git"
         },
         "id" : "j",
         "name" : "J",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "detail" : "token expired",
@@ -649,14 +564,11 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "K: on",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "unshare"
@@ -666,9 +578,7 @@
         },
         "id" : "k",
         "name" : "K",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "admin",
         "state" : {
           "status" : "shared"
@@ -678,14 +588,11 @@
       "switch_on" : true
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "L: off",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "share"
@@ -695,9 +602,7 @@
         },
         "id" : "l",
         "name" : "L",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "status" : "off"
@@ -707,26 +612,19 @@
       "switch_on" : false
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "M: unavailable",
-      "project_source" : null,
       "provider" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "icon" : {
           "symbol" : "git"
         },
         "id" : "m",
         "name" : "M",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "status" : "unavailable"
@@ -736,14 +634,11 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "N: theirs wins",
-      "project_source" : null,
       "provider" : {
         "actions" : [
           "share",
@@ -754,9 +649,7 @@
         },
         "id" : "n",
         "name" : "N",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "status" : "own"
@@ -766,26 +659,19 @@
       "switch_on" : false
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "O: coming soon",
-      "project_source" : null,
       "provider" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "icon" : {
           "symbol" : "git"
         },
         "id" : "o",
         "name" : "O",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "detail" : "Coming soon",
@@ -796,26 +682,19 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "P: unavailable",
-      "project_source" : null,
       "provider" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "icon" : {
           "symbol" : "git"
         },
         "id" : "p",
         "name" : "P",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "status" : "future_status"
@@ -825,26 +704,19 @@
       "switch_on" : null
     },
     {
-      "buttons" : [
-
-      ],
+      "buttons" : [],
       "expiry" : null,
       "flow" : null,
       "now_ms" : 1000000000,
       "person_line" : "Q: connected as Ünï Name",
-      "project_source" : null,
       "provider" : {
-        "actions" : [
-
-        ],
+        "actions" : [],
         "icon" : {
           "symbol" : "git"
         },
         "id" : "q",
         "name" : "Q",
-        "offers" : [
-
-        ],
+        "offers" : [],
         "origin" : "own",
         "state" : {
           "account" : "Ünï Name",
@@ -856,51 +728,16 @@
       "switch_on" : null
     }
   ],
-  "reloads" : [
-    {
-      "states" : [
-
-      ],
-      "summary" : "No running conversations to reload"
-    },
-    {
-      "states" : [
-        "reloaded",
-        "reloaded",
-        "pending"
-      ],
-      "summary" : "2 reloaded · 1 reloads when idle"
-    },
-    {
-      "states" : [
-        "pending"
-      ],
-      "summary" : "1 reloads when idle"
-    },
-    {
-      "states" : [
-        "by_hand",
-        "uncertain",
-        "failed",
-        "new_state"
-      ],
-      "summary" : "1 started by hand, told to restart · 1 uncertain · 1 failed · 1 new state"
-    }
-  ],
   "rows" : [
     {
-      "actions" : [
-
-      ],
+      "actions" : [],
       "id" : "r1",
       "status" : "shared",
       "subtitle" : "Marketing",
       "title" : "Copywriting"
     },
     {
-      "actions" : [
-
-      ],
+      "actions" : [],
       "detail" : "Résumé helper",
       "id" : "r2",
       "status" : "off",
@@ -908,26 +745,20 @@
       "title" : "SEO audit"
     },
     {
-      "actions" : [
-
-      ],
+      "actions" : [],
       "id" : "r3",
       "status" : "off",
       "subtitle" : "",
       "title" : "Deploy"
     },
     {
-      "actions" : [
-
-      ],
+      "actions" : [],
       "id" : "r4",
       "status" : "shared",
       "title" : "Café tool"
     },
     {
-      "actions" : [
-
-      ],
+      "actions" : [],
       "id" : "r5",
       "status" : "off",
       "subtitle" : "Marketing",

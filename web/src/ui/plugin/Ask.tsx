@@ -1,4 +1,4 @@
-// A plugin's `ask` (docs/dev/plans/plugin-providers.md): a question shown before a
+// A plugin's `ask` (docs/dev/plugin-ui-providers.md): a question shown before a
 // click acts, with its text, a note in small type, Cancel, and each choice. A
 // choice runs its own `on`; one without just closes.
 import { type UiAsk, type UiChoice } from "../../kit/ui";

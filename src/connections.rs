@@ -528,8 +528,7 @@ pub fn summaries() -> Vec<Value> {
 }
 
 /// A summary from another person's worker, checked as untrusted input:
-/// `{id, name, icon, origin: "own", state: {status, account?}, actions: [],
-/// offers: []}`.
+/// `{id, name, icon, origin: "own", state: {status, account?}, actions: []}`.
 pub fn checked_summary(value: &Value) -> Option<Value> {
     let id = value["id"].as_str().filter(|id| valid_id(id))?;
     let name = text(value, "name", 40, true).ok()??;
@@ -554,7 +553,7 @@ pub fn checked_summary(value: &Value) -> Option<Value> {
     }
     Some(
         json!({"id": id, "name": name, "icon": icon, "origin": "own",
-        "state": state, "actions": [], "offers": []}),
+        "state": state, "actions": []}),
     )
 }
 
@@ -608,7 +607,7 @@ mod tests {
         assert_eq!(
             summary,
             json!({"id": "github", "name": "GitHub", "icon": {"symbol": "box"}, "origin": "own",
-                "state": {"status": "connecting", "account": "octo"}, "actions": [], "offers": []})
+                "state": {"status": "connecting", "account": "octo"}, "actions": []})
         );
         for bad in [
             json!({"id": "GitHub", "name": "x", "state": {"status": "ok"}}),

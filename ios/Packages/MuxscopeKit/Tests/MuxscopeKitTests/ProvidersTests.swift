@@ -4,7 +4,7 @@ import XCTest
 @testable import MuxscopeKit
 
 /// Providers rendered from data alone: the plugin UI's `provider` element
-/// (docs/dev/plans/plugin-providers.md) and People's capability switches.
+/// (docs/dev/plugin-ui-providers.md) and People's capability switches.
 final class ProvidersTests: XCTestCase {
     /// A `provider` node; `actions` are ids, each with an action `on`.
     func node(
