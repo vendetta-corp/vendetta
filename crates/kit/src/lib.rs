@@ -25,6 +25,7 @@ pub mod page_marks;
 pub mod pages;
 pub mod photo_edit;
 pub mod providers;
+pub mod rows;
 pub mod schedules;
 pub mod sharing;
 pub mod speakable;

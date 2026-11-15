@@ -596,10 +596,21 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func remove(topic: String?, ids: [String])  -> KitReport
     
     /**
+     * How many rows a chat's messages from `from` on draw.
+     */
+    func rowCount(topic: String?, from: UInt32, options: KitRowsOptions)  -> UInt32
+    
+    /**
      * What a chat's row says under its title while its agent is in `state`;
      * none while the chat holds no messages.
      */
     func rowPreview(topic: String?, state: String)  -> String?
+    
+    /**
+     * What a chat draws of its messages: the window of its newest
+     * `options.rows` rows, as `rows::chat_rows` works it out.
+     */
+    func rows(topic: String?, options: KitRowsOptions)  -> KitChatRows
     
     /**
      * One chat's messages, as saved.
@@ -806,6 +817,19 @@ open func remove(topic: String?, ids: [String]) -> KitReport  {
 }
     
     /**
+     * How many rows a chat's messages from `from` on draw.
+     */
+open func rowCount(topic: String?, from: UInt32, options: KitRowsOptions) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_method_chatengine_row_count(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),
+        FfiConverterUInt32.lower(from),
+        FfiConverterTypeKitRowsOptions_lower(options),$0
+    )
+})
+}
+    
+    /**
      * What a chat's row says under its title while its agent is in `state`;
      * none while the chat holds no messages.
      */
@@ -814,6 +838,19 @@ open func rowPreview(topic: String?, state: String) -> String?  {
     uniffi_muxscope_kit_fn_method_chatengine_row_preview(self.uniffiClonePointer(),
         FfiConverterOptionString.lower(topic),
         FfiConverterString.lower(state),$0
+    )
+})
+}
+    
+    /**
+     * What a chat draws of its messages: the window of its newest
+     * `options.rows` rows, as `rows::chat_rows` works it out.
+     */
+open func rows(topic: String?, options: KitRowsOptions) -> KitChatRows  {
+    return try!  FfiConverterTypeKitChatRows_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_method_chatengine_rows(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),
+        FfiConverterTypeKitRowsOptions_lower(options),$0
     )
 })
 }
@@ -1519,6 +1556,127 @@ public func FfiConverterTypeKitChatChange_lift(_ buf: RustBuffer) throws -> KitC
 #endif
 public func FfiConverterTypeKitChatChange_lower(_ value: KitChatChange) -> RustBuffer {
     return FfiConverterTypeKitChatChange.lower(value)
+}
+
+
+/**
+ * What a chat draws (`rows::ChatRows`); messages packed.
+ */
+public struct KitChatRows {
+    public var start: UInt32
+    public var earlier: Bool
+    public var shown: Data
+    public var rows: [KitRow]
+    public var status: Data?
+    public var threads: [KitQuestionThread]
+    public var interrupted: [String]
+    public var working: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(start: UInt32, earlier: Bool, shown: Data, rows: [KitRow], status: Data?, threads: [KitQuestionThread], interrupted: [String], working: UInt32?) {
+        self.start = start
+        self.earlier = earlier
+        self.shown = shown
+        self.rows = rows
+        self.status = status
+        self.threads = threads
+        self.interrupted = interrupted
+        self.working = working
+    }
+}
+
+#if compiler(>=6)
+extension KitChatRows: Sendable {}
+#endif
+
+
+extension KitChatRows: Equatable, Hashable {
+    public static func ==(lhs: KitChatRows, rhs: KitChatRows) -> Bool {
+        if lhs.start != rhs.start {
+            return false
+        }
+        if lhs.earlier != rhs.earlier {
+            return false
+        }
+        if lhs.shown != rhs.shown {
+            return false
+        }
+        if lhs.rows != rhs.rows {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.threads != rhs.threads {
+            return false
+        }
+        if lhs.interrupted != rhs.interrupted {
+            return false
+        }
+        if lhs.working != rhs.working {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(start)
+        hasher.combine(earlier)
+        hasher.combine(shown)
+        hasher.combine(rows)
+        hasher.combine(status)
+        hasher.combine(threads)
+        hasher.combine(interrupted)
+        hasher.combine(working)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitChatRows: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitChatRows {
+        return
+            try KitChatRows(
+                start: FfiConverterUInt32.read(from: &buf), 
+                earlier: FfiConverterBool.read(from: &buf), 
+                shown: FfiConverterData.read(from: &buf), 
+                rows: FfiConverterSequenceTypeKitRow.read(from: &buf), 
+                status: FfiConverterOptionData.read(from: &buf), 
+                threads: FfiConverterSequenceTypeKitQuestionThread.read(from: &buf), 
+                interrupted: FfiConverterSequenceString.read(from: &buf), 
+                working: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitChatRows, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.start, into: &buf)
+        FfiConverterBool.write(value.earlier, into: &buf)
+        FfiConverterData.write(value.shown, into: &buf)
+        FfiConverterSequenceTypeKitRow.write(value.rows, into: &buf)
+        FfiConverterOptionData.write(value.status, into: &buf)
+        FfiConverterSequenceTypeKitQuestionThread.write(value.threads, into: &buf)
+        FfiConverterSequenceString.write(value.interrupted, into: &buf)
+        FfiConverterOptionUInt32.write(value.working, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitChatRows_lift(_ buf: RustBuffer) throws -> KitChatRows {
+    return try FfiConverterTypeKitChatRows.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitChatRows_lower(_ value: KitChatRows) -> RustBuffer {
+    return FfiConverterTypeKitChatRows.lower(value)
 }
 
 
@@ -4083,6 +4241,109 @@ public func FfiConverterTypeKitProjectGroup_lower(_ value: KitProjectGroup) -> R
 }
 
 
+/**
+ * A question thread; its messages packed.
+ */
+public struct KitQuestionThread {
+    public var id: String
+    public var menus: Data
+    public var replies: Data
+    /**
+     * `answered`, `cancelled`, or `resolved`.
+     */
+    public var ending: String
+    public var receipt: Data?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, menus: Data, replies: Data, 
+        /**
+         * `answered`, `cancelled`, or `resolved`.
+         */ending: String, receipt: Data?) {
+        self.id = id
+        self.menus = menus
+        self.replies = replies
+        self.ending = ending
+        self.receipt = receipt
+    }
+}
+
+#if compiler(>=6)
+extension KitQuestionThread: Sendable {}
+#endif
+
+
+extension KitQuestionThread: Equatable, Hashable {
+    public static func ==(lhs: KitQuestionThread, rhs: KitQuestionThread) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.menus != rhs.menus {
+            return false
+        }
+        if lhs.replies != rhs.replies {
+            return false
+        }
+        if lhs.ending != rhs.ending {
+            return false
+        }
+        if lhs.receipt != rhs.receipt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(menus)
+        hasher.combine(replies)
+        hasher.combine(ending)
+        hasher.combine(receipt)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitQuestionThread: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitQuestionThread {
+        return
+            try KitQuestionThread(
+                id: FfiConverterString.read(from: &buf), 
+                menus: FfiConverterData.read(from: &buf), 
+                replies: FfiConverterData.read(from: &buf), 
+                ending: FfiConverterString.read(from: &buf), 
+                receipt: FfiConverterOptionData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitQuestionThread, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterData.write(value.menus, into: &buf)
+        FfiConverterData.write(value.replies, into: &buf)
+        FfiConverterString.write(value.ending, into: &buf)
+        FfiConverterOptionData.write(value.receipt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitQuestionThread_lift(_ buf: RustBuffer) throws -> KitQuestionThread {
+    return try FfiConverterTypeKitQuestionThread.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitQuestionThread_lower(_ value: KitQuestionThread) -> RustBuffer {
+    return FfiConverterTypeKitQuestionThread.lower(value)
+}
+
+
 public struct KitQueue {
     public var topic: String
     public var items: [KitQueueItem]
@@ -4605,6 +4866,184 @@ public func FfiConverterTypeKitReport_lift(_ buf: RustBuffer) throws -> KitRepor
 #endif
 public func FfiConverterTypeKitReport_lower(_ value: KitReport) -> RustBuffer {
     return FfiConverterTypeKitReport.lower(value)
+}
+
+
+/**
+ * A row: one shown message, or a folded run of them, by index.
+ */
+public struct KitRow {
+    public var folded: Bool
+    public var id: String
+    public var messages: [UInt32]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(folded: Bool, id: String, messages: [UInt32]) {
+        self.folded = folded
+        self.id = id
+        self.messages = messages
+    }
+}
+
+#if compiler(>=6)
+extension KitRow: Sendable {}
+#endif
+
+
+extension KitRow: Equatable, Hashable {
+    public static func ==(lhs: KitRow, rhs: KitRow) -> Bool {
+        if lhs.folded != rhs.folded {
+            return false
+        }
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.messages != rhs.messages {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(folded)
+        hasher.combine(id)
+        hasher.combine(messages)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitRow {
+        return
+            try KitRow(
+                folded: FfiConverterBool.read(from: &buf), 
+                id: FfiConverterString.read(from: &buf), 
+                messages: FfiConverterSequenceUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitRow, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.folded, into: &buf)
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterSequenceUInt32.write(value.messages, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRow_lift(_ buf: RustBuffer) throws -> KitRow {
+    return try FfiConverterTypeKitRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRow_lower(_ value: KitRow) -> RustBuffer {
+    return FfiConverterTypeKitRow.lower(value)
+}
+
+
+/**
+ * How the chat shows its messages, for `ChatEngine::rows`.
+ */
+public struct KitRowsOptions {
+    public var rows: UInt32
+    public var showThinking: Bool
+    public var showToolCalls: Bool
+    public var foldResponses: Bool
+    public var running: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(rows: UInt32, showThinking: Bool, showToolCalls: Bool, foldResponses: Bool, running: Bool) {
+        self.rows = rows
+        self.showThinking = showThinking
+        self.showToolCalls = showToolCalls
+        self.foldResponses = foldResponses
+        self.running = running
+    }
+}
+
+#if compiler(>=6)
+extension KitRowsOptions: Sendable {}
+#endif
+
+
+extension KitRowsOptions: Equatable, Hashable {
+    public static func ==(lhs: KitRowsOptions, rhs: KitRowsOptions) -> Bool {
+        if lhs.rows != rhs.rows {
+            return false
+        }
+        if lhs.showThinking != rhs.showThinking {
+            return false
+        }
+        if lhs.showToolCalls != rhs.showToolCalls {
+            return false
+        }
+        if lhs.foldResponses != rhs.foldResponses {
+            return false
+        }
+        if lhs.running != rhs.running {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rows)
+        hasher.combine(showThinking)
+        hasher.combine(showToolCalls)
+        hasher.combine(foldResponses)
+        hasher.combine(running)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitRowsOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitRowsOptions {
+        return
+            try KitRowsOptions(
+                rows: FfiConverterUInt32.read(from: &buf), 
+                showThinking: FfiConverterBool.read(from: &buf), 
+                showToolCalls: FfiConverterBool.read(from: &buf), 
+                foldResponses: FfiConverterBool.read(from: &buf), 
+                running: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitRowsOptions, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.rows, into: &buf)
+        FfiConverterBool.write(value.showThinking, into: &buf)
+        FfiConverterBool.write(value.showToolCalls, into: &buf)
+        FfiConverterBool.write(value.foldResponses, into: &buf)
+        FfiConverterBool.write(value.running, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRowsOptions_lift(_ buf: RustBuffer) throws -> KitRowsOptions {
+    return try FfiConverterTypeKitRowsOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRowsOptions_lower(_ value: KitRowsOptions) -> RustBuffer {
+    return FfiConverterTypeKitRowsOptions.lower(value)
 }
 
 
@@ -6518,6 +6957,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
+    typealias SwiftType = Data?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeApprovalCard: FfiConverterRustBuffer {
     typealias SwiftType = ApprovalCard?
 
@@ -7404,6 +7867,31 @@ fileprivate struct FfiConverterSequenceTypeKitProjectGroup: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitQuestionThread: FfiConverterRustBuffer {
+    typealias SwiftType = [KitQuestionThread]
+
+    public static func write(_ value: [KitQuestionThread], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitQuestionThread.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitQuestionThread] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitQuestionThread]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitQuestionThread.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitQueue: FfiConverterRustBuffer {
     typealias SwiftType = [KitQueue]
 
@@ -7471,6 +7959,31 @@ fileprivate struct FfiConverterSequenceTypeKitReplyFacts: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitReplyFacts.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitRow: FfiConverterRustBuffer {
+    typealias SwiftType = [KitRow]
+
+    public static func write(_ value: [KitRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitRow.read(from: &buf))
         }
         return seq
     }
@@ -9761,7 +10274,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_method_chatengine_remove() != 43435) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_method_chatengine_row_count() != 35249) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_method_chatengine_row_preview() != 34539) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_method_chatengine_rows() != 5616) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_method_chatengine_save_chat() != 59702) {

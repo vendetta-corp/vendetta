@@ -4,6 +4,7 @@
 //! (`web/src/kit/models.ts`), so the store takes it with `JSON.parse` alone.
 use crate::chat::{self, Chat, ChatReport, Effect};
 use crate::models::{Delivery, Message, Picture, Topic};
+use crate::rows;
 use muxscope_app_wire as wire;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -157,6 +158,12 @@ struct WebMessage<'a> {
     is_status: bool,
     #[serde(skip_serializing_if = "skip")]
     may_be_spoken: bool,
+    /// One response of a running turn, as the chat shows it.
+    #[serde(skip_serializing_if = "skip")]
+    step: bool,
+    /// A response that is the agent's thinking.
+    #[serde(skip_serializing_if = "skip")]
+    thought: bool,
     /// A running turn's: of each message `displayed` shows of it, whether
     /// it is a status and whether it may be read aloud.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,6 +246,8 @@ fn message(m: &Message) -> WebMessage<'_> {
         resend_text: m.resend_text(),
         is_status: m.is_status(),
         may_be_spoken: m.may_be_spoken(),
+        step: m.step,
+        thought: m.is_thinking,
         parts: m
             .responses
             .as_ref()
@@ -426,6 +435,48 @@ fn report(
     serde_json::to_string(&out).unwrap_or_default()
 }
 
+/// A question thread as the web client draws it: its run becomes the shown
+/// message's `questionRun`, its ending the `resolution`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebThread<'a> {
+    id: &'a str,
+    run: Vec<WebMessage<'a>>,
+    ending: rows::Ending,
+}
+
+fn threads(list: &[rows::QuestionThread]) -> Vec<WebThread<'_>> {
+    list.iter()
+        .map(|t| WebThread {
+            id: &t.id,
+            run: t.run.iter().map(message).collect(),
+            ending: t.ending,
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+struct WebRow<'a> {
+    id: &'a str,
+    folded: bool,
+    messages: &'a [usize],
+}
+
+/// What a chat draws (`rows::ChatRows`), in the web's shapes.
+fn rows_json(drawn: &rows::ChatRows) -> String {
+    let out = json!({
+        "start": drawn.start,
+        "earlier": drawn.earlier,
+        "shown": drawn.shown.iter().map(message).collect::<Vec<_>>(),
+        "rows": drawn.rows.iter().map(|r| WebRow { id: &r.id, folded: r.folded, messages: &r.messages }).collect::<Vec<_>>(),
+        "status": drawn.status.as_ref().map(message),
+        "threads": threads(&drawn.threads),
+        "interrupted": drawn.interrupted,
+        "working": drawn.working,
+    });
+    serde_json::to_string(&out).unwrap_or_default()
+}
+
 /// The store's one chat engine. Every call answers with a report, as JSON:
 /// `{effects, scalars, topics, removedTopics, groups?, queues?, dropped?,
 /// chats: [{key, gone?, order?, changed, updated?, appended?}]}`.
@@ -543,6 +594,63 @@ impl WebChatEngine {
     /// A shown message's one-line preview, as a quote or a notification shows it.
     pub fn preview(&self, topic: Option<String>, id: &str) -> Option<String> {
         self.chat.shown(topic.as_deref(), id).map(|m| m.preview())
+    }
+
+    /// What a chat draws of its messages, as JSON: `{start, earlier, shown,
+    /// rows: [{id, folded, messages}], status, threads: [{id, run, ending}],
+    /// interrupted, working}`, as `rows::chat_rows` works it out.
+    pub fn rows(
+        &self,
+        topic: Option<String>,
+        rows: u32,
+        show_thinking: bool,
+        show_tool_calls: bool,
+        fold_responses: bool,
+        running: bool,
+    ) -> String {
+        let options = rows::RowsOptions {
+            rows: rows as usize,
+            show_thinking,
+            show_tool_calls,
+            fold_responses,
+            running,
+        };
+        let list = self.chat.list(&chat::key(topic.as_deref()));
+        rows_json(&rows::chat_rows(list, &options))
+    }
+
+    /// How many rows a chat's messages from `from` on draw.
+    #[wasm_bindgen(js_name = rowCount)]
+    pub fn row_count(
+        &self,
+        topic: Option<String>,
+        from: u32,
+        show_thinking: bool,
+        show_tool_calls: bool,
+        fold_responses: bool,
+    ) -> u32 {
+        let options = rows::RowsOptions {
+            rows: 0,
+            show_thinking,
+            show_tool_calls,
+            fold_responses,
+            running: false,
+        };
+        let list = self.chat.list(&chat::key(topic.as_deref()));
+        rows::row_count(list, from as usize, &options) as u32
+    }
+
+    /// A chat's newest `last` messages with each question's resolved menus
+    /// as one thread, as JSON: `{shown, threads: [{id, run, ending}]}`.
+    pub fn questions(&self, topic: Option<String>, last: u32) -> String {
+        let list = self.chat.list(&chat::key(topic.as_deref()));
+        let tail = list[list.len().saturating_sub(last as usize)..].to_vec();
+        let (shown, folded) = rows::question_threads(tail);
+        let out = json!({
+            "shown": shown.iter().map(message).collect::<Vec<_>>(),
+            "threads": threads(&folded),
+        });
+        serde_json::to_string(&out).unwrap_or_default()
     }
 
     /// The prose a message the chat shows reads aloud, by its ID or a
