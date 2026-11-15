@@ -1177,9 +1177,9 @@ An agent sounds an alert with `muxscope alert TEXT [--in DURATION | --at TIME]
 countdown with `muxscope timer DURATION [TEXT]`, which is the same alert set
 `--in DURATION`. An alert due now is an agent message with that text and
 `alert` set, which counts as unread. One due ten seconds or more ahead is a
-timer: its chat gets the message at once with `timer` `running`, quietly; when
-it is due, an `edit` sets `timer.state` `done` and `alert`, and counts it
-unread. Either way, devices not in the foreground get a time-sensitive push
+timer: its chat gets the message at once with `timer` `running`, quietly, and
+unread from then on; when it is due, an `edit` sets `timer.state` `done` and
+`alert`. Either way, devices not in the foreground get a time-sensitive push
 with the alert's sound when it is due. The owner cancels a running timer with
 `timer {action:"cancel", id}` and the agent with `muxscope alert --cancel ID`;
 an `edit` then sets `cancelled`, and nothing sounds.
