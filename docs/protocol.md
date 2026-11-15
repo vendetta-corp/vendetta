@@ -769,7 +769,7 @@ Tests add people with the real `muxscope instance add` under their own account, 
 
 What plugins declare to the worker about what a person connects: a git host they serve,
 and the settings people's copies of them take. What the apps show of a provider is the
-plugin's own UI, the `connections` and `new_project` [slots](dev/plugin-ui.md#slots); on a
+plugin's own UI, the `connections` and `new_project` [slots](dev/plugin-ui-providers.md); on a
 person's worker, the worker publishes what the admin gives them (`claude-login`,
 `git-proxy`, `services`, `shared-tools`) the same way, as plugin `muxscope`.
 
