@@ -72,7 +72,8 @@ extension Message {
 
 /// Resolved question menus that sat together, the pages of one question, as
 /// one card, with how the question ended: its answer's receipt when that
-/// follows them, or else the menus on their own.
+/// follows them, or else the menus on their own. The kit folds them
+/// (`ChatState.rows`).
 public struct QuestionThread: Equatable, Sendable, Identifiable {
     public enum Ending: Equatable, Sendable {
         /// The agent took the owner's answer.
@@ -126,73 +127,6 @@ public struct QuestionThread: Equatable, Sendable, Identifiable {
     public static func title(_ card: WireQuestion) -> String {
         let line = card.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         return line.trimmingCharacters(in: .whitespaces)
-    }
-
-    /// Whether a message is part of a question's exchange that a thread folds
-    /// away: a resolved menu, or the router's prompt for typed text.
-    static func isReplyPrompt(_ message: Message) -> Bool {
-        message.from == .agent && message.replyPrompt && message.question == nil && message.buttons.isEmpty
-    }
-
-    /// Folds each run of resolved question menus into one thread: with the
-    /// router's prompts for typed answers between them and the owner's replies
-    /// to those, which the later menus carry, and the answer's receipt right
-    /// after them. A thread ends at anything else; a live menu stays a menu.
-    /// Its ending is the first answer receipt after it, before the next
-    /// question. Returns the messages to show, each thread as its receipt or
-    /// else its first menu, and the threads by the message shown.
-    public static func fold(_ messages: [Message]) -> (shown: [Message], threads: [String: QuestionThread]) {
-        guard messages.contains(where: \.isResolvedQuestion) else { return (messages, [:]) }
-        var shown: [Message] = []
-        var threads: [String: QuestionThread] = [:]
-        var index = 0
-        while index < messages.count {
-            let first = messages[index]
-            guard first.isResolvedQuestion else {
-                shown.append(first)
-                index += 1
-                continue
-            }
-            var menus = [first]
-            var replies: [Message] = []
-            // Prompts and replies join only once a menu follows them.
-            var pending: [Message] = []
-            var next = index + 1
-            while next < messages.count {
-                let message = messages[next]
-                if message.isResolvedQuestion {
-                    replies += pending
-                    pending = []
-                    menus.append(message)
-                } else if isReplyPrompt(message) {
-                    pending.append(message)
-                } else if message.from == .owner, let target = message.replyTo,
-                    pending.contains(where: { $0.id == target })
-                {
-                    pending.append(message)
-                } else {
-                    break
-                }
-                next += 1
-            }
-            let end = next - pending.count
-            var thread = QuestionThread(menus: menus, replies: replies, ending: ending(after: messages[end...]))
-            if end < messages.count, messages[end].answered != nil { thread.receipt = messages[end] }
-            threads[thread.id] = thread
-            shown.append(thread.receipt ?? first)
-            index = end + (thread.receipt == nil ? 0 : 1)
-        }
-        return (shown, threads)
-    }
-
-    /// How the question before these messages ended: the first answer receipt
-    /// among them, before another question.
-    static func ending(after messages: ArraySlice<Message>) -> Ending {
-        for message in messages {
-            if let answered = message.answered { return answered.cancelled ? .cancelled : .answered }
-            if message.question != nil { break }
-        }
-        return .resolved
     }
 }
 

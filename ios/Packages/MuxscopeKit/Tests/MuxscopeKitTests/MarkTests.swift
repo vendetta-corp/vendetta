@@ -137,7 +137,7 @@ final class MarkTests: XCTestCase {
     func testVideosGroupWithPhotosIntoAlbums() {
         let a = Message(id: "1", topic: "t", from: .agent, ts: 1, kind: .image, text: "", blobs: [photo])
         let b = Message(id: "2", topic: "t", from: .agent, ts: 2, kind: .video, text: "", blobs: [video])
-        let grouped = Message.groupingImages([a, b])
+        let grouped = drawn([a, b]).shown
         XCTAssertEqual(grouped.count, 1)
         XCTAssertEqual(grouped[0].media.map(\.id), [photo.id, video.id])
         XCTAssertEqual(b.preview, "Video")

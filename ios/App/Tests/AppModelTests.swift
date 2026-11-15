@@ -741,7 +741,8 @@ final class AppModelTests: XCTestCase {
         // Every menu stays, resolved, and folds into one thread before the answer.
         let messages = model.state.messages["t-question"] ?? []
         XCTAssertTrue(menus(model).allSatisfy { $0.isResolvedQuestion && $0.question?.resolved == true && $0.buttons.isEmpty })
-        let (shown, threads) = QuestionThread.fold(messages)
+        let drawn = model.rows("t-question", RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false))
+        let (shown, threads) = (drawn.shown, drawn.threads)
         let thread = try XCTUnwrap(threads[try XCTUnwrap(messages.last).id])
         XCTAssertEqual(thread.menus.map(\.id), menus(model).map(\.id))
         XCTAssertEqual(thread.menus.count, 3, "both pages and the review")
@@ -768,7 +769,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(cancelled)
         XCTAssertNil(QuestionCard(message: try XCTUnwrap(model.state.find("t-question", id: menu.id))))
         let receipt = try XCTUnwrap(model.state.messages["t-question"]?.last)
-        XCTAssertEqual(QuestionThread.fold(model.state.messages["t-question"] ?? []).threads[receipt.id]?.ending, .cancelled)
+        let drawn = model.rows("t-question", RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false))
+        XCTAssertEqual(drawn.threads[receipt.id]?.ending, .cancelled)
     }
 
     func testAStartedAgentsChatOpensOnceItAppears() async throws {

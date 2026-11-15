@@ -3,7 +3,7 @@ import XCTest
 @testable import MuxscopeKit
 
 /// Replays fixtures/kit/window.json: how many of a chat's messages its
-/// newest rows take, by the rule web/src/kit/models.ts windowStart follows too.
+/// newest rows take, as the kit's rows count them.
 final class WindowFixturesTests: XCTestCase {
     func testTheWindowCountsRowsNotMessages() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -21,17 +21,17 @@ final class WindowFixturesTests: XCTestCase {
         let windows = fixture["windows"].array ?? []
         XCTAssertFalse(windows.isEmpty)
         for case_ in windows {
-            let start = Message.windowStart(
-                messages, rows: case_["rows"].int ?? -1, showThinking: case_["showThinking"].bool ?? true,
-                showToolCalls: true, folding: case_["folding"].bool ?? true)
+            let start = state.rows(nil, RowsOptions(
+                rows: case_["rows"].int ?? -1, showThinking: case_["showThinking"].bool ?? true,
+                showToolCalls: true, foldResponses: case_["folding"].bool ?? true)).start
             XCTAssertEqual(start, case_["start"].int, "\(case_)")
         }
         let counts = fixture["counts"].array ?? []
         XCTAssertFalse(counts.isEmpty)
         for case_ in counts {
-            let count = Message.rowCount(
-                messages, from: case_["from"].int ?? -1, showThinking: case_["showThinking"].bool ?? true,
-                showToolCalls: true, folding: case_["folding"].bool ?? true)
+            let count = state.rowCount(nil, from: case_["from"].int ?? -1, RowsOptions(
+                rows: 0, showThinking: case_["showThinking"].bool ?? true,
+                showToolCalls: true, foldResponses: case_["folding"].bool ?? true))
             XCTAssertEqual(count, case_["count"].int, "\(case_)")
         }
     }

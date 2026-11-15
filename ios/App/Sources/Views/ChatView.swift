@@ -178,53 +178,46 @@ struct ChatView: View {
 
     private var messages: [Message] { feed.messages }
 
-    /// Where the newest `rows` rows begin among the chat's messages, folded as it shows them.
-    private func start(rows: Int) -> Int {
-        Message.windowStart(
-            messages, rows: rows, showThinking: showThinking, showToolCalls: showToolCalls,
-            folding: foldResponses && finding == nil)
+    /// How this chat shows its newest `rows` rows. Searching shows every
+    /// message, so each match can be scrolled to.
+    private func options(rows: Int) -> RowsOptions {
+        RowsOptions(
+            rows: rows, showThinking: showThinking, showToolCalls: showToolCalls,
+            foldResponses: foldResponses && finding == nil, running: info?.state == .running)
     }
+
     private var chatMedia: [MediaItem] { MediaItem.list(messages) }
 
     /// At the newest message, as the chat's UIKit scroll view has it; a chat
     /// opens there. Reading earlier messages never follows new ones.
     private var atBottom: Bool { puller.nearEnd }
 
-    /// The shown messages an "Interrupted" mark goes under, from every message
-    /// the turn has (its status included), and whether the newest shown has one.
-    private static func interruptMarks(_ all: [Message], _ rows: [ChatRow]) -> (Set<String>, Bool) {
-        let shown = rows.flatMap(\.messages)
-        let marks = Message.interruptedAt(all: all, shown: shown)
-        return (marks, shown.last.map { marks.contains($0.id) } ?? false)
-    }
-
     private static func marked(_ row: ChatRow, _ marks: Set<String>) -> Bool {
         row.messages.contains { marks.contains($0.id) }
     }
 
     var body: some View {
+        // The chat redraws as its messages change.
         let all = messages
-        let start = self.start(rows: shown)
         let running = info?.state == .running
         // Simple: a message sent into a chat whose agent had exited resumes it, quietly "Starting…".
         let resuming = !running && model.simple
-            && info.map { SimpleState.working(state: model.shownState($0), messages: feed.messages, now: Date()) } == true
+            && info.map { SimpleState.working(state: model.shownState($0), messages: all, now: Date()) } == true
         let title = feed.title
-        let expanded = all[start...].displayed(showThinking: showThinking, showToolCalls: showToolCalls)
-        // A finished turn's empty status says nothing; a running one shows it is working.
-        // A turn's working state and plan live in a bar above the composer, not in the list.
-        let status = running ? expanded.last(where: \.isStatus) : nil
-        // A question's resolved pages show as one card.
-        let (messages, threads) = QuestionThread.fold(Message.groupingImages(expanded.filter { !$0.isStatus }))
+        // The window, each response on its own, albums, a question's resolved
+        // pages as one card, folded runs, and the running turn's status, which
+        // shows in a bar above the composer, not in the list.
+        let drawn = model.rows(topic, options(rows: shown))
+        let status = drawn.status
+        let messages = drawn.shown
+        let threads = drawn.threads
         let found = matches(in: messages)
-        // Searching shows every message, so each match can be scrolled to.
-        let rows = foldResponses && finding == nil
-            ? Message.foldingResponses(messages) : messages.map(ChatRow.message)
+        let rows = drawn.rows
         // The running turn's run: nothing the owner or a final reply said follows it.
-        let turn = rows.lastIndex { row in row.messages.contains { $0.from == .owner || $0.isFinal } } ?? -1
-        let working = running ? rows.indices.last { $0 > turn && rows[$0].isFolded } : nil
+        let working = drawn.working
         // Where an app interrupted a turn: under the last shown message at or before it.
-        let (interruptMarks, lastMarked) = Self.interruptMarks(expanded, rows)
+        let interruptMarks = drawn.interrupted
+        let lastMarked = messages.last.map { interruptMarks.contains($0.id) } ?? false
         // Rows render their text one at a time on this thread; whatever they
         // draw that is not ready yet renders here first on every core. A
         // folded run draws its messages only once opened.
@@ -233,7 +226,7 @@ struct ChatView: View {
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
                 VStack(spacing: 2) {
-                    if start > 0 {
+                    if drawn.earlier {
                         Button {
                             shown += Self.page
                         } label: {
@@ -716,9 +709,7 @@ extension ChatView {
         // first page, laid out at once: rows laid out above it afterwards, as
         // a chat just opened grows, would move it.
         let needed = max(
-            Message.rowCount(
-                messages, from: index - 3, showThinking: showThinking, showToolCalls: showToolCalls,
-                folding: foldResponses && finding == nil),
+            model.rowCount(topic, from: index - 3, options(rows: shown)),
             Self.page)
         if needed > shown {
             var transaction = Transaction()
@@ -762,7 +753,8 @@ extension ChatView {
         Task { @MainActor in
             // After the chat slides in.
             try? await Task.sleep(nanoseconds: 450_000_000)
-            while shown < Self.page && start(rows: shown) > 0 {
+            // Until the window holds every row, or a page of them.
+            while shown < Self.page && model.rowCount(topic, from: 0, options(rows: shown)) > shown {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { shown = min(Self.page, shown + Self.opening) }

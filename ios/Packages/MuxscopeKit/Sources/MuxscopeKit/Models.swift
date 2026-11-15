@@ -592,56 +592,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// The newest line it says, as plain text: what a working agent is on.
     public var latestLine: String { MuxscopeKit.latestLine(text: responses?.last ?? text) }
 
-    /// How the chat shows this message. Each response of a running turn
-    /// becomes its own agent message, like the agent's own interface,
-    /// followed by the progress status and plan.
-    public var displayed: [Message] {
-        guard let responses, !responses.isEmpty else { return [self] }
-        var shown: [Message] = []
-        for (index, part) in responses.enumerated() {
-            var response = self
-            response.id = "\(id)~\(index)"
-            response.text = part
-            response.format = .markdown
-            response.responses = nil
-            response.thinking = nil
-            response.isThinking = thinking?.contains(index) == true ? true : nil
-            response.plan = nil
-            response.footer = nil
-            response.buttons = []
-            response.step = true
-            // An interrupted turn is marked once, after its last response.
-            response.interrupted = index == responses.count - 1 ? interrupted : nil
-            response.part(parts.flatMap { index < $0.count ? $0[index] : nil })
-            shown.append(response)
-        }
-        var status = self
-        status.text = ""
-        status.responses = nil
-        status.interrupted = nil
-        status.part(parts?.last)
-        shown.append(status)
-        return shown
-    }
-
-    /// Takes what the engine said of it as one of the messages `displayed` shows.
-    private mutating func part(_ part: Part?) {
-        isStatus = part?.isStatus ?? false
-        mayBeSpoken = part?.mayBeSpoken ?? false
-        parts = nil
-    }
-
-    /// The shown messages an "Interrupted" mark goes under: each interrupted
-    /// message's own place, or, for one not shown (the working line's status),
-    /// the last shown message at or before it.
-    public static func interruptedAt(all: [Message], shown: [Message]) -> Set<String> {
-        var ids = Set<String>()
-        for message in all where message.interrupted == true {
-            if let at = shown.last(where: { $0.id == message.id || $0.ts <= message.ts }) { ids.insert(at.id) }
-        }
-        return ids
-    }
-
     /// Images alone, with nothing else to show.
     public var isImagesOnly: Bool {
         (kind == .image || kind == .video || kind == .album) && text.isEmpty && buttons.isEmpty && replyTo == nil
@@ -651,81 +601,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var images: [Blob] { blobs.filter(\.isImage) }
     /// Its photos and videos, in order: what the gallery lists.
     public var media: [Blob] { blobs.filter(\.isMedia) }
-
-    /// Runs of image-only messages from one sender become one album, so
-    /// photos sent one after another share a single block. Anything else in
-    /// between starts a new block.
-    public static func groupingImages(_ messages: [Message]) -> [Message] {
-        var grouped: [Message] = []
-        for message in messages {
-            if message.isImagesOnly, let last = grouped.last, last.isImagesOnly, last.from == message.from,
-                last.delivery == nil, message.delivery == nil
-            {
-                var album = last
-                album.kind = .album
-                album.blobs += message.blobs
-                album.ts = message.ts
-                grouped[grouped.count - 1] = album
-            } else {
-                grouped.append(message)
-            }
-        }
-        return grouped
-    }
-
-    /// Runs of in-between responses fold into one row; everything else stays a message.
-    public static func foldingResponses(_ messages: [Message]) -> [ChatRow] {
-        var rows: [ChatRow] = []
-        for message in messages {
-            if message.isInBetween, case .responses(let run) = rows.last {
-                rows[rows.count - 1] = .responses(run + [message])
-            } else {
-                rows.append(message.isInBetween ? .responses([message]) : .message(message))
-            }
-        }
-        return rows
-    }
-
-    /// Where a chat showing its newest `rows` rows starts among `messages`:
-    /// rows as the chat draws them, each run of in-between responses one row
-    /// when `folding`, and what shows nothing (statuses, hidden thinking or
-    /// tool calls) none. A run reaching past the start comes whole, and the
-    /// start is 0 when nothing earlier would show.
-    public static func windowStart(
-        _ messages: [Message], rows: Int, showThinking: Bool, showToolCalls: Bool, folding: Bool
-    ) -> Int {
-        var counter = RowCounter(folding: folding)
-        for index in messages.indices.reversed() {
-            let shown = CollectionOfOne(messages[index]).displayed(showThinking: showThinking, showToolCalls: showToolCalls)
-            for message in shown.reversed() { counter.add(message) }
-            if counter.rows > rows { return index + 1 }
-        }
-        return 0
-    }
-
-    /// How many rows `messages` from `index` on draw, as `windowStart` counts them.
-    public static func rowCount(
-        _ messages: [Message], from index: Int, showThinking: Bool, showToolCalls: Bool, folding: Bool
-    ) -> Int {
-        var counter = RowCounter(folding: folding)
-        for message in messages[min(max(0, index), messages.count)...]
-            .displayed(showThinking: showThinking, showToolCalls: showToolCalls) { counter.add(message) }
-        return counter.rows
-    }
-
-    /// Counts the rows shown messages draw, in either direction.
-    private struct RowCounter {
-        let folding: Bool
-        var rows = 0
-        var inRun = false
-
-        mutating func add(_ message: Message) {
-            if message.isStatus { return }
-            let joins = folding && message.isInBetween
-            if !(joins && inRun) { rows += 1 }
-            inRun = joins
-        }
-    }
 
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,

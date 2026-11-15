@@ -42,7 +42,6 @@ final class ModelFixturesTests: XCTestCase {
                 "latestLine": .string(m.latestLine), "isBlank": .bool(m.isBlank),
                 "imagesOnly": .bool(m.isImagesOnly), "inBetween": .bool(m.isInBetween), "final": .bool(m.isFinal),
                 "liveAlert": s(m.liveAlert(at: now)?.rawValue),
-                "displayed": .array(m.displayed.map(view)),
                 "media": .array(m.media.map { .string($0.id) }),
                 "blobs": .array(m.blobs.map { bl in ["id": .string(bl.id), "aspect": bl.aspectRatio.map { .number($0) } ?? .null, "audioFile": .bool(bl.isAudioFile), "markable": .bool(bl.isMarkable), "gone": .bool(bl.isGone), "page": s(bl.pageName), "tracks": .array(bl.tracks.map { .string($0.id) })] }),
             ])
@@ -52,12 +51,8 @@ final class ModelFixturesTests: XCTestCase {
         for start in stride(from: 0, to: messages.count, by: 7) {
             for len in [3, 9, 20] {
                 let run = Array(messages[start..<min(messages.count, start + len)])
-                let shown = run.flatMap(\.displayed)
                 lists.append([
                     "ids": .array(run.map { .string($0.id) }),
-                    "grouped": .array(Message.groupingImages(run).map { ["id": .string($0.id), "kind": .string($0.kind.rawValue), "blobs": .array($0.blobs.map { .string($0.id) }), "ts": n64($0.ts)] }),
-                    "folded": .array(Message.foldingResponses(shown).map { row in ["id": .string(row.id), "folded": .bool(row.isFolded), "ids": .array(row.messages.map { .string($0.id) })] }),
-                    "interruptedAt": .array(Message.interruptedAt(all: run, shown: shown).sorted().map { .string($0) }),
                     "turnStart": n64(Int64(Elapsed.turnStart(run, seen: Date(timeIntervalSince1970: 1_700_000_500)).timeIntervalSince1970 * 1000)),
                     "turnStartEarly": n64(Int64(Elapsed.turnStart(run, seen: Date(timeIntervalSince1970: 1_600_000_000)).timeIntervalSince1970 * 1000)),
                 ])
@@ -85,11 +80,15 @@ final class ModelFixturesTests: XCTestCase {
         }
         let out: JSON = ["messages": .array(cases), "lists": .array(lists), "topics": .array(topicCases), "clocks": .array(clocks), "timer": .array(remaining), "alerts": .array(AlertSound.allCases.map { ["sound": .string($0.rawValue), "label": .string($0.label), "file": .string($0.file)] })]
         // What the engine reports of each message, the Rust kit's own replay checks.
-        let engine: Set<String> = ["rowPreview", "onlyThought", "status", "resendText", "offersSendAgain", "mayBeSpoken", "spokenText", "isOwn"]
+        let engine: Set<String> = ["rowPreview", "onlyThought", "status", "resendText", "offersSendAgain", "mayBeSpoken", "spokenText", "isOwn", "displayed"]
+        // What the kit's rows work out of a run, which the Rust kit's own replay checks.
+        let rows: Set<String> = ["grouped", "folded", "interruptedAt"]
         for key in ["messages", "lists", "topics", "clocks", "alerts"] {
             let got = out[key].array ?? []
             let want = (fixture[key].array ?? []).map { item -> JSON in
-                guard key == "messages", case .object(let fields) = item else { return item }
+                guard case .object(let fields) = item else { return item }
+                if key == "lists" { return .object(fields.filter { !rows.contains($0.key) }) }
+                guard key == "messages" else { return item }
                 return .object(fields.filter { !engine.contains($0.key) })
             }
             XCTAssertEqual(got.count, want.count, key)

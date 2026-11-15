@@ -123,7 +123,7 @@ final class QuestionTests: XCTestCase {
             receipt("8", items: [["header": "Back date", "question": "Which day?", "custom": "Yesterday"]]),
             wire(["id": "9", "topic": "t1", "from": "agent", "text": "Logged.", "format": "markdown"]),
         ].map(message)
-        let (shown, threads) = QuestionThread.fold(messages)
+        let (shown, threads) = (drawn(messages, topic: "t1").shown, drawn(messages, topic: "t1").threads)
         // One card for the whole exchange: the answer, in the receipt's place.
         XCTAssertEqual(shown.map(\.id), ["1", "8", "9"])
         let thread = try XCTUnwrap(threads["8"])
@@ -137,8 +137,8 @@ final class QuestionTests: XCTestCase {
         XCTAssertEqual(thread.titles, ["Back date", "Time"])
         // Nothing to fold leaves the chat as it was.
         let plain = Array(messages.prefix(1))
-        XCTAssertEqual(QuestionThread.fold(plain).shown, plain)
-        XCTAssertTrue(QuestionThread.fold(plain).threads.isEmpty)
+        XCTAssertEqual(drawn(plain, topic: "t1").shown.map(\.id), plain.map(\.id))
+        XCTAssertTrue(drawn(plain, topic: "t1").threads.isEmpty)
     }
 
     func testThreadsEndAtAnythingElseAndKnowHowTheyEnded() throws {
@@ -156,7 +156,7 @@ final class QuestionTests: XCTestCase {
             menu("7", step: 1, steps: 1, prompt: "Which region?"),
             receipt("8", items: [["question": "Which region?", "choices": ["eu"]]]),
         ].map(message)
-        let (shown, threads) = QuestionThread.fold(messages)
+        let (shown, threads) = (drawn(messages, topic: "t1").shown, drawn(messages, topic: "t1").threads)
         XCTAssertEqual(shown.map(\.id), ["2", "3", "4", "5", "6", "7", "8"])
         XCTAssertEqual(threads["2"]?.ending, .cancelled)
         XCTAssertEqual(threads["2"]?.menus.map(\.id), ["1"])

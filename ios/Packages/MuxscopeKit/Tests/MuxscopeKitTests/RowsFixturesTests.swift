@@ -2,6 +2,17 @@ import Foundation
 import XCTest
 @testable import MuxscopeKit
 
+/// What the engine draws of these messages, every row of them, as a
+/// running chat shows them unless `options` says otherwise.
+func drawn(
+    _ messages: [Message], topic: String? = "t",
+    _ options: RowsOptions = RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false, running: true)
+) -> ChatRows {
+    var state = ChatState()
+    state.upsert(contentsOf: messages)
+    return state.rows(topic, options)
+}
+
 /// Replays fixtures/kit/rows.json: what the chat draws of each chat, as its
 /// view drew it before the kit worked it out.
 final class RowsFixturesTests: XCTestCase {

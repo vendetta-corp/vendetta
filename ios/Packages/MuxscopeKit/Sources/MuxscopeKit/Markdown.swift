@@ -73,19 +73,3 @@ public enum ToolCalls {
     }
 }
 
-extension Sequence where Element == Message {
-    /// What a chat shows of these messages: each response on its own, thinking
-    /// only while it shows, and with tool calls hidden, responses without their
-    /// tool lines, or none when they held only those.
-    public func displayed(showThinking: Bool, showToolCalls: Bool) -> [Message] {
-        flatMap(\.displayed).compactMap { message in
-            if message.isThinking == true { return showThinking ? message : nil }
-            guard !showToolCalls, message.step == true else { return message }
-            let text = ToolCalls.without(message.text)
-            if text.isEmpty { return nil }
-            var shown = message
-            shown.text = text
-            return shown
-        }
-    }
-}

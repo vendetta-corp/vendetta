@@ -41,21 +41,24 @@ final class ParsingTests: XCTestCase {
         // A turn split into its responses is marked once, after the last.
         var turn = marked
         turn.responses = ["one", "two"]
-        XCTAssertEqual(turn.displayed.map { $0.interrupted == true }, [false, true, false])
+        XCTAssertEqual(drawn([turn]).shown.map { $0.interrupted == true }, [false, true, false])
     }
 
     func testTheInterruptedMarkGoesUnderTheLastShownMessageAtOrBeforeIt() throws {
         let prompt = try XCTUnwrap(Message(json: wire(["id": "1", "topic": "t", "from": "owner", "ts": 1, "text": "Run it"])))
         let reply = try XCTUnwrap(Message(json: wire(["id": "2", "topic": "t", "from": "agent", "ts": 2, "text": "Running"])))
-        let status = try XCTUnwrap(Message(json: wire(["id": "3", "topic": "t", "from": "agent", "ts": 3, "text": "", "format": "progress"])))
+        let status = try XCTUnwrap(Message(json: wire([
+            "id": "3", "topic": "t", "from": "agent", "ts": 3, "text": "", "format": "progress",
+            "footer": ["text": "Working", "bold": []],
+        ])))
         var markedReply = reply
         markedReply.interrupted = true
-        XCTAssertEqual(Message.interruptedAt(all: [prompt, markedReply], shown: [prompt, markedReply]), ["2"])
+        XCTAssertEqual(drawn([prompt, markedReply]).interrupted, ["2"])
         // The working line's status, never shown, puts its mark under the last shown before it.
         var markedStatus = status
         markedStatus.interrupted = true
-        XCTAssertEqual(Message.interruptedAt(all: [prompt, reply, markedStatus], shown: [prompt, reply]), ["2"])
-        XCTAssertEqual(Message.interruptedAt(all: [prompt, reply, status], shown: [prompt, reply]), [])
+        XCTAssertEqual(drawn([prompt, reply, markedStatus]).interrupted, ["2"])
+        XCTAssertEqual(drawn([prompt, reply, status]).interrupted, [])
     }
 
     func testImagesSentInARowShareOneAlbum() {
@@ -65,7 +68,7 @@ final class ParsingTests: XCTestCase {
                 blobs: [Blob(id: "b\(id)", mime: "image/png", size: 1)])
         }
         let text = Message(id: "4", topic: "t", from: .agent, ts: 4, text: "Here")
-        let grouped = Message.groupingImages([photo("1"), photo("2"), photo("3", from: .owner), text, photo("5"), photo("6")])
+        let grouped = drawn([photo("1"), photo("2"), photo("3", from: .owner), text, photo("5"), photo("6")]).shown
         XCTAssertEqual(grouped.map(\.id), ["1", "3", "4", "5"])
         XCTAssertEqual(grouped[0].blobs.map(\.id), ["b1", "b2"])
         XCTAssertEqual(grouped[0].kind, .album)
@@ -78,33 +81,35 @@ final class ParsingTests: XCTestCase {
         var progress = Message(
             id: "9", topic: "t", from: .agent, ts: 0, text: "", format: .progress, footer: Styled(text: "Todo", bold: []))
         progress.responses = ["First look", "Then a fix\n\nwith detail"]
-        let shown = progress.displayed
-        XCTAssertEqual(shown.map(\.id), ["9~0", "9~1", "9"])
-        XCTAssertEqual(shown.map(\.text), ["First look", "Then a fix\n\nwith detail", ""])
-        XCTAssertEqual(shown[0].format, .markdown)
-        XCTAssertNil(shown[0].footer)
-        XCTAssertEqual(shown[2].footer?.text, "Todo")
+        let turn = drawn([progress])
+        XCTAssertEqual(turn.shown.map(\.id), ["9~0", "9~1"])
+        XCTAssertEqual(turn.shown.map(\.text), ["First look", "Then a fix\n\nwith detail"])
+        XCTAssertEqual(turn.shown[0].format, .markdown)
+        XCTAssertNil(turn.shown[0].footer)
+        XCTAssertEqual(turn.status?.id, "9")
+        XCTAssertEqual(turn.status?.footer?.text, "Todo")
         XCTAssertEqual(progress.preview, "Then a fix")
         var plain = progress
         plain.responses = nil
         plain.text = "No responses"
-        XCTAssertEqual(plain.displayed, [plain])
+        XCTAssertEqual(drawn([plain]).shown.map(\.id), ["9"])
     }
 
     func testInBetweenResponsesFoldAroundFinals() {
-        var progress = Message(id: "2", topic: "t", from: .agent, ts: 0, text: "", format: .progress)
+        var progress = Message(id: "2", topic: "t", from: .agent, ts: 2, text: "", format: .progress)
         progress.responses = ["First look", "Then a fix"]
-        let live = Message(id: "5", topic: "t", from: .agent, ts: 0, text: "Reading", format: .progress)
+        let live = Message(id: "5", topic: "t", from: .agent, ts: 5, text: "Reading", format: .progress)
         let messages = [
-            Message(id: "1", topic: "t", from: .owner, ts: 0, text: "Fix it"),
-        ] + progress.displayed.dropLast() + [
-            Message(id: "3", topic: "t", from: .agent, ts: 0, text: "Fixed", format: .markdown),
-            Message(id: "4", topic: "t", from: .agent, ts: 0, text: "Exited", format: .styled),
+            Message(id: "1", topic: "t", from: .owner, ts: 1, text: "Fix it"), progress,
+            Message(id: "3", topic: "t", from: .agent, ts: 3, text: "Fixed", format: .markdown),
+            Message(id: "4", topic: "t", from: .agent, ts: 4, text: "Exited", format: .styled),
             live,
         ]
-        XCTAssertEqual(messages.map(\.isFinal), [false, false, false, true, false, false])
-        XCTAssertEqual(messages.map(\.isInBetween), [false, true, true, false, false, true])
-        let rows = Message.foldingResponses(messages)
+        let folded = RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: true)
+        let shown = drawn(messages, folded).shown
+        XCTAssertEqual(shown.map(\.isFinal), [false, false, false, true, false, false])
+        XCTAssertEqual(shown.map(\.isInBetween), [false, true, true, false, false, true])
+        let rows = drawn(messages, folded).rows
         XCTAssertEqual(rows.map(\.id), ["1", "responses-2~0", "3", "4", "responses-5"])
         XCTAssertEqual(rows[1].messages.map(\.text), ["First look", "Then a fix"])
         var thinking = live
