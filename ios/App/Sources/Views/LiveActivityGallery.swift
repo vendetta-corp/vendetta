@@ -4,7 +4,8 @@ import SwiftUI
 #if DEBUG
 
 /// `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` one of `status`,
-/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`: the Live Activity views as the
+/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`, and with usage `usage`,
+/// `usage-low`, `usage-critical`, `usage-critical-needs`, `usage-two`: the Live Activity views as the
 /// lock screen and the Dynamic Island place them, over a busy wallpaper, for
 /// screenshots where WidgetKit cannot run.
 struct LiveActivityGallery: View {
@@ -24,11 +25,16 @@ struct LiveActivityGallery: View {
     }
 
     static func status(_ needs: Int, _ working: Int, _ rows: [LiveContent.ProjectRow], more: Int? = nil,
-                       question: String? = nil) -> LiveActivityGallery {
+                       question: String? = nil, usage: [LiveContent.Usage]? = nil) -> LiveActivityGallery {
         .init(kind: .status, content: LiveContent(
             title: rows.first?.name ?? "All quiet", subtitle: question,
             icon: needs > 0 ? "questionmark.bubble" : "gearshape.2", tone: needs > 0 ? "ask" : "accent",
-            summary: .init(needs: needs, working: working), projects: rows, more: more, topic: "t-running"))
+            summary: .init(needs: needs, working: working), projects: rows, more: more, usage: usage, topic: "t-running"))
+    }
+
+    /// A provider's usage, its window resetting `hours` from now.
+    static func usage(_ name: String, _ left: Int, _ window: String, hours: Double) -> LiveContent.Usage {
+        .init(name: name, left: left, window: window, resets: ms(hours * 3600))
     }
 
     static let status = Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)])
@@ -41,6 +47,17 @@ struct LiveActivityGallery: View {
                                   question: "Run the migration now?"),
         "long": Self.status(1, 7, [row("infrastructure-provisioning-tools", 4, 1, 3), row("dot", 0, 0, 2), row("muxscope", 6, 0, 2)], more: 1,
                             question: "Should I also migrate the Discord adapter to the new checkpoint format now?"),
+        "usage": Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
+                             usage: [usage("Claude", 62, "5h", hours: 2.3)]),
+        "usage-low": Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
+                                 usage: [usage("Claude", 18, "wk", hours: 52)]),
+        "usage-critical": Self.status(0, 3, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1)],
+                                      usage: [usage("Claude", 7, "5h", hours: 1.2)]),
+        "usage-critical-needs": Self.status(1, 3, [row("muxscope", 6, 1, 2), row("dot", 0, 0, 1)],
+                                            question: "Run the migration now?", usage: [usage("Claude", 7, "5h", hours: 1.2)]),
+        "usage-two": Self.status(1, 7, [row("muxscope", 6, 1, 3), row("web", 9, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
+                                 more: 1, question: "Run the migration now?",
+                                 usage: [usage("Claude", 62, "5h", hours: 2.3), usage("Codex", 15, "wk", hours: 75)]),
         "quiet": .init(kind: .status, content: LiveContent(title: "All quiet", icon: "checkmark.circle", tone: "ok",
                                                           summary: .init(needs: 0, working: 0))),
         "coach": .init(

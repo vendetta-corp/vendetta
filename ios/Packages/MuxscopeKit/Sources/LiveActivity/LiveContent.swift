@@ -22,13 +22,16 @@ public struct LiveContent: Codable, Hashable, Sendable {
     public var projects: [ProjectRow]?
     /// How many more busy projects there are than `projects` lists.
     public var more: Int?
+    /// The status activity's provider usage: each provider's tightest window, Claude first.
+    public var usage: [Usage]?
     /// The chat a tap opens.
     public var topic: String?
 
     public init(
         title: String, subtitle: String? = nil, status: Status? = nil, progress: Progress? = nil,
         timer: Timer? = nil, counters: [Counter]? = nil, icon: String? = nil, tone: String? = nil,
-        summary: Summary? = nil, projects: [ProjectRow]? = nil, more: Int? = nil, topic: String? = nil
+        summary: Summary? = nil, projects: [ProjectRow]? = nil, more: Int? = nil, usage: [Usage]? = nil,
+        topic: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -41,6 +44,7 @@ public struct LiveContent: Codable, Hashable, Sendable {
         self.summary = summary
         self.projects = projects
         self.more = more
+        self.usage = usage
         self.topic = topic
     }
 
@@ -105,6 +109,26 @@ public struct LiveContent: Codable, Hashable, Sendable {
             self.needs = needs
             self.working = working
         }
+    }
+
+    /// How much of one provider's tightest limit is left, as the Overview's
+    /// usage strip reads it: whole percent left, the window as the strip
+    /// labels it ("5h", "wk"), and when it resets.
+    public struct Usage: Codable, Hashable, Sendable {
+        public var name: String
+        public var left: Int
+        public var window: String
+        public var resets: Int64?
+        public init(name: String, left: Int, window: String, resets: Int64? = nil) {
+            self.name = name
+            self.left = left
+            self.window = window
+            self.resets = resets
+        }
+        /// Under 20% left: drawn in the attention colour.
+        public var low: Bool { left < 20 }
+        /// Under 10% left: the compact island shows it too.
+        public var critical: Bool { left < 10 }
     }
 
     /// The link a tap follows: the chat, or nothing (the app opens as it was).

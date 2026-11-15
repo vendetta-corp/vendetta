@@ -49,4 +49,16 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertNil(LiveContent(title: "x").link)
         XCTAssertEqual(LiveContent.Progress(value: 3, total: 5).fraction, 0.6, accuracy: 1e-9)
     }
+
+    func testUsageIsLowUnderTwentyAndCriticalUnderTen() throws {
+        let content = try JSONDecoder().decode(
+            LiveContent.self,
+            from: Data(#"{"title":"x","usage":[{"name":"Claude","left":20,"window":"5h","resets":1800000000000},{"name":"Codex","left":9,"window":"wk"}]}"#.utf8))
+        let usage = try XCTUnwrap(content.usage)
+        XCTAssertEqual(usage.map(\.low), [false, true])
+        XCTAssertEqual(usage.map(\.critical), [false, true])
+        XCTAssertEqual(usage[0].resets, 1_800_000_000_000)
+        XCTAssertFalse(LiveContent.Usage(name: "Claude", left: 10, window: "5h").critical)
+        XCTAssertTrue(LiveContent.Usage(name: "Claude", left: 19, window: "5h").low)
+    }
 }
