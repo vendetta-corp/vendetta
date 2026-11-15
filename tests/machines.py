@@ -314,10 +314,7 @@ listen = "{relay_socket}"
         assert run(managed).stdout == 'Pull before you start.\n'
         assert run([runtime, 'exec', '-u', 'agent', container, 'sh', '-c',
                     'echo x > /etc/claude-code/CLAUDE.md'], check=False).returncode != 0
-        config.write_text(config.read_text().replace('Pull before you start.', 'Push when done.'))
-        wait(lambda: run(managed, check=False).stdout == 'Push when done.\n', 'the changed instructions',
-             timeout=60)
-        print('PASS instructions reach the machine read-only, and a change reaches it')
+        print('PASS instructions reach the machine read-only')
         # The clone's config is the container's: a host git that read it would touch MARKER.
         run([*inside, 'git', '-C', str(clone), 'config', 'core.fsmonitor', f'touch {marker}'])
         for hook in ('post-receive', 'pre-receive', 'post-update', 'reference-transaction', 'post-checkout'):
@@ -335,6 +332,11 @@ listen = "{relay_socket}"
                                      if m['state'] == 'running'], 'the machine to link')
             assert machines[0]['name'] == name and machines[0]['image_current'], machines
             print('PASS the worker links the running machine (list_machines)')
+            # The worker writes changed instructions where the running machine reads them.
+            config.write_text(config.read_text().replace('Pull before you start.', 'Push when done.'))
+            wait(lambda: run(managed, check=False).stdout == 'Push when done.\n', 'the changed instructions',
+                 timeout=60)
+            print('PASS changed instructions reach the running machine')
             socket = scratch / 'state/muxscope/machines' / name / 'claude/claude.sock'
             wait(socket.exists, 'the Claude proxy\'s socket for the machine')
 
