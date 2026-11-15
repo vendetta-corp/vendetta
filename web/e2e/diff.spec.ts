@@ -321,6 +321,8 @@ test("the revision picker works from the keyboard, and Commits picks the revisio
   await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a-r2$/);
   await expect(commits.locator(".ui-row")).toHaveCount(2);
   await expect(picker(page)).toHaveText("Revision 2");
+  // An earlier revision's Commits says which is newer, as its Branch does.
+  await expect(commits.getByText("r3 is newer")).toBeVisible();
   // The views keep to that revision: Branch opens r2's.
   await option(page, "Branch vs main").click();
   await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a-r2$/);

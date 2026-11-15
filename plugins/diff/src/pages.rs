@@ -321,11 +321,9 @@ pub fn state_words(change: &Change) -> String {
 
 /// What a change's Branch view says first: a newer revision, merged, or gone.
 pub fn change_notices(change: &Change, n: u32, latest: u32) -> Vec<(String, Value)> {
-    let mut out = Vec::new();
-    if n < latest {
-        out.push(("newer".into(), json!({"kind": "notice", "kicker": format!("r{latest} is newer"), "tone": "accent",
-            "text": "This is an earlier revision of the change", "on": {"page": change_page(&change.id, Some(latest))}})));
-    }
+    let mut out: Vec<(String, Value)> = newer_notice(change, n, latest, View::Branch)
+        .into_iter()
+        .collect();
     let commits = change.revision(n).map_or(0, |r| r.commits.len());
     if let Some(merged) = &change.merged {
         let text = match merged.how.as_str() {
@@ -354,6 +352,23 @@ pub fn change_notices(change: &Change, n: u32, latest: u32) -> Vec<(String, Valu
         ));
     }
     out
+}
+
+/// Viewing an earlier revision: a notice saying which is newer, opening the
+/// same view of it.
+pub fn newer_notice(change: &Change, n: u32, latest: u32, view: View) -> Option<(String, Value)> {
+    if n >= latest {
+        return None;
+    }
+    let page = match view {
+        View::Commits => commits_page(&change.id, Some(latest)),
+        _ => change_page(&change.id, Some(latest)),
+    };
+    Some((
+        "newer".into(),
+        json!({"kind": "notice", "kicker": format!("r{latest} is newer"), "tone": "accent",
+        "text": "This is an earlier revision of the change", "on": {"page": page}}),
+    ))
 }
 
 /// The revisions to pick from, newest first, the one shown selected; none

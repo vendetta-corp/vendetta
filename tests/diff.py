@@ -198,7 +198,13 @@ def main():
             first = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == 'r1', 'revision 1')
             assert any(['+', '    let tries = 3;'] in n.get('lines', []) for n in first['nodes'].values()), first
             assert any(n.get('kind') == 'notice' and 'newer' in n.get('kicker', '') for n in first['nodes'].values())
-            print('PASS a new commit becomes revision 2 by patch, and revision 1 still opens')
+            # Its Commits says so too, opening the newer revision's Commits.
+            commits_id = page_id.replace('change-', 'commits-', 1)
+            device.send({'type': 'ui_open', 'request': 'r1-commits', 'plugin': 'diff', 'page': f'{commits_id}-r1'})
+            old = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == 'r1-commits', 'revision 1 commits')
+            newer = old['nodes']['newer']
+            assert newer['kicker'] == 'r2 is newer' and newer['on'] == {'page': f'{commits_id}-r2'}, newer
+            print('PASS a new commit becomes revision 2 by patch, and revision 1 still opens, saying r2 is newer')
 
             follow(lambda n: n[page['root']].get('chat'), 'the change page naming the agent\'s chat', timeout=40)
             chat = nodes[page['root']]['chat']

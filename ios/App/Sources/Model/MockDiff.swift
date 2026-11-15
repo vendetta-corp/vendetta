@@ -522,7 +522,14 @@ extension MockSocket {
         case let page where page == "commits-\(diffChange)" || page.hasPrefix("commits-\(diffChange)-r"):
             nodes["head"] = ["kind": "header", "title": .string(title), "search": true, "search_label": "Search commits",
                              "subtitle": "link-backoff → main · Open"]
-            nodes["revisions"] = picker(revision(page), view: "commits")
+            let shown = revision(page)
+            nodes["revisions"] = picker(shown, view: "commits")
+            var top = ["head", "views", "revisions"]
+            if shown != diffRevisions[0].n {
+                nodes["newer"] = ["kind": "notice", "kicker": .string("r\(diffRevisions[0].n) is newer"), "tone": "accent",
+                                  "text": "This is an earlier revision of the change", "on": ["page": .string("commits-\(diffChange)")]]
+                top.append("newer")
+            }
             nodes["views"] = views(1)
             var rows: [JSON] = []
             for commit in diffCommits.reversed() {
@@ -536,7 +543,7 @@ extension MockSocket {
                 rows.append(.string("commit:\(short)"))
             }
             nodes["commits"] = ["kind": "list", "title": "3 commits, newest first", "children": .array(rows), "empty": "No commits"]
-            nodes["top"] = root(["head", "views", "revisions", "commits"])
+            nodes["top"] = root(top + ["commits"])
             return ("Commits · \(title)", nodes)
         case let page where page.hasPrefix("commit-\(diffChange)-"):
             guard let commit = diffCommits.first(where: { page == "commit-\(diffChange)-\($0.sha.prefix(12))" }) else { return nil }

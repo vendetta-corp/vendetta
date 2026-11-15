@@ -923,6 +923,10 @@ function commitsPage(c: Change, n?: number): J | undefined {
     nodes.revisions = picker;
     top.push("revisions");
   }
+  if (rev.n < latest(c).n) {
+    nodes.newer = { kind: "notice", kicker: `r${latest(c).n} is newer`, tone: "accent", text: "This is an earlier revision of the change", on: { page: `commits-${c.id}-r${latest(c).n}` } };
+    top.push("newer");
+  }
   const rows: string[] = [];
   for (const m of all.slice(0, shown)) {
     const key = `commit:${sha12(m.sha)}`;

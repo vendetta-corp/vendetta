@@ -466,6 +466,13 @@ impl Plugin {
         if let Some(picker) = pages::revision_picker(change, revision.n, View::Commits) {
             notices.push(("revisions".to_owned(), picker));
         }
+        let latest = change.latest().map_or(0, |r| r.n);
+        notices.extend(pages::newer_notice(
+            change,
+            revision.n,
+            latest,
+            View::Commits,
+        ));
         notices.push(("commits".to_owned(), list));
         let built = views::page(
             views::Page {
