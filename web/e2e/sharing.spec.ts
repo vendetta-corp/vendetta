@@ -99,55 +99,87 @@ test.describe("people", () => {
     await expect(page.getByRole("region", { name: "Ana" })).toHaveCount(0, { timeout: 15_000 });
   });
 
-  test("what a person takes from the admin: Speech off runs its job, then the switch is the registry's", async ({ page }) => {
+  test("what a person takes from the admin is the worker's page in their card: Services off runs its titled job, busy until it ends", async ({ page }) => {
     await open(page, "#/people");
-    const ana = page.getByRole("region", { name: "Ana" });
-    const takes = ana.getByRole("group", { name: "What Ana takes from you" });
-    const voice = takes.getByRole("switch", { name: "Speech" });
-    await expect(takes.getByRole("switch", { name: "Assistant" })).toBeChecked();
-    await expect(voice).toBeChecked();
+    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
+    const services = takes.getByRole("switch", { name: "Services" });
+    await expect(takes.getByText("Takes from you", { exact: true })).toBeVisible();
+    await expect(takes.getByRole("switch", { name: "Claude" })).toBeChecked();
+    await expect(services).toBeChecked();
     // The admin has no git hosts: the switch shows, and says so.
-    await expect(takes.locator(".setting", { hasText: "Git hosts" }).getByText("Not set up on your side")).toBeVisible();
+    await expect(takes.getByRole("listitem", { name: "Git" }).getByText("Not set up on your side")).toBeVisible();
+    await expect(takes.getByText("Your shared services, such as transcription and narration")).toBeVisible();
+    // Their own providers, as the worker words them.
+    await expect(takes.getByText("Acme Code: connected as ana-cooks")).toBeVisible();
+    await expect(takes.getByText("Lab: unavailable")).toBeVisible();
     // Boris was turned off, his side not updated yet.
-    const boris = page.getByRole("group", { name: "What Boris takes from you" });
-    await expect(boris.getByRole("switch", { name: "Speech" })).not.toBeChecked();
-    await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
+    const boris = page.getByRole("group", { name: "Takes from you: Boris" });
+    await expect(boris.getByRole("switch", { name: "Services" })).not.toBeChecked();
+    await expect(boris.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toBeVisible();
+    // Their own machines take nothing here: no group in that card.
+    await expect(page.getByRole("group", { name: "Takes from you: your container projects" })).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
-    await voice.click();
-    // Its job shows under In progress, saying what it switches, as on iOS.
+    await services.click();
+    // Its job shows under In progress with the worker's title.
     const progress = page.getByRole("region", { name: "In progress" });
-    await expect(progress.getByText("Turning Speech off for Ana")).toBeVisible();
+    await expect(progress.getByText("Turn off Services for Ana")).toBeVisible();
     await expect(progress.getByLabel("Build the image: running")).toBeVisible();
-    await expect(voice).toBeDisabled();
+    // Busy while their update runs: every switch of theirs waits.
+    await expect(services).toBeDisabled();
+    await expect(takes.getByRole("switch", { name: "Claude" })).toBeDisabled();
+    await expect(takes.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toBeVisible();
     await expect(progress).toHaveCount(0, { timeout: 15_000 });
-    await expect(voice).toBeEnabled();
-    await expect(voice).not.toBeChecked();
-    await expect(takes.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toHaveCount(0);
-    const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string }[];
-    expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done" });
-    // Reopened, it is what the registry says.
+    await expect(services).toBeEnabled();
+    await expect(services).not.toBeChecked();
+    await expect(takes.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toHaveCount(0);
+    const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string; title?: string }[];
+    expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done", title: "Turn off Services for Ana" });
+    const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as Record<string, unknown>[];
+    expect(actions.at(-1)).toMatchObject({ plugin: "muxscope", page: "people-ana", node: "cap:services" });
+    // Reopened, it is what the page says.
     await page.reload();
-    await expect(page.getByRole("group", { name: "What Ana takes from you" }).getByRole("switch", { name: "Speech" })).not.toBeChecked();
+    await expect(page.getByRole("group", { name: "Takes from you: Ana" }).getByRole("switch", { name: "Services" })).not.toBeChecked();
+  });
+
+  test("turning off the Master asks first; Cancel leaves it on", async ({ page }) => {
+    await open(page, "#/people");
+    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
+    const master = takes.getByRole("switch", { name: "Master" });
+    await master.click();
+    await expect(dialog(page).getByText("Turn off Master?")).toBeVisible();
+    await expect(dialog(page).getByText("Their Master stops and its chats end until you turn it on again.")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(master).toBeChecked();
+    expect(((await (await fetch(`${MOCK}/ui-actions`)).json()) as unknown[]).length).toBe(0);
+    await master.click();
+    await dialog(page).getByRole("button", { name: "Turn off" }).click();
+    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turn off Master for Ana")).toBeVisible();
+    await expect(master).not.toBeChecked();
+    // Turning it on again asks nothing.
+    await expect(master).toBeEnabled({ timeout: 15_000 });
+    await master.click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turn on Master for Ana")).toBeVisible();
   });
 
   test("a refused switch says why and stays as it was", async ({ page }) => {
     await open(page, "#/people", ["/sharing/share-refuse"]);
-    const takes = page.getByRole("group", { name: "What Ana takes from you" });
-    const voice = takes.getByRole("switch", { name: "Speech" });
-    await voice.click();
-    await expect(takes.getByRole("alert")).toContainText("not a person Muxscope added");
-    await expect(voice).toBeChecked();
-    await expect(voice).toBeEnabled();
+    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
+    const services = takes.getByRole("switch", { name: "Services" });
+    await services.click();
+    await expect(page.locator(".toast")).toContainText("not a person Muxscope added");
+    await expect(services).toBeChecked();
+    await expect(services).toBeEnabled();
     expect(((await (await fetch(`${MOCK}/sharing/jobs`)).json()) as unknown[]).length).toBe(0);
   });
 
-  test("Simple shows the same switches, without the details", async ({ page }) => {
+  test("Simple shows the same switches", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("muxscope.simple", "true"));
     await open(page, "#/people");
-    const takes = page.getByRole("group", { name: "What Ana takes from you" });
-    await expect(takes.getByRole("switch")).toHaveCount(3);
+    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
+    await expect(takes.getByRole("switch")).toHaveCount(4);
     await expect(takes.getByText("Not set up on your side")).toBeVisible();
-    await expect(takes.getByText("Your shared services, such as transcription and narration")).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-simple.png`, fullPage: true });
   });
 

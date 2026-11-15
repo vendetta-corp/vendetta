@@ -53,6 +53,15 @@ describe("plugin UI", () => {
     expect(showsFor(list[2], false)).toBe(false);
   });
 
+  it("reads a people contribution drawn inline, and only a true one", () => {
+    const [given, rows] = parseContributions([
+      { plugin: "muxscope", id: "given", slot: "people", label: "Takes from you", inline: true, on: { page: "people" } },
+      { plugin: "toolbox", id: "tools", slot: "people", label: "Tools", inline: "yes", on: { page: "share" } },
+    ]);
+    expect(given.inline).toBe(true);
+    expect(rows.inline).toBeUndefined();
+  });
+
   it("follows only known clicks and routes", () => {
     expect(knownOn({ navigate: { chat: { topic: "t1" } } })).toEqual({ navigate: { chat: { topic: "t1" } } });
     expect(knownOn({ navigate: { hologram: {} } })).toBeUndefined();

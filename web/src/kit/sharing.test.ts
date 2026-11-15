@@ -6,7 +6,6 @@ import {
   jobTitle,
   machineError,
   peopleJobs,
-  switchTitle,
   type Job,
   canShare,
   cloneName,
@@ -193,24 +192,6 @@ describe("parsers", () => {
     expect(parsePairing({})).toBeUndefined();
   });
 
-  test("a person's providers: what the admin gives, then their own, as the worker lists them", () => {
-    const [ana] = parseInstances({
-      instances: [
-        {
-          name: "ana",
-          providers: [
-            { id: "speech", name: "Speech", icon: { symbol: "mic" }, origin: "admin", state: { status: "off", detail: "Pending update" }, actions: ["share"], offers: [] },
-            { id: "acme", name: "Acme Code", icon: { symbol: "code" }, origin: "own", state: { status: "connected", account: "ana" }, actions: [], offers: [] },
-            { id: "BAD ID", name: "x", icon: {}, origin: "own", state: { status: "connected" }, actions: [], offers: [] },
-          ],
-        },
-      ],
-    });
-    expect(ana.providers.map((p) => p.id)).toEqual(["speech", "acme"]);
-    // None listed: no switches.
-    expect(parseInstances({ instances: [{ name: "b" }] })[0].providers).toEqual([]);
-  });
-
   test("container projects", () => {
     const [p] = parseContainerProjects({ projects: [{ name: "groceries", state: "rebooting", repo: "/home/g/projects/groceries", origin: "clone", image_current: false, memory: "4g", agents: 2, unfetched: ["wip"], shares: [{ id: "s1", name: "Ana" }] }] });
     expect(p).toMatchObject({ name: "groceries", state: "unreachable", origin: "clone", image_current: false, agents: 2, unfetched: ["wip"] });
@@ -219,6 +200,8 @@ describe("parsers", () => {
 
   test("a job's steps: done before its step, its step as the job is, waiting after", () => {
     const labels = ["Write the configuration", "Build the image", "Create the machine", "Ready"];
+    expect(parseJobs({ jobs: [{ id: "t", kind: "instance_update", target: "ana", title: "Turn off Master for Ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBe("Turn off Master for Ana");
+    expect(parseJobs({ jobs: [{ id: "u", kind: "instance_update", target: "ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBeUndefined();
     const [job] = parseJobs({ jobs: [{ id: "j", kind: "project_create", instance: "g", target: "p", step: "image", steps: ["config", "image", "create", "ready"], labels, step_label: "Build the image", state: "failed", error: "podman build: no space", started_ms: 1, ended_ms: 2 }] });
     expect(jobSteps(job)).toEqual([
       { step: "config", label: "Write the configuration", state: "done" },
@@ -331,7 +314,8 @@ describe("people's jobs and machines, as iOS words them", () => {
     expect(jobTitle(job("instance_update", "all"))).toBe("Updating everyone");
     expect(jobTitle(job("instance_update", "ana"))).toBe("Updating ana");
     expect(jobTitle(job("instance_remove", "ana"))).toBe("Removing ana");
-    expect(switchTitle("Voice", false, "Ana")).toBe("Turning Voice off for Ana");
+    // The worker's own title wins: a switch's update says what it switches.
+    expect(jobTitle({ ...job("instance_update", "ana"), title: "Turn on Claude for Ana" })).toBe("Turn on Claude for Ana");
   });
   test("In progress lists people's jobs running or failed, newest first", () => {
     const list = peopleJobs([job("instance_add", "a", "done", 1), job("instance_update", "b", "running", 2), job("project_create", "p", "running", 3), job("instance_remove", "c", "failed", 4)]);

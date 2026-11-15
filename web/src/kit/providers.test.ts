@@ -1,11 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { parseInstances } from "./sharing";
-import { buttons, connectFlow, entryGroups, entryStatus, expiry, flowOf, flowUrl, iconSymbol, isSwitch, ownLine, parseIcon, parseProvider, parseProviderItems, parseProviderNode, parseRows, statusLine, statusTone } from "./providers";
+import { buttons, connectFlow, entryGroups, entryStatus, expiry, flowOf, flowUrl, iconSymbol, parseIcon, parseProviderItems, parseProviderNode, parseRows, statusLine, statusTone } from "./providers";
 import { askOf, providerKey } from "./ui";
 
 const base = { name: "Acme Code", icon: { symbol: "code" }, origin: "own", state: { status: "not_connected" }, actions: [{ id: "connect", on: { action: "connect" } }] };
 const node = (over: Record<string, unknown> = {}) => parseProviderNode({ kind: "provider", ...base, ...over })!;
-const given = (over: Record<string, unknown> = {}) => parseProvider({ id: "speech", name: "Speech", icon: { symbol: "server" }, origin: "admin", state: { status: "shared" }, actions: ["unshare"], ...over })!;
 
 describe("the provider element", () => {
   test("a node needs a name; its actions by id, each once, known ones only, with their index", () => {
@@ -158,20 +156,6 @@ describe("asks", () => {
     expect(askOf({ text: "Sure?", choices: [] })).toBeUndefined();
     expect(askOf({ choices: [{ label: "Now" }] })).toBeUndefined();
     expect(askOf(undefined)).toBeUndefined();
-  });
-});
-
-describe("a person's providers on People", () => {
-  test("what the admin gives is a switch; their own a line", () => {
-    expect(isSwitch(given())).toBe(true);
-    expect(isSwitch(given({ origin: "own", actions: [] }))).toBe(false);
-    expect(given({ actions: ["share", "teleport", "reload"] }).actions).toEqual(["share"]);
-    const own = given({ id: "acme", name: "Acme Code", origin: "own", actions: [], state: { status: "connected", account: "octocat" } });
-    expect(ownLine(own)).toBe("Acme Code: connected as octocat");
-    expect(ownLine(given({ name: "Acme Code", state: { status: "not_connected" } }))).toBe("Acme Code: not connected");
-    expect(ownLine(given({ name: "Acme Code", state: { status: "weird", detail: "Asleep" } }))).toBe("Acme Code: asleep");
-    const [ana] = parseInstances({ instances: [{ name: "ana", providers: [{ id: "speech", name: "Speech", origin: "admin", state: { status: "off" }, actions: ["share"] }, { id: "Bad Id", name: "x" }] }] });
-    expect(ana.providers.map((p) => p.id)).toEqual(["speech"]);
   });
 });
 
