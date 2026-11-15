@@ -93,6 +93,39 @@
         "icon": "checkmark.circle",
         "tone": "ok"
       }
+    },
+    {
+      "name": "status with usage",
+      "content": {
+        "title": "muxscope",
+        "summary": {
+          "needs": 0,
+          "working": 2
+        },
+        "projects": [
+          {
+            "name": "muxscope",
+            "color": 6,
+            "needs": 0,
+            "working": 2
+          }
+        ],
+        "usage": [
+          {
+            "name": "Claude",
+            "left": 62,
+            "window": "5h",
+            "resets": 1800007200000
+          },
+          {
+            "name": "Codex",
+            "left": 8,
+            "window": "wk",
+            "resets": 1800259200000
+          }
+        ],
+        "topic": "t-1"
+      }
     }
   ],
   "invalid": [
@@ -255,6 +288,55 @@
           "ready": 3
         }
       }
+    },
+    {
+      "name": "three providers' usage",
+      "content": {
+        "title": "x",
+        "usage": [
+          {
+            "name": "A",
+            "left": 1,
+            "window": "5h"
+          },
+          {
+            "name": "A",
+            "left": 1,
+            "window": "5h"
+          },
+          {
+            "name": "A",
+            "left": 1,
+            "window": "5h"
+          }
+        ]
+      }
+    },
+    {
+      "name": "usage past 100",
+      "content": {
+        "title": "x",
+        "usage": [
+          {
+            "name": "Claude",
+            "left": 101,
+            "window": "5h"
+          }
+        ]
+      }
+    },
+    {
+      "name": "usage without a window",
+      "content": {
+        "title": "x",
+        "usage": [
+          {
+            "name": "Claude",
+            "left": 50,
+            "window": ""
+          }
+        ]
+      }
     }
   ],
   "merges": [
@@ -312,6 +394,136 @@
           "text": "Rest"
         }
       }
+    }
+  ],
+  "usage": [
+    {
+      "name": "five hours binds",
+      "provider": "Claude",
+      "limits": [
+        {
+          "name": "5-hour",
+          "used_percent": 38.4,
+          "window_minutes": 300,
+          "resets_at_ms": 1800003600000
+        },
+        {
+          "name": "Weekly",
+          "used_percent": 21,
+          "window_minutes": 10080,
+          "resets_at_ms": 1800086400000
+        }
+      ],
+      "usage": {
+        "name": "Claude",
+        "left": 62,
+        "window": "5h",
+        "resets": 1800003600000
+      }
+    },
+    {
+      "name": "weekly binds",
+      "provider": "Claude",
+      "limits": [
+        {
+          "name": "5-hour",
+          "used_percent": 12,
+          "window_minutes": 300,
+          "resets_at_ms": 1800003600000
+        },
+        {
+          "name": "Weekly",
+          "used_percent": 81.5,
+          "window_minutes": 10080,
+          "resets_at_ms": 1800086400000
+        }
+      ],
+      "usage": {
+        "name": "Claude",
+        "left": 18,
+        "window": "wk",
+        "resets": 1800086400000
+      }
+    },
+    {
+      "name": "a tie goes to the shorter window",
+      "provider": "Codex",
+      "limits": [
+        {
+          "name": "Weekly",
+          "used_percent": 50,
+          "window_minutes": 10080
+        },
+        {
+          "name": "5-hour",
+          "used_percent": 50,
+          "window_minutes": 300
+        }
+      ],
+      "usage": {
+        "name": "Codex",
+        "left": 50,
+        "window": "5h"
+      }
+    },
+    {
+      "name": "a model's own limit binds only without others",
+      "provider": "Claude",
+      "limits": [
+        {
+          "name": "Weekly",
+          "scope": "Opus",
+          "used_percent": 97,
+          "window_minutes": 10080
+        },
+        {
+          "name": "5-hour",
+          "used_percent": 40,
+          "window_minutes": 300
+        }
+      ],
+      "usage": {
+        "name": "Claude",
+        "left": 60,
+        "window": "5h"
+      }
+    },
+    {
+      "name": "critical, a day's window",
+      "provider": "Codex",
+      "limits": [
+        {
+          "name": "Daily",
+          "used_percent": 95.5,
+          "window_minutes": 1440
+        }
+      ],
+      "usage": {
+        "name": "Codex",
+        "left": 4,
+        "window": "day"
+      }
+    },
+    {
+      "name": "no window",
+      "provider": "Claude",
+      "limits": [
+        {
+          "name": "monthly",
+          "used_percent": 10
+        }
+      ],
+      "usage": {
+        "name": "Claude",
+        "left": 90,
+        "window": "monthly"
+      }
+    },
+    {
+      "name": "no limits",
+      "provider": "Claude",
+      "limits": [],
+      "usage": null
     }
   ]
 }

@@ -21,6 +21,15 @@ pub const MAX_BYTES: usize = 2048;
 /// Project rows the status activity carries; the rest are `more`.
 pub const MAX_PROJECTS: usize = 4;
 pub const MAX_PROJECT_NAME: usize = 32;
+/// Providers whose usage the status activity carries.
+pub const MAX_USAGE: usize = 2;
+pub const MAX_USAGE_NAME: usize = 12;
+pub const MAX_USAGE_WINDOW: usize = 8;
+/// Usage left under this many percent is low: drawn in the attention colour,
+/// and crossing it pushes on its own.
+pub const USAGE_LOW: u32 = 20;
+/// Under this it is critical: the compact island shows it too.
+pub const USAGE_CRITICAL: u32 = 10;
 /// The furthest a timer may end or have started from now: Apple's 8 hours.
 pub const MAX_TIMER_MS: i64 = 8 * 60 * 60 * 1000;
 
@@ -68,9 +77,98 @@ pub struct Content {
     /// How many more such projects there are than `projects` lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
+    /// The status activity's provider usage: each provider's tightest
+    /// window, Claude first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage: Vec<Usage>,
     /// The chat a tap opens; messaging sets it, absent opens the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+}
+
+/// How much of one provider's tightest limit is left: `name` as the apps
+/// write the provider, `left` whole percent (100 less the apps' rounded used
+/// percent), `window` as the Overview's strip labels it ("5h", "wk"), and
+/// when that window resets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    pub name: String,
+    pub left: u32,
+    pub window: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets: Option<i64>,
+}
+
+/// One limit as the worker's `agent_info` lists it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Limit {
+    pub name: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    pub used_percent: f64,
+    #[serde(default)]
+    pub window_minutes: Option<u32>,
+    #[serde(default)]
+    pub resets_at_ms: Option<i64>,
+}
+
+/// A limit's window in a few letters, as the Overview's usage strip writes
+/// it: "5h", "wk", "day"; its name without a window.
+pub fn short_window(limit: &Limit) -> String {
+    match limit.window_minutes {
+        None | Some(0) => limit.name.clone(),
+        Some(10_080) => "wk".into(),
+        Some(1440) => "day".into(),
+        Some(minutes) if minutes < 60 => format!("{minutes}m"),
+        Some(minutes) if minutes < 1440 => format!("{}h", (f64::from(minutes) / 60.0).round()),
+        Some(minutes) => format!("{}d", (f64::from(minutes) / 1440.0).round()),
+    }
+}
+
+/// A provider's tightest limit, the one with the least left: of those that
+/// bind all use, else of all; the shorter window on a tie. The percent is
+/// the apps' own, `used_percent` rounded.
+pub fn usage(provider_name: &str, limits: &[Limit]) -> Option<Usage> {
+    let unscoped: Vec<&Limit> = limits.iter().filter(|limit| limit.scope.is_none()).collect();
+    let pool: Vec<&Limit> = if unscoped.is_empty() {
+        limits.iter().collect()
+    } else {
+        unscoped
+    };
+    let used = |limit: &Limit| limit.used_percent.round().clamp(0.0, 100.0) as u32;
+    let tightest = pool.into_iter().reduce(|best, limit| {
+        let shorter = limit.window_minutes.unwrap_or(u32::MAX)
+            < best.window_minutes.unwrap_or(u32::MAX);
+        if used(limit) > used(best) || used(limit) == used(best) && shorter {
+            limit
+        } else {
+            best
+        }
+    })?;
+    let mut name: String = provider_name.chars().take(MAX_USAGE_NAME).collect();
+    if name.trim().is_empty() {
+        name = "Agent".into();
+    }
+    let window: String = short_window(tightest).chars().take(MAX_USAGE_WINDOW).collect();
+    Some(Usage {
+        name,
+        left: 100 - used(tightest),
+        window: if window.trim().is_empty() { "limit".into() } else { window },
+        resets: tightest.resets_at_ms,
+    })
+}
+
+/// How low usage is: 0 at or over [`USAGE_LOW`], 1 under it, 2 under
+/// [`USAGE_CRITICAL`].
+pub fn usage_band(left: u32) -> u8 {
+    if left < USAGE_CRITICAL {
+        2
+    } else if left < USAGE_LOW {
+        1
+    } else {
+        0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +316,18 @@ pub fn validate(content: &Content, now_ms: i64) -> Result<(), String> {
         text("project name", &row.name, MAX_PROJECT_NAME, false)?;
         if row.color.is_some_and(|color| color >= 12) {
             return Err("A project's colour is 0 to 11".into());
+        }
+    }
+    if content.usage.len() > MAX_USAGE {
+        return Err(format!(
+            "A live activity shows at most {MAX_USAGE} providers' usage"
+        ));
+    }
+    for usage in &content.usage {
+        text("usage name", &usage.name, MAX_USAGE_NAME, false)?;
+        text("usage window", &usage.window, MAX_USAGE_WINDOW, false)?;
+        if usage.left > 100 {
+            return Err("A provider's usage left is 0 to 100 percent".into());
         }
     }
     if let Some(topic) = &content.topic {
