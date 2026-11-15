@@ -90,10 +90,6 @@ struct PluginPageScreen: View {
                     ToolbarItem(placement: .topBarLeading) { WideTitle(header: header.node) }
                     ToolbarItem(placement: .topBarTrailing) { trailing(data, header.node) }
                 }
-                if let data, let header, !wide, !data.keys(header.node, "trailing").isEmpty {
-                    // A phone's bar: the header's buttons for it, such as Reload.
-                    ToolbarItem(placement: .topBarTrailing) { trailing(data, header.node, narrow: true) }
-                }
                 if !wide, bar != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -162,16 +158,8 @@ struct PluginPageScreen: View {
                     } else {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 0) {
-                                // A phone's bar has no room for the header's subtitle: it leads the page.
-                                if !wide, let subtitle = data.first("header")?.node["subtitle"].string, !subtitle.isEmpty {
-                                    Text(subtitle)
-                                        .font(Quiet.Fonts.rowSecondary)
-                                        .foregroundStyle(Quiet.ink2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .padding(.horizontal, Quiet.Metrics.gutter)
-                                        .padding(.top, 12)
-                                        .accessibilityIdentifier("plugin-page-subtitle")
-                                }
+                                // A phone's bar has no room for the header's subtitle and buttons: they lead the page.
+                                if !wide, let header = data.first("header")?.node { PhoneHeader(data: data, header: header, plugin: plugin, page: page) }
                                 UiNodeView(key: data.root, scope: scope).padding(.bottom, 24)
                             }
                         }
@@ -188,15 +176,15 @@ struct PluginPageScreen: View {
         }
     }
 
-    /// The wide bar's search and the header's trailing buttons; a phone's, the buttons alone.
-    private func trailing(_ data: UiPage, _ header: JSON, narrow: Bool = false) -> some View {
+    /// The wide bar's search and the header's trailing buttons.
+    private func trailing(_ data: UiPage, _ header: JSON) -> some View {
         HStack(spacing: 12) {
-            if header["search"] == true, !narrow {
+            if header["search"] == true {
                 SearchField(prompt: header["search_label"].string ?? "Search", query: filter.query)
             }
             ForEach(data.keys(header, "trailing"), id: \.self) { key in
                 let node = data.nodes[key] ?? .null
-                if node["kind"] == "button", UiPage.drawable(node), node["show"] != (narrow ? "wide" : "narrow") {
+                if node["kind"] == "button", UiPage.drawable(node), node["show"] != "narrow" {
                     UiButton(node: node, key: key, plugin: plugin, page: page, bar: true) {
                         filter.wrappedValue = filter.wrappedValue.adding($0)
                     }
@@ -204,6 +192,43 @@ struct PluginPageScreen: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// A phone's lane-less page leads with its header's subtitle and the buttons
+/// meant for a phone (Reload, say), as the bar has room for neither.
+private struct PhoneHeader: View {
+    var data: UiPage
+    var header: JSON
+    var plugin: String
+    var page: String
+
+    var body: some View {
+        let subtitle = header["subtitle"].string ?? ""
+        let buttons = data.keys(header, "trailing").filter { key in
+            let node = data.nodes[key] ?? .null
+            return node["kind"] == "button" && UiPage.drawable(node) && node["show"] != "wide"
+        }
+        if !subtitle.isEmpty || !buttons.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(Quiet.Fonts.rowSecondary)
+                        .foregroundStyle(Quiet.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("plugin-page-subtitle")
+                }
+                if !buttons.isEmpty {
+                    HStack(spacing: 10) {
+                        ForEach(buttons, id: \.self) { key in
+                            UiButton(node: data.nodes[key] ?? .null, key: key, plugin: plugin, page: page)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Quiet.Metrics.gutter)
+            .padding(.top, 12)
+        }
     }
 }
 
