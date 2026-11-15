@@ -79,6 +79,7 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
   "empty",
   "agent",
   "usage",
+  "segmented",
   "file_tree",
   "diff_file",
   "diff_hunk",
@@ -182,11 +183,22 @@ export function parsePage(frame: Record<string, unknown>): UiPage | undefined {
 /** Whether a patch follows on from the page held: one past its revision. */
 export const follows = (page: UiPage, patch: { rev: number }) => patch.rev === page.rev + 1;
 
-/** The page with a patch applied by the kit; nodes the patch leaves alone keep their identity, so what draws them need not draw again. */
+/**
+ * The page with a patch applied by the kit; nodes the patch leaves alone keep their
+ * identity, so what draws them need not draw again. The kit applies it to the page
+ * without its nodes, which only the patch's touch, so a big page is not copied
+ * through it for each patch.
+ */
 export function applyPatch(page: UiPage, patch: UiPatch): UiPage {
-  const next = JSON.parse(kit.uiApply(JSON.stringify(page), JSON.stringify(patch))) as UiPage;
-  const nodes: Record<string, UiNode> = {};
-  for (const [key, node] of Object.entries(next.nodes)) nodes[key] = key in (patch.set ?? {}) ? node : (page.nodes[key] ?? node);
+  const set = patch.set ?? {};
+  const next = JSON.parse(kit.uiApply(JSON.stringify({ ...page, nodes: {} }), JSON.stringify(patch))) as UiPage;
+  // Not applied (it did not read): the page as it was.
+  if (next.rev !== patch.rev) return page;
+  const nodes: Record<string, UiNode> = { ...page.nodes };
+  for (const key of Object.keys(set)) {
+    if (key in next.nodes) nodes[key] = next.nodes[key];
+    else delete nodes[key];
+  }
   return { ...next, nodes };
 }
 
@@ -196,8 +208,28 @@ export interface Visible {
   counts: Readonly<Record<string, number>>;
 }
 
+/**
+ * What the kit's filter reads of a page: each node's facets and search texts, and
+ * the children of those that count them. Everything else (a hunk's lines, a
+ * tree's entries) stays here, so a big page is not copied through it.
+ */
+export function filtered(page: UiPage): UiPage {
+  const nodes: Record<string, UiNode> = {};
+  for (const [key, node] of Object.entries(page.nodes)) {
+    const kept: UiNode = { kind: node.kind };
+    if (node.facets !== undefined) kept.facets = node.facets;
+    if (node.search !== undefined) kept.search = node.search;
+    if (node.count !== undefined) {
+      kept.count = node.count;
+      kept.children = node.children;
+    }
+    nodes[key] = kept;
+  }
+  return { ...page, nodes };
+}
+
 export function visible(page: UiPage, filter: UiFilter): Visible {
-  const read = JSON.parse(kit.uiVisible(JSON.stringify(page), JSON.stringify(filter))) as { hidden?: string[]; counts?: Record<string, number> };
+  const read = JSON.parse(kit.uiVisible(JSON.stringify(filtered(page)), JSON.stringify(filter))) as { hidden?: string[]; counts?: Record<string, number> };
   return { hidden: new Set(read.hidden ?? []), counts: read.counts ?? {} };
 }
 
@@ -291,6 +323,43 @@ export const childrenOf = (page: UiPage, node: UiNode | undefined, field: "child
 /** Whether a node shows at this width. */
 export const showsAt = (node: UiNode, narrow: boolean) => node.show === undefined || node.show === (narrow ? "narrow" : "wide");
 
+/** One of a `segmented` node's options: this page's (`selected`, nothing to follow), or another view to open. */
+export interface SegmentOption {
+  /** Its index in the node's options, the `item` an action names. */
+  item: number;
+  label: string;
+  count?: number;
+  selected: boolean;
+  on?: UiOn;
+}
+
+/** A `segmented` node's options this client can draw: the selected one, and those whose `on` it can follow. */
+export function segmentOptions(node: UiNode): SegmentOption[] {
+  return (Array.isArray(node.options) ? node.options : []).flatMap((o, item): SegmentOption[] => {
+    const option = obj(o);
+    if (typeof option.label !== "string") return [];
+    const selected = option.selected === true;
+    const on = selected ? undefined : knownOn(option.on);
+    if (!selected && !on) return [];
+    return [{ item, label: option.label, selected, ...(typeof option.count === "number" && Number.isFinite(option.count) && option.count >= 0 ? { count: Math.floor(option.count) } : {}), ...(on ? { on } : {}) }];
+  });
+}
+
+/** A node's `actions` this client can follow, each with its index, the `item` a call names. */
+export interface NodeAction {
+  label: string;
+  on: UiOn;
+  item: number;
+}
+
+export function nodeActions(node: UiNode | undefined): NodeAction[] {
+  return (Array.isArray(node?.actions) ? node.actions : []).flatMap((a, item): NodeAction[] => {
+    const action = obj(a);
+    const on = knownOn(action.on);
+    return typeof action.label === "string" && on ? [{ label: action.label, on, item }] : [];
+  });
+}
+
 // MARK: The agent card's words
 
 /** What a ready card says: the agent's newest reply, else what the server says it does. */
@@ -383,6 +452,28 @@ export interface TreeFile {
 
 /** A `file_tree` drawn as rows: folders folded to their common path, then their files, each at its depth. */
 export type TreeRow = { kind: "folder"; key: string; name: string; depth: number } | { kind: "file"; key: string; name: string; depth: number; file: TreeFile };
+
+/**
+ * A `file_tree`'s entries, with those of the `file_tree` nodes its `parts` name
+ * after them, in order: one list, as big changes send it in parts.
+ */
+export function treeEntries(page: UiPage, node: UiNode): unknown[] {
+  const own = Array.isArray(node.entries) ? node.entries : [];
+  const parts = strings(node.parts);
+  if (!parts.length) return own;
+  const seen = new Set<string>();
+  const out = [...own];
+  for (const key of parts) {
+    const part = page.nodes[key];
+    if (seen.has(key) || part?.kind !== "file_tree") continue;
+    seen.add(key);
+    if (Array.isArray(part.entries)) out.push(...part.entries);
+  }
+  return out;
+}
+
+/** A `diff_file` whose hunks are not on the page yet: they come when its first action is called. */
+export const isLazy = (node: UiNode) => node.lazy === true;
 
 export function treeFiles(value: unknown): TreeFile[] {
   return (Array.isArray(value) ? value : []).flatMap((e): TreeFile[] => {
