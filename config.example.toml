@@ -541,6 +541,9 @@ ephemeral_after = "30m" # 1m to 6d
 # checkouts = "~/projects" # where new and cloned container projects go
 # cpus = 2.0         # each machine's CPUs, when limited
 # pids = 1024        # each machine's processes, when limited
+# instructions = """  # every container project's agents, people's too (their CLAUDE.md)
+# Each machine works on its own clone: git pull before you start, git push when done.
+# """
 
 # People on this computer (docs/instances.md): each a Muxscope under your account, their
 # agents only in their container projects, in your rootless Podman.

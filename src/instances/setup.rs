@@ -68,6 +68,12 @@ impl Person<'_> {
             "claude_proxy".into(),
             self.machines.claude_proxy.name().into(),
         );
+        if !self.machines.instructions.trim().is_empty() {
+            machines.insert(
+                "instructions".into(),
+                self.machines.instructions.clone().into(),
+            );
+        }
         let text = format!(
             "[master]\nproject = \"{}\"\n{}\n\
              [plugins.{}.app]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
@@ -250,6 +256,7 @@ mod tests {
         let root = folder.path().join("people/ana");
         let machines = crate::machines::Settings {
             image: "muxscope-machine".into(),
+            instructions: "Pull before you start.\nPush when done.".into(),
             ..Default::default()
         };
         let limits = crate::person::Limits::default();
@@ -271,6 +278,10 @@ mod tests {
         );
         assert_eq!(config.machines.prefix, "muxscope.ana.");
         assert_eq!(config.machines.checkouts, root.join("home/projects"));
+        assert_eq!(
+            config.machines.instructions,
+            "Pull before you start.\nPush when done."
+        );
         assert_eq!(config.master.project, MASTER);
         assert!(!config.plugins["host-tmux"].enabled);
         assert!(config.plugins["dashboard"].enabled);

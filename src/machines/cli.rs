@@ -293,6 +293,7 @@ impl Machines {
     fn run(&self, machine: &Machine) -> Result<()> {
         let built = self.image()?;
         claude_ready(machine)?;
+        machine.write_instructions(&self.settings.instructions)?;
         self.runtime.checked(
             &self
                 .runtime

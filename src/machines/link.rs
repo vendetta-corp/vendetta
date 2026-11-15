@@ -1073,6 +1073,15 @@ impl Links {
         if configured.is_empty() {
             return;
         }
+        // Instructions changed in the config reach each made machine's next sessions.
+        for machine in configured
+            .iter()
+            .filter(|machine| machine.directory.is_dir())
+        {
+            if let Err(error) = machine.write_instructions(&settings.instructions) {
+                eprintln!("Machine {}: instructions: {error:#}", machine.name);
+            }
+        }
         let runtime = match Runtime::new(settings) {
             Ok(runtime) => runtime,
             Err(error) => {
