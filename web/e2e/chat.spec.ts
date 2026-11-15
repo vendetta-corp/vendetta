@@ -201,7 +201,8 @@ test("an alert outside its chat shows a banner tinted by its sound that opens th
   await open(page, "#/topic/t4");
   const banner = page.locator(".alert-banner");
   await fireAlert("t7", "Start set 4", "alarm");
-  await expect(banner).toHaveAccessibleName("Alert from Training coach: Start set 4");
+  // The page applies what it was just sent before this alert: on a busy machine that takes a while.
+  await expect(banner).toHaveAccessibleName("Alert from Training coach: Start set 4", { timeout: 15_000 });
   await expect(banner).toHaveClass(/alert-banner--alarm/);
   await expect(banner.locator(".alert-banner__chat")).toHaveText("Training coach");
   await expect(banner.locator(".alert-banner__body")).toHaveText("Start set 4");
@@ -229,11 +230,25 @@ test("an alert outside its chat shows a banner tinted by its sound that opens th
 test("the alert banner goes after 8 seconds, or at once when swiped up", async ({ page }) => {
   await open(page, "#/topic/t4");
   const banner = page.locator(".alert-banner");
+  // When the banner came and went, by the page's clock: a slow page or test runner moves neither.
+  await page.evaluate(() => {
+    const seen: { shown?: number; gone?: number } = ((window as unknown as { banner: typeof seen }).banner = {});
+    new MutationObserver(() => {
+      const there = !!document.querySelector(".alert-banner");
+      if (there && seen.shown === undefined) seen.shown = performance.now();
+      if (!there && seen.shown !== undefined && seen.gone === undefined) seen.gone = performance.now();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await fireAlert("t7", "Back to work", "chime");
-  await expect(banner).toBeVisible();
-  await page.waitForTimeout(6500);
-  await expect(banner).toBeVisible();
-  await expect(banner).toHaveCount(0, { timeout: 3000 });
+  // The page applies what it was just sent before this alert: on a busy machine that takes a while.
+  await expect(banner).toBeVisible({ timeout: 15_000 });
+  const shown = () => page.evaluate(() => (window as unknown as { banner: { shown?: number; gone?: number } }).banner);
+  await expect.poll(async () => (await shown()).gone, { timeout: 15_000 }).toBeDefined();
+  const { shown: from, gone: to } = await shown();
+  // 8 s from the alert's arrival; drawing it took a moment of that.
+  expect(to! - from!).toBeGreaterThan(7500);
+  expect(to! - from!).toBeLessThan(9000);
+  await expect(banner).toHaveCount(0);
   // A swipe up dismisses it without opening the chat.
   await fireAlert("t7", "Next set now", "bell");
   await expect(banner).toBeVisible();
