@@ -145,6 +145,49 @@ pub fn place(dir: &Path) -> Result<Place> {
     })
 }
 
+/// Where a work tree is, from its files alone: `.git` a folder, or a
+/// worktree's file naming its git folder and, through `commondir`, the
+/// repo's. Refused when the common folder is not beside an ancestor of the
+/// work tree, so a claimed work tree cannot name another repo.
+pub fn place_from_files(top: &Path, branch: Option<String>) -> Result<Place> {
+    let dot = top.join(".git");
+    let common = if dot.is_dir() {
+        dot
+    } else {
+        let link = std::fs::read_to_string(&dot)
+            .with_context(|| format!("{} is not a work tree", top.display()))?;
+        let gitdir = link
+            .trim()
+            .strip_prefix("gitdir: ")
+            .context("Not a work tree's .git file")?;
+        let gitdir = top.join(gitdir);
+        let common = std::fs::read_to_string(gitdir.join("commondir")).context("No commondir")?;
+        let common = gitdir.join(common.trim());
+        std::fs::canonicalize(&common).context("No common git folder")?
+    };
+    let owner = common.parent().context("No repo folder")?;
+    ensure!(
+        common.file_name().is_some_and(|n| n == ".git") && top.starts_with(owner),
+        "{} names a repo outside its work tree",
+        top.display()
+    );
+    let branch = match branch {
+        Some(branch) => Some(branch),
+        None => std::fs::read_to_string(common.join("HEAD"))
+            .ok()
+            .and_then(|head| {
+                head.trim()
+                    .strip_prefix("ref: refs/heads/")
+                    .map(str::to_owned)
+            }),
+    };
+    Ok(Place {
+        common,
+        top: top.to_path_buf(),
+        branch,
+    })
+}
+
 /// The repo's `origin` remote's URL, from its config file alone.
 pub fn origin_url(common: &Path) -> Option<String> {
     let (ok, out) = run(

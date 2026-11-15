@@ -60,6 +60,9 @@ pub(crate) struct Manifest {
     /// It runs no service, only the commands it registers: the worker never
     /// starts it, and it needs no table to be on.
     pub commands_only: bool,
+    /// Inside a machine its commands register though the machine runs no such
+    /// plugin: the machine's worker hands them to its host's plugin.
+    pub host_commands: bool,
     /// The `muxscope` commands a plugin Muxscope ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::plugin_commands::Shipped],
@@ -73,6 +76,7 @@ const NONE: Manifest = Manifest {
     serves_apps: false,
     live_keys: false,
     commands_only: false,
+    host_commands: false,
     commands: &[],
 };
 const HOST_ONLY: Manifest = Manifest {
@@ -129,6 +133,7 @@ const SHIPPED: [(&str, Manifest); 17] = [
                 "Changes: open and keep your committed work on a branch for the owner to review",
                 &["cli"],
             )],
+            host_commands: true,
             ..NONE
         },
     ),
@@ -211,6 +216,7 @@ impl Plugin {
             serves_apps: self.serves_apps,
             live_keys: self.live_keys,
             commands_only: false,
+            host_commands: false,
             commands: &[],
         })
     }
@@ -280,7 +286,11 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
         .map(|(name, plugin)| (name.as_str(), plugin));
     let unlisted = SHIPPED
         .iter()
-        .filter(|(name, manifest)| manifest.commands_only && !config.plugins.contains_key(*name))
+        .filter(|(name, manifest)| {
+            let inside = std::env::var_os(crate::machines::INSIDE_ENV).is_some();
+            (manifest.commands_only || (inside && manifest.host_commands))
+                && !config.plugins.contains_key(*name)
+        })
         .map(|(name, _)| (*name, &implicit));
     let mut found = Vec::new();
     for (name, plugin) in listed.chain(unlisted).filter(|(_, plugin)| plugin.enabled) {

@@ -493,7 +493,7 @@ fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Resul
 }
 
 /// The build context's files.
-fn context_files() -> Result<[(&'static str, Vec<u8>); 4]> {
+fn context_files() -> Result<[(&'static str, Vec<u8>); 5]> {
     let executable = std::env::current_exe()?;
     let bin = executable.parent().context("No install directory")?;
     Ok([
@@ -507,6 +507,11 @@ fn context_files() -> Result<[(&'static str, Vec<u8>); 4]> {
             "muxscope-host-tmux",
             std::fs::read(bin.join("muxscope-host-tmux"))
                 .context("muxscope-host-tmux is not installed beside muxscope")?,
+        ),
+        (
+            "muxscope-diff",
+            std::fs::read(bin.join("muxscope-diff"))
+                .context("muxscope-diff is not installed beside muxscope")?,
         ),
     ])
 }
@@ -543,10 +548,14 @@ fn install_hash() -> Result<String> {
     static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
     let executable = std::env::current_exe()?;
     let bin = executable.parent().context("No install directory")?;
-    let key = [executable.clone(), bin.join("muxscope-host-tmux")]
-        .iter()
-        .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
-        .collect::<std::io::Result<Vec<_>>>()?;
+    let key = [
+        executable.clone(),
+        bin.join("muxscope-host-tmux"),
+        bin.join("muxscope-diff"),
+    ]
+    .iter()
+    .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
+    .collect::<std::io::Result<Vec<_>>>()?;
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1622,7 +1631,7 @@ mod tests {
         // Muxscope's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /muxscope-diff /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE

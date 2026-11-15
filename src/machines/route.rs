@@ -126,6 +126,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             return by_id(control, &links, name, args);
         }
         "read_agent"
+        | "agent_place"
         | "read_agent_messages"
         | "prepare_agent_messages"
         | "read_agent_progress"

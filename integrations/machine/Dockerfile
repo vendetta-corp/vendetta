@@ -1,6 +1,6 @@
 # A Muxscope project machine. Two ways to get its programs:
 # - `muxscope machine image build --local` copies this install's muxscope and
-#   muxscope-host-tmux into the build context (BINARIES=context).
+#   muxscope-host-tmux and muxscope-diff (whose `muxscope diff` asks the host) into the build context (BINARIES=context).
 # - CI (.forgejo/workflows/machine-image.yml) builds them from the commit
 #   (BINARIES=source, REVISION=<commit>, SOURCES=<sources.sh's hash>) and
 #   publishes the image as :latest.
@@ -9,17 +9,17 @@
 ARG BINARIES=context
 
 FROM scratch AS binaries-context
-COPY muxscope muxscope-host-tmux /
+COPY muxscope muxscope-host-tmux muxscope-diff /
 
 FROM docker.io/library/rust:1.99.1-slim-trixie AS build
 ARG REVISION=
 WORKDIR /src
 COPY . .
 RUN test -n "$REVISION" \
- && MUXSCOPE_REVISION="$REVISION" cargo build --release --locked -p muxscope -p muxscope-host-tmux
+ && MUXSCOPE_REVISION="$REVISION" cargo build --release --locked -p muxscope -p muxscope-host-tmux -p muxscope-diff
 
 FROM scratch AS binaries-source
-COPY --from=build /src/target/release/muxscope /src/target/release/muxscope-host-tmux /
+COPY --from=build /src/target/release/muxscope /src/target/release/muxscope-host-tmux /src/target/release/muxscope-diff /
 
 FROM binaries-${BINARIES} AS binaries
 
@@ -51,7 +51,7 @@ RUN install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude && rm /tmp
 RUN git config --system include.path /run/muxscope-claude/gitconfig \
  && git config --system --add include.path /run/muxscope-providers/gitconfig
 # Muxscope's own programs, root's: an agent cannot replace what the next start runs.
-COPY --from=binaries --chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /usr/local/bin/
+COPY --from=binaries --chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /muxscope-diff /usr/local/bin/
 COPY --chown=root:root --chmod=0755 integrations/machine/entrypoint.sh /usr/local/bin/muxscope-entrypoint
 USER agent
 WORKDIR /home/agent

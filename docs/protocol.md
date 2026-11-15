@@ -812,6 +812,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context, caller}`, once; `caller` as `plugin_call` gives it. A plugin acting on what only the owner decides refuses a caller without `owner`. |
 | `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
 | `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
+| `agent_place {id}` | supervised plugins | `{top, branch}`: the listed agent's work tree and branch, from `rev-parse` in its working directory; a machine's agent's, read by its machine. Claims to check, not paths to open. |
 | `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
 | `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `muxscope diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and callers no agent runs. 30 s; `args` at most 64 KiB. |
 

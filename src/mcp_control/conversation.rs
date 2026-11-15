@@ -24,6 +24,7 @@ pub(super) const METHODS: &[Method] = &[
     ("record_prompt", record_prompt),
     ("notify_reply", notify_reply),
     ("caller_identity", caller_identity),
+    ("agent_place", agent_place),
 ];
 
 /// What chats and the apps read beside the agent calls.
@@ -504,6 +505,25 @@ fn record_prompt(control: &mut Control, _name: &str, arguments: Value) -> Result
         chrono::Utc::now().timestamp_millis(),
     );
     Ok(json!({ "prompt": id }))
+}
+
+/// Where a listed agent works: its work tree's top and branch, read with
+/// `rev-parse` in its working directory, which runs nothing of the repo's.
+/// For a machine's agent the host asks the machine, which reads its own.
+fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    control.require_supervised("agent_place")?;
+    let id = arguments["id"]
+        .as_str()
+        .context("agent_place names an agent id")?;
+    let pid = control
+        .agents
+        .get(id)
+        .map(|identity| identity.pid)
+        .context("Unknown agent handle; call list_agents first")?;
+    let cwd =
+        std::fs::read_link(format!("/proc/{pid}/cwd")).context("Its working directory is gone")?;
+    let place = crate::machines::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
+    Ok(json!({"top": place["top"], "branch": place["branch"]}))
 }
 
 /// Who is calling, as a plugin command's plugin is told: the nearest agent
