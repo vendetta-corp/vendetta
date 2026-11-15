@@ -695,6 +695,7 @@ fn serve(
                         &plugin,
                         &params["contributions"],
                         &params["on_demand"],
+                        &params["fresh"],
                     )? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
@@ -732,6 +733,22 @@ fn serve(
                 "ui_page" => {
                     let plugin = params["plugin"].as_str().unwrap_or_default();
                     let page = params["page"].as_str().unwrap_or_default();
+                    // A page built again on each whole read: ask, and wait for
+                    // the plugin to set it once more.
+                    if params["since"].is_null()
+                        && let Some(sets) = crate::plugin_ui::fresh(plugin, page)
+                    {
+                        hub.lock().unwrap().publish(&Event::UiWanted {
+                            plugin: plugin.to_owned(),
+                            page: page.to_owned(),
+                        });
+                        let start = std::time::Instant::now();
+                        while crate::plugin_ui::fresh(plugin, page).is_some_and(|now| now == sets)
+                            && start.elapsed() < crate::plugin_ui::WANTED_TIME
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(25));
+                        }
+                    }
                     // A page its plugin builds on request: ask, and wait for it.
                     if crate::plugin_ui::wanted(plugin, page) {
                         hub.lock().unwrap().publish(&Event::UiWanted {

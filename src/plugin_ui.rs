@@ -49,6 +49,8 @@ struct Held {
     page: Page,
     /// Each patch with the revision it applies to, oldest first.
     log: VecDeque<(u64, Patch)>,
+    /// How many times its plugin set it, changed or not.
+    sets: u64,
 }
 
 /// One plugin's contributions and pages, on the connection that published
@@ -58,6 +60,8 @@ struct Published {
     contributions: Vec<Value>,
     /// Page id prefixes it builds on request.
     on_demand: Vec<String>,
+    /// Those of `on_demand` built again on each whole read.
+    fresh: Vec<String>,
     pages: BTreeMap<String, Held>,
 }
 
@@ -325,6 +329,7 @@ fn published<'a>(registry: &'a mut Registry, connection: u64, plugin: &str) -> &
             connection,
             contributions: Vec::new(),
             on_demand: Vec::new(),
+            fresh: Vec::new(),
             pages: BTreeMap::new(),
         });
     // A restarted plugin's new connection takes over what the old one left.
@@ -332,20 +337,15 @@ fn published<'a>(registry: &'a mut Registry, connection: u64, plugin: &str) -> &
         entry.connection = connection;
         entry.contributions.clear();
         entry.on_demand.clear();
+        entry.fresh.clear();
         entry.pages.clear();
     }
     entry
 }
 
-/// Replaces a plugin's contributions and the page prefixes it builds on
-/// request; whether they changed.
-pub fn set_contributions(
-    connection: u64,
-    plugin: &str,
-    list: &Value,
-    on_demand: &Value,
-) -> Result<bool> {
-    let prefixes: Vec<String> = match on_demand {
+/// Page id prefixes, checked: lowercase words, each with a `-` or `_` after.
+fn prefixes(value: &Value, field: &str) -> Result<Vec<String>> {
+    let prefixes: Vec<String> = match value {
         Value::Null => Vec::new(),
         Value::Array(prefixes) => prefixes
             .iter()
@@ -358,14 +358,37 @@ pub fn set_contributions(
                             && !prefix.is_empty()
                     })
                     .map(str::to_owned)
-                    .context("on_demand prefixes are lowercase words")
+                    .with_context(|| format!("{field} prefixes are lowercase words"))
             })
             .collect::<Result<_>>()?,
-        _ => bail!("on_demand is a list"),
+        _ => bail!("{field} is a list"),
     };
     ensure!(
         prefixes.len() <= MAX_PREFIXES,
         "A plugin builds pages of at most {MAX_PREFIXES} prefixes"
+    );
+    Ok(prefixes)
+}
+
+fn prefixes_of(value: &Value) -> Result<Vec<String>> {
+    prefixes(value, "fresh")
+}
+
+/// Replaces a plugin's contributions and the page prefixes it builds on
+/// request, `fresh` those built again on each whole read; whether the
+/// contributions changed.
+pub fn set_contributions(
+    connection: u64,
+    plugin: &str,
+    list: &Value,
+    on_demand: &Value,
+    fresh: &Value,
+) -> Result<bool> {
+    let prefixes = prefixes(on_demand, "on_demand")?;
+    let fresh = prefixes_of(fresh)?;
+    ensure!(
+        fresh.iter().all(|f| prefixes.contains(f)),
+        "fresh prefixes are among on_demand's"
     );
     let list = list.as_array().context("contributions is a list")?;
     ensure!(
@@ -382,6 +405,7 @@ pub fn set_contributions(
     let changed = published.contributions != checked;
     published.contributions = checked;
     published.on_demand = prefixes;
+    published.fresh = fresh;
     Ok(changed)
 }
 
@@ -412,7 +436,10 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
         }
     }
     let changed = match published.pages.get_mut(id) {
-        Some(held) => match diff(&held.page, &new, next) {
+        Some(held) => match {
+            held.sets += 1;
+            diff(&held.page, &new, next)
+        } {
             Some(patch) => {
                 let base = held.page.rev;
                 new.rev = next;
@@ -432,6 +459,7 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
                 Held {
                     page: new,
                     log: VecDeque::new(),
+                    sets: 1,
                 },
             );
             true
@@ -539,7 +567,13 @@ pub fn publish_worker(contributions: &Value, pages: &[(String, Value)]) -> Resul
         params["page"] = json!(id);
         changed |= set_page(WORKER_CONNECTION, WORKER, &params)?;
     }
-    changed |= set_contributions(WORKER_CONNECTION, WORKER, contributions, &Value::Null)?;
+    changed |= set_contributions(
+        WORKER_CONNECTION,
+        WORKER,
+        contributions,
+        &Value::Null,
+        &Value::Null,
+    )?;
     let mut registry = registry().lock().unwrap();
     if let Some(published) = registry.plugins.get_mut(WORKER) {
         let before = published.pages.len();
@@ -590,6 +624,21 @@ pub fn connected_providers() -> Vec<(String, Value)> {
         }
     }
     found
+}
+
+/// For a published page of one of `plugin`'s `fresh` prefixes: how many
+/// times it was set so far, so a reader can wait for the next.
+pub fn fresh(plugin: &str, page: &str) -> Option<u64> {
+    let registry = registry().lock().unwrap();
+    let published = registry.plugins.get(plugin)?;
+    if !published
+        .fresh
+        .iter()
+        .any(|prefix| page.starts_with(prefix))
+    {
+        return None;
+    }
+    published.pages.get(page).map(|held| held.sets)
 }
 
 /// Whether `plugin` builds `page` on request and has not published it.
@@ -810,8 +859,54 @@ mod tests {
 
     #[test]
     fn pages_on_request_links_and_commands() {
-        assert!(set_contributions(903, "p-three", &json!([]), &json!(["Bad prefix"])).is_err());
-        set_contributions(903, "p-three", &json!([]), &json!(["change-"])).unwrap();
+        assert!(
+            set_contributions(
+                903,
+                "p-three",
+                &json!([]),
+                &json!(["Bad prefix"]),
+                &Value::Null
+            )
+            .is_err()
+        );
+        assert!(
+            set_contributions(
+                903,
+                "p-three",
+                &json!([]),
+                &json!(["change-"]),
+                &json!(["work-"])
+            )
+            .is_err(),
+            "fresh is among on_demand"
+        );
+        set_contributions(
+            903,
+            "p-three",
+            &json!([]),
+            &json!(["change-", "work-"]),
+            &json!(["work-"]),
+        )
+        .unwrap();
+        set_page(
+            903,
+            "p-three",
+            &json!({"page": "work-1", "root": "r", "nodes": {"r": {"kind": "text"}}}),
+        )
+        .unwrap();
+        assert_eq!(fresh("p-three", "work-1"), Some(1));
+        // Set again unchanged: no new revision, but one more set to wait for.
+        assert!(
+            !set_page(
+                903,
+                "p-three",
+                &json!({"page": "work-1", "root": "r", "nodes": {"r": {"kind": "text"}}})
+            )
+            .unwrap()
+        );
+        assert_eq!(fresh("p-three", "work-1"), Some(2));
+        assert_eq!(fresh("p-three", "work-2"), None);
+        assert!(remove_page(903, "p-three", "work-1"));
         assert!(wanted("p-three", "change-a1"));
         assert!(!wanted("p-three", "other"));
         assert!(!wanted("p-none", "change-a1"));
@@ -873,14 +968,14 @@ mod tests {
         set_contributions(902, "p-two", &json!([
             {"id": "note", "slot": "chat_menu", "label": "Add note", "on": {"action": "note", "args": {"kind": "menu"}}, "secret": 1},
             {"id": "home", "slot": "nav", "label": "Board", "home": true, "on": {"page": "board"}},
-        ]), &Value::Null)
+        ]), &Value::Null, &Value::Null)
         .unwrap();
         let listed = contributions();
         let listed = listed["contributions"].as_array().unwrap();
         let note = listed.iter().find(|c| c["id"] == "note").unwrap();
         assert!(note.get("secret").is_none());
         assert_eq!(note["plugin"], "p-two");
-        assert!(set_contributions(902, "p-two", &json!([{"id": "x", "slot": "chat_menu", "label": "X", "home": true, "on": {"page": "p"}}]), &Value::Null).is_err());
+        assert!(set_contributions(902, "p-two", &json!([{"id": "x", "slot": "chat_menu", "label": "X", "home": true, "on": {"page": "p"}}]), &Value::Null, &Value::Null).is_err());
 
         let (call, plugin, answer, _) = begin(
             &json!({"plugin": "p-two", "node": "note",
@@ -950,6 +1045,7 @@ mod tests {
                 {"id": "conn", "slot": "connections", "label": "Thing", "on": {"page": "conn"}},
             ]),
             &json!(["share-"]),
+            &Value::Null,
         )
         .unwrap();
         set_page(904, "p-four", &page).unwrap();
