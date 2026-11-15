@@ -57,3 +57,12 @@ least recently wanted itself; the worker refuses more.
 whole (opened, not patched): the worker asks the plugin as above and waits up to 8 s for
 it to publish the page again, changed or not, then serves what it has. A view of
 something that is not watched, such as a work tree's uncommitted changes, is `fresh`.
+
+## iOS
+
+A page without lanes draws as a document (`DiffViews.swift`, the kit's `DiffUI.swift`):
+one lazy stack down to each line, each file a section whose header stays at the top, the
+system's segmented control, hunks unified under 700 points and side by side from there.
+A line's number marks it, a second in its hunk makes a range; return or Add mark keeps
+the note, and the drafts sit in a tray over the page's foot until sent. Tests:
+`ios/scripts/isim-diff.sh`.
