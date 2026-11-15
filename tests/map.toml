@@ -53,7 +53,7 @@ paths = ["integrations/omp.ts", "integrations/opencode.ts", "integrations/.muxsc
 before = ["bun"]
 
 [[test]]
-run = "node --test integrations/claude/tests/"
+run = "node --test integrations/claude/tests/*.test.mjs"
 paths = ["integrations/claude/**"]
 
 [[test]]
