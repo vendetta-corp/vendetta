@@ -10,6 +10,7 @@ pub mod clock;
 pub mod colors;
 pub mod commands;
 pub mod constants;
+pub mod diffs;
 pub mod files;
 pub mod fold;
 mod fold_tables;
