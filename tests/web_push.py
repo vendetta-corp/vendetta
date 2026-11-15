@@ -158,8 +158,10 @@ def main():
             assert opened['claims']['exp'] > time.time(), opened
             notice = json.loads(opened['plaintext'])
             # The chat's name, as the APNs notice titles it.
-            assert notice == {'title': 'groceries / Shopping', 'body': 'Here is the list.', 'topic': chat['id'],
-                              'question': False, 'alert': None, 'badge': notice['badge']}, notice
+            # Titled as the apps title the chat, its project beneath, naming its message.
+            assert notice == {'title': 'Shopping', 'subtitle': 'groceries', 'body': 'Here is the list.',
+                              'topic': chat['id'], 'message': notice['message'], 'question': False,
+                              'alert': None, 'badge': notice['badge']}, notice
             assert notice['badge'] >= 1, notice
             print('PASS an agent reply arrives as a signed push the browser decrypts, worded as APNs words it')
 
@@ -167,16 +169,25 @@ def main():
             client.send({'type': 'presence', 'foreground': True, 'topic': chat['id']})
             time.sleep(.3)
             worker.say('Seen live.')
-            client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'Seen live.', 'the live reply')
+            live = client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'Seen live.',
+                                'the live reply')['message']
             time.sleep(1.5)
             assert len(service.requests) == 1, service.requests
             client.send({'type': 'presence', 'foreground': False})
             print('PASS a device looking at the chat gets no push')
 
+            # Read: every browser drops that chat's notices, and the badge follows.
+            client.send({'type': 'read', 'topic': chat['id'], 'upto': live['id']})
+            _, headers, opened = pushed(2)
+            clear = json.loads(opened['plaintext'])
+            assert clear == {'clear': [{'topic': chat['id'], 'upto': live['id']}], 'badge': 0}, clear
+            assert headers['urgency'] == 'normal', headers
+            print('PASS a read sends every browser a clear for that chat, with the badge at 0')
+
             # The service says the browser is gone: the subscription goes, the device stays.
             service.status = 410
             worker.say('Gone?')
-            pushed(2)
+            pushed(3)
             devices = Path(env['XDG_STATE_HOME']).rglob('app-devices.json')
             [devices] = list(devices)
             wait_for(lambda: all('web_push' not in device for device in json.loads(devices.read_text())['devices']),
@@ -194,7 +205,7 @@ def main():
             client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'After unsubscribing.',
                          'the last reply')
             time.sleep(1.5)
-            assert len(service.requests) == 2, service.requests
+            assert len(service.requests) == 3, service.requests
             print('PASS an unsubscribed browser gets nothing more')
             client.close()
             print('web push smoke passed')

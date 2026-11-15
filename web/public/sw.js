@@ -15,6 +15,22 @@ function viewing(client, topic) {
   return client.focused && client.visibilityState === "visible" && new URL(client.url).hash === route(topic);
 }
 
+/** Shows the unread count on the app's icon, or none. */
+function badge(count) {
+  if (typeof count !== "number") return;
+  if (count > 0) self.navigator.setAppBadge?.(count).catch(() => {});
+  else self.navigator.clearAppBadge?.().catch(() => {});
+}
+
+/** Whether a shown notice, by its data, is one a clear removes: its chat read past it, or it answered. */
+function cleared(data, clear) {
+  if ((data.topic ?? null) !== (clear.topic ?? null)) return false;
+  if (clear.message) return data.message === clear.message;
+  if (!clear.upto) return false;
+  // A chat's notice is replaced by its newer one, so a read past the newest clears it.
+  return !data.message || BigInt(data.message) <= BigInt(clear.upto);
+}
+
 self.addEventListener("push", (event) => {
   let notice;
   try {
@@ -23,10 +39,22 @@ self.addEventListener("push", (event) => {
     notice = {};
   }
   const topic = typeof notice.topic === "string" ? notice.topic : null;
+  if (Array.isArray(notice.clear)) {
+    // A read here or anywhere, or an answer: those notices are done, and the badge follows.
+    event.waitUntil(
+      (async () => {
+        badge(notice.badge);
+        for (const shown of await self.registration.getNotifications()) {
+          if (notice.clear.some((clear) => cleared(shown.data ?? {}, clear))) shown.close();
+        }
+      })(),
+    );
+    return;
+  }
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      if (typeof notice.badge === "number" && self.navigator.setAppBadge) self.navigator.setAppBadge(notice.badge).catch(() => {});
+      badge(notice.badge);
       if (windows.some((client) => viewing(client, topic))) return;
       await self.registration.showNotification(notice.title || "Muxscope", {
         body: notice.body || "New message",
@@ -34,7 +62,7 @@ self.addEventListener("push", (event) => {
         tag: notice.alert ? `muxscope-alert-${Date.now()}` : `muxscope-${topic ?? "root"}`,
         renotify: !notice.alert,
         requireInteraction: notice.alert === "alarm",
-        data: { topic },
+        data: { topic, message: typeof notice.message === "string" ? notice.message : null },
       });
     })(),
   );
