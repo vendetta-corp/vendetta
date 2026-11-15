@@ -436,22 +436,22 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
         }
     }
     let changed = match published.pages.get_mut(id) {
-        Some(held) => match {
+        Some(held) => {
             held.sets += 1;
-            diff(&held.page, &new, next)
-        } {
-            Some(patch) => {
-                let base = held.page.rev;
-                new.rev = next;
-                held.page = new;
-                held.log.push_back((base, patch));
-                if held.log.len() > MAX_LOG {
-                    held.log.pop_front();
+            match diff(&held.page, &new, next) {
+                Some(patch) => {
+                    let base = held.page.rev;
+                    new.rev = next;
+                    held.page = new;
+                    held.log.push_back((base, patch));
+                    if held.log.len() > MAX_LOG {
+                        held.log.pop_front();
+                    }
+                    true
                 }
-                true
+                None => false,
             }
-            None => false,
-        },
+        }
         None => {
             new.rev = next;
             published.pages.insert(

@@ -3,28 +3,14 @@
 //! commits, files, hunks, and the owner's comment threads. Pages are data
 //! the apps draw; marks on hunks and files come back as page marks.
 
-use crate::{
-    diff::{self, File, Hunk},
-    store::{Change, CommentState, State},
-};
+use crate::store::{Change, CommentState, State};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 /// The page of every change, and the nav contribution's id.
 pub const CHANGES: &str = "changes";
-/// What a change page spends on nodes before later files go to pages of
-/// their own.
-const BUDGET: usize = 1536 * 1024;
-/// A file page's most.
-const FILE_BUDGET: usize = 1900 * 1024;
-/// A hunk node's most, under the worker's 16 KiB.
-const NODE_BUDGET: usize = 12 * 1024;
-const MAX_LINE: usize = 2000;
 /// More changed lines than this start collapsed.
 pub const LARGE: u32 = 1000;
-/// The most files a change page lists.
-const MAX_FILES: usize = 300;
-const MAX_THREAD_TEXT: usize = 1200;
 
 /// A conversation's page id part: the first 16 hex digits of its key's hash.
 pub fn short(key: &str) -> String {
@@ -43,14 +29,12 @@ pub fn change_page(id: &str, n: Option<u32>) -> String {
     }
 }
 
-/// What a page id names.
+/// What a list page id names; a change's views are `build`'s.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Wanted {
     Changes,
     Agent(String),
     Team(String),
-    Change(String, Option<u32>),
-    File(String, u32, usize),
 }
 
 pub fn wanted(page: &str) -> Option<Wanted> {
@@ -60,24 +44,8 @@ pub fn wanted(page: &str) -> Option<Wanted> {
     if let Some(hash) = page.strip_prefix("agent-") {
         return Some(Wanted::Agent(hash.to_owned()));
     }
-    if let Some(hash) = page.strip_prefix("team-") {
-        return Some(Wanted::Team(hash.to_owned()));
-    }
-    if let Some(rest) = page.strip_prefix("file-") {
-        let mut parts = rest.split('-');
-        let id = parts.next()?.to_owned();
-        let n = parts.next()?.strip_prefix('r')?.parse().ok()?;
-        let index = parts.next()?.parse().ok()?;
-        return parts.next().is_none().then_some(Wanted::File(id, n, index));
-    }
-    let rest = page.strip_prefix("change-")?;
-    match rest.split_once('-') {
-        None => Some(Wanted::Change(rest.to_owned(), None)),
-        Some((id, n)) => Some(Wanted::Change(
-            id.to_owned(),
-            Some(n.strip_prefix('r')?.parse().ok()?),
-        )),
-    }
+    page.strip_prefix("team-")
+        .map(|hash| Wanted::Team(hash.to_owned()))
 }
 
 /// A conversation as the pages name it.
@@ -99,6 +67,10 @@ pub struct Context {
 }
 
 impl Context {
+    pub fn title_of<'a>(&'a self, change: &'a Change) -> &'a str {
+        self.title(change)
+    }
+
     fn title<'a>(&'a self, change: &'a Change) -> &'a str {
         self.people
             .get(&change.owner)
@@ -334,216 +306,22 @@ pub fn team(page: &str, manager: &str, all: &BTreeMap<String, Change>, context: 
     json!({"page": page, "title": format!("{title}'s team"), "root": "top", "nodes": nodes})
 }
 
-/// A thread as a page shows it.
-#[derive(Clone, Debug)]
-pub struct Thread {
-    pub key: String,
-    pub number: u32,
-    /// The file's index in this revision, and the hunk node and line when
-    /// it sits on one.
-    pub file: usize,
-    pub at: Option<(String, u32)>,
-    pub state: &'static str,
-    pub kicker: String,
-    pub items: Vec<(String, String, i64)>,
+/// A change's state in words, as its header says it.
+pub fn state_words(change: &Change) -> String {
+    state_span(change)["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
-/// Where comments sit on a revision: computed by the caller from the
-/// revision's files.
-pub type Threads = Vec<Thread>;
-
-fn cut(text: &str, most: usize) -> String {
-    if text.chars().count() <= most {
-        return text.to_owned();
-    }
-    let mut out: String = text.chars().take(most).collect();
-    out.push('…');
-    out
-}
-
-/// Each hunk's nodes: its lines split so each node stays under the bound,
-/// the later parts without a header. Keys `h:R:I:J:K`.
-pub fn hunk_nodes(n: u32, index: usize, file: &File, item: &str) -> Vec<(String, Value)> {
+/// What a change's Branch view says first: a newer revision, merged, or gone.
+pub fn change_notices(change: &Change, n: u32, latest: u32) -> Vec<(String, Value)> {
     let mut out = Vec::new();
-    for (j, hunk) in file.hunks.iter().enumerate() {
-        let numbers = hunk.numbers();
-        let mut part = 0;
-        let mut start = 0;
-        while start < hunk.lines.len() {
-            let mut size = 0;
-            let mut end = start;
-            while end < hunk.lines.len() {
-                let length = hunk.lines[end].1.len().min(MAX_LINE) + 24;
-                if end > start && size + length > NODE_BUDGET {
-                    break;
-                }
-                size += length;
-                end += 1;
-            }
-            let slice = &hunk.lines[start..end];
-            let (old_start, new_start) = first_numbers(hunk, &numbers, start);
-            let lines: Vec<Value> = slice
-                .iter()
-                .map(|(op, text)| json!([op.to_string(), cut(text, MAX_LINE)]))
-                .collect();
-            let labels: Vec<String> = numbers[start..end]
-                .iter()
-                .map(|(old, new)| match (old, new) {
-                    (_, Some(new)) => format!("new {new}"),
-                    (Some(old), None) => format!("old {old}"),
-                    _ => String::new(),
-                })
-                .collect();
-            let mut node = json!({"kind": "diff_hunk", "old_start": old_start, "new_start": new_start,
-                "lines": lines, "mark": {"item": item, "labels": labels}});
-            if part == 0 {
-                node["header"] = json!(hunk.header);
-            }
-            out.push((format!("h:{n}:{index}:{j}:{part}"), node));
-            part += 1;
-            start = end;
-        }
-    }
-    out
-}
-
-/// The old and new numbers a hunk part starts at.
-fn first_numbers(hunk: &Hunk, numbers: &[(Option<u32>, Option<u32>)], start: usize) -> (u32, u32) {
-    let mut old = hunk.old_start;
-    let mut new = hunk.new_start;
-    for (o, nw) in &numbers[..start] {
-        if o.is_some() {
-            old += 1;
-        }
-        if nw.is_some() {
-            new += 1;
-        }
-    }
-    (old, new)
-}
-
-/// The node and line index a file line sits at, among a file's hunk nodes.
-pub fn locate(n: u32, index: usize, file: &File, side: &str, line: u32) -> Option<(String, u32)> {
-    for (key, node) in hunk_nodes(n, index, file, "") {
-        let (mut old, mut new) = (
-            node["old_start"].as_u64()? as u32,
-            node["new_start"].as_u64()? as u32,
-        );
-        for (i, entry) in node["lines"].as_array()?.iter().enumerate() {
-            let op = entry[0].as_str()?;
-            let here = match op {
-                "+" => (None, Some(new)),
-                "-" => (Some(old), None),
-                _ => (Some(old), Some(new)),
-            };
-            if (side == "new" && here.1 == Some(line)) || (side == "old" && here.0 == Some(line)) {
-                return Some((key, i as u32));
-            }
-            if here.0.is_some() {
-                old += 1;
-            }
-            if here.1.is_some() {
-                new += 1;
-            }
-        }
-    }
-    None
-}
-
-/// What a change page needs of one revision: its files and which were
-/// marked generated.
-pub struct Rendered {
-    pub files: Vec<File>,
-    pub generated: Vec<bool>,
-    /// Commits on a remote, which link to it.
-    pub linked: Vec<bool>,
-}
-
-fn size(value: &Value) -> usize {
-    serde_json::to_string(value).map_or(0, |text| text.len())
-}
-
-fn item(change: &Change, n: u32, path: &str) -> String {
-    format!("change {} r{n} · {path}", change.id)
-}
-
-fn file_node(change: &Change, n: u32, index: usize, file: &File, generated: bool) -> Value {
-    let mut node = json!({"kind": "diff_file", "path": file.path, "status": file.status.word(),
-        "add": file.add, "del": file.del, "children": [],
-        "mark": {"item": item(change, n, &file.path)}});
-    if let Some(old) = &file.old_path {
-        node["old_path"] = json!(old);
-    }
-    if let Some(reason) = diff::collapsed(file, generated, LARGE) {
-        node["collapsed"] = json!(true);
-        node["reason"] = json!(reason);
-    }
-    let _ = index;
-    node
-}
-
-fn thread_node(thread: &Thread, file_key: &str, inline: bool) -> Value {
-    let anchor = match &thread.at {
-        Some((node, line)) if inline => json!({"node": node, "line": line}),
-        _ => json!({"node": file_key}),
-    };
-    json!({"kind": "thread", "anchor": anchor, "number": thread.number, "state": thread.state,
-        "kicker": thread.kicker,
-        "items": thread.items.iter().map(|(who, text, time)| {
-            let mut item = json!({"who": who, "text": cut(text, MAX_THREAD_TEXT)});
-            if *time > 0 { item["time"] = json!(time); }
-            item
-        }).collect::<Vec<_>>()})
-}
-
-/// A change at revision `n`, as page `page`.
-pub fn change(
-    page: &str,
-    change: &Change,
-    n: u32,
-    rendered: &Rendered,
-    threads: &Threads,
-    forge: Option<&str>,
-    context: &Context,
-) -> Value {
-    let revision = change.revision(n).expect("a revision the caller found");
-    let latest = change.latest().map_or(n, |r| r.n);
-    let mut nodes = Map::new();
-    let branch = change.branch.as_deref().unwrap_or("fixed range");
-    let state = state_span(change);
-    let subtitle = format!(
-        "{} · {branch} → {} · {} · r{n}{}",
-        context.title(change),
-        change.base,
-        state["text"].as_str().unwrap_or_default(),
-        if latest > 1 {
-            format!(" of {latest}")
-        } else {
-            String::new()
-        }
-    );
-    let mut trailing = Vec::new();
-    if let Some(pr) = &change.pr {
-        nodes.insert(
-            "pr".into(),
-            json!({"kind": "button", "label": format!("PR #{}", pr.number), "icon": {"symbol": "git"},
-                "style": "secondary", "on": {"url": pr.url}}),
-        );
-        trailing.push("pr");
-    }
-    nodes.insert(
-        "head".into(),
-        json!({"kind": "header", "title": change.title, "subtitle": subtitle, "trailing": trailing}),
-    );
-    let mut top: Vec<String> = vec!["head".into()];
     if n < latest {
-        nodes.insert(
-            "newer".into(),
-            json!({"kind": "notice", "kicker": format!("r{latest} is newer"), "tone": "accent",
-                "text": "This is an earlier revision of the change", "on": {"page": change_page(&change.id, Some(latest))}}),
-        );
-        top.push("newer".into());
+        out.push(("newer".into(), json!({"kind": "notice", "kicker": format!("r{latest} is newer"), "tone": "accent",
+            "text": "This is an earlier revision of the change", "on": {"page": change_page(&change.id, Some(latest))}})));
     }
+    let commits = change.revision(n).map_or(0, |r| r.commits.len());
     if let Some(merged) = &change.merged {
         let text = match merged.how.as_str() {
             "ancestor" => format!("Merged into {}", change.base),
@@ -554,188 +332,45 @@ pub fn change(
             ),
             "squashed" => format!("Merged into {}, squashed", change.base),
             _ => format!(
-                "{} of {} commits are in {}",
-                merged.landed,
-                revision.commits.len(),
-                change.base
+                "{} of {commits} commits are in {}",
+                merged.landed, change.base
             ),
         };
-        nodes.insert(
+        out.push((
             "merged".into(),
             json!({"kind": "notice", "kicker": "Merged", "tone": "ok", "text": text}),
-        );
-        top.push("merged".into());
+        ));
     } else if change.branch_gone && change.state == State::Open {
-        nodes.insert(
+        let branch = change.branch.as_deref().unwrap_or("fixed range");
+        out.push((
             "gone".into(),
             json!({"kind": "notice", "kicker": "Branch gone", "tone": "alarm",
-                "text": format!("{branch} no longer exists; its revisions stay here")}),
-        );
-        top.push("gone".into());
+            "text": format!("{branch} no longer exists; its revisions stay here")}),
+        ));
     }
-    if change.revisions.len() > 1 {
-        let mut keys = Vec::new();
-        for r in change.revisions.iter().rev() {
-            let key = format!("rev:{}", r.n);
-            let mut row = json!({"kind": "row", "title": format!("r{}", r.n),
-                "spans": [{"text": plural(r.commits.len(), "commit", "commits"), "faint": true},
-                    {"text": format!("+{} −{}", r.add, r.del), "mono": true},
-                    {"time": r.seen_ms, "style": "age"}]});
-            if r.n == n {
-                row["tone"] = json!("accent");
-                row["kicker"] = json!("Showing");
-            } else {
-                row["on"] = json!({"page": change_page(&change.id, Some(r.n))});
-            }
-            nodes.insert(key.clone(), row);
-            keys.push(key);
-        }
-        nodes.insert(
-            "revisions".into(),
-            json!({"kind": "list", "title": "Revisions", "children": keys}),
-        );
-        top.push("revisions".into());
-    }
-    let mut commit_keys = Vec::new();
-    for (i, commit) in revision.commits.iter().enumerate().rev() {
-        let key = format!("commit:{}", commit.sha);
-        let mut row = json!({"kind": "row", "title": commit.subject,
-            "spans": [{"text": commit.sha[..commit.sha.len().min(8)], "mono": true},
-                {"time": commit.time_ms, "style": "age"}]});
-        if let Some(base) = forge
-            && rendered.linked.get(i).copied().unwrap_or(false)
-        {
-            row["on"] = json!({"url": format!("{base}/commit/{}", commit.sha)});
-        }
-        nodes.insert(key.clone(), row);
-        commit_keys.push(key);
-    }
-    nodes.insert(
-        "commits".into(),
-        json!({"kind": "list", "title": plural(revision.commits.len(), "commit", "commits"),
-            "children": commit_keys, "empty": "No commits"}),
-    );
-    top.push("commits".into());
-    let shown = rendered.files.len().min(MAX_FILES);
-    let mut entries = Vec::new();
-    let mut spent: usize = nodes.values().map(size).sum();
-    let mut file_keys = Vec::new();
-    for (index, file) in rendered.files.iter().enumerate().take(shown) {
-        let key = format!("f:{n}:{index}");
-        entries.push(
-            json!({"path": file.path, "status": file.status.word(), "add": file.add,
-            "del": file.del, "node": key}),
-        );
-        let mut node = file_node(
-            change,
-            n,
-            index,
-            file,
-            rendered.generated.get(index).copied().unwrap_or(false),
-        );
-        let hunks = hunk_nodes(n, index, file, &item(change, n, &file.path));
-        let cost: usize = hunks.iter().map(|(k, v)| size(v) + k.len()).sum();
-        let inline = spent + cost <= BUDGET;
-        let mut children = Vec::new();
-        if inline {
-            for (hunk_key, hunk) in hunks {
-                spent += size(&hunk) + hunk_key.len();
-                children.push(hunk_key.clone());
-                nodes.insert(hunk_key, hunk);
-            }
-        } else {
-            node["collapsed"] = json!(true);
-            node["reason"] = json!("large");
-            node["on"] = json!({"page": format!("file-{}-r{n}-{index}", change.id)});
-        }
-        for thread in threads.iter().filter(|t| t.file == index) {
-            let value = thread_node(thread, &key, inline);
-            let thread_key = format!("t:{}", thread.key);
-            children.push(thread_key.clone());
-            nodes.insert(thread_key, value);
-        }
-        node["children"] = json!(children);
-        spent += size(&node);
-        nodes.insert(key.clone(), node);
-        file_keys.push(key);
-    }
-    if rendered.files.len() > shown {
-        nodes.insert(
-            "more".into(),
-            json!({"kind": "text", "style": "caption",
-                "text": format!("{} more files", rendered.files.len() - shown)}),
-        );
-        file_keys.push("more".into());
-    }
-    nodes.insert(
-        "tree".into(),
-        json!({"kind": "file_tree", "entries": entries, "show": "wide"}),
-    );
-    nodes.insert(
-        "files".into(),
-        json!({"kind": "stack", "axis": "column", "children": file_keys}),
-    );
-    if !rendered.files.is_empty() {
-        top.push("tree".into());
-    }
-    top.push("files".into());
-    nodes.insert(
-        "top".into(),
-        json!({"kind": "stack", "axis": "column", "children": top, "chat_key": change.owner}),
-    );
-    json!({"page": page, "title": change.title, "root": "top", "nodes": nodes})
+    out
 }
 
-/// One file of a change too large for its page.
-pub fn file(
-    page: &str,
-    change: &Change,
-    n: u32,
-    index: usize,
-    file: &File,
-    threads: &Threads,
-) -> Value {
-    let mut nodes = Map::new();
-    nodes.insert(
-        "head".into(),
-        json!({"kind": "header", "title": file.path,
-            "subtitle": format!("{} · r{n} · +{} −{}", change.title, file.add, file.del)}),
-    );
-    let key = format!("f:{n}:{index}");
-    let mut node = file_node(change, n, index, file, false);
-    node.as_object_mut().map(|o| o.remove("collapsed"));
-    let mut children = Vec::new();
-    let mut spent = 0;
-    for (hunk_key, hunk) in hunk_nodes(n, index, file, &item(change, n, &file.path)) {
-        spent += size(&hunk);
-        if spent > FILE_BUDGET {
-            nodes.insert(
-                "toolarge".into(),
-                json!({"kind": "notice", "kicker": "Too large", "tone": "muted",
-                    "text": "The rest of this file is too large to show here"}),
-            );
-            children.push("toolarge".to_owned());
-            break;
+/// The revisions as a list, the one shown marked: its key, the list, and its rows.
+pub fn revision_rows(change: &Change, n: u32) -> (String, Value, Vec<(String, Value)>) {
+    let mut rows = Vec::new();
+    for r in change.revisions.iter().rev() {
+        let key = format!("rev:{}", r.n);
+        let mut row = json!({"kind": "row", "title": format!("r{}", r.n),
+            "spans": [{"text": plural(r.commits.len(), "commit", "commits"), "faint": true},
+                {"text": format!("+{} −{}", r.add, r.del), "mono": true},
+                {"time": r.seen_ms, "style": "age"}]});
+        if r.n == n {
+            row["tone"] = json!("accent");
+            row["kicker"] = json!("Showing");
+        } else {
+            row["on"] = json!({"page": change_page(&change.id, Some(r.n))});
         }
-        children.push(hunk_key.clone());
-        nodes.insert(hunk_key, hunk);
+        rows.push((key, row));
     }
-    for thread in threads.iter().filter(|t| t.file == index) {
-        let thread_key = format!("t:{}", thread.key);
-        children.push(thread_key.clone());
-        let inline = thread
-            .at
-            .as_ref()
-            .is_some_and(|(node, _)| nodes.contains_key(node));
-        nodes.insert(thread_key, thread_node(thread, &key, inline));
-    }
-    node["children"] = json!(children);
-    nodes.insert(key.clone(), node);
-    nodes.insert(
-        "top".into(),
-        json!({"kind": "stack", "axis": "column", "children": ["head", key], "chat_key": change.owner}),
-    );
-    json!({"page": page, "title": file.path, "root": "top", "nodes": nodes})
+    let keys: Vec<&String> = rows.iter().map(|(k, _)| k).collect();
+    let list = json!({"kind": "list", "title": "Revisions", "children": keys});
+    ("revisions".into(), list, rows)
 }
 
 /// The nav entry and the chat menu's.
@@ -761,55 +396,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn page_ids_read_back() {
+    fn list_page_ids_read_back() {
         assert_eq!(wanted("changes"), Some(Wanted::Changes));
-        assert_eq!(
-            wanted("change-ab12cd34"),
-            Some(Wanted::Change("ab12cd34".into(), None))
-        );
-        assert_eq!(
-            wanted("change-ab12cd34-r3"),
-            Some(Wanted::Change("ab12cd34".into(), Some(3)))
-        );
-        assert_eq!(
-            wanted("file-ab12cd34-r3-7"),
-            Some(Wanted::File("ab12cd34".into(), 3, 7))
-        );
         assert_eq!(wanted("agent-0011"), Some(Wanted::Agent("0011".into())));
-        assert_eq!(wanted("change-x-y"), None);
+        assert_eq!(wanted("team-0011"), Some(Wanted::Team("0011".into())));
+        assert_eq!(wanted("change-ab12cd34"), None);
         assert_eq!(wanted("other"), None);
-    }
-
-    #[test]
-    fn long_hunks_split_into_nodes_under_the_bound_and_lines_locate() {
-        let long = "x".repeat(900);
-        let file = File {
-            path: "a.rs".into(),
-            old_path: None,
-            status: diff::Status::Modified,
-            add: 60,
-            del: 0,
-            hunks: vec![Hunk {
-                header: "fn a()".into(),
-                old_start: 5,
-                new_start: 5,
-                lines: std::iter::once((' ', "ctx".to_owned()))
-                    .chain((0..60).map(|_| ('+', long.clone())))
-                    .collect(),
-            }],
-        };
-        let nodes = hunk_nodes(2, 0, &file, "item");
-        assert!(nodes.len() > 1);
-        assert!(nodes.iter().all(|(_, node)| size(node) < 16 * 1024));
-        assert!(nodes[0].1.get("header").is_some());
-        assert!(nodes[1].1.get("header").is_none());
-        let second_start = nodes[1].1["new_start"].as_u64().unwrap() as u32;
-        let (key, line) = locate(2, 0, &file, "new", second_start).unwrap();
-        assert_eq!((key.as_str(), line), ("h:2:0:0:1", 0));
-        assert_eq!(
-            locate(2, 0, &file, "new", 5).unwrap(),
-            ("h:2:0:0:0".into(), 0)
-        );
-        assert_eq!(nodes[0].1["mark"]["labels"][1], "new 6");
     }
 }

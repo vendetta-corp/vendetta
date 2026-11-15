@@ -22,18 +22,6 @@ pub enum Status {
     Binary,
 }
 
-impl Status {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Added => "added",
-            Self::Modified => "modified",
-            Self::Deleted => "deleted",
-            Self::Renamed => "renamed",
-            Self::Binary => "binary",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
     /// What follows `@@ … @@`: often the enclosing function.
@@ -212,60 +200,6 @@ pub fn lockfile(path: &str) -> bool {
         )
 }
 
-/// Whether a file's first added lines say a tool wrote it.
-pub fn says_generated(file: &File) -> bool {
-    file.hunks.first().is_some_and(|hunk| {
-        hunk.new_start <= 3
-            && hunk.lines.iter().take(5).any(|(_, text)| {
-                text.contains("@generated")
-                    || text.contains("DO NOT EDIT")
-                    || text.contains("do not edit")
-            })
-    })
-}
-
-/// Why a file starts collapsed, if it does.
-pub fn collapsed(file: &File, generated: bool, large: u32) -> Option<&'static str> {
-    if file.status == Status::Binary {
-        Some("binary")
-    } else if lockfile(&file.path) {
-        Some("lockfile")
-    } else if generated || says_generated(file) {
-        Some("generated")
-    } else if file.add + file.del > large {
-        Some("large")
-    } else {
-        None
-    }
-}
-
-/// Where new line `line` of a file is after a later diff of it (`hunks`, from
-/// the earlier revision to the later): its line there, or `None` when that
-/// diff changed it.
-pub fn follow(line: u32, hunks: &[Hunk]) -> Option<u32> {
-    let mut shift: i64 = 0;
-    for hunk in hunks {
-        let numbers = hunk.numbers();
-        let first_old = hunk.old_start;
-        let old_count = numbers.iter().filter(|(old, _)| old.is_some()).count() as u32;
-        if line < first_old {
-            break;
-        }
-        if line < first_old + old_count.max(1) {
-            // Inside the hunk: kept only when it is a context line.
-            for ((op, _), (old, new)) in hunk.lines.iter().zip(&numbers) {
-                if *old == Some(line) {
-                    return (*op == ' ').then_some(new.unwrap_or(line));
-                }
-            }
-            return None;
-        }
-        let new_count = numbers.iter().filter(|(_, new)| new.is_some()).count() as i64;
-        shift += new_count - i64::from(old_count);
-    }
-    u32::try_from(i64::from(line) + shift).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,20 +257,6 @@ deleted file mode 100644
         assert_eq!(files[1].path, "new name.rs");
         assert_eq!(files[2].status, Status::Binary);
         assert_eq!(files[3].status, Status::Deleted);
-        assert_eq!(collapsed(&files[3], false, 1000), Some("lockfile"));
-        assert_eq!(collapsed(&files[2], false, 1000), Some("binary"));
-        assert_eq!(collapsed(a, false, 2), Some("large"));
-        assert_eq!(collapsed(a, false, 1000), None);
-        assert_eq!(collapsed(a, true, 1000), Some("generated"));
-    }
-
-    #[test]
-    fn lines_follow_a_later_diff_or_go_outdated() {
-        let later = &parse(DIFF)[0].hunks;
-        assert_eq!(follow(5, later), Some(5));
-        assert_eq!(follow(10, later), Some(10));
-        assert_eq!(follow(11, later), None);
-        assert_eq!(follow(12, later), Some(13));
-        assert_eq!(follow(40, later), Some(41));
+        assert!(lockfile(&files[3].path) && !lockfile(&a.path));
     }
 }
