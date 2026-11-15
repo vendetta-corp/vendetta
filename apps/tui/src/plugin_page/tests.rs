@@ -372,3 +372,235 @@ fn a_drawn_page_opens_on_its_first_card_and_keeps_a_selection() {
     view.settle();
     assert_eq!(view.focus.as_deref(), Some("agent:two"));
 }
+
+/// A page shaped as a change's: a header, the views, a file tree in two
+/// parts, a file with two hunks and threads, a folded lockfile, and a
+/// lazy file. Its root names the agent's chat.
+pub(crate) fn change() -> Page {
+    let lock: Vec<Value> = (0..60)
+        .map(|n| json!(["+", format!("lock line {n}")]))
+        .collect();
+    let labels = json!(["new 40", "old 41", "new 41", "new 42", "new 43"]);
+    let nodes = json!({
+        "top": {"kind": "stack", "axis": "column", "chat_key": "c:one",
+            "children": ["head", "views", "tree", "files"]},
+        "head": {"kind": "header", "title": "Retry logins", "subtitle": "r2 · 3 files"},
+        "views": {"kind": "segmented", "label": "View", "options": [
+            {"label": "Branch vs base", "count": 3, "selected": true},
+            {"label": "Commits", "count": 2, "on": {"page": "change-1-commits"}},
+            {"label": "Uncommitted", "on": {"page": "change-1-work"}}]},
+        "tree": {"kind": "file_tree", "parts": ["tree:2"], "entries": [
+            {"path": "src/auth.rs", "status": "modified", "add": 2, "del": 1, "node": "f:0"},
+            {"path": "Cargo.lock", "status": "modified", "add": 60, "del": 0, "node": "f:1"}]},
+        "tree:2": {"kind": "file_tree", "entries": [
+            {"path": "src/big.rs", "status": "added", "add": 900, "del": 0, "node": "f:2"}]},
+        "files": {"kind": "stack", "axis": "column", "children": ["f:0", "f:1", "f:2"]},
+        "f:0": {"kind": "diff_file", "path": "src/auth.rs", "status": "modified", "add": 2, "del": 1,
+            "children": ["h:0:0", "h:0:1", "t:1", "t:2"], "mark": {"item": "change 1 r2 · src/auth.rs"}},
+        "h:0:0": {"kind": "diff_hunk", "header": "@@ -40,4 +40,5 @@ fn retry()", "old_start": 40,
+            "new_start": 40, "lines": [[" ", "fn retry() {"], ["-", "    let n = 2;"], ["+", "\tlet n = 3;"],
+            ["+", "    loop {"], [" ", "}"]],
+            "mark": {"item": "change 1 r2 · src/auth.rs", "labels": labels}},
+        "h:0:1": {"kind": "diff_hunk", "lines": [[" ", "// the end"]],
+            "mark": {"item": "change 1 r2 · src/auth.rs", "labels": ["new 45"]}},
+        "t:1": {"kind": "thread", "anchor": {"node": "h:0:0", "line": 2}, "number": 1, "state": "open",
+            "items": [{"who": "owner", "text": "Why three?"}, {"who": "agent", "text": "It matches the config."}]},
+        "t:2": {"kind": "thread", "anchor": {"node": "f:0"}, "number": 2, "state": "outdated",
+            "kicker": "on r1", "items": [{"who": "owner", "text": "Split this file"}]},
+        "f:1": {"kind": "diff_file", "path": "Cargo.lock", "status": "modified", "add": 60, "del": 0,
+            "collapsed": true, "reason": "lockfile", "children": ["h:1:0"]},
+        "h:1:0": {"kind": "diff_hunk", "header": "@@ -1,0 +1,60 @@", "old_start": 1, "new_start": 1,
+            "lines": lock},
+        "f:2": {"kind": "diff_file", "path": "src/big.rs", "status": "added", "add": 900, "del": 0,
+            "lazy": true, "children": [], "actions": [{"label": "Load", "on": {"action": "load"}}],
+            "mark": {"item": "change 1 r2 · src/big.rs"}},
+    });
+    Page {
+        rev: 1,
+        title: "Retry logins".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    }
+}
+
+fn spot(view: &View) -> (Option<&str>, Option<usize>) {
+    (view.focus.as_deref(), view.cursor)
+}
+
+#[test]
+fn a_change_draws_as_a_document_of_its_views_tree_files_lines_and_threads() {
+    let view = View::new(change(), Filter::default());
+    let shown = screen(&view, 120, 60);
+    for expected in [
+        "Retry logins",
+        "Branch vs base 3",
+        " Commits 2 ",
+        "▾ src/",
+        "M auth.rs  +2 −1",
+        "A big.rs  +900 −0",
+        "▾ M src/auth.rs",
+        "@@ -40,4 +40,5 @@ fn retry()",
+        " 40  40   fn retry() {",
+        " 41     − ",
+        "     41 +     let n = 3;",
+        "Why three?",
+        "Agent",
+        "It matches the config.",
+        "Outdated on r1",
+        "Split this file",
+        " 43  44   // the end",
+        "▸ M Cargo.lock  Lockfile  +60 −0",
+        "▾ A src/big.rs",
+        "Its lines load when you open it.",
+    ] {
+        assert!(shown.contains(expected), "{expected}\n{shown}");
+    }
+    assert!(
+        !shown.contains("lock line"),
+        "a folded file shows no lines\n{shown}"
+    );
+    // The thread sits under its line, and the continued hunk's numbers go on.
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+    assert!(at("let n = 3;") < at("Why three?") && at("Why three?") < at("loop {"));
+    // The lazy file in view wants its lines.
+    assert_eq!(*view.wanted.borrow(), ["f:2"]);
+}
+
+#[test]
+fn the_focus_walks_rows_and_lines_folds_files_and_follows_the_tree() {
+    let mut view = View::new(change(), Filter::default());
+    screen(&view, 120, 20);
+    view.settle();
+    assert_eq!(
+        spot(&view),
+        (Some("f:0"), None),
+        "it opens on the first file"
+    );
+    view.focus = None;
+    // The control's options, then the tree's files, then the files.
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("views"), Some(1)));
+    step(&mut view, Direction::Right);
+    assert_eq!(spot(&view), (Some("views"), Some(2)));
+    assert!(matches!(
+        view.activate(),
+        Some(Act::Follow(On::Page(page), _, None)) if page == "change-1-work"
+    ));
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("tree"), Some(0)));
+    // big.rs is under src/, before Cargo.lock.
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("tree"), Some(2)));
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("tree"), Some(1)));
+    // Enter on the lockfile opens it on top.
+    assert_eq!(view.activate(), None);
+    assert_eq!(spot(&view), (Some("f:1"), None));
+    view.settle_top();
+    let shown = screen(&view, 120, 20);
+    view.settle_top();
+    let shown = if shown
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .contains("Cargo.lock")
+    {
+        shown
+    } else {
+        screen(&view, 120, 20)
+    };
+    assert!(
+        shown.lines().next().unwrap().contains("▾ M Cargo.lock"),
+        "{shown}"
+    );
+    assert!(shown.contains("lock line 0"), "{shown}");
+    // Down walks its lines; Left from a line goes to its header, and folds it.
+    step(&mut view, Direction::Down);
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("h:1:0"), Some(1)));
+    step(&mut view, Direction::Left);
+    assert_eq!(spot(&view), (Some("f:1"), None));
+    step(&mut view, Direction::Left);
+    assert!(!screen(&view, 120, 20).contains("lock line 0"));
+    step(&mut view, Direction::Right);
+    assert!(screen(&view, 120, 20).contains("lock line 0"));
+    // The next and previous file.
+    view.next_file(true);
+    assert_eq!(spot(&view), (Some("f:2"), None));
+    view.next_file(false);
+    assert_eq!(spot(&view), (Some("f:1"), None));
+}
+
+#[test]
+fn a_long_page_scrolls_with_its_file_header_on_top() {
+    let mut view = View::new(change(), Filter::default());
+    view.opened.insert("f:1".into(), true);
+    screen(&view, 120, 12);
+    view.focus = Some("h:1:0".into());
+    view.cursor = Some(30);
+    view.follow.set(true);
+    let shown = screen(&view, 120, 12);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].contains("Cargo.lock"),
+        "the file's header stays on top\n{shown}"
+    );
+    assert!(shown.contains("lock line 30"), "{shown}");
+    assert!(!shown.contains("Retry logins"));
+    // Page up and down move a screenful, the focus to what is in view.
+    view.page(false, &test_look());
+    let shown = screen(&view, 120, 12);
+    assert!(!shown.contains("lock line 30"), "{shown}");
+    view.end(false, &test_look());
+    assert!(screen(&view, 120, 12).contains("Retry logins"));
+    view.end(true, &test_look());
+    assert!(screen(&view, 120, 12).contains("big.rs"));
+}
+
+#[test]
+fn a_line_starts_a_mark_and_a_lazy_file_asks_for_its_lines() {
+    let mut view = View::new(change(), Filter::default());
+    screen(&view, 120, 60);
+    view.focus = Some("h:0:0".into());
+    view.cursor = Some(1);
+    assert_eq!(view.activate(), Some(Act::Mark));
+    // A pick across lines shows; a draft shows its number on its first line.
+    view.marking = Some(("h:0:0".into(), 1));
+    view.cursor = Some(3);
+    view.drafts.push(muxscope_kit::diffs::Draft {
+        node: "h:0:1".into(),
+        line: Some(0),
+        end_line: None,
+        note: "end it".into(),
+    });
+    view.changed();
+    let shown = screen(&view, 120, 60);
+    assert!(shown.contains(" 1 43  44   // the end"), "{shown}");
+    assert_eq!(view.load("f:2"), Some(On::Action));
+    assert!(screen(&view, 120, 60).contains("Loading…"));
+    // Its lines come by patch: it loads no longer.
+    let mut page = view.page.clone();
+    page.nodes.get_mut("f:2").unwrap()["children"] = json!(["h:2:0"]);
+    page.nodes.insert(
+        "h:2:0".into(),
+        json!({"kind": "diff_hunk", "old_start": 0, "new_start": 1, "lines": [["+", "big"]]}),
+    );
+    view.set_page(page);
+    assert!(view.loading.is_empty());
+    assert!(screen(&view, 120, 60).contains("+ big"));
+}
+
+fn test_look() -> Look<'static> {
+    use std::sync::OnceLock;
+    static ICONS: OnceLock<IconSet> = OnceLock::new();
+    static TEAMS: OnceLock<team::Roster> = OnceLock::new();
+    static COLORS: OnceLock<HashMap<(String, Option<String>), u8>> = OnceLock::new();
+    static ANSWERED: OnceLock<HashSet<String>> = OnceLock::new();
+    look(
+        ICONS.get_or_init(|| IconSet::detect(muxscope_ui_common::icons::Icons::Text)),
+        TEAMS.get_or_init(team::Roster::default),
+        COLORS.get_or_init(HashMap::new),
+        ANSWERED.get_or_init(HashSet::new),
+    )
+}

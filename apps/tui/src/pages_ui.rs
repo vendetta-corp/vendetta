@@ -164,7 +164,9 @@ struct Read {
 #[derive(Clone)]
 enum Worker {
     Socket(PathBuf),
-    /// Records calls instead, answering `list_agents` with its agents.
+    /// Records calls instead, answering `list_agents` with its agents,
+    /// `ui_page` with their `page`, and `bound_topics` with their `bound`
+    /// chats by process.
     #[cfg(test)]
     Log(Arc<Mutex<Vec<(String, Value)>>>, Value),
 }
@@ -182,6 +184,9 @@ impl Worker {
                     .push((method.to_owned(), params.clone()));
                 Ok(match method {
                     "list_agents" => agents.clone(),
+                    "ui_page" => agents["page"].clone(),
+                    "services" => agents["services"].clone(),
+                    "service_call" => agents["bound"][text(&params["args"]["process_key"])].clone(),
                     "send_message" => json!({"submitted": true}),
                     "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
                     "answer_agent_question" => json!({"id": params["id"], "submitted": true}),
