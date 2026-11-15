@@ -464,9 +464,13 @@ impl Plugin {
             if local.as_ref().is_some_and(|l| !l.contains(&commit.sha)) {
                 spans.insert(1, json!({"text": "pushed", "faint": true}));
             }
+            spans.insert(
+                0,
+                json!({"text": &commit.sha[..8.min(commit.sha.len())], "mono": true}),
+            );
             nodes.push((
                 key.clone(),
-                json!({"kind": "row", "kicker": &commit.sha[..8.min(commit.sha.len())],
+                json!({"kind": "row",
                 "title": commit.subject, "spans": spans,
                 "on": {"page": format!("commit-{}-{short}", change.id)},
                 "search": [commit.subject, commit.author, commit.sha]}),
