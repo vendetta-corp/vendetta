@@ -814,8 +814,9 @@ extension ChatView {
 
     /// Consecutive messages from one sender, a few minutes apart, on one day.
     static func sameRun(_ a: Message, _ b: Message) -> Bool {
-        // A prompt someone else sent starts its own run, apart from the owner's.
-        a.from == b.from && a.origin == b.origin && abs(b.ts - a.ts) < 5 * 60 * 1000
+        // A prompt someone else sent starts its own run, apart from the owner's;
+        // a note is apart from both, and from notes by someone else.
+        a.from == b.from && a.origin == b.origin && a.note?.by == b.note?.by && abs(b.ts - a.ts) < 5 * 60 * 1000
             && Calendar.current.isDate(a.date, inSameDayAs: b.date)
             && a.format != .progress && b.format != .progress
     }

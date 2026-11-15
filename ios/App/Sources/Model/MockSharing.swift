@@ -16,6 +16,7 @@ import MuxscopeKit
 ///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
 ///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
 ///   -UITestShareRefuse            flipping a People switch is refused: their Muxscope is out of reach (MUX_SHARE_REFUSE)
+///   -UITestNoteAfter 4            Ana writes Georgi a note in Grocery list after 4 seconds (MUX_NOTE_AFTER)
 final class MockSharing: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockSharing()
 
@@ -224,6 +225,11 @@ final class MockSharing: @unchecked Sendable {
         all.append(message(309, "t-grocery", "owner", 6, "Add oat milk to the pantry list.", ["origin": ana(["kind": "app"]), "history": true]))
         all.append(message(310, "t-grocery", "agent", 6.5, "Added oat milk.", ["history": true]))
         all.append(message(311, "t-garden", "agent", -900, "Watering moves to 06:00 from Monday.", ["history": true]))
+        // A note between Ana and this person, which the agent never saw.
+        all.append(message(
+            312, "ts1", "owner", -58, "@Georgi tofu works, I'll bring the soy sauce.",
+            ["note": ["by": ["name": "ana", "display_name": "Ana"], "mentions": [["name": "georgi", "display_name": "Georgi", "me": true]]],
+             "history": true]))
         return all
     }
 
@@ -434,13 +440,21 @@ final class MockSharing: @unchecked Sendable {
                 (MockSocket.live ?? socket).emitMessage(topic: "t-grocery", from: "owner", text: "Add eggs too.", extra: ["origin": ["kind": "person", "name": "Ana", "via": ["kind": "app"]]])
             }
         }
+        if let after = MockSharing.option("-UITestNoteAfter", "MUX_NOTE_AFTER").flatMap(Double.init) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+                (MockSocket.live ?? socket).emitMessage(
+                    topic: "t-grocery", from: "owner", text: "@Georgi the oat milk is in, thanks!",
+                    extra: ["note": ["by": ["name": "ana", "display_name": "Ana"], "mentions": [["name": "georgi", "display_name": "Georgi", "me": true]]]])
+            }
+        }
     }
 
     // MARK: Requests
 
-    /// Answers `people`, `projects`, `shares`, `jobs`, and `claude_login`; false for any other frame.
+    /// Answers `people`, `projects`, `shares`, `jobs`, `claude_login`, and `notes`; false for any other frame.
     func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
-        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "claude_login"].contains(type) else {
+        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "claude_login", "notes"].contains(type) else {
             return false
         }
         let args = frame["args"]
@@ -470,6 +484,8 @@ final class MockSharing: @unchecked Sendable {
                 ok(["jobs": []])
             } else if type == "claude_login" {
                 ok(["source": nil, "targets": [], "plugin": "unavailable"])
+            } else if type == "notes" {
+                fail("not_shared", "Only a shared chat has notes between people.")
             } else {
                 fail("admin_only", "Only the admin's devices can do this.")
             }
@@ -479,12 +495,56 @@ final class MockSharing: @unchecked Sendable {
         case "people": people(frame, args, action, ok, fail, socket)
         case "projects": projects(frame, args, action, ok, fail, socket)
         case "shares": shares(args, action, ok, fail, socket)
+        case "notes": notes(args, action, ok, fail, socket)
         case "jobs":
             if action == "list" { ok(["jobs": .array(jobs.map(Self.labelled))]) } else { fail("invalid", "Unsupported jobs action") }
         default:
             if admin { ok(claudeLogin()) } else { fail("admin_only", "Only the admin's devices can do this.") }
         }
         return true
+    }
+
+    /// The people of a shared chat besides this person: its sharer's, or those
+    /// this person shares its project with.
+    func chatPeople(_ topic: String) -> [JSON]? {
+        if let share = receivedShare(topic: topic), let person = share["person"]?.string {
+            let sharer: JSON = ["name": .string(person), "display_name": share["by"] ?? ""]
+            // Ana shares recipes with Mira too.
+            return person == "ana" ? [sharer, ["name": "mira", "display_name": "Mira"]] : [sharer]
+        }
+        let to = topic == "t-grocery" ? given.filter { $0["project"]?.string == "groceries" }
+            : topic == "t-garden" ? given.filter { $0["project"]?.string == "garden" } : []
+        let people = to.map { share -> JSON in ["name": share["person"] ?? "", "display_name": share["name"] ?? ""] }
+        return people.isEmpty ? nil : people
+    }
+
+    /// Notes sent, as the app sent them, for tests.
+    nonisolated(unsafe) static var notesSent: [JSON] = []
+
+    private func notes(_ args: JSON, _ action: String?, _ ok: (JSON) -> Void, _ fail: (String, String) -> Void, _ socket: MockSocket) {
+        let topic = args["topic"].string ?? ""
+        guard let people = chatPeople(topic) else { return fail("not_shared", "Only a shared chat has notes between people.") }
+        switch action {
+        case "people":
+            ok(["topic": .string(topic), "people": .array(people)])
+        case "add":
+            let names = args["mentions"].array?.compactMap(\.string) ?? []
+            let mentioned = names.compactMap { name in people.first { $0["name"].string == name } }
+            guard !names.isEmpty, mentioned.count == names.count else {
+                return fail("not_in_chat", "Someone you named no longer sees this chat; nothing was sent.")
+            }
+            Self.notesSent.append(args)
+            ok(["topic": .string(topic)])
+            let text = args["text"].string ?? ""
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                (MockSocket.live ?? socket).emitMessage(
+                    topic: topic, from: "owner", text: text,
+                    extra: ["note": ["by": ["name": "georgi", "display_name": "Georgi", "me": true], "mentions": .array(mentioned)]])
+            }
+        default:
+            fail("invalid", "Unknown notes action")
+        }
     }
 
     private func people(

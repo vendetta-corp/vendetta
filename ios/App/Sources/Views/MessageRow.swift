@@ -31,6 +31,13 @@ struct MessageRow: View, Equatable {
             && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread && lhs.place == rhs.place
     }
 
+    /// The card a message from someone else draws as, before any by its kind.
+    enum Card: Equatable { case note, origin, other }
+
+    static func card(_ message: Message) -> Card {
+        message.note != nil ? .note : message.origin != nil ? .origin : .other
+    }
+
     /// Question menus render as their own card, without a text bubble.
     private var cardOnly: Bool { message.format == .question && QuestionCard(message: message) != nil }
 
@@ -48,7 +55,9 @@ struct MessageRow: View, Equatable {
                 if let target {
                     ReplyQuote(message: target)
                 }
-                if let origin = message.origin {
+                if Self.card(message) == .note, let note = message.note {
+                    NoteCard(message: message, note: note)
+                } else if let origin = message.origin {
                     OriginCard(message: message, origin: origin, toggle: toggle ?? { model.toggleCollapsed(message.id) })
                 } else if message.isThinking == true {
                     ThinkingNote(text: message.text)
@@ -107,7 +116,10 @@ struct MessageRow: View, Equatable {
             }
         }
         .contextMenu {
-            Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            // A note is between people: the agent never saw it, so nothing replies to it.
+            if message.note == nil {
+                Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            }
             // The menu is built with the row, so it must not derive the spoken text.
             if message.mayBeSpoken {
                 Button {
@@ -471,6 +483,40 @@ struct OriginCard: View {
         case .person: "person.fill"
         case .plugin: "puzzlepiece.extension.fill"
         }
+    }
+}
+
+/// A note between the people of a shared chat: who wrote it to whom, and
+/// its text. Not the owner's bubble nor the agent's reply, with no delivery
+/// marks, receipt, or Resend; one that names this person is marked on its edge.
+struct NoteCard: View {
+    let message: Message
+    let note: WireNote
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(note.heading, systemImage: "person.2.fill")
+                .font(Quiet.Fonts.kicker)
+                .foregroundStyle(Quiet.muted)
+                .lineLimit(2)
+                .accessibilityIdentifier("note-heading")
+            MessageContent(message: message, active: false)
+                .foregroundStyle(Quiet.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 520, alignment: .leading)
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+        .overlay(alignment: .leading) {
+            if message.mentionsMe {
+                // Written to this person: a quiet mark down its edge.
+                RoundedRectangle(cornerRadius: 1).fill(Color.app).frame(width: 2).padding(.vertical, 8)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(note.heading): \(message.text)")
+        .accessibilityIdentifier("note-\(message.id)")
     }
 }
 
