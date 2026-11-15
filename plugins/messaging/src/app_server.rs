@@ -986,6 +986,10 @@ fn session(
     send(socket, &first)?;
     send_events(socket, &missed, cursor, &copies)?;
     send(socket, &ui::frame(shared))?;
+    let lanes = shared.hub.lock().lanes_frame();
+    if let Some(lanes) = lanes {
+        send(socket, &lanes)?;
+    }
     let mut epoch = shared.hub.lock().epoch.clone();
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
