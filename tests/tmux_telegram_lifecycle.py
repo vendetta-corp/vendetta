@@ -142,6 +142,8 @@ def main():
     document_downloads = []
     failed_file_ids = set()
     update_batches = []
+    # When getUpdates answered with nothing: a quiet window the plugin could see.
+    empty_polls = []
     transcription_requests = []
     wav_buffer = io.BytesIO()
     with wave.open(wav_buffer, 'wb') as audio:
@@ -362,9 +364,22 @@ def main():
                                   'username': 'OwnedLifecycleBot'}
                     elif method == 'getUpdates':
                         result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
+                        # As Telegram may, each response carries one member of an album at
+                        # most: the next member waits for the plugin's next poll.
+                        albums, kept = set(), []
+                        for u in result:
+                            group = u.get('message', {}).get('media_group_id')
+                            if group in albums:
+                                break
+                            if group:
+                                albums.add(group)
+                            kept.append(u)
+                        result = kept
                         if result:
                             update_batches.append((time.monotonic(),
                                                    [u['update_id'] for u in result]))
+                        else:
+                            empty_polls.append(time.monotonic())
                     elif method == 'getFile':
                         file_id = payload['file_id']
                         if file_id in failed_file_ids:
@@ -610,7 +625,7 @@ def main():
                 def inject(text=None, confirmation=None, choice=None, owner=42, thread=None,
                            document=None, reply_document=None, reply_owner=42, reply_thread=None,
                            media_group=None, photo=None, reply_photo=None,
-                           voice=False, reply_voice=False, reply_message=None):
+                           voice=False, reply_voice=False, reply_message=None, wait=True):
                     with lock:
                         sequence = len(updates) + 1
                         if text is not None or document is not None or photo is not None or voice:
@@ -674,7 +689,8 @@ def main():
                                       'from': {'id': owner, 'is_bot': False}, 'message': message,
                                       'chat_instance': 'owned', 'data': button['callback_data']}}
                         updates.append({'update_id': sequence, **update})
-                    wait_for(lambda: (status().get('offset') or 0) > sequence, 'Update not consumed')
+                    if wait:
+                        wait_for(lambda: (status().get('offset') or 0) > sequence, 'Update not consumed')
                     return sequence
 
                 def confirmation():
@@ -1057,23 +1073,25 @@ def main():
                 heic_api_start = len(api_requests)
                 heic_download_start = len(document_downloads)
                 heic_request_start = len(model_requests)
-                heic_sequences = []
-                for index, file_id in enumerate(heic_ids):
-                    heic_sequences.append(inject(
-                        HEIC_CAPTIONS[index], document=file_id, media_group='owned-heic-album'))
-                    time.sleep(0.35)
-                    assert len(model_requests) == heic_request_start, (
-                        'Partial album reached model before collection completed')
-                    assert document_downloads[heic_download_start:] == [], (
-                        'Partial album started native file submission')
-                    assert not any(method in ('getFile', 'setMessageReaction')
-                                   for method, _ in api_requests[heic_api_start:]), (
-                        'Album downloaded or acknowledged before quiet completion')
+                # Every member is queued at once; the server hands out one per poll.
+                heic_sequences = [inject(HEIC_CAPTIONS[index], document=file_id,
+                                         media_group='owned-heic-album', wait=False)
+                                  for index, file_id in enumerate(heic_ids)]
+                wait_for(lambda: (status().get('offset') or 0) > heic_sequences[-1], 'Album not consumed')
+                assert len(model_requests) == heic_request_start, (
+                    'Partial album reached model before collection completed')
+                assert document_downloads[heic_download_start:] == [], (
+                    'Partial album started native file submission')
+                assert not any(method in ('getFile', 'setMessageReaction')
+                               for method, _ in api_requests[heic_api_start:]), (
+                    'Album downloaded or acknowledged before quiet completion')
                 deliveries = [next((stamp for stamp, batch in update_batches if sequence in batch), None)
                               for sequence in heic_sequences]
                 assert all(stamp is not None for stamp in deliveries)
-                assert all(0 < later - earlier < 2
-                           for earlier, later in zip(deliveries, deliveries[1:])), deliveries
+                # The plugin never saw a quiet poll between members, however slow its loop ran.
+                assert all(earlier < later for earlier, later in zip(deliveries, deliveries[1:])), deliveries
+                assert not any(deliveries[0] < stamp < deliveries[-1] for stamp in empty_polls), (
+                    'A poll came back empty between album members')
                 assert all(sum(sequence in batch for sequence in heic_sequences) <= 1
                            for _, batch in update_batches), 'Album was not split across responses'
 
@@ -1175,22 +1193,21 @@ def main():
                     request_start = len(model_requests)
                     api_start = len(api_requests)
                     download_start = len(document_downloads)
-                    sequences = []
-                    for index, file_id in enumerate(members):
-                        sequences.append(inject(
-                            captions[index], photo=file_id, media_group=marker.lower(),
-                            reply_photo=reply_photo if index == 0 else None))
-                        time.sleep(0.1)
-                        assert len(model_requests) == request_start, 'Partial photo album reached model'
-                        assert document_downloads[download_start:] == [], (
-                            'Partial photo album downloaded before quiet completion')
-                        assert not any(method in ('getFile', 'setMessageReaction')
-                                       for method, _ in api_requests[api_start:]), (
-                            'Photo album fetched or acknowledged during collection')
+                    sequences = [inject(captions[index], photo=file_id, media_group=marker.lower(),
+                                        reply_photo=reply_photo if index == 0 else None, wait=False)
+                                 for index, file_id in enumerate(members)]
+                    wait_for(lambda: (status().get('offset') or 0) > sequences[-1], 'Photos not consumed')
+                    assert len(model_requests) == request_start, 'Partial photo album reached model'
+                    assert document_downloads[download_start:] == [], (
+                        'Partial photo album downloaded before quiet completion')
+                    assert not any(method in ('getFile', 'setMessageReaction')
+                                   for method, _ in api_requests[api_start:]), (
+                        'Photo album fetched or acknowledged during collection')
                     deliveries = [next(stamp for stamp, batch in update_batches if sequence in batch)
                                   for sequence in sequences]
-                    assert all(0 < later - earlier < 2
-                               for earlier, later in zip(deliveries, deliveries[1:])), deliveries
+                    assert all(earlier < later for earlier, later in zip(deliveries, deliveries[1:])), deliveries
+                    assert not any(deliveries[0] < stamp < deliveries[-1] for stamp in empty_polls), (
+                        'A poll came back empty between photos')
                     assert all(sum(sequence in batch for sequence in sequences) <= 1
                                for _, batch in update_batches), 'Photos not split across getUpdates'
                     wait_for(lambda: len(model_requests) > request_start,
