@@ -44,12 +44,9 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(attributes, LiveAttributes(kind: .agent, key: "agent.conv-1.1800000000000"))
     }
 
-    func testLinksAndSummaryWording() {
+    func testLinksAndProgress() {
         XCTAssertEqual(LiveContent(title: "x", topic: "t-1").link?.absoluteString, "muxscope://topic/t-1")
         XCTAssertNil(LiveContent(title: "x").link)
-        XCTAssertEqual(LiveContent(title: "x", summary: .init(needs: 1, working: 2, ready: 3)).summaryLine, "1 needs you · 2 working · 3 ready")
-        XCTAssertEqual(LiveContent(title: "x", summary: .init(needs: 2, working: 0, ready: 0)).summaryLine, "2 need you")
-        XCTAssertEqual(LiveContent(title: "x", summary: .init(needs: 0, working: 0, ready: 0)).summaryLine, "All quiet")
         XCTAssertEqual(LiveContent.Progress(value: 3, total: 5).fraction, 0.6, accuracy: 1e-9)
     }
 }

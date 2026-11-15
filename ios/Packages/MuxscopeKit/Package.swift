@@ -24,7 +24,7 @@ let package = Package(
         .target(name: "MuxscopeKit", dependencies: ["MuxscopeKitFFI"]),
         .target(name: "ShareQueue"),
         .target(name: "LiveActivity"),
-        .testTarget(name: "MuxscopeKitTests", dependencies: ["MuxscopeKit"]),
+        .testTarget(name: "MuxscopeKitTests", dependencies: ["MuxscopeKit", "LiveActivity"]),
         .testTarget(name: "ShareQueueTests", dependencies: ["ShareQueue"]),
         .testTarget(name: "LiveActivityTests", dependencies: ["LiveActivity"]),
     ]

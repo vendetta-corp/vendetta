@@ -18,13 +18,17 @@ public struct LiveContent: Codable, Hashable, Sendable {
     public var tone: String?
     /// The status activity's counts.
     public var summary: Summary?
+    /// The status activity's busy projects: needing the owner first, then the busiest.
+    public var projects: [ProjectRow]?
+    /// How many more busy projects there are than `projects` lists.
+    public var more: Int?
     /// The chat a tap opens.
     public var topic: String?
 
     public init(
         title: String, subtitle: String? = nil, status: Status? = nil, progress: Progress? = nil,
         timer: Timer? = nil, counters: [Counter]? = nil, icon: String? = nil, tone: String? = nil,
-        summary: Summary? = nil, topic: String? = nil
+        summary: Summary? = nil, projects: [ProjectRow]? = nil, more: Int? = nil, topic: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -35,6 +39,8 @@ public struct LiveContent: Codable, Hashable, Sendable {
         self.icon = icon
         self.tone = tone
         self.summary = summary
+        self.projects = projects
+        self.more = more
         self.topic = topic
     }
 
@@ -80,11 +86,24 @@ public struct LiveContent: Codable, Hashable, Sendable {
     public struct Summary: Codable, Hashable, Sendable {
         public var needs: Int
         public var working: Int
-        public var ready: Int
-        public init(needs: Int, working: Int, ready: Int) {
+        public init(needs: Int, working: Int) {
             self.needs = needs
             self.working = working
-            self.ready = ready
+        }
+    }
+
+    /// One busy project: its name as the apps show it, its colour (0 to 11,
+    /// `LivePalette`), and its agents that need the owner and work.
+    public struct ProjectRow: Codable, Hashable, Sendable {
+        public var name: String
+        public var color: Int?
+        public var needs: Int
+        public var working: Int
+        public init(name: String, color: Int? = nil, needs: Int, working: Int) {
+            self.name = name
+            self.color = color
+            self.needs = needs
+            self.working = working
         }
     }
 
@@ -94,17 +113,6 @@ public struct LiveContent: Codable, Hashable, Sendable {
             let escaped = topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
         else { return nil }
         return URL(string: "muxscope://topic/\(escaped)")
-    }
-
-    /// The status activity's counts in words, the nonzero ones: "1 needs you · 2 working".
-    public var summaryLine: String? {
-        guard let summary else { return nil }
-        let parts = [
-            summary.needs > 0 ? "\(summary.needs) need\(summary.needs == 1 ? "s" : "") you" : nil,
-            summary.working > 0 ? "\(summary.working) working" : nil,
-            summary.ready > 0 ? "\(summary.ready) ready" : nil,
-        ].compactMap { $0 }
-        return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
     }
 }
 

@@ -4,7 +4,7 @@ import SwiftUI
 #if DEBUG
 
 /// `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` one of `status`,
-/// `working`, `quiet`, `long`, `coach`, `ended`: the Live Activity views as the
+/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`: the Live Activity views as the
 /// lock screen and the Dynamic Island place them, over a busy wallpaper, for
 /// screenshots where WidgetKit cannot run.
 struct LiveActivityGallery: View {
@@ -19,32 +19,30 @@ struct LiveActivityGallery: View {
 
     static func ms(_ seconds: Double) -> Int64 { Int64((Date().timeIntervalSince1970 + seconds) * 1000) }
 
-    static let status = LiveActivityGallery(
-        kind: .status,
-        content: LiveContent(
-            title: "tests", subtitle: "Run the migration now?",
-            status: .init(text: "Question", tone: "ask"), icon: "questionmark.bubble", tone: "ask",
-            summary: .init(needs: 1, working: 2, ready: 3), topic: "t-question"))
+    static func row(_ name: String, _ color: Int?, _ needs: Int, _ working: Int) -> LiveContent.ProjectRow {
+        .init(name: name, color: color, needs: needs, working: working)
+    }
+
+    static func status(_ needs: Int, _ working: Int, _ rows: [LiveContent.ProjectRow], more: Int? = nil,
+                       question: String? = nil) -> LiveActivityGallery {
+        .init(kind: .status, content: LiveContent(
+            title: rows.first?.name ?? "All quiet", subtitle: question,
+            icon: needs > 0 ? "questionmark.bubble" : "gearshape.2", tone: needs > 0 ? "ask" : "accent",
+            summary: .init(needs: needs, working: working), projects: rows, more: more, topic: "t-running"))
+    }
+
+    static let status = Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)])
 
     static let scenarios: [String: LiveActivityGallery] = [
         "status": status,
-        "working": .init(
-            kind: .status,
-            content: LiveContent(
-                title: "release notes", subtitle: "2 agents working", icon: "gearshape.2", tone: "accent",
-                summary: .init(needs: 0, working: 2, ready: 4), topic: "t-running")),
-        "quiet": .init(
-            kind: .status,
-            content: LiveContent(
-                title: "All quiet", subtitle: "0 agents ready", icon: "checkmark.circle", tone: "ok",
-                summary: .init(needs: 0, working: 0, ready: 0))),
-        "long": .init(
-            kind: .status,
-            content: LiveContent(
-                title: "Refactor the messaging router's delivery",
-                subtitle: "Should I also migrate the Discord adapter to the new checkpoint format now?",
-                status: .init(text: "Approval", tone: "ask"), icon: "hand.raised", tone: "ask",
-                summary: .init(needs: 12, working: 7, ready: 30), topic: "t-approval")),
+        "many": Self.status(0, 9, [row("muxscope", 6, 0, 3), row("web", 9, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)], more: 2),
+        "needs": Self.status(1, 3, [row("muxscope", 6, 1, 2), row("dot", 0, 0, 1)], question: "Run the migration now?"),
+        "needs-busy": Self.status(2, 5, [row("muxscope", 6, 1, 2), row("fit", 2, 1, 0), row("web", 9, 0, 2), row("dot", 0, 0, 1)],
+                                  question: "Run the migration now?"),
+        "long": Self.status(1, 7, [row("infrastructure-provisioning-tools", 4, 1, 3), row("dot", 0, 0, 2), row("muxscope", 6, 0, 2)], more: 1,
+                            question: "Should I also migrate the Discord adapter to the new checkpoint format now?"),
+        "quiet": .init(kind: .status, content: LiveContent(title: "All quiet", icon: "checkmark.circle", tone: "ok",
+                                                          summary: .init(needs: 0, working: 0))),
         "coach": .init(
             kind: .agent,
             content: LiveContent(
