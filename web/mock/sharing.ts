@@ -17,6 +17,10 @@
 //   /sharing/share-refuse         the next People switch is refused
 //   /sharing/jobs                 the jobs so far
 //   /sharing/picks                what the admin picked of their tools, and the reloads asked
+//   /sharing/note?topic=ts1&text=…
+//                                 Ana writes a note to Georgi in a chat she shares
+// Notes between people ("Notes between people"): a shared chat's people are its sharer
+// and whoever else it is shared with; `notes add` writes a note, which arrives as a message.
 type J = any;
 
 export interface SharingDeps {
@@ -41,6 +45,13 @@ const INITIAL_PEOPLE: J[] = [
   { name: "ana", display_name: "Ana", admin: false, me: false, state: "linked" },
   { name: "boris", display_name: "Boris", admin: false, me: false, state: "unreachable" },
 ];
+
+/** Who else sees each received share's chats, beyond this person: the sharer first. */
+const RECEIVED_PEOPLE: Record<string, J[]> = {
+  "r-ana-recipes": [{ name: "ana", display_name: "Ana" }, { name: "cara", display_name: "Cara" }],
+  "r-boris-trip": [{ name: "boris", display_name: "Boris" }],
+  "r-ana-qa-hello": [{ name: "ana", display_name: "Ana" }],
+};
 
 const INSTANCE_STEPS = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"];
 const UPDATE_STEPS = ["image", "units", "folder", "restart", "machines"];
@@ -370,6 +381,8 @@ export function createSharing(d: SharingDeps) {
       ],
       history: true,
     });
+    // Ana's note to this person, from before Muxscope started.
+    note("ts1", "@Georgi could you pick up the lentils on your way home?", { name: "ana", display_name: "Ana" }, ["georgi"], now - 100 * minute, true);
     // This person's own prompt in the shared chat: a bubble, as anywhere.
     d.add({ topic: "ts1", from: "owner", ts: now - 60 * minute, text: "Swap Thursday for something with tofu.", format: "plain", history: true });
     d.add({ topic: "ts1", from: "agent", ts: now - 59 * minute, text: "Thursday is now a tofu stir-fry.", history: true });
@@ -380,6 +393,27 @@ export function createSharing(d: SharingDeps) {
     // Ana prompted groceries, which this person shares with her.
     d.add({ topic: "t9", from: "owner", ts: now - 45 * minute, text: "Add oat milk to the pantry list.", format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "app" } }, history: true });
     d.add({ topic: "t9", from: "agent", ts: now - 44 * minute, text: "Added oat milk.", history: true });
+  }
+
+  /** Who else sees a chat, this person left out; undefined for a chat no one else sees. */
+  function chatPeople(topic: string): J[] | undefined {
+    if (!on || !d.topics[topic]) return undefined;
+    const received_ = sharedTopics[topic];
+    if (received_) return received.some((s) => s.id === received_.share) ? RECEIVED_PEOPLE[received_.share] ?? [] : undefined;
+    const to = topicFields(d.topics[topic]).shares as J[] | undefined;
+    return to?.length ? given.filter((s) => to.some((t) => t.id === s.id)).map((s) => ({ name: s.person, display_name: s.name })) : undefined;
+  }
+
+  /** A note in a shared chat, as the sharer keeps it: a message from the owner side with `note`, one content key. */
+  function note(topic: string, text: string, by: J, mentions: string[], ts: number, history = false): J {
+    const everyone = [{ name: ME.name, display_name: ME.display_name }, ...(chatPeople(topic) ?? Object.values(RECEIVED_PEOPLE).flat())];
+    const person = (name: string) => {
+      const found = everyone.find((p) => p.name === name) ?? { name, display_name: name };
+      return { name: found.name, display_name: found.display_name, ...(found.name === ME.name ? { me: true } : {}) };
+    };
+    const message = d.add({ topic, from: "owner", ts, text, format: "plain", note: { by: person(by.name), mentions: mentions.map(person) }, ...(history ? { history: true } : {}) });
+    message.same = [`note:${message.id}`];
+    return message;
   }
 
   /** What a chat's topic event carries for sharing: `shared` for a received chat, `shares` for a given one, and a received chat's machine. */
@@ -498,7 +532,7 @@ export function createSharing(d: SharingDeps) {
 
   /** Answers `people`, `projects`, `shares`, `jobs`, and `claude_login`; false for any other frame. */
   function handle(ws: any, frame: J): boolean {
-    if (!["people", "projects", "shares", "jobs", "claude_login"].includes(frame.type)) return false;
+    if (!["people", "projects", "shares", "jobs", "claude_login", "notes"].includes(frame.type)) return false;
     const args: J = frame.args ?? {};
     const reply = (body: J) => setTimeout(() => d.out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, ...(frame.action ? { action: frame.action } : {}), ...body })), 300);
     const ok = (value: J = {}) => reply({ ok: true, value });
@@ -509,6 +543,7 @@ export function createSharing(d: SharingDeps) {
       if (frame.type === "shares" && frame.action === "list") return ok({ given: [], received: [] }), true;
       if (frame.type === "jobs" && frame.action === "list") return ok({ jobs: [] }), true;
       if (frame.type === "claude_login") return reply({ ok: true, value: { source: null, targets: [], plugin: "unavailable" } }), true;
+      if (frame.type === "notes") return fail("not_shared", "No one else sees this chat."), true;
       return fail("admin_only", "Only the admin's devices can do this."), true;
     }
     const admin = d.features.admin === true;
@@ -801,6 +836,22 @@ export function createSharing(d: SharingDeps) {
         }
         return fail("invalid", "Unknown shares action."), true;
       }
+      case "notes": {
+        const topic = String(args.topic ?? "");
+        const chatOf = chatPeople(topic);
+        if (!chatOf) return fail("not_shared", "No one else sees this chat."), true;
+        if (frame.action === "people") return ok({ topic, people: chatOf.map((p) => ({ ...p })) }), true;
+        if (frame.action === "add") {
+          const text = typeof args.text === "string" ? args.text.trim() : "";
+          const mentions: string[] = Array.isArray(args.mentions) ? args.mentions.map(String) : [];
+          if (!text || !mentions.length) return fail("invalid", "A note needs its text and the people it names."), true;
+          const gone = mentions.find((m) => !chatOf.some((p) => p.name === m));
+          if (gone) return fail("not_in_chat", `${gone} no longer sees this chat.`), true;
+          d.emit({ type: "message", message: note(topic, text, ME, mentions, Date.now()) });
+          return ok({ topic }), true;
+        }
+        return fail("invalid", "Unknown notes action."), true;
+      }
       case "claude_login": {
         if (!admin) return reply({ ok: false, uncertain: false, reason: "admin_only", message: "Only the admin's devices can do this." }), true;
         return reply({ ok: true, value: claudeLogin() }), true;
@@ -950,6 +1001,12 @@ export function createSharing(d: SharingDeps) {
         d.emit({ type: "message", message: d.add({ topic, from: "owner", ts: Date.now(), text, format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "app" } } }) });
         d.later(() => d.emit({ type: "message", message: d.add({ topic, from: "agent", ts: Date.now(), text: "Done." }) }), 500);
         return new Response("prompted");
+      }
+      case "/sharing/note": {
+        const topic = q("topic") || "ts1";
+        if (!chatPeople(topic)) return new Response("not a shared chat", { status: 404 });
+        d.emit({ type: "message", message: note(topic, q("text") || "@Georgi dinner is at eight.", { name: "ana" }, ["georgi"], Date.now()) });
+        return new Response("noted");
       }
       case "/sharing/job-fail":
         failStep = q("step") || "image";

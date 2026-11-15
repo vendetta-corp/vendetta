@@ -388,6 +388,8 @@ export interface Message {
   pageMarks?: Wire.PageMarkShown[];
   /** The agents and tasks an owner message names, as links: the kit takes the server's references block off its text. */
   mentions?: MentionLink[];
+  /** A note between the people of a shared chat, never the agent's: who wrote it and whom it names. */
+  note?: Wire.Note;
   // What the kit works out of it, as the engine reports it.
   /** Sent by the owner from this or another app, rather than in their place. */
   isOwn?: boolean;

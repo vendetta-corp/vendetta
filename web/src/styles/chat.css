@@ -306,6 +306,48 @@ a.origin__name {
   mask-image: linear-gradient(to bottom, #000 60%, transparent);
 }
 
+/* A note between the people of a shared chat: a card headed by who wrote it to whom, never the owner's band or a reply. */
+.bubble--note {
+  display: grid;
+  gap: var(--space-3xs);
+  padding: 8px var(--space-sm);
+  background: var(--q-paper);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-card);
+  color: var(--q-ink);
+}
+/* One that names this person reads a step stronger: its edge in ink. */
+.bubble--note.is-for-me {
+  background: var(--q-paper-2);
+  box-shadow: inset 2px 0 0 var(--q-ink-2);
+}
+.note__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--q-ink-2);
+  font-size: var(--q-meta);
+  font-weight: 500;
+}
+.note__head svg {
+  flex: none;
+  color: var(--q-muted);
+}
+.note__heading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note__time {
+  margin-left: auto;
+  flex: none;
+  color: var(--q-faint);
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .bubble--bare {
   padding: 0;
   background: transparent;

@@ -52,6 +52,21 @@
   font-size: var(--text-xs);
   color: var(--color-muted);
 }
+/* While the message names a person of a shared chat: it goes to the chat's people as a note. */
+.composer__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 0 2px;
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+  line-height: 1.45;
+}
+.composer__note svg {
+  flex: none;
+  margin-top: 1px;
+}
 /* An agent's slash commands: five and a half rows at most, the half row saying there are more. */
 .commands {
   --command-row: 44px;
