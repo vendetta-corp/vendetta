@@ -37,12 +37,12 @@ not() { ! "$@"; }
 
 change=muxscope://page/diff/change-c7f3a
 # The segmented control's three options, as isim lays them out on an iPhone 17 Pro.
-seg_y=${SEG_Y:-176}
+seg_y=${SEG_Y:-207}
 commits_x=201
 work_x=324
 
 # The first row, by its place: isim gives the first control the page's identifier.
-run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; tap 200 177; wait 4; dump views $out/list-open.txt; quit"
+run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; tap 200 218; wait 4; dump views $out/list-open.txt; quit"
 check has list plugin-page-diff-changes
 check has list ui-row-row:b21e0
 check says list "Backoff for the link"
@@ -76,7 +76,7 @@ check has lazy diff-line-h:3:0-0
 check not has lazy diff-loading-f:3
 
 # A range on a hunk and the whole file, sent: the chat opens once the mock takes them (slow in isim) and shows the marks.
-run marks "wait 6; openurl $change; wait 5; tapid diff-line-h:0:0-2; wait 1; tapid diff-line-h:0:0-4; wait 1; type Read this from the config; wait 1; dump views $out/drafting.txt; shot $out/drafting.png; tapid page-note-save; wait 1; tapid diff-comment-f:0; wait 1; type Split this file; wait 1; tapid page-note-save; wait 1; dump views $out/drafted.txt; shot $out/drafted.png; tapid page-marks-send; wait 12; dump views $out/sent.txt; shot $out/sent.png; quit"
+run marks "wait 6; openurl $change; wait 5; tapid diff-line-h:0:0-4; wait 1; tapid diff-line-h:0:0-2; wait 1; type Read this from the config; wait 1; dump views $out/drafting.txt; shot $out/drafting.png; key return; wait 1; tapid diff-comment-f:0; wait 1; type Split this file; wait 1; key return; wait 1; dump views $out/drafted.txt; shot $out/drafted.png; tapid page-marks-send; wait 12; dump views $out/sent.txt; shot $out/sent.png; quit"
 check has drafting page-note
 check says drafting "old 42 to new 42"
 check has drafted page-marks-tray
