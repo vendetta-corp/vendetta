@@ -12,7 +12,8 @@ export type FrameOutcome = { image: CanvasImageSource } | { gone: true } | { fai
 /** At most this many pictures stay in memory. */
 const LIMIT = 40;
 const cache = new Map<string, CanvasImageSource>();
-const reading = new Map<string, Promise<void>>();
+/** The read under way for each video, with the frames (ms) it reads. */
+const reading = new Map<string, { read: Promise<void>; times: Set<number> }>();
 /** Copies Muxscope said are gone. */
 const goneBlobs = new Set<string>();
 /** Videos opened for marked frames, by blob: tests read it. */
@@ -67,15 +68,18 @@ export async function markedPicture(blob: Blob, timeMs: number | undefined, time
     // A read under way for this video may bring this frame too.
     const pending = reading.get(blob.id);
     if (pending) {
-      await pending;
+      await pending.read;
       const now = cache.get(k);
       if (now) return { image: now };
+      // That read was for this frame too and brought nothing: the same outcome, not a second read.
+      if (pending.times.has(timeMs ?? 0)) return goneBlobs.has(blob.id) ? { gone: true } : { failed: true };
     }
     const wanted = [...new Set([...times, timeMs ?? 0])].filter((t) => !cache.has(key(blob, t))).sort((a, b) => a - b);
     const read = readFrames(blob, wanted);
-    reading.set(blob.id, read);
+    const entry = { read, times: new Set(wanted) };
+    reading.set(blob.id, entry);
     await read;
-    if (reading.get(blob.id) === read) reading.delete(blob.id);
+    if (reading.get(blob.id) === entry) reading.delete(blob.id);
     const image = cache.get(k);
     if (image) return { image };
     return goneBlobs.has(blob.id) ? { gone: true } : { failed: true };
