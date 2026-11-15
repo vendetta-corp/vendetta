@@ -82,6 +82,7 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
   "agent",
   "usage",
   "segmented",
+  "picker",
   "file_tree",
   "diff_file",
   "diff_hunk",
@@ -331,6 +332,8 @@ export interface SegmentOption {
   /** Its index in the node's options, the `item` an action names. */
   item: number;
   label: string;
+  /** The label where room is short, such as a phone. */
+  short?: string;
   count?: number;
   selected: boolean;
   on?: UiOn;
@@ -344,7 +347,40 @@ export function segmentOptions(node: UiNode): SegmentOption[] {
     const selected = option.selected === true;
     const on = selected ? undefined : knownOn(option.on);
     if (!selected && !on) return [];
-    return [{ item, label: option.label, selected, ...(typeof option.count === "number" && Number.isFinite(option.count) && option.count >= 0 ? { count: Math.floor(option.count) } : {}), ...(on ? { on } : {}) }];
+    return [
+      {
+        item,
+        label: option.label,
+        ...(typeof option.short === "string" && option.short && option.short !== option.label ? { short: option.short } : {}),
+        selected,
+        ...(typeof option.count === "number" && Number.isFinite(option.count) && option.count >= 0 ? { count: Math.floor(option.count) } : {}),
+        ...(on ? { on } : {}),
+      },
+    ];
+  });
+}
+
+/** One of a `picker` node's options: the one shown (`selected`), or another of the same view to open in its place. */
+export interface PickerOption {
+  /** Its index in the node's options, the `item` an action names. */
+  item: number;
+  label: string;
+  /** Its quiet line: the row spans its row would show. */
+  spans: Record<string, unknown>[];
+  selected: boolean;
+  on?: UiOn;
+}
+
+/** A `picker` node's options this client can draw, as `segmentOptions` reads a segmented control's. */
+export function pickerOptions(node: UiNode): PickerOption[] {
+  return (Array.isArray(node.options) ? node.options : []).flatMap((o, item): PickerOption[] => {
+    const option = obj(o);
+    if (typeof option.label !== "string" || !option.label) return [];
+    const selected = option.selected === true;
+    const on = selected ? undefined : knownOn(option.on);
+    if (!selected && !on) return [];
+    const spans = Array.isArray(option.spans) ? option.spans.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x)) : [];
+    return [{ item, label: option.label, spans, selected, ...(on ? { on } : {}) }];
   });
 }
 

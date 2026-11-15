@@ -587,6 +587,19 @@
   flex: 1;
   min-width: 0;
 }
+/* A long title takes its line, wrapping, and the search or buttons go under it. */
+.dash.is-phone .dash-top {
+  flex-wrap: wrap;
+}
+.dash.is-phone .dash-top h1 {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dash.is-phone .dash-top > .dash-search {
+  flex: 1 1 160px;
+}
 .dash-tabs {
   position: relative;
   display: grid;

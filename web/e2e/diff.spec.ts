@@ -2,7 +2,8 @@
 // its list, a change's files drawn unified or side by side, a collapsed lockfile
 // loaded on request, the file tree (in parts when long), page marks drafted and
 // sent to the change's chat, threads, web links, and a change's three views
-// (Branch vs main, Commits and each commit, Uncommitted) joined by a segmented control.
+// (Branch vs main, Commits and each commit, Uncommitted) joined by a segmented control,
+// and the revision picker that opens an earlier revision's in the page's place.
 import { inflateRawSync } from "node:zlib";
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK, open, row, sentFrames } from "./helpers";
@@ -15,6 +16,8 @@ const changeRows = (page: Page) => list(page).locator(".ui-row");
 const views = (page: Page) => page.getByRole("main").getByRole("navigation", { name: "Views" });
 const option = (page: Page, name: string) => views(page).getByRole("button", { name: new RegExp(`^${name}`) });
 const work = (page: Page) => page.getByRole("main", { name: `Uncommitted · ${TITLE}` });
+const picker = (page: Page) => page.getByRole("main").getByRole("button", { name: /^Revision: / });
+const revisions = (page: Page) => page.getByRole("main").getByRole("listbox", { name: "Revision" });
 
 /** The plugin UI frames the page receives; long ones come deflated. */
 function receivedUi(page: Page) {
@@ -38,8 +41,9 @@ test("the Changes nav shows its badge, and the list filters and searches", async
   await expect(nav.locator(".nav-item__count")).toHaveText("2");
   await nav.click();
   await expect(changeRows(page)).toHaveCount(5);
-  await expect(changeRows(page).first()).toContainText("muxscope / link-backoff");
-  await expect(changeRows(page).first()).toContainText("1 comment");
+  // Its title over branch, state, counts, comments, and age.
+  await expect(changeRows(page).first().locator(".ui-row__title")).toHaveText(TITLE);
+  await expect(changeRows(page).first().locator(".ui-row__spans")).toHaveText(/^link-backoff\s*Open\s*\+38 −12\s*1 comment\s*\d+m$/);
   const filters = list(page).getByRole("toolbar", { name: "Filters" });
   await filters.getByRole("button", { name: "billing", exact: true }).click();
   await expect(changeRows(page)).toHaveCount(2);
@@ -185,7 +189,7 @@ test("two page marks, a range and a file, go in one send to the change's chat an
 
 test("a web link opens in a new tab, without a way back to the app", async ({ page }) => {
   await open(page, "#/p/diff/change-c7f3a");
-  const pr = change(page).getByRole("link", { name: "Pull request #412" });
+  const pr = change(page).getByRole("link", { name: "PR #412" });
   await expect(pr).toHaveAttribute("href", "https://forge.example/acme/muxscope/pulls/412");
   await expect(pr).toHaveAttribute("target", "_blank");
   await expect(pr).toHaveAttribute("rel", /noopener/);
@@ -220,7 +224,7 @@ test("jump mode gives the Changes nav entry a letter that opens it", async ({ pa
 test("the segmented control switches between a change's views, and back", async ({ page }) => {
   await open(page, "#/p/diff/change-c7f3a");
   await expect(option(page, "Branch vs main")).toHaveAttribute("aria-current", "page");
-  await expect(change(page).locator(".dash-verdict")).toHaveText("link-backoff → main · main is 12 commits ahead");
+  await expect(change(page).locator(".dash-verdict")).toHaveText("link-backoff → main · Open · main is 12 ahead");
   // The commits are a view of their own now.
   await expect(change(page).getByRole("region", { name: "3 commits" })).toHaveCount(0);
   await expect(option(page, "Commits")).toContainText("3");
@@ -229,10 +233,9 @@ test("the segmented control switches between a change's views, and back", async 
   await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a$/);
   const commits = page.getByRole("main", { name: `Commits · ${TITLE}` });
   await expect(commits.locator(".ui-row")).toHaveCount(3);
-  // Newest first: short sha, subject, author and counts.
-  await expect(commits.locator(".ui-row").first()).toContainText("c51e7a0");
-  await expect(commits.locator(".ui-row").first()).toContainText("Docs: the retry cap");
-  await expect(commits.locator(".ui-row").first()).toContainText("Claude");
+  // Newest first: the subject over short sha, counts, and age.
+  await expect(commits.locator(".ui-row").first().locator(".ui-row__title")).toHaveText("Docs: the retry cap");
+  await expect(commits.locator(".ui-row").first().locator(".ui-row__spans")).toHaveText(/^c51e7a00\s*\+6 −1\s*\d+m$/);
   await expect(commits.locator(".ui-row").last()).toContainText("3f2a1c9");
   await expect(option(page, "Commits")).toHaveAttribute("aria-current", "page");
   // By keyboard: the arrows move between the options, Enter opens one.
@@ -254,15 +257,101 @@ test("a commit opens from its row, with its own files, marks, and thread", async
   await expect(page).toHaveURL(/#\/p\/diff\/commit-c7f3a-3f2a1c9[0-9a-f]{5}$/);
   const commit = page.getByRole("main", { name: subject });
   await expect(commit.getByRole("heading", { name: subject })).toBeVisible();
-  await expect(option(page, "Commits")).toHaveAttribute("aria-current", "page");
+  await expect(commit.locator(".dash-verdict")).toHaveText("3f2a1c94 · Claude · +22 −5");
+  // A page of its own, reached from Commits: no views' control.
+  await expect(views(page)).toHaveCount(0);
   const tree = commit.getByRole("navigation", { name: "Files" });
   await expect(tree.getByRole("button")).toHaveCount(2);
   const link = commit.getByRole("region", { name: "plugins/messaging/src/link.rs", exact: true });
   await expect(link.getByRole("group", { name: "Comment 6" })).toContainText("Does reset() also clear the jitter?");
   await expect(link.getByRole("group", { name: "Comment 6" })).toContainText("jitter and all");
   await expect(link.getByRole("button", { name: "Mark new 41" })).toBeVisible();
+  // Its way back is drawn: the web has no back of its own to the page it came from.
   await commit.getByRole("button", { name: "Back to commits" }).click();
   await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a$/);
+});
+
+test("the revision picker lists a change's revisions as rows and opens another in the page's place", async ({ page }) => {
+  await open(page, "#/p/diff/changes");
+  await changeRows(page).filter({ hasText: TITLE }).click();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a$/);
+  // Closed, it says the revision shown; open, every revision newest first, each its label over its counts.
+  await expect(picker(page)).toHaveText("Revision 3 · latest");
+  await expect(picker(page)).toHaveAttribute("aria-expanded", "false");
+  await picker(page).click();
+  const rows = revisions(page).getByRole("option");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".ui-picker__label")).toHaveText(["Revision 3 · latest", "Revision 2", "Revision 1"]);
+  await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(rows.nth(0)).toBeFocused();
+  await expect(rows.nth(1).locator(".ui-picker__spans")).toHaveText(/^2 commits\s*\+32 −11\s*\d+m$/);
+  await expect(rows.nth(2).locator(".ui-picker__spans")).toHaveText(/^1 commit\s*\+8 −5\s*\d+h$/);
+  // Escape closes it, back on the button.
+  await page.keyboard.press("Escape");
+  await expect(revisions(page)).toHaveCount(0);
+  await expect(picker(page)).toBeFocused();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a$/);
+  await picker(page).click();
+  await rows.nth(1).click();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a-r2$/);
+  await expect(picker(page)).toHaveText("Revision 2");
+  const newer = change(page).getByRole("link", { name: /^r3 is newer/ });
+  await expect(newer).toContainText("This is an earlier revision of the change");
+  // r2 has no docs change, only the first two commits'.
+  await expect(file(page, "docs/app-protocol.md")).toHaveCount(0);
+  await expect(option(page, "Commits")).toContainText("2");
+  // In the page's place: back goes to the list it was opened from.
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/p\/diff\/changes$/);
+});
+
+test("the revision picker works from the keyboard, and Commits picks the revision's commits", async ({ page }) => {
+  await open(page, "#/p/diff/commits-c7f3a");
+  const commits = page.getByRole("main", { name: `Commits · ${TITLE}` });
+  await expect(commits.locator(".ui-row")).toHaveCount(3);
+  await picker(page).focus();
+  await page.keyboard.press("ArrowDown");
+  const rows = revisions(page).getByRole("option");
+  await expect(rows.nth(0)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(rows.nth(2)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a-r2$/);
+  await expect(commits.locator(".ui-row")).toHaveCount(2);
+  await expect(picker(page)).toHaveText("Revision 2");
+  // The views keep to that revision: Branch opens r2's.
+  await option(page, "Branch vs main").click();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a-r2$/);
+  // Back to the latest, in place.
+  await picker(page).click();
+  await revisions(page).getByRole("option", { name: /Revision 3/ }).click();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c7f3a-r3$/);
+  await expect(picker(page)).toHaveText("Revision 3 · latest");
+  await expect(change(page).getByRole("link", { name: /is newer/ })).toHaveCount(0);
+});
+
+test("on a phone the views read short, and the views, the picker, its rows, and the way back are a finger's size", async ({ page }) => {
+  await open(page, "#/p/diff/change-c7f3a");
+  await page.setViewportSize({ width: 402, height: 874 });
+  await expect(option(page, "Branch")).toHaveAccessibleName("Branch");
+  await expect(option(page, "Branch").locator(".segmented__full")).toBeHidden();
+  await expect(option(page, "Branch")).toHaveAttribute("aria-current", "page");
+  const height = async (locator: ReturnType<Page["locator"]>) => (await locator.boundingBox())!.height;
+  for (const name of ["Branch", "Commits", "Uncommitted"]) expect(await height(option(page, name))).toBeGreaterThanOrEqual(44);
+  expect(await height(picker(page))).toBeGreaterThanOrEqual(44);
+  // The picker is a whole row; its list as wide.
+  const box = (await picker(page).boundingBox())!;
+  expect(box.width).toBeGreaterThan(300);
+  await picker(page).click();
+  for (const row of await revisions(page).getByRole("option").all()) expect(await height(row)).toBeGreaterThanOrEqual(44);
+  // Nothing on the page is wider than the screen.
+  expect(await page.evaluate(() => document.querySelector("main .ui-scroll")!.scrollWidth <= document.querySelector("main .ui-scroll")!.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await option(page, "Commits").click();
+  await page.getByRole("main").locator(".ui-row", { hasText: "Docs: the retry cap" }).click();
+  expect(await height(page.getByRole("main").getByRole("button", { name: "Back to commits" }))).toBeGreaterThanOrEqual(44);
 });
 
 test("a lazy file asks for its hunks when expanded, and only its new nodes arrive by patch", async ({ page }) => {

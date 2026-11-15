@@ -679,10 +679,13 @@ export class AppStore {
     return true;
   }
 
-  show(route: Route) {
+  /** Opens an app page; `inPlace` puts it in the shown page's place in the browser's history, as a picker's choice does. */
+  show(route: Route, inPlace = false) {
     if (route.kind === "topic" && route.topic && !this.state.topics[route.topic]) return;
     const path = "#/" + routePath(route);
-    if (location.hash !== path) location.hash = path;
+    if (location.hash === path) return;
+    if (inPlace) location.replace(path);
+    else location.hash = path;
   }
 
   /** The chat state as shown: chats of conversations being resumed read as starting. */

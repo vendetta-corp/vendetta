@@ -43,6 +43,13 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
   Messaging checks each against the page and writes the agent's block from the node
   alone (`item`, the labels, the lines' text): it never reads what the page is about.
 
+The web draws a `picker` as a button with the chosen label that opens a list of rows
+under it, a choice replacing the page in the browser's history; `short` labels up to
+640 px wide; and `back` buttons, as it has no back of its own to the page before. The
+chooser draws a `picker` as a line Enter opens into rows, a choice replacing the page
+so Esc goes back past it; `short` labels when the full ones do not fit; and no `back`
+buttons, since Esc goes back.
+
 The chooser draws them as the apps do, unified, and sends its marks as the
 agent's prompt; the kit words that block (`muxscope_kit::page_marks`) for
 messaging and the chooser alike, and `muxscope_kit::diffs` reads hunks, trees, and
