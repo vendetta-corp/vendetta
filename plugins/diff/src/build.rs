@@ -114,6 +114,7 @@ impl Plugin {
             .map(|s| s.files.len() + s.more);
         views::segmented(
             selected,
+            &change.base,
             [&pages[0], &pages[1], &pages[2]],
             commits,
             uncommitted,

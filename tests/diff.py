@@ -229,7 +229,7 @@ def main():
 
             # Branch vs base has the views' control, and says how far the base moved on.
             views = next(n for n in nodes.values() if n['kind'] == 'segmented')
-            assert [o['label'] for o in views['options']] == ['Branch vs base', 'Commits', 'Uncommitted'], views
+            assert [o['label'] for o in views['options']] == ['Branch vs main', 'Commits', 'Uncommitted'], views
             assert views['options'][0].get('selected') and views['options'][1]['on'] == {'page': f'commits-{change["id"]}'}, views
             assert views['options'][1]['count'] == 3, views
             # Commits, newest first; one opens its own diff, marks on it name that commit.
