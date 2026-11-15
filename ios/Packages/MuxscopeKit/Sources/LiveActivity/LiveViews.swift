@@ -194,7 +194,7 @@ struct LiveProjectRows: View {
 /// several providers' weekly ones, each a thin bar of what is left, the
 /// percent left, and the window with its reset, the provider named once.
 /// Quiet unless under 20% left, then in the attention tone. Short of room it
-/// drops the later resets, then all, then the bars, before it wraps.
+/// drops the later resets, then the bars, then the first reset, before it wraps.
 struct LiveUsageLine: View {
     let usage: [LiveContent.Usage]
     let island: Bool
@@ -203,6 +203,7 @@ struct LiveUsageLine: View {
         ViewThatFits(in: .horizontal) {
             line(resets: usage.count, bars: true)
             line(resets: 1, bars: true)
+            line(resets: 1, bars: false)
             line(resets: 0, bars: true)
             line(resets: 0, bars: false)
             VStack(alignment: .leading, spacing: 3) {
