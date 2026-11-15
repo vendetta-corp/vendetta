@@ -124,9 +124,10 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
   router reads `agent_info` of the Master's conversation for its provider, as the apps'
   usage strip does, and of the provider's first agent in the lanes for the other (this
   machine's before a project machine's, never another person's), at most each minute or
-  when the providers change. `muxscope_kit::live::usage` keeps the tightest window (of
-  those binding all use): left is 100 less the strip's rounded used percent, the window
-  its label ("5h", "wk"). Usage moving alone never pushes, only crossing 20% or 10% left
+  when the providers change. `muxscope_kit::live::usage` orders a provider's windows weekly
+  first, then 5-hour (of those binding all use): left is 100 less the strip's rounded used
+  percent, the window its label ("wk", "5h"). One provider shows both; with several, each
+  one's weekly (owner, 2026-11-16: "I care more about weekly"). Usage moving alone never pushes, only crossing 20% or 10% left
   (priority 5); any other update carries the newest figures. The line is quiet, the
   percent and its bar in the attention tone under 20%; under 10%, with nothing needing
   the owner, the compact island and minimal show a gauge and the percent instead of the count. Agent content comes from the

@@ -35,7 +35,7 @@ pub(super) struct Live {
     colors: Vec<(String, Option<String>, u32)>,
     colors_read: Option<std::time::Instant>,
     /// Each provider's usage as last read, the providers it was read for, and when.
-    usage: Vec<(String, muxscope_kit::live::Usage)>,
+    usage: Vec<(String, Vec<muxscope_kit::live::Usage>)>,
     usage_providers: Vec<String>,
     usage_read: Option<std::time::Instant>,
 }
@@ -69,8 +69,23 @@ pub(crate) struct StatusSource {
     pub working: Vec<StatusAgent>,
     /// Those needing the owner first, then the busiest, then by name.
     pub projects: Vec<ProjectCount>,
-    /// Each provider's tightest limit, Claude first.
+    /// One provider's weekly and 5-hour windows, or each provider's weekly.
     pub usage: Vec<muxscope_kit::live::Usage>,
+}
+
+/// What the status shows of each provider's windows: one provider's weekly
+/// and 5-hour, several providers' weekly each (the owner cares most for it).
+pub(crate) fn shown_usage(
+    read: &[(String, Vec<muxscope_kit::live::Usage>)],
+) -> Vec<muxscope_kit::live::Usage> {
+    match read {
+        [(_, windows)] => windows.clone(),
+        _ => read
+            .iter()
+            .filter_map(|(_, windows)| windows.first().cloned())
+            .take(muxscope_kit::live::MAX_USAGE)
+            .collect(),
+    }
 }
 
 /// Whose `agent_info` says each provider's usage: the Master's conversation
@@ -313,12 +328,7 @@ impl Router {
         };
         let master = self.personal_master.as_ref().map(|(key, _)| key.clone());
         self.read_usage(&overview, master.as_deref());
-        source.usage = self
-            .live
-            .usage
-            .iter()
-            .map(|(_, usage)| usage.clone())
-            .collect();
+        source.usage = shown_usage(&self.live.usage);
         self.transport.live_status(&source);
     }
 
@@ -353,7 +363,7 @@ impl Router {
                     let name = muxscope_kit::words::provider_name(
                         info["provider"].as_str().unwrap_or(&provider),
                     );
-                    muxscope_kit::live::usage(&name, &limits)
+                    Some(muxscope_kit::live::usage(&name, &limits))
                 }
                 Err(_) => self
                     .live
@@ -362,7 +372,7 @@ impl Router {
                     .find(|(known, _)| *known == provider)
                     .map(|(_, usage)| usage.clone()),
             };
-            if let Some(usage) = usage {
+            if let Some(usage) = usage.filter(|usage| !usage.is_empty()) {
                 read.push((provider, usage));
             }
         }
@@ -457,5 +467,23 @@ mod tests {
             usage_targets(&away, None),
             [("claude".to_owned(), "box".to_owned())]
         );
+    }
+
+    #[test]
+    fn one_provider_shows_its_week_and_five_hours_and_several_their_weeks() {
+        let window = |name: &str, window: &str, left| muxscope_kit::live::Usage {
+            name: name.into(),
+            left,
+            window: window.into(),
+            resets: None,
+        };
+        let claude = vec![window("Claude", "wk", 79), window("Claude", "5h", 62)];
+        let codex = vec![window("Codex", "wk", 50), window("Codex", "5h", 88)];
+        assert_eq!(shown_usage(&[("claude".into(), claude.clone())]), claude);
+        assert_eq!(
+            shown_usage(&[("claude".into(), claude), ("codex".into(), codex)]),
+            [window("Claude", "wk", 79), window("Codex", "wk", 50)]
+        );
+        assert!(shown_usage(&[]).is_empty());
     }
 }

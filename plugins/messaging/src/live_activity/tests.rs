@@ -361,9 +361,9 @@ fn with_usage(mut content: Content, usage: &[(&str, u32)]) -> Content {
     content.usage = usage
         .iter()
         .map(|(name, left)| kit::Usage {
-            name: (*name).into(),
+            name: name.split(' ').next().unwrap().into(),
             left: *left,
-            window: "5h".into(),
+            window: name.split(' ').nth(1).unwrap_or("wk").into(),
             resets: Some(NOW + 3_600_000),
         })
         .collect();
@@ -382,6 +382,9 @@ fn usage_alone_pushes_only_when_it_crosses_twenty_or_ten_percent() {
     };
     // Drifting within a band, or a provider appearing with plenty left: nothing.
     assert!(plan_for(&[("Claude", 41)]).is_empty());
+    // Each window is its own: the 5-hour one dropping low beside a full week pushes.
+    assert!(plan_for(&[("Claude", 62), ("Claude 5h", 50)]).is_empty());
+    assert_eq!(plan_for(&[("Claude", 62), ("Claude 5h", 12)]).len(), 1);
     assert!(plan_for(&[("Claude", 20), ("Codex", 90)]).is_empty());
     // Under 20%, under 10%, or a low provider coming in: one low-priority push.
     for crossed in [

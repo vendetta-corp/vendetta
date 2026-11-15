@@ -64,7 +64,7 @@ fn content_keys_are_single_words() {
 }
 
 #[test]
-fn usage_is_each_providers_tightest_window_as_listed() {
+fn usage_is_the_weekly_window_then_five_hours_as_listed() {
     for case in fixture()["usage"].as_array().unwrap() {
         let limits: Vec<live::Limit> = serde_json::from_value(case["limits"].clone()).unwrap();
         let usage = live::usage(case["provider"].as_str().unwrap(), &limits);

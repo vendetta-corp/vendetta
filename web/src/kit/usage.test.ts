@@ -183,11 +183,12 @@ describe("the status Live Activity's usage", () => {
     const cases = (live["../../../fixtures/kit/live.json"] as any).usage as any[];
     expect(cases.length).toBeGreaterThan(0);
     for (const c of cases) {
-      if (!c.usage) continue;
       const info = parseAgentInfo({ provider: c.provider.toLowerCase(), limits: c.limits });
-      const shown = info!.limits.filter((l) => shortLimit(l) === c.usage.window && 100 - Math.round(l.usedPercent) === c.usage.left);
-      expect(shown.length, c.name).toBeGreaterThan(0);
-      expect(providerName(info!.provider), c.name).toBe(c.usage.name);
+      for (const usage of c.usage) {
+        const shown = info!.limits.filter((l) => shortLimit(l) === usage.window && 100 - Math.round(l.usedPercent) === usage.left);
+        expect(shown.length, c.name).toBeGreaterThan(0);
+        expect(providerName(info!.provider), c.name).toBe(usage.name);
+      }
     }
   });
 });

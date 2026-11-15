@@ -77,8 +77,8 @@ pub struct Content {
     /// How many more such projects there are than `projects` lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
-    /// The status activity's provider usage: each provider's tightest
-    /// window, Claude first.
+    /// The status activity's usage: one provider's weekly and 5-hour
+    /// windows, or with several, each one's weekly, Claude first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage: Vec<Usage>,
     /// The chat a tap opens; messaging sets it, absent opens the app.
@@ -86,7 +86,7 @@ pub struct Content {
     pub topic: Option<String>,
 }
 
-/// How much of one provider's tightest limit is left: `name` as the apps
+/// How much of one provider's limit is left: `name` as the apps
 /// write the provider, `left` whole percent (100 less the apps' rounded used
 /// percent), `window` as the Overview's strip labels it ("5h", "wk"), and
 /// when that window resets.
@@ -126,47 +126,48 @@ pub fn short_window(limit: &Limit) -> String {
     }
 }
 
-/// A provider's tightest limit, the one with the least left: of those that
-/// bind all use, else of all; the shorter window on a tie. The percent is
-/// the apps' own, `used_percent` rounded.
-pub fn usage(provider_name: &str, limits: &[Limit]) -> Option<Usage> {
+/// What a provider shows: its weekly window first, then its 5-hour one,
+/// at most [`MAX_USAGE`], of the limits that bind all use (else of all);
+/// without those, its shortest windows. The percent is the apps' own,
+/// `used_percent` rounded. A status with several providers keeps only each
+/// one's first.
+pub fn usage(provider_name: &str, limits: &[Limit]) -> Vec<Usage> {
     let unscoped: Vec<&Limit> = limits
         .iter()
         .filter(|limit| limit.scope.is_none())
         .collect();
-    let pool: Vec<&Limit> = if unscoped.is_empty() {
+    let mut pool: Vec<&Limit> = if unscoped.is_empty() {
         limits.iter().collect()
     } else {
         unscoped
     };
-    let used = |limit: &Limit| limit.used_percent.round().clamp(0.0, 100.0) as u32;
-    let tightest = pool.into_iter().reduce(|best, limit| {
-        let shorter =
-            limit.window_minutes.unwrap_or(u32::MAX) < best.window_minutes.unwrap_or(u32::MAX);
-        if used(limit) > used(best) || used(limit) == used(best) && shorter {
-            limit
-        } else {
-            best
-        }
-    })?;
+    pool.sort_by_key(|limit| {
+        (
+            limit.window_minutes != Some(10_080),
+            limit.window_minutes != Some(300),
+            limit.window_minutes.unwrap_or(u32::MAX),
+        )
+    });
     let mut name: String = provider_name.chars().take(MAX_USAGE_NAME).collect();
     if name.trim().is_empty() {
         name = "Agent".into();
     }
-    let window: String = short_window(tightest)
-        .chars()
-        .take(MAX_USAGE_WINDOW)
-        .collect();
-    Some(Usage {
-        name,
-        left: 100 - used(tightest),
-        window: if window.trim().is_empty() {
-            "limit".into()
-        } else {
-            window
-        },
-        resets: tightest.resets_at_ms,
-    })
+    pool.into_iter()
+        .take(MAX_USAGE)
+        .map(|limit| {
+            let window: String = short_window(limit).chars().take(MAX_USAGE_WINDOW).collect();
+            Usage {
+                name: name.clone(),
+                left: 100 - limit.used_percent.round().clamp(0.0, 100.0) as u32,
+                window: if window.trim().is_empty() {
+                    "limit".into()
+                } else {
+                    window
+                },
+                resets: limit.resets_at_ms,
+            }
+        })
+        .collect()
 }
 
 /// How low usage is: 0 at or over [`USAGE_LOW`], 1 under it, 2 under

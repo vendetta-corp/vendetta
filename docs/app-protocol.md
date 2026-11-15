@@ -1209,7 +1209,7 @@ most every 20 s at priority 5, at once at priority 10 when something newly needs
 owner; an agent's at most every 5 s at priority 10) with a `stale-date` 30 minutes out
 on the status one, ends what should no longer show, and restarts one after 7 h 45 min.
 Live pushes never sound. A token APNs disowns is dropped. The status
-activity's `usage` is each provider's tightest limit from `agent_info`, as the apps'
+activity's `usage` is one provider's weekly and 5-hour limits, or each provider's weekly, from `agent_info`, as the apps'
 usage strip reads it; a change to it alone is sent only when a provider crosses 20% or
 10% left.
 
