@@ -37,7 +37,9 @@ Content {
   counters? [{label ≤ 12, value ≤ 8}]          // at most 3
   icon?                       // an SF Symbol name; unknown draws a square
   tone?                       // ask | alarm | ok | accent | muted
-  summary?  {needs, working, ready}            // the status activity only
+  summary?  {needs, working}                   // the status activity only
+  projects? [{name ≤ 32, color? 0–11, needs, working}]   // its busy projects, at most 4
+  more?                       // how many more busy projects
   topic?                      // the chat a tap opens; messaging sets it
 }
 Attributes {kind: status | agent, key}         // attributes-type "MuxscopeActivity"
@@ -110,9 +112,13 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
 - The status counts the Overview's lanes: the router rereads the worker's `overview`
   after agents change (at most every 2 s, at least each minute) and splits it with
   `muxscope_protocol::overview::lanes`, the rule the dashboard plugin draws its lanes
-  with (each conversation once, in its first lane). The title is the agent waiting
-  longest, with its question or approval text from the chat, else the most recently
-  active working agent, else "All quiet". Agent content comes from the
+  with (each conversation once, in its first lane). Beside the count, a row per project
+  with agents needing the owner or working (owner, 2026-11-15: "how many per project"):
+  its colour (the app's 12, `project_colors`, reread each minute or when a project has
+  none; the widget's `LivePalette` copies the app's palette), name, and counts; needing
+  the owner first, then the busiest. The question or approval waiting longest follows
+  the rows when they leave room. A tap opens that chat, else the most recently active
+  working agent's. Agent content comes from the
   worker's `live` event; messaging maps the conversation to the chat's topic for the tap.
 - One coalescer per device and activity: last content, last sent, next allowed send,
   priority wanted, a 1 s tick. It owns the 8 h rotation and the end delay.
@@ -191,7 +197,7 @@ the new extension in the same IPA; no review step is involved for internal teste
   `live::Content` as the push's `content-state`, decoded with plain `Codable` (one-word
   keys, millisecond integers, never `Date`); `LiveActivityTests` replays
   `fixtures/kit/live.json`. The views live in the library so the app draws them too:
-  `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` (`status`, `working`, `quiet`, `long`, `coach`, `ended`) shows every presentation over a busy wallpaper for isim.
+  `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` (`status`, `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`) shows every presentation over a busy wallpaper for isim.
   The app reports its push-to-start token and each activity's key and update token in the
   `live` frame (`App/Sources/Model/LiveActivities.swift`) once `features.live_activities`
   says the server takes it. Its bundle ID is the app's plus `.widgets`, with no
