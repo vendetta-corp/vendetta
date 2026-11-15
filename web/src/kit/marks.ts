@@ -64,7 +64,6 @@ export interface DraftMark {
 
 export const MAX_MARKS = 20;
 export const MAX_NOTE = 1000;
-export const MAX_POINTS = 64;
 export const MAX_PICTURES = 10;
 /** The marked pictures' long side. */
 export const PICTURE_PIXELS = 2048;

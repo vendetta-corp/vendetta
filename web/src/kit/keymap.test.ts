@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, JUMP_FIXED, JUMP_LETTERS, type KeyPress, conflicts, jumpLabels, jumpLetter, navLetters, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, typesText, warning } from "./keymap";
+import { ACTIONS, JUMP_FIXED, JUMP_LETTERS, type KeyPress, conflicts, jumpLabels, jumpLetter, navLetters, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -34,14 +34,6 @@ describe("a binding", () => {
     expect(label("Mod+K", false)).toBe("Ctrl K");
     expect(label("Alt+Shift+1", true)).toBe("⌥⇧1");
     expect(label("Alt+ArrowDown", false)).toBe("Alt ↓");
-  });
-
-  test("without a modifier types text, so it waits outside fields", () => {
-    expect(typesText("?", false)).toBe(true);
-    expect(typesText("/", false)).toBe(true);
-    expect(typesText("Shift+A", false)).toBe(true);
-    expect(typesText("Alt+N", false)).toBe(false);
-    expect(typesText("Escape", false)).toBe(false);
   });
 });
 

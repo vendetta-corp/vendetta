@@ -203,13 +203,6 @@ export function hint(binding: string, mac: boolean): string {
   return mac ? label(binding, mac) : label(binding, mac).split(" ").join("+");
 }
 
-/** Whether a binding needs no modifier but Shift, so it would type into a field: there it waits. */
-export function typesText(binding: string, mac: boolean): boolean {
-  const chord = parse(binding, mac);
-  if (!chord) return false;
-  return !chord.mods.has("Mod") && !chord.mods.has("Ctrl") && !chord.mods.has("Alt") && !chord.mods.has("Meta") && chord.key !== "Escape" && !/^F\d+$/.test(chord.key);
-}
-
 /** The owner's own keys, by action: an empty list unbinds it. Only those that differ from the defaults are kept. */
 export type Overrides = Partial<Record<ActionId, string[]>>;
 

@@ -2,7 +2,7 @@
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind, withoutToolCalls } from "./rust";
+import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom } from "./sharing";
 
@@ -544,19 +544,6 @@ export function images(message: Message): Blob[] {
   return message.blobs.filter((blob) => blob.mime.startsWith("image/"));
 }
 
-/** Photos and videos alone, with nothing else to show: runs of them group into one album. */
-export function isImagesOnly(message: Message): boolean {
-  const pictures = message.blobs.filter((blob) => blob.mime.startsWith("image/") || blob.mime.startsWith("video/"));
-  return (
-    (message.kind === "image" || message.kind === "video" || message.kind === "album") &&
-    !message.text &&
-    message.buttons.length === 0 &&
-    !message.replyTo &&
-    pictures.length > 0 &&
-    pictures.length === message.blobs.length
-  );
-}
-
 /** Whether a message's response is the agent's thinking. */
 export function isThinking(message: Message, index: number): boolean {
   return !!message.thinking?.includes(index);
@@ -567,25 +554,6 @@ export function said(message: Message): string[] {
   return (message.responses ?? []).filter((_, index) => !isThinking(message, index));
 }
 
-/** withoutToolCalls's results by text, as each render asks again; the oldest go first past 2,000. */
-const untooled = new Map<string, string>();
-
-/** A response without its tool-call lines (`⏺ Bash(cargo test)`); empty when it held only those. */
-export function withoutTools(text: string): string {
-  if (!text.includes("\u23FA")) return text;
-  let value = untooled.get(text);
-  if (value === undefined) {
-    value = withoutToolCalls(text);
-    if (untooled.size >= 2000) untooled.delete(untooled.keys().next().value as string);
-    untooled.set(text, value);
-  }
-  return value;
-}
-
-/** Shown between a prompt and its final reply: a turn's response or live progress. */
-export function isInBetween(message: Message): boolean {
-  return message.step === true || (message.format === "progress" && !!message.text);
-}
 
 /** The agent's final reply, the one that notifies; only finals are Markdown. */
 export function isFinal(message: Message): boolean {

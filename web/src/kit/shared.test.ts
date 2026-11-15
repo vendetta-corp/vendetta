@@ -9,7 +9,7 @@ import * as kit from "./rust";
 import { type Mention, insertMention, mentionMatches, mentionRefs, queuedEdited, queuedShown, typingMention } from "./mentions";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { parseRuns } from "./schedules";
-import { type Message, elapsedText, kindOf, originLabel, parseToolLine, rowMessages, withoutTools } from "./models";
+import { type Message, elapsedText, kindOf, originLabel, parseToolLine, rowMessages } from "./models";
 import { isResolvedMenu } from "./question";
 import type * as Wire from "./wire";
 import { countdown } from "./timers";
@@ -34,12 +34,6 @@ describe("the shared kit's cases", () => {
     expect(parseRuns(history).map((r) => ({ occurrence: r.occurrence, manual: r.manual, trigger: r.trigger ?? null, replaced: r.replaced?.sessionId ?? null }))).toEqual(
       runs.map((r) => ({ occurrence: r.occurrence, manual: r.manual, trigger: r.trigger, replaced: r.replaced })),
     );
-  });
-
-  it("leaves a response's text without its tool calls", () => {
-    const cases: { text: string; without: string }[] = fixture("tool_calls");
-    expect(cases.length).toBeGreaterThan(0);
-    for (const { text, without } of cases) expect(withoutTools(text), JSON.stringify(text)).toBe(without);
   });
 
   it("never previews a tool-call line", () => {

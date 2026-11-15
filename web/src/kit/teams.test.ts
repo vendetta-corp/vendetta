@@ -6,6 +6,9 @@ import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager,
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
+/** The manager a row is listed beneath, if any. */
+const rowManager = (row: chat.TreeRow) => (row.depth > 0 ? row.above?.at(-1) : undefined);
+
 const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
 /**
@@ -200,7 +203,7 @@ describe("a member of several managers", () => {
   it("is listed beneath each manager, each row knowing the manager it is beneath", () => {
     const section = sectionOf(chat.tree(both()), "muxscope")!;
     const a = section.rows.filter((r) => r.topic.id === "a");
-    expect(a.map((r) => chat.rowManager(r)).sort()).toEqual(["c", "lead"]);
+    expect(a.map((r) => rowManager(r)).sort()).toEqual(["c", "lead"]);
     // Each row has its own key though the chat is the same.
     expect(new Set(section.rows.map(chat.rowKey)).size).toBe(section.rows.length);
   });
@@ -208,7 +211,7 @@ describe("a member of several managers", () => {
   it("names, beneath one manager, the others; at the top level or in its chat, every one", () => {
     const state = both();
     const section = sectionOf(chat.tree(state), "muxscope")!;
-    const tags = (under: string) => { const row = section.rows.find((r) => r.topic.id === "a" && chat.rowManager(r) === under)!; return memberTags(state, row.topic.id, chat.rowManager(row)).map((t) => t.name); };
+    const tags = (under: string) => { const row = section.rows.find((r) => r.topic.id === "a" && rowManager(r) === under)!; return memberTags(state, row.topic.id, rowManager(row)).map((t) => t.name); };
     expect(tags("lead")).toEqual(["c"]);
     expect(tags("c")).toEqual(["lead"]);
     expect(memberTags(state, "a").map((t) => t.id)).toEqual(["lead", "c"]);
@@ -300,7 +303,7 @@ describe("a manager's launch", () => {
 
 describe("team tags", () => {
   const tagged = (state: chat.ChatState, tree: chat.Tree, title: string) =>
-    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${memberTags(state, r.topic.id, chat.rowManager(r)).length ? ` ↳ ${memberTags(state, r.topic.id, chat.rowManager(r)).map((t) => t.name).join(", ")}` : ""}`);
+    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${memberTags(state, r.topic.id, rowManager(r)).length ? ` ↳ ${memberTags(state, r.topic.id, rowManager(r)).map((t) => t.name).join(", ")}` : ""}`);
 
   it("tags a sub-manager beneath its manager as Manager only, and with its manager's name where it stands alone", () => {
     const state = nested();
