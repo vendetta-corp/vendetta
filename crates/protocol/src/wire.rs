@@ -99,6 +99,9 @@ pub enum Event {
     /// A device opened `page`, which `plugin` builds on request and has not
     /// published: publish it with `ui_set_page`.
     UiWanted { plugin: String, page: String },
+    /// Inside a machine: a plugin command waits for its host, whose link
+    /// reads it with `host_take` and answers with `host_reply`.
+    HostCall { call: u64 },
     /// The services plugins serve changed; reread `services`.
     Services,
     /// A call waits for the plugin that serves `service`, which reads it with
@@ -145,6 +148,7 @@ impl Event {
             Self::ExposeTargets => Topic::Expose,
             Self::Ui { .. } => Topic::Ui,
             Self::UiCall { .. } | Self::UiWanted { .. } => Topic::UiCalls,
+            Self::HostCall { .. } => Topic::HostCalls,
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
@@ -180,6 +184,7 @@ pub enum Topic {
     Expose,
     Ui,
     UiCalls,
+    HostCalls,
     Services,
     ServiceCalls,
     Notes,

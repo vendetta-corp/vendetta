@@ -711,7 +711,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                     EVENTS,
                     "subscribe",
                     json!({"topics": [Topic::Agents, Topic::Transcripts, Topic::History,
-                        Topic::Prompts, Topic::Alerts, Topic::Teams, Topic::Canvas]}),
+                        Topic::Prompts, Topic::Alerts, Topic::Teams, Topic::Canvas, Topic::HostCalls]}),
                     Duration::from_secs(10),
                 )?;
                 Ok(())
@@ -745,6 +745,16 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                             };
                             let _ = waiter.try_send(reply);
                         }
+                    }
+                    // A plugin command of one of its agents: the host's plugin answers.
+                    Frame::Event {
+                        event: Event::HostCall { call },
+                        ..
+                    } if c == EVENTS => {
+                        let (link, links) = (link.clone(), links.clone());
+                        let _ = thread::Builder::new()
+                            .name("host-call".into())
+                            .spawn(move || serve_host_call(&link, &links, call));
                     }
                     Frame::Event { event, .. } if c == EVENTS => link.machine_event(event),
                     _ => {}
@@ -850,6 +860,78 @@ pub struct Links {
 static LINKS: OnceLock<Arc<Links>> = OnceLock::new();
 
 /// The worker's links, in the worker only.
+/// A branch name a machine may claim: plain, as git allows.
+fn plain_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 200
+        && !branch.starts_with(['-', '.', '/'])
+        && !branch.contains("..")
+        && branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
+}
+
+/// What the host's plugin is told of a machine agent's call: its key wrapped
+/// with this machine's name, and paths only inside this machine's clone. The
+/// machine's claims of its work tree and branch are checked, never trusted
+/// further: the plugin reads the clone only by fetching from it.
+pub fn host_caller(machine: &Machine, caller: &Value) -> Result<Value> {
+    let key = caller["conversation_key"]
+        .as_str()
+        .context("Inside a machine, only its agents run plugin commands")?;
+    let wrapped =
+        muxscope_protocol::machine_key(&machine.name, key).context("Not an agent's key")?;
+    let inside = |field: &str| -> Result<Option<String>> {
+        let Some(path) = caller[field].as_str() else {
+            return Ok(None);
+        };
+        let path_ref = std::path::Path::new(path);
+        ensure!(
+            path_ref.is_absolute()
+                && path_ref.starts_with(&machine.clone)
+                && !path_ref
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)),
+            "machine_unsupported: run it inside the project's clone"
+        );
+        Ok(Some(path.to_owned()))
+    };
+    let cwd = inside("cwd")?.context("machine_unsupported: run it inside the project's clone")?;
+    let top = inside("top")?;
+    let branch = caller["branch"].as_str().filter(|b| plain_branch(b));
+    Ok(
+        json!({"conversation_key": wrapped, "cwd": cwd, "owner": false,
+        "machine": machine.name, "top": top, "branch": branch}),
+    )
+}
+
+/// Takes one of a machine's plugin commands, asks the host's plugin, and answers.
+fn serve_host_call(link: &Link, links: &Links, call: u64) {
+    let Ok(payload) = link.call("host_take", json!({"call": call}), Duration::from_secs(10)) else {
+        return;
+    };
+    let result = (|| -> Result<Value> {
+        let caller = host_caller(&link.machine, &payload["caller"])?;
+        let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
+        let (inner, plugin, answer) = crate::plugin_ui::begin_command(&params, caller)?;
+        (links.publish)(&Event::UiCall {
+            call: inner,
+            plugin,
+        });
+        crate::plugin_ui::wait(inner, &answer, crate::plugin_ui::COMMAND_TIME)
+    })();
+    let reply = match result {
+        Ok(result) => json!({"call": call, "result": result}),
+        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+    };
+    if let Err(error) = link.call("host_reply", reply, Duration::from_secs(10)) {
+        eprintln!(
+            "Machine {}: answering a plugin command: {error:#}",
+            link.machine.name
+        );
+    }
+}
+
 pub fn links() -> Option<Arc<Links>> {
     LINKS.get().cloned()
 }
@@ -1098,6 +1180,58 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machines_plugin_command_names_only_its_own_agent_and_clone() {
+        let machine = Machine {
+            name: "groceries".into(),
+            container: "c".into(),
+            claude_volume: String::new(),
+            state_volume: String::new(),
+            tools_volume: String::new(),
+            repo: "/home/u/groceries".into(),
+            clone: "/state/machines/groceries/groceries".into(),
+            inbox: "/state/machines/groceries/inbox".into(),
+            directory: "/state/machines/groceries".into(),
+            memory: String::new(),
+            claude_dir: None,
+            own_claude: false,
+            cpus: None,
+            pids: None,
+        };
+        let inner = muxscope_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let caller = json!({"conversation_key": inner, "cwd": "/state/machines/groceries/groceries/src",
+            "top": "/state/machines/groceries/groceries", "branch": "fix/login", "owner": false});
+        let host = host_caller(&machine, &caller).unwrap();
+        assert_eq!(
+            muxscope_protocol::machine_identity(host["conversation_key"].as_str().unwrap()),
+            Some(("groceries", inner.as_str()))
+        );
+        assert_eq!(
+            (
+                host["machine"].clone(),
+                host["branch"].clone(),
+                host["owner"].clone()
+            ),
+            (json!("groceries"), json!("fix/login"), json!(false))
+        );
+        // Outside its clone, through `..`, with no agent, or a branch that is no name: refused or dropped.
+        for cwd in [
+            "/home/u/groceries",
+            "/state/machines/groceries/groceries/../inbox",
+            "src",
+        ] {
+            let mut bad = caller.clone();
+            bad["cwd"] = json!(cwd);
+            assert!(host_caller(&machine, &bad).is_err(), "{cwd}");
+        }
+        let mut owner = caller.clone();
+        owner["conversation_key"] = Value::Null;
+        assert!(host_caller(&machine, &owner).is_err());
+        let mut odd = caller.clone();
+        odd["branch"] = json!("a b; rm");
+        assert!(host_caller(&machine, &odd).unwrap()["branch"].is_null());
+    }
 
     /// A reporter that never reads or writes.
     fn deaf() -> Arc<Conn> {

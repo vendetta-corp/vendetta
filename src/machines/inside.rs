@@ -208,3 +208,67 @@ mod tests {
         }
     }
 }
+
+/// A plugin command's caller, as the host is told: its work tree's top and
+/// branch, read here, where the machine's own git may run; the host runs
+/// nothing in the clone and treats both as claims.
+pub fn with_place(mut caller: serde_json::Value) -> serde_json::Value {
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+    let Some(cwd) = caller["cwd"].as_str().map(str::to_owned) else {
+        return caller;
+    };
+    let Ok(mut child) = Command::new("git")
+        .args([
+            "-C",
+            &cwd,
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--abbrev-ref",
+            "HEAD",
+        ])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return caller;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return caller;
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        use std::io::Read;
+        let _ = stdout.read_to_string(&mut out);
+    }
+    let mut lines = out.lines();
+    if let (Some(top), Some(branch)) = (lines.next(), lines.next()) {
+        caller["top"] = serde_json::json!(top);
+        if branch != "HEAD" {
+            caller["branch"] = serde_json::json!(branch);
+        }
+    }
+    caller
+}

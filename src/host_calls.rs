@@ -1,0 +1,116 @@
+//! Inside a machine: plugin commands whose plugin runs on the host, such as
+//! `muxscope diff`. The machine's worker holds each call and announces it
+//! (`host_call`); its host's link takes it (`host_take`), asks the host's
+//! plugin with the caller pinned to this machine, and answers (`host_reply`).
+//! Nothing here runs anything of the host's: the machine only waits.
+
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex, OnceLock,
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::Duration,
+};
+
+/// How long a command waits for the host: the host's own plugin call's
+/// time, with room for the link.
+pub const WAIT: Duration = Duration::from_secs(40);
+/// Calls waiting at once, at most.
+const MAX: usize = 32;
+
+struct Call {
+    payload: Value,
+    taken: bool,
+    reply: SyncSender<Result<Value, String>>,
+}
+
+#[derive(Default)]
+struct Registry {
+    calls: HashMap<u64, Call>,
+    next: u64,
+}
+
+fn registry() -> &'static Mutex<Registry> {
+    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    REGISTRY.get_or_init(Mutex::default)
+}
+
+/// Holds a call for the host: its number, and where its answer comes.
+pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
+    let mut registry = registry().lock().unwrap();
+    anyhow::ensure!(
+        registry.calls.len() < MAX,
+        "host_busy: too many commands wait for the host"
+    );
+    registry.next += 1;
+    let call = registry.next;
+    let (reply, answer) = mpsc::sync_channel(1);
+    registry.calls.insert(
+        call,
+        Call {
+            payload,
+            taken: false,
+            reply,
+        },
+    );
+    Ok((call, answer))
+}
+
+/// The host's link reads a call, once.
+pub fn take(call: u64) -> Result<Value> {
+    let mut registry = registry().lock().unwrap();
+    let held = registry
+        .calls
+        .get_mut(&call)
+        .context("host_gone: no such call, or it was taken")?;
+    anyhow::ensure!(!held.taken, "host_gone: that call was taken");
+    held.taken = true;
+    Ok(held.payload.clone())
+}
+
+/// The host's link answers a call it took.
+pub fn reply(call: u64, result: Result<Value, String>) -> Result<()> {
+    let held = registry()
+        .lock()
+        .unwrap()
+        .calls
+        .remove(&call)
+        .context("host_gone: no such call: it ended first")?;
+    let _ = held.reply.try_send(result);
+    Ok(())
+}
+
+/// Waits for the host's answer; past `WAIT` the call is dropped.
+pub fn wait(call: u64, answer: &Receiver<Result<Value, String>>) -> Result<Value> {
+    let result = answer.recv_timeout(WAIT);
+    registry().lock().unwrap().calls.remove(&call);
+    match result {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(anyhow::anyhow!(error)),
+        Err(_) => Err(anyhow::anyhow!(
+            "host_timeout: the host did not answer in time; nothing was resent"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_call_is_taken_once_and_answered() {
+        let (call, answer) = begin(json!({"plugin": "diff"})).unwrap();
+        assert_eq!(take(call).unwrap(), json!({"plugin": "diff"}));
+        assert!(take(call).is_err(), "taken once");
+        reply(call, Ok(json!({"id": "c1"}))).unwrap();
+        assert_eq!(wait(call, &answer).unwrap(), json!({"id": "c1"}));
+        assert!(reply(call, Ok(json!(1))).is_err(), "answered once");
+        let (call, answer) = begin(json!({})).unwrap();
+        reply(call, Err("refused".into())).unwrap();
+        assert_eq!(wait(call, &answer).unwrap_err().to_string(), "refused");
+    }
+}

@@ -41,6 +41,7 @@ mod peers;
 mod tailnet;
 mod teams;
 use muxscope_media as media;
+mod host_calls;
 mod notifications;
 mod open;
 mod overview;
