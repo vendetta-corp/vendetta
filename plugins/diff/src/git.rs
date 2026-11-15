@@ -31,7 +31,11 @@ const SAFE: [&str; 6] = [
 
 /// Runs git with `args`, feeding `input`; its stdout, or why it failed.
 /// `status` lets a caller read a plain yes/no exit.
-fn run(dir: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>)> {
+pub(crate) fn run(
+    dir: Option<&Path>,
+    args: &[&str],
+    input: Option<&[u8]>,
+) -> Result<(bool, Vec<u8>)> {
     let mut command = Command::new("git");
     if let Some(dir) = dir {
         command.arg("-C").arg(dir);
@@ -42,6 +46,7 @@ fn run(dir: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<(bool,
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -467,6 +472,210 @@ impl Mirror {
     }
 }
 
+/// The tree of no files, for a commit without a parent.
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// Past this many files git finds no renames: they are too costly.
+const RENAME_LIMIT: &str = "-l1000";
+
+/// A file's change as `--name-status` and `--numstat` give it, before any patch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStat {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// `A`, `M`, `D`, `R`, `C`, `T`.
+    pub letter: char,
+    pub add: u32,
+    pub del: u32,
+    pub binary: bool,
+}
+
+/// A commit with its author and size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitStat {
+    pub sha: String,
+    pub author: String,
+    pub time_ms: i64,
+    pub subject: String,
+    pub add: u32,
+    pub del: u32,
+}
+
+/// `--name-status -z` and `--numstat -z` output read together, in order.
+pub fn file_stats(names: &str, numbers: &str) -> Vec<FileStat> {
+    let mut files = Vec::new();
+    let mut fields = names.split('\0').filter(|f| !f.is_empty());
+    while let Some(status) = fields.next() {
+        let letter = status.chars().next().unwrap_or('M');
+        let (old_path, path) = if matches!(letter, 'R' | 'C') {
+            let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
+                break;
+            };
+            (Some(old.to_owned()), new.to_owned())
+        } else {
+            let Some(path) = fields.next() else { break };
+            (None, path.to_owned())
+        };
+        files.push(FileStat {
+            path,
+            old_path,
+            letter,
+            add: 0,
+            del: 0,
+            binary: false,
+        });
+    }
+    let mut counts: HashMap<String, (u32, u32, bool)> = HashMap::new();
+    let mut fields = numbers.split('\0');
+    while let Some(head) = fields.next() {
+        let mut parts = head.splitn(3, '\t');
+        let (Some(add), Some(del), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        // A rename names its paths in the next two fields.
+        let path = if rest.is_empty() {
+            let _old = fields.next();
+            fields.next().unwrap_or_default().to_owned()
+        } else {
+            rest.to_owned()
+        };
+        let binary = add == "-" && del == "-";
+        counts.insert(
+            path,
+            (add.parse().unwrap_or(0), del.parse().unwrap_or(0), binary),
+        );
+    }
+    for file in &mut files {
+        if let Some((add, del, binary)) = counts.get(&file.path) {
+            (file.add, file.del, file.binary) = (*add, *del, *binary);
+        }
+    }
+    files
+}
+
+/// A path as a pathspec that means only itself.
+pub fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
+impl Mirror {
+    /// The files `from..to` changes, with their counts: no patch is read.
+    pub fn file_stats(&self, from: &str, to: &str) -> Result<Vec<FileStat>> {
+        let names = self.git(&[
+            "diff",
+            "--no-ext-diff",
+            "-M",
+            RENAME_LIMIT,
+            "--name-status",
+            "-z",
+            from,
+            to,
+        ])?;
+        let numbers = self.git(&[
+            "diff",
+            "--no-ext-diff",
+            "-M",
+            RENAME_LIMIT,
+            "--numstat",
+            "-z",
+            from,
+            to,
+        ])?;
+        Ok(file_stats(&names, &numbers))
+    }
+
+    /// The patch of just these files, `from..to`.
+    pub fn patches(&self, from: &str, to: &str, paths: &[&str]) -> Result<String> {
+        if paths.is_empty() {
+            return Ok(String::new());
+        }
+        let mut args: Vec<String> = [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            RENAME_LIMIT,
+            "-U3",
+            from,
+            to,
+            "--",
+        ]
+        .iter()
+        .map(|a| (*a).to_owned())
+        .collect();
+        args.extend(paths.iter().map(|path| literal(path)));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.git(&args)
+    }
+
+    /// `from..to`'s commits, newest first, each with its author and counts.
+    pub fn commit_stats(&self, from: &str, to: &str) -> Result<Vec<CommitStat>> {
+        let out = self.git(&[
+            "log",
+            "--no-show-signature",
+            "--format=%x01%H%x00%an%x00%ct%x00%s",
+            "--numstat",
+            "--no-renames",
+            &format!("{from}..{to}"),
+        ])?;
+        Ok(out
+            .split('\u{1}')
+            .filter(|chunk| !chunk.trim().is_empty())
+            .filter_map(|chunk| {
+                let mut lines = chunk.lines();
+                let mut head = lines.next()?.splitn(4, '\0');
+                let sha = head.next()?.to_owned();
+                let author = head.next()?.to_owned();
+                let time_ms = head.next()?.parse::<i64>().ok()? * 1000;
+                let subject = head.next().unwrap_or_default().to_owned();
+                let (mut add, mut del) = (0, 0);
+                for line in lines {
+                    let mut parts = line.split('\t');
+                    add += parts
+                        .next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    del += parts
+                        .next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .unwrap_or(0);
+                }
+                Some(CommitStat {
+                    sha,
+                    author,
+                    time_ms,
+                    subject,
+                    add,
+                    del,
+                })
+            })
+            .collect())
+    }
+
+    /// How many commits `from..to` has.
+    pub fn count(&self, from: &str, to: &str) -> Result<u32> {
+        Ok(self
+            .git(&["rev-list", "--count", &format!("{from}..{to}")])?
+            .trim()
+            .parse()?)
+    }
+
+    /// The commits of `tip` on none of `origin`'s branches.
+    pub fn not_on_remote(&self, tip: &str) -> Result<std::collections::HashSet<String>> {
+        Ok(self
+            .git(&["rev-list", tip, "--not", "--remotes=origin"])?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// A commit's first parent, or the empty tree for a root commit.
+    pub fn parent(&self, sha: &str) -> String {
+        self.resolve(&format!("{sha}^"))
+            .unwrap_or_else(|| EMPTY_TREE.to_owned())
+    }
+}
+
 /// A web page for the repo whose remote is `url`, when it is a forge's.
 pub fn web_base(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches('/');
@@ -496,6 +705,20 @@ pub fn web_base(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_and_numbers_read_together() {
+        let names = "M\0src/a.rs\0R090\0old.rs\0new.rs\0A\0img.png\0";
+        let numbers =
+            "3\t1\tsrc/a.rs\0".to_owned() + "2\t2\t\0old.rs\0new.rs\0" + "-\t-\timg.png\0";
+        let files = file_stats(names, &numbers);
+        assert_eq!(files.len(), 3);
+        assert_eq!((files[0].add, files[0].del, files[0].letter), (3, 1, 'M'));
+        assert_eq!(files[1].old_path.as_deref(), Some("old.rs"));
+        assert_eq!((files[1].path.as_str(), files[1].add), ("new.rs", 2));
+        assert!(files[2].binary && files[2].letter == 'A');
+        assert_eq!(literal("a b"), ":(literal)a b");
+    }
 
     #[test]
     fn remotes_become_web_links_without_credentials() {
