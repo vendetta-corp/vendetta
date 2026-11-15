@@ -215,14 +215,14 @@ at `https://HOST/api/v3`, and the OAuth App made there.
 
 ### Providers
 
-A plugin can be a **provider**: something a person connects (an account, a key) or is
-given, which then serves the rest of Muxscope. It declares itself with `set_providers`, and
-the apps show it in Settings → Connections, New project, and People from that data alone:
-no app knows any provider. Calls from devices and `muxscope providers` reach the plugin as
-`provider_call` events it reads with `provider_take` and answers with `provider_reply`;
-a provider with a `git_host` offer serves git on sockets in the folders `provider_targets`
-names, and the worker includes them. See [protocol](protocol.md#providers); the GitHub
-plugin is one.
+A plugin can be a **provider**: something a person connects (an account, a key) which
+then serves the rest of Muxscope. It shows itself with [plugin UI](dev/plugin-ui.md): a
+`connections` contribution whose page holds a `provider` node (status, a connect flow, its
+actions), and a `new_project` contribution for a project source; devices and `muxscope
+providers` act on them with `ui_call`, which the plugin reads with `ui_take` and answers
+with `ui_reply`. A provider that serves a git host declares it with `set_providers`
+(`git_host`), serves git on sockets in the folders `provider_targets` names, and the worker
+includes them. See [protocol](protocol.md#providers); the GitHub plugin is one.
 
 ### Services
 

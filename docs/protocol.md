@@ -767,34 +767,32 @@ Tests add people with the real `muxscope instance add` under their own account, 
 
 ## Providers
 
-What a person can connect or is given: declared by plugins, plus the worker's own for
-what the admin gives this person (`claude-login`, `git-proxy`, `voice`, with
-`origin: "admin"`, on a person's worker only). Shapes and statuses are the app's
-([app protocol](app-protocol.md#providers)); the worker validates each declaration and
-keeps only known fields (an offer keeps its own, up to 2 KiB).
+What plugins declare to the worker about what a person connects: a git host they serve,
+and the settings people's copies of them take. What the apps show of a provider is the
+plugin's own UI, the `connections` and `new_project` [slots](dev/plugin-ui.md#slots); on a
+person's worker, the worker publishes what the admin gives them (`claude-login`,
+`git-proxy`, `services`, `shared-tools`) the same way, as plugin `muxscope`.
 
 | Method | Caller | Result |
 |---|---|---|
-| `set_providers {providers}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins and the worker's own; `origin` is always `own`); they end with its connection. Publishes `providers`. A provider may carry `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `instance add` and `update`. Public values only; never listed with the provider. |
+| `set_providers {providers: [{id, offers?, inherit?}]}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins); they end with its connection. `offers` are `git_host {hosts}` alone (1 to 8 host names; any other kind is refused). `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `instance add` and `update`. Public values only. |
 | `provider_inherits {}` | any | `{plugins: {NAME: {KEY: VALUE}}}`: what running plugins declare in `inherit`. |
-| `providers {}` | any | `{version: 1, providers}`: the worker's own first, then the plugins', by id. |
-| `provider_call {provider, action, args?}` | any of this user's callers, agents included | The owning plugin's answer: the worker publishes `provider_call {call, provider}` and waits 30 s for `list`, 10 s otherwise (`provider_timeout`; never resent). One call per provider and action at a time (`provider_busy`). |
-| `provider_take {call}` | the owning plugin | `{call, provider, action, args}`, once. |
-| `provider_reply {call, result?, error?}` | the owning plugin | Answers a call it took. |
 | `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/muxscope-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
-
-Events: `providers` (topic `providers`), and `provider_call {call, provider}` (topic
-`provider_calls`), which names only a call's number: its plugin reads it with
-`provider_take`.
 
 For providers with a `git_host` offer, the worker keeps `<state>/providers/gitconfig`,
 including each one's `gitconfig`, in this user's git config (`include.path`, once, while
 any exists), and the same in each machine's folder, which the machine sees at
 `/run/muxscope-providers` and its image's `/etc/gitconfig` includes.
 
-Over a link, the admin asks a person's worker `provider_summaries {}`: their own
-providers' `id`, `name`, `icon`, and `state` (`status`, `account`), never a flow, an offer,
-or a credential. `providers` events on the link make the admin read them again.
+Over a link, the admin asks a person's worker `provider_summaries {}`: each `provider` node
+of their plugins' `connections` pages as `{id, name, icon, origin: "own", state: {status,
+account?}}` (`id` the contribution's), never a flow, an action, or a credential. Their `ui`
+events on the link make the admin read them again.
+
+`muxscope providers list|connect|disconnect|cancel|items` reads the `connections` and
+`new_project` contributions and their pages and acts with `ui_call`: a provider node's
+action by its `id`, a secret flow's `submit` with `context.secret`, a source's list with
+`context.query`.
 
 ## Plugin UI
 
@@ -805,13 +803,13 @@ the worker checks only bounds and structure, so new kinds need no core change.
 
 | Method | Caller | Result |
 |---|---|---|
-| `ui_set_contributions {contributions, on_demand?}` | supervised plugins | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request. |
+| `ui_set_contributions {contributions, on_demand?}` | supervised plugins (any but one named `muxscope`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request. |
 | `ui_set_page {page, title, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin): at most 4,000 nodes of 16 KiB, 2 MiB in all, keys of 1 to 200 bytes, each node with a `kind`, every `children`, `footer`, and `trailing` key a node, every `on` well formed. When it changed, its `rev` rises and the patch is kept. |
 | `ui_remove_page {page}` | supervised plugins | Removes it. |
 | `ui_contributions {}` | any | `{version: 1, contributions}`, each with its `plugin`, by slot, order, plugin, and id. |
 | `ui_page {plugin, page, since?}` | any | `{rev, patches: [{rev, set: {KEY: node\|null}, root?, title?}]}` since `since` while the last 64 reach it, else `{rev, title, root, nodes}`. `ui_page_unknown` once it is gone. A page not published whose id starts with one of the plugin's `on_demand` prefixes publishes `ui_wanted {plugin, page}` and waits up to 8 s for it. |
-| `ui_call {plugin, page?, node, item?, context?}` | any of this user's callers | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB). 10 s (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
-| `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context}`, once. |
+| `ui_call {plugin, page?, node, item?, choice?, context?}` | any of this user's callers, agents included | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`, `choice` one of its, or that action's, `ask.choices`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB). 10 s, 30 s for a `new_project` contribution (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
+| `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context, caller}`, once; `caller` as `plugin_call` gives it. A plugin acting on what only the owner decides refuses a caller without `owner`. |
 | `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
 | `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
 | `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
@@ -820,8 +818,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 Everything a plugin published ends with its connection. Events: `ui {plugin}` (topic
 `ui`) when its contributions or a page changed, `ui_call {call, plugin}` (topic
 `ui_calls`), which its plugin reads with `ui_take`, and `ui_wanted {plugin, page}`
-(topic `ui_calls`). Provider calls and actions share one
-call registry.
+(topic `ui_calls`).
 
 ## Services
 
@@ -1046,6 +1043,7 @@ server's command, arguments, environment, URL, and headers never leave the plugi
 |---|---|---|
 | `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/muxscope/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
 | `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
+| `share_picker {name}` | the admin's owner callers | One person's (or `_machines`') picker, which the Claude proxy draws on the People screen: `{name, state: {status, detail}, actions: ["reload"]?, items: [{id, title, subtitle, status, detail, everyone, reload, actions}]}`, each item's `actions` its switch (`share`/`unshare`) and everyone's (`share_all`/`unshare_all`). |
 | `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
 | `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`; `restart`, a session with no Mod connection, is told in its chat to restart (once). |
 | `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |

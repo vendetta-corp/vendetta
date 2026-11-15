@@ -6,7 +6,9 @@ Rules for `plugins/claude-proxy` (the admin's Claude and git logins), `src/claud
 
 - `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `crates/git-proxy` (`git.rs`, its sockets in `listen.rs`, the HTTP relay both proxies use in `http.rs`; the GitHub plugin serves each person's login with it too) is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `src/shared_tools.rs`: the admin's skills and MCP servers picked one by one (`shared-items.json`), the
-  picker as a provider with items, and each target's picks; `plugins/claude-proxy/src/share/` reads them
+  picker (`share_picker`), and each target's picks; `plugins/claude-proxy/src/people.rs` draws each
+  person's picker as a `people` page (`share-NAME`) and refuses callers who aren't the owner;
+  `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
   plugin (`deliver.rs`), and runs shared servers as the admin for `muxscope mcp-bridge` (`bridge.rs`,
   and `src/mcp_bridge.rs` on the target's side). `src/shared_reload.rs` is a person's (or machine's) side:

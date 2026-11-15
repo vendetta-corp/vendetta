@@ -50,9 +50,14 @@ stream = control.makefile()
 for ident, (method, params) in enumerate([
         ("hello", {"plugin": "acme", "protocol": 1}),
         ("report_health", {"state": "running"}),
-        ("set_providers", {"providers": [{"id": "acme", "name": "Acme Code", "icon": {"symbol": "code"},
-            "state": {"status": "connected", "account": "ana-acme", "detail": "private detail"},
-            "actions": ["disconnect"], "offers": [{"kind": "project_source", "label": "Copy from Acme"}]}]}),
+        ("ui_set_page", {"page": "acme", "root": "provider", "nodes": {"provider": {
+            "kind": "provider", "name": "Acme Code", "icon": {"symbol": "code"}, "origin": "own",
+            "state": {"status": "connected", "account": "ana-acme", "detail": "private detail",
+                      "flow": {"kind": "device_code", "code": "PRIVATE"}},
+            "actions": [{"id": "disconnect", "on": {"action": "disconnect"}}]}}}),
+        ("ui_set_contributions", {"contributions": [
+            {"id": "acme", "slot": "connections", "label": "Acme Code", "on": {"page": "acme"}},
+            {"id": "acme-source", "slot": "new_project", "label": "Copy from Acme", "on": {"action": "list"}}]}),
 ], 1):
     control.sendall((json.dumps({"type": "request", "id": ident, "method": method, "params": params}) + "\n").encode())
     stream.readline()

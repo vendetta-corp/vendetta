@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""The providers layer, with a scripted provider plugin on an owned worker.
+"""Providers on plugin UI, with a scripted provider plugin on an owned worker.
 
-A small Python plugin, supervised by an owned worker, declares made-up
-providers: one with a `secret` flow and a project source, one with a flow kind
-and an offer kind nobody knows, and one that never answers. Checks: the
-worker lists them with only known fields; a call reaches the plugin that owns
-the provider and its answer comes back; the secret reaches the plugin and no
-log; a second call of the same action is refused while one runs; a call
-nobody answers times out and is never resent; ids are checked; a plugin's end
-takes its providers; and `muxscope providers` drives the secret flow from
-standard input, as an agent would.
+A small Python plugin, supervised by an owned worker, declares a git host
+with `set_providers` and puts made-up providers into the `connections` slot:
+one with a `secret` flow and a `new_project` source, one that never answers.
+Checks: the declaration keeps only what the worker uses and refuses the rest;
+the provider nodes and source are listed; a call reaches the plugin with the
+caller's typed context and its answer comes back; a call nobody answers times
+out and is never resent; one call per node and action at a time; the secret
+reaches the plugin and no log; a plugin's end takes its UI; and
+`muxscope providers` drives the secret flow from standard input and lists a
+source's items, as an agent would.
 
 Usage: tests/providers.py
 """
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -63,52 +65,56 @@ threading.Thread(target=reader, daemon=True).start()
 call("hello", {"plugin": "scripted", "protocol": 1})
 call("report_health", {"state": "running"})
 vault = {"status": "not_connected"}
-def declare():
-    providers = [
-        {"id": "vault", "name": "Vault", "icon": {"symbol": "key"}, "state": vault,
-         "actions": ["disconnect"] if vault["status"] == "connected" else (["submit", "cancel"] if vault["status"] == "connecting" else ["connect"]),
-         "offers": [{"kind": "project_source", "label": "Copy from Vault"}], "token": "never shown"},
-        {"id": "weather", "name": "Weather", "icon": {"symbol": "rocket"},
-         "state": {"status": "connecting", "flow": {"kind": "telepathy", "url": "https://example.invalid/x"}},
-         "actions": ["cancel"], "offers": [{"kind": "forecast", "days": 7}]},
-        {"id": "silent", "name": "Silent", "icon": {"symbol": "box"}, "state": {"status": "not_connected"},
-         "actions": ["connect"], "offers": []},
-    ]
-    reply = call("set_providers", {"providers": providers})
-    log.write("declared " + json.dumps(reply.get("error")) + "\n")
-declare()
-bad = call("set_providers", {"providers": [{"id": "Bad Id", "name": "x", "state": {"status": "x"}}]})
-log.write("bad " + json.dumps(bad) + "\n")
-declare()
-call("subscribe", {"topics": ["provider_calls"]})
+def action(name):
+    return {"id": name, "on": {"action": name}}
+def publish():
+    actions = [action("disconnect")] if vault["status"] == "connected" else (
+        [action("submit"), action("cancel")] if vault["status"] == "connecting" else [action("connect")])
+    call("ui_set_page", {"page": "vault", "title": "Vault", "root": "provider", "nodes": {"provider": {
+        "kind": "provider", "name": "Vault", "icon": {"symbol": "key"}, "origin": "own", "state": vault,
+        "actions": actions}}})
+    call("ui_set_page", {"page": "silent", "title": "Silent", "root": "provider", "nodes": {"provider": {
+        "kind": "provider", "name": "Silent", "icon": {"symbol": "box"}, "origin": "own",
+        "state": {"status": "not_connected"}, "actions": [action("connect")]}}})
+    call("ui_set_contributions", {"contributions": [
+        {"id": "vault", "slot": "connections", "label": "Vault", "on": {"page": "vault"}},
+        {"id": "silent", "slot": "connections", "label": "Silent", "on": {"page": "silent"}},
+        {"id": "vault-source", "slot": "new_project", "label": "Copy from Vault", "on": {"action": "list"}},
+    ]})
+for declared in ([{"id": "Bad Id"}], [{"id": "vault", "offers": [{"kind": "project_source"}]}],
+                 [{"id": "vault", "name": "Vault", "token": "never kept",
+                   "offers": [{"kind": "git_host", "hosts": ["vault.example"]}]}]):
+    log.write("declared " + json.dumps(call("set_providers", {"providers": declared}).get("error")) + "\n")
+publish()
+call("subscribe", {"topics": ["ui_calls"]})
 log.write("ready\n")
 def answer(event):
     global vault
-    if event["provider"] == "silent":
+    taken = call("ui_take", {"call": event["call"]})["result"]
+    if taken["page"] == "silent":
         return
-    taken = call("provider_take", {"call": event["call"]})["result"]
-    action = taken["action"]
-    if action == "connect":
+    name = taken["action"]
+    if name == "connect":
         vault = {"status": "connecting", "flow": {"kind": "secret", "label": "Vault key", "placeholder": "vk_..."}}
         result = {}
-    elif action == "submit":
-        log.write("secret " + ("right" if taken["args"].get("secret") == os.environ["EXPECTED"] else "wrong") + "\n")
+    elif name == "submit":
+        log.write("secret " + ("right" if taken["context"].get("secret") == os.environ["EXPECTED"] else "wrong") + "\n")
         time.sleep(1)
         vault = {"status": "connected", "account": "vault-user"}
         result = {}
-    elif action == "list":
-        q = taken["args"].get("query") or ""
+    elif name == "list":
+        q = taken["context"].get("query") or ""
         items = [{"id": n, "title": n, "clone_url": "https://example.invalid/" + n + ".git"} for n in ("alpha", "beta") if q in n]
         result = {"items": items}
     else:
         vault = {"status": "not_connected"}
         result = {}
-    declare()
-    call("provider_reply", {"call": event["call"], "result": result})
+    publish()
+    call("ui_reply", {"call": event["call"], "result": result})
 while True:
     while events:
         event = events.pop(0)
-        if event.get("kind") == "provider_call":
+        if event.get("kind") == "ui_call" and event.get("plugin") == "scripted":
             threading.Thread(target=answer, args=(event,), daemon=True).start()
     time.sleep(0.05)
 '''
@@ -151,30 +157,38 @@ command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
             control = owned_worker.Control(env, 'providers-test')
             wait(lambda: plugin_log.exists() and 'ready' in plugin_log.read_text(),
                  lambda: f'The plugin did not start:\n{log.read_text()[-2000:]}')
-            listed = control.call('providers')
-            assert listed['version'] == 1, listed
-            by_id = {p['id']: p for p in listed['providers']}
-            assert set(by_id) == {'vault', 'weather', 'silent'}, by_id
-            assert 'token' not in by_id['vault'] and by_id['vault']['origin'] == 'own', by_id['vault']
-            assert by_id['weather']['icon'] == {'symbol': 'box'}, by_id['weather']
-            assert by_id['weather']['state']['flow']['kind'] == 'telepathy'
-            assert by_id['weather']['offers'] == [{'kind': 'forecast', 'days': 7}], by_id['weather']
-            assert 'provider id' in plugin_log.read_text(), plugin_log.read_text()
-            print('PASS the worker lists a plugin\'s providers with only known fields, unknown kinds kept, '
-                  'bad ids refused')
+            declared = [line for line in plugin_log.read_text().splitlines() if line.startswith('declared')]
+            assert 'provider id' in declared[0] and 'only git_host' in declared[1], declared
+            assert declared[2] == 'declared null', declared
+            listed = control.call('ui_contributions')['contributions']
+            mine = {(c['slot'], c['id']) for c in listed if c['plugin'] == 'scripted'}
+            assert mine == {('connections', 'vault'), ('connections', 'silent'),
+                            ('new_project', 'vault-source')}, listed
+            page = control.call('ui_page', {'plugin': 'scripted', 'page': 'vault'})
+            assert page['nodes']['provider']['state']['status'] == 'not_connected', page
+            print('PASS a plugin declares a git host alone and puts its providers into the connections slot')
 
-            items = control.call('provider_call', {'provider': 'vault', 'action': 'list',
-                                                   'args': {'query': 'al'}})
+            items = control.call('ui_call', {'plugin': 'scripted', 'node': 'vault-source',
+                                             'context': {'query': 'al'}})
             assert items == {'items': [{'id': 'alpha', 'title': 'alpha',
                                         'clone_url': 'https://example.invalid/alpha.git'}]}, items
-            assert 'provider_unknown' in control.call('provider_call', {'provider': 'nobody', 'action': 'list'},
-                                                      error=True)
-            print('PASS a call reaches the plugin that owns the provider, and its answer comes back')
+            assert 'ui_unknown' in control.call('ui_call', {'plugin': 'nobody', 'node': 'x'}, error=True)
+            print('PASS a call reaches the plugin with its typed context, and its answer comes back')
 
+            other = owned_worker.Control(env, 'providers-test-2')
+            silent = {'plugin': 'scripted', 'page': 'silent', 'node': 'provider', 'item': 0}
+            slow = []
             started = time.monotonic()
-            slow = control.call('provider_call', {'provider': 'silent', 'action': 'connect'}, error=True,
-                                timeout=30)
-            assert 'provider_timeout' in slow and time.monotonic() - started >= 9, slow
+            first = threading.Thread(target=lambda: slow.append(other.call('ui_call', silent, error=True,
+                                                                           timeout=30)))
+            first.start()
+            time.sleep(.3)
+            busy = control.call('ui_call', silent, error=True)
+            assert 'ui_busy' in busy, busy
+            first.join()
+            other.close()
+            print('PASS one call per node and action at a time')
+            assert slow and 'ui_timeout' in slow[0] and time.monotonic() - started >= 9, slow
             print('PASS a call nobody answers times out, and is never resent')
 
             # The CLI drives the secret flow, the secret on standard input.
@@ -184,21 +198,13 @@ command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
             assert done.returncode == 0 and 'connected as vault-user' in done.stdout, (done.stdout, done.stderr)
             assert 'Vault key' in done.stderr and SECRET not in done.stdout + done.stderr
             assert 'secret right' in plugin_log.read_text(), plugin_log.read_text()
-            print('PASS muxscope providers drives a secret flow from standard input, as an agent would')
+            found = subprocess.run([str(BINARY), 'providers', 'items', 'vault', '--query', 'be'], env=env,
+                                   capture_output=True, text=True, timeout=60)
+            assert found.returncode == 0 and found.stdout.split() == ['beta', 'https://example.invalid/beta.git'], \
+                (found.stdout, found.stderr)
+            print('PASS muxscope providers drives a secret flow from standard input and lists a source, '
+                  'as an agent would')
 
-            other = owned_worker.Control(env, 'providers-test-2')
-            holder = []
-            import threading
-            first = threading.Thread(target=lambda: holder.append(
-                other.call('provider_call', {'provider': 'vault', 'action': 'submit', 'args': {'secret': 'x'}})))
-            first.start()
-            time.sleep(.3)
-            busy = control.call('provider_call', {'provider': 'vault', 'action': 'submit',
-                                                  'args': {'secret': 'y'}}, error=True)
-            assert 'provider_busy' in busy, busy
-            first.join()
-            other.close()
-            print('PASS one call per provider and action at a time')
             # The plugin dies: its providers go with its connection.
             pid = next(int(entry.name) for entry in Path('/proc').iterdir() if entry.name.isdigit()
                        and str(root / 'plugin.py').encode() in _cmdline(entry))
@@ -206,7 +212,7 @@ command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
             gone = []
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not gone:
-                if control.call('providers')['providers'] == []:
+                if not any(c['plugin'] == 'scripted' for c in control.call('ui_contributions')['contributions']):
                     gone.append(True)
                 time.sleep(.05)
             assert gone, 'Providers outlived their plugin'

@@ -532,12 +532,14 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
 /// replacing what it published before; whether anything changed. Its nodes
 /// call no action.
 pub fn publish_worker(contributions: &Value, pages: &[(String, Value)]) -> Result<bool> {
-    let mut changed = set_contributions(WORKER_CONNECTION, WORKER, contributions, &Value::Null)?;
+    // Pages first: a contribution never names a page not there yet.
+    let mut changed = false;
     for (id, page) in pages {
         let mut params = page.clone();
         params["page"] = json!(id);
         changed |= set_page(WORKER_CONNECTION, WORKER, &params)?;
     }
+    changed |= set_contributions(WORKER_CONNECTION, WORKER, contributions, &Value::Null)?;
     let mut registry = registry().lock().unwrap();
     if let Some(published) = registry.plugins.get_mut(WORKER) {
         let before = published.pages.len();

@@ -606,7 +606,7 @@ path.write_text(json.dumps(config))
                                          'cat /run/muxscope-claude/shared/plugin/.mcp.json'], check=False).stdout
             wait(lambda: 'machine-notes' not in shared_plugin() and '"stand"' not in shared_plugin(),
                  'the admin\'s skill and server stayed beside the machine\'s own', timeout=60, every=2)
-            given = client.call('instances')['machines_shared']
+            given = client.call('share_picker', {'name': '_machines'})
             detail = next(item for item in given['items'] if item['id'] == 'skill:machine-notes')['detail']
             assert 'their own wins in' in detail.lower(), detail
             run([*as_agent, 'python3', '-c', '''
