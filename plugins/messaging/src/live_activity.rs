@@ -27,6 +27,9 @@ pub(crate) const STATUS: &str = "status";
 const STATUS_GAP_MS: i64 = 20 * 1000;
 /// An agent's updates, at most one per this.
 const AGENT_GAP_MS: i64 = 5 * 1000;
+/// After a notice, status changes go without their gap this long, so the
+/// activity agrees with the notice as it lands (the overview is reread within 2 s).
+const PROMPT_MS: i64 = 10 * 1000;
 /// A status update this long unsent marks the activity stale on the phone.
 const STALE_MS: i64 = 30 * 60 * 1000;
 /// Apple ends an activity after 8 hours; this one restarts first.
@@ -88,11 +91,24 @@ pub(crate) struct Sent {
 
 /// The pushes one device needs now, and its tokens after them: new starts
 /// recorded, ended activities removed.
+#[cfg(test)]
 pub(crate) fn plan(
     now_ms: i64,
     wanted: &[Wanted],
     tokens: &LiveTokens,
     sent: &HashMap<String, Sent>,
+) -> (Vec<Push>, LiveTokens) {
+    plan_prompt(now_ms, wanted, tokens, sent, false)
+}
+
+/// [`plan`], and with `prompt` a status change goes without waiting out its
+/// gap: a notice just went out, and the activity should agree with it as it lands.
+pub(crate) fn plan_prompt(
+    now_ms: i64,
+    wanted: &[Wanted],
+    tokens: &LiveTokens,
+    sent: &HashMap<String, Sent>,
+    prompt: bool,
 ) -> (Vec<Push>, LiveTokens) {
     let mut pushes = Vec::new();
     let mut next = tokens.clone();
@@ -127,7 +143,8 @@ pub(crate) fn plan(
                 };
                 let urgent =
                     want.id == STATUS && newly_asks(last.map(|l| &l.content), &want.content);
-                if !urgent && last.is_some_and(|last| now_ms - last.at_ms < gap) {
+                let prompt = prompt && want.id == STATUS;
+                if !urgent && !prompt && last.is_some_and(|last| now_ms - last.at_ms < gap) {
                     continue;
                 }
                 pushes.push(Push {
@@ -424,9 +441,14 @@ fn run(
     stop: Arc<AtomicBool>,
 ) {
     let mut sent: HashMap<String, HashMap<String, Sent>> = HashMap::new();
+    // Until when a status change skips its gap, after a notice went out.
+    let mut prompt_until = 0;
     while !stop.load(Ordering::Acquire) {
         thread::sleep(Duration::from_secs(1));
         let now = crate::app_devices::now_ms();
+        if std::mem::take(&mut hub.lock().notice_sent) {
+            prompt_until = now + PROMPT_MS;
+        }
         let wanted = {
             let state = hub.lock();
             // Until the router has read the overview, nothing is planned:
@@ -454,7 +476,13 @@ fn run(
                 continue;
             };
             let device_sent = sent.entry(device.id.clone()).or_default();
-            let (pushes, next) = plan(now, &for_device(&wanted, &tokens), &tokens, device_sent);
+            let (pushes, next) = plan_prompt(
+                now,
+                &for_device(&wanted, &tokens),
+                &tokens,
+                device_sent,
+                now < prompt_until,
+            );
             if pushes.is_empty() && next == tokens {
                 continue;
             }

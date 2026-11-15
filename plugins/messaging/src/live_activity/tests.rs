@@ -345,3 +345,14 @@ fn a_device_with_the_status_switch_off_gets_its_status_activity_ended() {
             .all(|a| !a.key.starts_with("status@"))
     );
 }
+
+#[test]
+fn after_a_notice_a_status_change_goes_without_its_gap() {
+    let key = format!("status@{NOW}");
+    let tokens = showing(&key, NOW);
+    let last = sent(&key, status(0, 2, "t1"), NOW);
+    let fewer = [wanted(STATUS, status(0, 1, "t1"), true)];
+    assert!(plan(NOW + 3_000, &fewer, &tokens, &last).0.is_empty());
+    let (pushes, _) = plan_prompt(NOW + 3_000, &fewer, &tokens, &last, true);
+    assert_eq!((pushes[0].event, pushes[0].priority), (Event::Update, 5));
+}
