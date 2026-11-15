@@ -801,9 +801,37 @@ fn serve(
                 // command, with who asks as the socket's peer shows it.
                 "plugin_call" => (|| -> Result<Value> {
                     let caller = control.call("caller_identity", json!({}))?;
+                    // Inside a machine, a plugin that runs on the host: its host answers.
+                    if std::env::var_os(crate::machines::INSIDE_ENV).is_some()
+                        && !crate::plugin_ui::runs(params["plugin"].as_str().unwrap_or_default())
+                    {
+                        let payload = json!({"plugin": params["plugin"], "action": params["action"],
+                            "args": params["args"], "caller": crate::machines::inside::with_place(caller)});
+                        ensure!(
+                            payload.to_string().len() <= 80 * 1024,
+                            "plugin_call args: at most 64 KiB"
+                        );
+                        let (call, answer) = crate::host_calls::begin(payload)?;
+                        hub.lock().unwrap().publish(&Event::HostCall { call });
+                        return crate::host_calls::wait(call, &answer);
+                    }
                     let (call, plugin, answer) = crate::plugin_ui::begin_command(&params, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     crate::plugin_ui::wait(call, &answer, crate::plugin_ui::COMMAND_TIME)
+                })(),
+                // In a machine, its host's link reads and answers plugin commands.
+                "host_take" | "host_reply" => (|| -> Result<Value> {
+                    ensure!(reporter, "{method} is only for this machine's host");
+                    let call = params["call"].as_u64().unwrap_or(0);
+                    if method == "host_take" {
+                        return crate::host_calls::take(call);
+                    }
+                    let result = match params["error"].as_str() {
+                        Some(error) => Err(error.chars().take(400).collect()),
+                        None => Ok(params["result"].clone()),
+                    };
+                    crate::host_calls::reply(call, result)?;
+                    Ok(json!({}))
                 })(),
                 "ui_take" => (|| -> Result<Value> {
                     supervision

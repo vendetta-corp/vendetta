@@ -641,6 +641,11 @@ pub fn fresh(plugin: &str, page: &str) -> Option<u64> {
     published.pages.get(page).map(|held| held.sets)
 }
 
+/// Whether a plugin of that name is connected here and publishes UI.
+pub fn runs(plugin: &str) -> bool {
+    registry().lock().unwrap().plugins.contains_key(plugin)
+}
+
 /// Whether `plugin` builds `page` on request and has not published it.
 pub fn wanted(plugin: &str, page: &str) -> bool {
     let registry = registry().lock().unwrap();

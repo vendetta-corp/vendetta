@@ -169,6 +169,7 @@ impl Router {
                 | Event::Ui { .. }
                 | Event::UiCall { .. }
                 | Event::UiWanted { .. }
+                | Event::HostCall { .. }
                 | Event::FocusMaster { .. }
                 | Event::Choosers => {}
             }
