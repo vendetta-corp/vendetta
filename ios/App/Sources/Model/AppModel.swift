@@ -354,6 +354,10 @@ final class AppModel {
     var claudeLoginError: String?
     /// Shares being changed, left, or made, by ID (or `topic:`/`project:` for a new one).
     var sharingBusy: Set<String> = []
+    /// Who else sees each shared chat, as `notes people` last listed them: what @ offers first.
+    var chatPeople: [String: [WireNotePerson]] = [:]
+    /// Shared chats whose note is on its way.
+    var notesSending: Set<String> = []
     /// Shares this device just left, whose chats go without a toast saying so.
     @ObservationIgnored var leftShares: Set<String> = []
     /// Why the worker refused each request it refused, by request ID, until read.

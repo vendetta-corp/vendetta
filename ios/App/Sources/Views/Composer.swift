@@ -22,6 +22,8 @@ struct Composer: View {
     @State private var recordingSlide: CGFloat = 0
     /// Agents and tasks picked with @, referenced when the message goes.
     @State private var mentioned: [Mention] = []
+    /// Who else sees a shared chat was asked for since it opened.
+    @State private var askedPeople = false
     @State private var focused = false
     /// The attached photo open in the editor.
     @State private var editing: EditingPhoto?
@@ -32,10 +34,26 @@ struct Composer: View {
     /// A rule above it, unless the working line sits on it as part of it.
     var ruled = true
 
-    private var canSend: Bool {
-        // A video still preparing goes with the message, so it waits for it.
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && model.preparing == 0
+    /// Something is typed or attached: Send shows, enabled once it can go.
+    private var drafted: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
+
+    private var canSend: Bool {
+        if let note {
+            return note.blocked == nil && !model.notesSending.contains(topic ?? "")
+        }
+        // A video still preparing goes with the message, so it waits for it.
+        return drafted && model.preparing == 0
+    }
+
+    /// The draft names a person of this shared chat: it goes to them as a note.
+    private var note: NoteDraft? {
+        model.noteDraft(topic: topic, text: text, attachments: attachments.count, replying: replyTo != nil)
+    }
+
+    /// The chat's people, for the field's chips.
+    private var peopleNames: [String] { model.people(of: topic).map(\.display_name) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,15 +86,21 @@ struct Composer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let term = focused && !recorder.active ? Mention.typing(in: text) : nil {
-                MentionPicker(term: term, photos: photos) { mention in
+                MentionPicker(topic: topic, term: term, photos: photos) { mention in
                     Haptics.select()
                     text = mention.inserted(into: text)
-                    // Photos are named by their place, read again as the message goes.
-                    if mention.kind != .photo { mentioned.append(mention) }
+                    // Photos are named by their place, read again as the message
+                    // goes; people by the text, as a note.
+                    if mention.kind == .agent || mention.kind == .task { mentioned.append(mention) }
                 }
+                .onAppear(perform: askPeople)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !recorder.active && showsModes {
                 ComposerModes(topic: topic)
+            }
+            if let note, !recorder.active {
+                NoteWarning(blocked: note.blocked)
+                    .transition(.opacity)
             }
             // The voice button keeps its place while recording, so its gesture
             // survives the bar replacing the text field. Every button sits inside
@@ -91,7 +115,7 @@ struct Composer: View {
                 } else {
                     AttachButton(attachments: $attachments)
                     ComposerField(
-                        text: $text, focused: $focused, placeholder: placeholder,
+                        text: $text, focused: $focused, placeholder: placeholder, chips: peopleNames,
                         multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pasted: attach
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,6 +166,7 @@ struct Composer: View {
         .animation(.quietMotion, value: recorder.active)
         .animation(.quietMotion, value: replyTo?.id)
         .animation(.quietMotion, value: attachments.count)
+        .animation(.quietMotion, value: note != nil)
         .onDisappear { _ = recorder.finish(cancel: true) }
         .fullScreenCover(isPresented: $expanded) {
             ExpandedComposer(
@@ -158,6 +183,8 @@ struct Composer: View {
         .onAppear {
             if text.isEmpty { text = model.draft(topic) }
             if attachments.isEmpty { attachments = model.draftAttachments(topic) }
+            // A kept draft may already name someone.
+            if text.contains("@") { askPeople() }
         }
         .onChange(of: attachments) { _, attachments in model.setDraftAttachments(attachments, for: topic) }
         .editsPhotos($attachments, editing: $editing)
@@ -178,7 +205,7 @@ struct Composer: View {
     private var actionButtons: some View {
         // While the turn runs and nothing is typed or attached: Stop, beside the voice button.
         // Once text is typed: Queue beside Send; with attachments, Send alone.
-        if !recorder.active, running, let topic, !canSend {
+        if !recorder.active, running, let topic, !drafted {
             Button { Task { await model.interrupt(topic: topic) } } label: {
                 Image(systemName: "stop.fill")
                     .font(.system(size: 11, weight: .medium))
@@ -199,7 +226,7 @@ struct Composer: View {
             .transition(.scale.combined(with: .opacity))
         }
         // While the turn runs with text typed: Queue for after it, beside Send, quieter than it.
-        if !recorder.active, running, topic != nil, canSend, attachments.isEmpty, !model.simple {
+        if !recorder.active, running, topic != nil, canSend, attachments.isEmpty, !model.simple, note == nil {
             Button(action: enqueue) {
                 Image(systemName: "text.badge.plus")
                     .font(.system(size: 15, weight: .medium))
@@ -218,7 +245,7 @@ struct Composer: View {
             .transition(.scale.combined(with: .opacity))
         }
         // The voice button stays in one branch, so a recording's hold survives.
-        if !recorder.active && (canSend || (!model.listing.transcription && !(running && topic != nil))) {
+        if !recorder.active && (drafted || (!model.listing.transcription && !(running && topic != nil))) {
             // Where Muxscope transcribes nothing, Send stands in for the voice button.
             Button(action: send) {
                 Image(systemName: "arrow.up")
@@ -230,7 +257,8 @@ struct Composer: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .accessibilityLabel("Send")
+            .accessibilityLabel(note == nil ? "Send" : "Send Note")
+            .accessibilityHint(note == nil ? "" : "Only the people it names see it")
             .accessibilityIdentifier("send")
             .transition(.scale.combined(with: .opacity))
         } else if model.listing.transcription || recorder.active {
@@ -279,7 +307,18 @@ struct Composer: View {
         if rewritten != text { text = rewritten }
     }
 
+    /// Who else sees a shared chat, asked once each time it opens.
+    private func askPeople() {
+        guard !askedPeople, let topic, model.isSharedChat(topic) else { return }
+        askedPeople = true
+        Task { await model.refreshChatPeople(topic) }
+    }
+
     private func send() {
+        if let note {
+            sendNote(note)
+            return
+        }
         let mentions = Mention.references(text, mentions: mentioned)
         let pictures = Mention.photoReferences(text, photos: photos.map(\.number))
         model.send(
@@ -291,6 +330,20 @@ struct Composer: View {
         replyTo = nil
     }
 
+    /// A note goes to the people it names; the draft stays until Muxscope took it.
+    private func sendNote(_ note: NoteDraft) {
+        guard let topic, note.blocked == nil, !model.notesSending.contains(topic) else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            guard await model.addNote(topic: topic, text: typed, mentions: note.mentions) else { return }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines) == typed {
+                text = ""
+                mentioned = []
+                model.setDraft("", for: topic)
+            }
+        }
+    }
+
     /// Pasted pictures, videos, and files join the attachments as picked ones do, within the same ten.
     private func attach(_ pasted: PastedItems) {
         AttachButton.attach(pasted, to: $attachments, model: model)
@@ -300,6 +353,8 @@ struct Composer: View {
 /// Agents and tasks matching the @ word being typed.
 struct MentionPicker: View {
     @Environment(AppModel.self) private var model
+    /// The chat it is typed in: a shared one lists its people first.
+    var topic: String? = nil
     var term: String
     /// The message's photos, listed first.
     var photos: [(number: Int, preview: UIImage?)] = []
@@ -307,10 +362,10 @@ struct MentionPicker: View {
 
     var body: some View {
         let pictures = photos.filter { Mention.photo($0.number).matches(term) }
-        let matches = Array(model.mentions().filter { $0.matches(term) }.prefix(30))
+        let matches = model.mentionChoices(topic: topic, term: term)
         Group {
             if matches.isEmpty && pictures.isEmpty {
-                Text(term.isEmpty ? "No agents or tasks to mention" : "Nothing matches “\(term)”")
+                Text(term.isEmpty ? "No one to mention" : "Nothing matches “\(term)”")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
@@ -344,8 +399,9 @@ struct MentionPicker: View {
                         ForEach(matches, id: \.kindAndId) { mention in
                             Button { pick(mention) } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: mention.kind == .agent ? "person.crop.circle" : "checklist")
-                                        .foregroundStyle(.tint).frame(width: 24)
+                                    Image(systemName: mention.symbol)
+                                        .foregroundStyle(mention.kind == .person ? AnyShapeStyle(Quiet.ink2) : AnyShapeStyle(.tint))
+                                        .frame(width: 24)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(mention.name).font(.subheadline.weight(.medium)).lineLimit(1)
                                         if !mention.detail.isEmpty {
@@ -359,7 +415,8 @@ struct MentionPicker: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityHint(mention.kind == .agent ? "Mentions this agent" : "Mentions this task")
+                            .accessibilityHint(mention.hint)
+                            .accessibilityIdentifier("mention-\(mention.kind.rawValue)-\(mention.id)")
                         }
                     }
                 }
@@ -378,6 +435,48 @@ struct MentionPicker: View {
 
 extension Mention {
     var kindAndId: String { "\(kind.rawValue):\(id)" }
+
+    var symbol: String {
+        switch kind {
+        case .person: "person.fill"
+        case .agent: "person.crop.circle"
+        case .task: "checklist"
+        case .photo: "photo"
+        }
+    }
+
+    var hint: String {
+        switch kind {
+        case .person: "Writes a note to this person; the agent won't see it"
+        case .agent: "Mentions this agent"
+        case .task: "Mentions this task"
+        case .photo: "Names this attached photo for the agent"
+        }
+    }
+}
+
+/// Under the composer while the draft names a person: only people see it,
+/// and why it cannot go yet when it carries what a note does not.
+struct NoteWarning: View {
+    var blocked: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(Mention.noteWarning, systemImage: "person.2")
+                .accessibilityIdentifier("note-warning")
+            if let blocked {
+                Text(blocked)
+                    .foregroundStyle(Quiet.ink2)
+                    .accessibilityIdentifier("note-blocked")
+            }
+        }
+        .font(Quiet.Fonts.meta)
+        .foregroundStyle(Quiet.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Quiet.Metrics.gutter)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 /// An attached photo open in the editor, by its place among the attachments.
@@ -1114,6 +1213,8 @@ struct ComposerField: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     var placeholder: String
+    /// The display names of a shared chat's people: each `@Name` shows as a chip, as `@Photo N` does.
+    var chips: [String] = []
     var maxLines = 8
     /// Fills the height it is given, as the full-screen editors do, instead of growing.
     var fills = false
@@ -1144,6 +1245,7 @@ struct ComposerField: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(fills ? .defaultLow : .defaultHigh, for: .vertical)
         view.pasted = { context.coordinator.parent.pasted($0) }
+        view.chipNames = chips
         view.setMarkdown(text)
         view.markPhotoReferences()
         context.coordinator.markdown = text
@@ -1156,7 +1258,11 @@ struct ComposerField: UIViewRepresentable {
         context.coordinator.parent = self
         if context.coordinator.markdown != text {
             context.coordinator.markdown = text
+            view.chipNames = chips
             view.setMarkdown(text)
+            view.markPhotoReferences()
+        } else if view.chipNames != chips {
+            view.chipNames = chips
             view.markPhotoReferences()
         }
         if view.editor !== editor {
@@ -1257,6 +1363,17 @@ struct ComposerField: UIViewRepresentable {
 /// reads and writes its styled text as Markdown.
 final class PastingTextView: UITextView {
     var pasted: ((PastedItems) -> Void)?
+    /// People's names drawn as chips beside `@Photo N`, longest first.
+    var chipNames: [String] = [] {
+        didSet {
+            guard chipNames != oldValue else { return }
+            let names = chipNames.filter { !$0.isEmpty }.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:))
+            chipPattern = names.isEmpty ? Self.photoReference
+                : (try? NSRegularExpression(pattern: "@Photo [0-9]+|@(?:\(names.joined(separator: "|")))(?![\\p{L}\\p{N}])"))
+                    ?? Self.photoReference
+        }
+    }
+    private(set) var chipPattern = PastingTextView.photoReference
     var placeholder = "" {
         didSet { placeholderLabel.text = placeholder }
     }
@@ -1474,11 +1591,12 @@ extension NSAttributedString.Key {
 extension PastingTextView {
     static let photoReference = try! NSRegularExpression(pattern: "@Photo [0-9]+")
 
-    /// Draws each `@Photo N` as a chip, and what was one and no longer is as text again.
+    /// Draws each `@Photo N`, and each person's `@Name`, as a chip, and what
+    /// was one and no longer is as text again.
     func markPhotoReferences() {
         let storage = textStorage
         let whole = NSRange(location: 0, length: storage.length)
-        let found = Self.photoReference.matches(in: storage.string, range: whole).map(\.range)
+        let found = chipPattern.matches(in: storage.string, range: whole).map(\.range)
         var stale: [NSRange] = []
         storage.enumerateAttribute(.photoChip, in: whole) { value, range, _ in
             if value != nil, !found.contains(range) { stale.append(range) }
@@ -1512,7 +1630,7 @@ extension PastingTextView {
     /// The `@Photo N` a delete of `range` cuts into, if any.
     func photoReference(touching range: NSRange) -> NSRange? {
         let whole = NSRange(location: 0, length: textStorage.length)
-        return Self.photoReference.matches(in: textStorage.string, range: whole).map(\.range).first { chip in
+        return chipPattern.matches(in: textStorage.string, range: whole).map(\.range).first { chip in
             NSIntersectionRange(chip, range).length > 0
         }
     }
