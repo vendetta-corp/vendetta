@@ -531,6 +531,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var marked: [Blob]?
     /// The owner's voice on a marked send: a note per spoken mark, and the spoken reply.
     public var spoken: [Spoken]?
+    /// The owner's marks on lines of plugin pages, such as a diff, each with
+    /// what it is on in the plugin's words.
+    public var pageMarks: [WirePageMarkShown]?
     /// The agents and tasks an owner message names, drawn as links: the kit
     /// takes the server's references block off its text.
     public var mentions: [MentionLink]?
@@ -644,6 +647,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         marks = wire.marks.flatMap { $0.isEmpty ? nil : $0.map(Mark.init(wire:)) }
         marked = wire.marked.flatMap { $0.isEmpty ? nil : $0.map(Blob.init(wire:)) }
         spoken = wire.spoken.flatMap { $0.isEmpty ? nil : $0.map(Spoken.init(wire:)) }
+        pageMarks = wire.page_marks.flatMap { $0.isEmpty ? nil : $0 }
         anchor = wire.anchor
         refs = wire.refs
         rev = wire.rev
@@ -705,7 +709,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             if text.isEmpty, let reply = spoken?.first(where: { $0.mark == nil }) {
                 return reply.transcript.map { "🎤 \($0)" } ?? "Voice message"
             }
-            if let marks, !marks.isEmpty, text.isEmpty { return marks.count == 1 ? "1 mark" : "\(marks.count) marks" }
+            let marked = (marks?.count ?? 0) + (pageMarks?.count ?? 0)
+            if marked > 0, text.isEmpty { return marked == 1 ? "1 mark" : "\(marked) marks" }
             if alert != nil { return "🔔 \(text)" }
             if timer != nil { return "⏱ \(text)" }
             // Nor its tool calls: a turn that has only called tools previews nothing.
@@ -738,7 +743,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var isBlank: Bool {
         kind == .text && Self.isSpace(text) && blobs.isEmpty
             && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
-            && alert == nil && (marks ?? []).isEmpty && (spoken ?? []).isEmpty
+            && alert == nil && (marks ?? []).isEmpty && (spoken ?? []).isEmpty && (pageMarks ?? []).isEmpty
     }
 }
 

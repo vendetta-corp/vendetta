@@ -300,7 +300,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     public mutating func addOutgoing(
         clientId: String, topic: String?, text: String, kind: MessageKind = .text,
         blobs: [Blob] = [], replyTo: String? = nil, page: String? = nil, marks: [Mark]? = nil, marked: [Blob]? = nil,
-        spoken: [Spoken]? = nil, now: Date = Date()
+        spoken: [Spoken]? = nil, pageMarks: [WirePageMarkShown]? = nil, now: Date = Date()
     ) -> Changes {
         var fields: [String: JSON] = [
             "ts": .number(Double(Int64(now.timeIntervalSince1970 * 1000))), "kind": .string(kind.rawValue), "text": .string(text),
@@ -312,6 +312,9 @@ public struct ChatState: Codable, Equatable, Sendable {
         if let marks { fields["marks"] = .array(marks.map(\.json)) }
         if let marked { fields["marked"] = .array(marked.map(\.wire)) }
         if let spoken { fields["spoken"] = .array(spoken.map(\.wire)) }
+        if let pageMarks, let json = try? JSON.parse(String(decoding: JSONEncoder().encode(pageMarks), as: UTF8.self)) {
+            fields["page_marks"] = json
+        }
         return take(own().addOutgoing(clientId: clientId, outgoing: JSON.object(fields).serialized()))
     }
 

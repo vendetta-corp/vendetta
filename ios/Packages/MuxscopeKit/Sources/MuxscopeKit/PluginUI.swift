@@ -11,6 +11,18 @@ public enum UiOn: Equatable, Hashable, Sendable {
     case navigate(String, [String: String])
     case action(String)
     case filter([String: [String]])
+    /// A web page outside the app: https, at most `urlMax` characters.
+    case url(String)
+
+    /// The longest web link an `on` may open.
+    public static let urlMax = 2000
+
+    /// Whether a page may open this web link: https, at most `urlMax` characters.
+    public static func webURL(_ value: String) -> Bool {
+        guard value.count <= urlMax, let url = URL(string: value), url.scheme?.lowercased() == "https", url.host != nil
+        else { return false }
+        return true
+    }
 
     /// The app pages a `navigate` names.
     public static let routes: Set<String> = [
@@ -21,6 +33,9 @@ public enum UiOn: Equatable, Hashable, Sendable {
     public init?(_ json: JSON) {
         if let page = json["page"].string {
             self = .page(page)
+        } else if case .object(let fields) = json, let url = fields["url"] {
+            guard let link = url.string, Self.webURL(link) else { return nil }
+            self = .url(link)
         } else if let action = json["action"].string {
             self = .action(action)
         } else if case .object(let facets) = json["filter"] {
@@ -188,6 +203,7 @@ public struct UiPage: Equatable, Sendable {
     public static let kinds: Set<String> = [
         "stack", "lanes", "lane", "list", "grid", "sections", "section", "tabs", "tab", "header", "text", "badge", "button",
         "row", "notice", "filter_bar", "empty", "agent", "usage", "provider", "toggle_row",
+        "segmented", "file_tree", "diff_file", "diff_hunk", "thread",
     ]
 
     public init(rev: UInt64, title: String, root: String, nodes: [String: JSON]) {
@@ -221,30 +237,53 @@ public struct UiPage: Equatable, Sendable {
     public func follows(_ rev: UInt64) -> Bool { rev == self.rev + 1 }
 
     /// The page with a `ui_patch` applied by the kit; the agents of nodes it
-    /// leaves alone are not read again.
+    /// leaves alone are not read again. The kit applies it to the page without
+    /// its nodes, which only the patch's touch, so a big page is not copied
+    /// through it for each patch.
     public func applying(_ patch: JSON) -> UiPage {
         var body: [String: JSON] = ["rev": patch["rev"], "set": patch["set"]]
         if let root = patch["root"].string { body["root"] = .string(root) }
         if let title = patch["title"].string { body["title"] = .string(title) }
-        guard let applied = try? JSON.parse(uiApply(page: json.serialized(), patch: JSON.object(body).serialized())),
-            let root = applied["root"].string, case .object(let nodes) = applied["nodes"]
+        let head: JSON = ["rev": .number(Double(rev)), "title": .string(title), "root": .string(root), "nodes": .object([:])]
+        guard let applied = try? JSON.parse(uiApply(page: head.serialized(), patch: JSON.object(body).serialized())),
+            let root = applied["root"].string, case .object(let touched) = applied["nodes"]
         else { return self }
         var next = self
         next.rev = UInt64(max(0, applied["rev"].number ?? 0))
         next.title = applied["title"].string ?? title
         next.root = root
-        next.nodes = nodes
         if case .object(let set) = patch["set"] {
-            for key in set.keys { next.read(key, nodes[key]) }
+            for key in set.keys {
+                next.nodes[key] = touched[key]
+                next.read(key, touched[key])
+            }
         }
         return next
+    }
+
+    /// What the kit's filter reads of the page: each node's facets and search
+    /// texts, and the children of those that count them. A hunk's lines and a
+    /// tree's entries stay here, so a big page is not copied through it.
+    var filtered: JSON {
+        var kept: [String: JSON] = [:]
+        for (key, node) in nodes {
+            var fields: [String: JSON] = ["kind": node["kind"]]
+            if !node["facets"].isNull { fields["facets"] = node["facets"] }
+            if !node["search"].isNull { fields["search"] = node["search"] }
+            if !node["count"].isNull {
+                fields["count"] = node["count"]
+                fields["children"] = node["children"]
+            }
+            kept[key] = .object(fields)
+        }
+        return ["rev": .number(Double(rev)), "title": .string(title), "root": .string(root), "nodes": .object(kept)]
     }
 
     /// What `filter` hides, from the kit.
     public func visible(_ filter: UiFilter) -> UiVisible {
         guard filter.narrows || nodes.values.contains(where: { $0["count"] == "visible" }) else { return UiVisible() }
         let filterJSON = (try? JSONEncoder().encode(filter)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        let read = (try? JSON.parse(uiVisible(page: json.serialized(), filter: filterJSON))) ?? .null
+        let read = (try? JSON.parse(uiVisible(page: filtered.serialized(), filter: filterJSON))) ?? .null
         var counts: [String: Int] = [:]
         if case .object(let object) = read["counts"] {
             for (key, value) in object { counts[key] = value.int ?? 0 }
