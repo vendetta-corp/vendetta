@@ -696,11 +696,6 @@ export function rowKey(row: TreeRow): string {
   return [...(row.above ?? []), row.topic.id].join("/");
 }
 
-/** The manager a row is listed beneath, if any. */
-export function rowManager(row: TreeRow): string | undefined {
-  return row.depth > 0 ? row.above?.at(-1) : undefined;
-}
-
 export interface TreeSection {
   id: string;
   title: string;

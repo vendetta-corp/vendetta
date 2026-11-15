@@ -912,7 +912,6 @@ a.team-tag--member:hover {
   display: inline-flex;
   align-items: center;
 }
-.hinted--status,
 .hinted--views {
   flex: 1 1 auto;
   min-width: 0;
@@ -935,7 +934,6 @@ a.team-tag--member:hover {
   line-height: 10px;
   color: var(--q-muted);
 }
-.hinted--status .key-hint--caption,
 .hinted--views .key-hint--caption {
   left: 0;
   transform: none;

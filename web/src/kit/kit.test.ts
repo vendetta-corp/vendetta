@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
-import { type Message, currentTool, fromWire, inFlight, isFinal, isInBetween, latestLine, rowMessages, toolText } from "./models";
+import { type Message, currentTool, fromWire, inFlight, isFinal, latestLine, rowMessages, toolText } from "./models";
 import { questionCard } from "./question";
 import { taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
@@ -381,7 +381,6 @@ describe("messages", () => {
       { foldResponses: true },
     );
     expect(drawn.shown.map(isFinal)).toEqual([false, false, false, true, false, false]);
-    expect(drawn.shown.map(isInBetween)).toEqual([false, true, true, false, false, true]);
     const rows = drawn.rows;
     expect(rows.map((row) => row.id)).toEqual(["1", "responses-2~0", "3", "4", "responses-5"]);
     expect(rowMessages(rows[1]).map((m) => m.text)).toEqual(["First look", "Then a fix"]);

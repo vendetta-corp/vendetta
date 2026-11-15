@@ -63,12 +63,6 @@ pub fn approval_group_places(approvals: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// The text without its tool-call lines; empty when it held only those.
-#[wasm_bindgen(js_name = withoutToolCalls)]
-pub fn without_tool_calls(text: &str) -> String {
-    markdown::without_tool_calls(text)
-}
-
 /// `markdown::Block`s as JSON.
 #[wasm_bindgen(js_name = markdownBlocks)]
 pub fn markdown_blocks(text: &str) -> String {

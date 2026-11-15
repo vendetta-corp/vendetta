@@ -5,9 +5,6 @@ import { type OverviewAgent } from "./overview";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
-/** The layer's version this client draws. */
-export const UI_VERSION = 1;
-
 export type UiRoute = Record<string, Record<string, unknown>>;
 
 /** What a click does. */
