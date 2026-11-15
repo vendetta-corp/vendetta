@@ -32,6 +32,12 @@ const MAX_LOG: usize = 64;
 pub type Answer = Receiver<Result<Value, String>>;
 /// How long an action waits for its plugin.
 pub const CALL_TIME: Duration = Duration::from_secs(10);
+/// How long a `new_project` source's list waits: a search can be slow.
+pub const LIST_TIME: Duration = Duration::from_secs(30);
+/// The name the worker publishes its own UI under; no plugin may take it.
+pub const WORKER: &str = "muxscope";
+/// The worker's own "connection", which no socket ever has.
+const WORKER_CONNECTION: u64 = u64::MAX;
 /// How long a plugin command waits for its plugin.
 pub const COMMAND_TIME: Duration = Duration::from_secs(30);
 /// How long opening a page built on request waits for it.
@@ -169,6 +175,25 @@ fn check_on(on: &Value) -> Result<()> {
     Ok(())
 }
 
+/// A question asked before a click acts: `{title?, text, note?, cancel?,
+/// choices: [{label, style?, on?}]}`, each choice's `on` checked as a click's.
+fn check_ask(ask: &Value) -> Result<()> {
+    ensure!(ask.is_object(), "ask is an object");
+    text(ask, "title", 120)?;
+    text(ask, "text", 400)?.context("ask has text")?;
+    text(ask, "note", 400)?;
+    text(ask, "cancel", 40)?;
+    let choices = ask["choices"].as_array().context("ask has choices")?;
+    ensure!((1..=4).contains(&choices.len()), "ask has 1 to 4 choices");
+    for choice in choices {
+        text(choice, "label", 40)?.context("A choice has a label")?;
+        if !choice["on"].is_null() {
+            check_on(&choice["on"]).context("A choice's on")?;
+        }
+    }
+    Ok(())
+}
+
 /// A contribution with its known fields only.
 fn contribution(value: &Value) -> Result<Value> {
     ensure!(value.is_object(), "A contribution is an object");
@@ -273,8 +298,14 @@ fn page(params: &Value) -> Result<Page> {
         if !node["on"].is_null() {
             check_on(&node["on"]).with_context(|| format!("Node {key}"))?;
         }
+        if !node["ask"].is_null() {
+            check_ask(&node["ask"]).with_context(|| format!("Node {key}'s ask"))?;
+        }
         for action in node["actions"].as_array().into_iter().flatten() {
             check_on(&action["on"]).with_context(|| format!("Node {key}'s actions"))?;
+            if !action["ask"].is_null() {
+                check_ask(&action["ask"]).with_context(|| format!("Node {key}'s actions"))?;
+            }
         }
     }
     ensure!(size <= MAX_PAGE, "A page is at most 2 MiB");
@@ -497,6 +528,68 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
     }))
 }
 
+/// The worker's own contributions and pages, as a plugin's would be,
+/// replacing what it published before; whether anything changed. Its nodes
+/// call no action.
+pub fn publish_worker(contributions: &Value, pages: &[(String, Value)]) -> Result<bool> {
+    let mut changed = set_contributions(WORKER_CONNECTION, WORKER, contributions, &Value::Null)?;
+    for (id, page) in pages {
+        let mut params = page.clone();
+        params["page"] = json!(id);
+        changed |= set_page(WORKER_CONNECTION, WORKER, &params)?;
+    }
+    let mut registry = registry().lock().unwrap();
+    if let Some(published) = registry.plugins.get_mut(WORKER) {
+        let before = published.pages.len();
+        published
+            .pages
+            .retain(|id, _| pages.iter().any(|(page, _)| page == id));
+        changed |= published.pages.len() != before;
+        if published.contributions.is_empty() && published.pages.is_empty() {
+            registry.plugins.remove(WORKER);
+        }
+    }
+    Ok(changed)
+}
+
+/// Each plugin's (not the worker's) `connections` contribution with the
+/// `provider` node of its page, as `(contribution id, node)`: what a person
+/// connected, as the admin may see it.
+pub fn connected_providers() -> Vec<(String, Value)> {
+    let registry = registry().lock().unwrap();
+    let mut found = Vec::new();
+    for (plugin, published) in &registry.plugins {
+        if plugin == WORKER {
+            continue;
+        }
+        for contribution in &published.contributions {
+            let (Some(id), Some(page)) = (
+                contribution["id"].as_str(),
+                contribution["on"]["page"].as_str(),
+            ) else {
+                continue;
+            };
+            if contribution["slot"] != "connections" {
+                continue;
+            }
+            let Some(held) = published.pages.get(page) else {
+                continue;
+            };
+            let root = held.page.nodes.get(&held.page.root);
+            let node = root.filter(|node| node["kind"] == "provider").or_else(|| {
+                held.page
+                    .nodes
+                    .values()
+                    .find(|node| node["kind"] == "provider")
+            });
+            if let Some(node) = node {
+                found.push((id.to_owned(), node.clone()));
+            }
+        }
+    }
+    found
+}
+
 /// Whether `plugin` builds `page` on request and has not published it.
 pub fn wanted(plugin: &str, page: &str) -> bool {
     let registry = registry().lock().unwrap();
@@ -546,8 +639,9 @@ pub fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answ
 
 /// Starts an action: the node's published `on.action` and `args`, sent to
 /// its plugin with the caller's `context`. `item` picks one of a node's
-/// `actions`.
-pub fn begin(params: &Value) -> Result<(u64, String, Answer)> {
+/// `actions`, `choice` one of its (or that action's) `ask.choices`. With how
+/// long to wait for it.
+pub fn begin(params: &Value) -> Result<(u64, String, Answer, Duration)> {
     let plugin = params["plugin"]
         .as_str()
         .context("ui_call names a plugin")?;
@@ -581,9 +675,18 @@ pub fn begin(params: &Value) -> Result<(u64, String, Answer)> {
             .cloned(),
     }
     .with_context(|| format!("ui_unknown: no node {node}"))?;
-    let on = match params["item"].as_u64() {
-        Some(item) => found["actions"][usize::try_from(item)?]["on"].clone(),
-        None => found["on"].clone(),
+    let time = if page.is_none() && found["slot"] == "new_project" {
+        LIST_TIME
+    } else {
+        CALL_TIME
+    };
+    let picked = match params["item"].as_u64() {
+        Some(item) => &found["actions"][usize::try_from(item)?],
+        None => &found,
+    };
+    let on = match params["choice"].as_u64() {
+        Some(choice) => picked["ask"]["choices"][usize::try_from(choice)?]["on"].clone(),
+        None => picked["on"].clone(),
     };
     let action = on["action"]
         .as_str()
@@ -596,13 +699,17 @@ pub fn begin(params: &Value) -> Result<(u64, String, Answer)> {
         page.unwrap_or_default(),
         params["item"]
     );
+    ensure!(
+        owner != WORKER_CONNECTION,
+        "ui_unknown: {node} calls no action"
+    );
     let (call, answer) = registry.calls.begin(
         owner,
         busy,
         json!({"page": page, "node": node, "action": action, "args": args, "context": context}),
         &format!("doing {action}"),
     )?;
-    Ok((call, plugin.to_owned(), answer))
+    Ok((call, plugin.to_owned(), answer, time))
 }
 
 /// The owning plugin reads an action announced to it.
@@ -771,7 +878,7 @@ mod tests {
         assert_eq!(note["plugin"], "p-two");
         assert!(set_contributions(902, "p-two", &json!([{"id": "x", "slot": "chat_menu", "label": "X", "home": true, "on": {"page": "p"}}]), &Value::Null).is_err());
 
-        let (call, plugin, answer) = begin(&json!({"plugin": "p-two", "node": "note",
+        let (call, plugin, answer, _) = begin(&json!({"plugin": "p-two", "node": "note",
             "context": {"topic": "t1"}, "args": {"forged": true}}))
         .unwrap();
         assert_eq!(plugin, "p-two");
@@ -787,7 +894,7 @@ mod tests {
 
         set_page(902, "p-two", &lanes([&["c9"], &[]])).unwrap();
         assert!(begin(&json!({"plugin": "p-two", "page": "board", "node": "a"})).is_err());
-        let (call, _, answer) =
+        let (call, _, answer, _) =
             begin(&json!({"plugin": "p-two", "page": "board", "node": "c9", "item": 0})).unwrap();
         assert_eq!(take(902, call).unwrap()["args"], json!({"card": "c9"}));
         forget(902);
@@ -798,5 +905,92 @@ mod tests {
                 .starts_with("ui_gone")
         );
         assert!(begin(&json!({"plugin": "p-two", "node": "note"})).is_err());
+    }
+
+    #[test]
+    fn asks_pick_their_choices_and_the_worker_publishes_its_own() {
+        let ask = |on: Value| {
+            json!({"title": "Reload?", "text": "Reload them now?",
+            "choices": [{"label": "Later", "on": {"action": "share"}}, {"label": "Now", "on": on}]})
+        };
+        let page = json!({"page": "share-ana", "title": "Shared", "root": "row", "nodes": {
+            "row": {"kind": "toggle_row", "title": "gate", "value": false,
+                "on": {"action": "share", "args": {"item": "mcp:gate"}},
+                "ask": ask(json!({"action": "share", "args": {"item": "mcp:gate", "reload": true}})),
+                "actions": [{"label": "Everyone", "on": {"action": "everyone"},
+                    "ask": ask(json!({"action": "everyone", "args": {"on": true}}))}]},
+        }});
+        set_contributions(
+            904,
+            "p-four",
+            &json!([
+                {"id": "src", "slot": "new_project", "label": "Copy", "on": {"action": "list"}},
+                {"id": "conn", "slot": "connections", "label": "Thing", "on": {"page": "conn"}},
+            ]),
+            &json!(["share-"]),
+        )
+        .unwrap();
+        set_page(904, "p-four", &page).unwrap();
+        let mut bad = page.clone();
+        bad["nodes"]["row"]["ask"]["choices"][1]["on"] = json!({"action": "Not A Word"});
+        assert!(set_page(904, "p-four", &bad).is_err());
+        let (call, _, _, time) = begin(&json!({"plugin": "p-four", "page": "share-ana",
+            "node": "row", "choice": 1}))
+        .unwrap();
+        assert_eq!(time, CALL_TIME);
+        assert_eq!(take(904, call).unwrap()["args"]["reload"], json!(true));
+        abandon(call);
+        let (call, _, _, _) = begin(&json!({"plugin": "p-four", "page": "share-ana",
+            "node": "row", "item": 0, "choice": 1}))
+        .unwrap();
+        assert_eq!(take(904, call).unwrap()["args"], json!({"on": true}));
+        abandon(call);
+        let (call, _, _, time) = begin(&json!({"plugin": "p-four", "node": "src",
+            "context": {"query": "mux"}}))
+        .unwrap();
+        assert_eq!(time, LIST_TIME);
+        assert_eq!(take(904, call).unwrap()["context"]["query"], "mux");
+        abandon(call);
+
+        // A plugin's connections page with a provider node; the worker's own are not a person's.
+        assert!(connected_providers().iter().all(|(id, _)| id != "conn"));
+        set_page(
+            904,
+            "p-four",
+            &json!({"page": "conn", "root": "p", "nodes": {
+            "p": {"kind": "provider", "name": "Thing", "state": {"status": "connected"}}}}),
+        )
+        .unwrap();
+        assert!(
+            connected_providers()
+                .iter()
+                .any(|(id, node)| id == "conn" && node["name"] == "Thing")
+        );
+        let given = json!([{"id": "claude-login", "slot": "connections", "label": "Claude",
+            "on": {"page": "claude-login"}}]);
+        let pages = vec![(
+            "claude-login".to_owned(),
+            json!({"root": "provider", "nodes": {
+            "provider": {"kind": "provider", "name": "Claude", "origin": "admin",
+                "state": {"status": "shared"}}}}),
+        )];
+        assert!(publish_worker(&given, &pages).unwrap());
+        assert!(!publish_worker(&given, &pages).unwrap());
+        assert!(
+            connected_providers()
+                .iter()
+                .all(|(id, _)| id != "claude-login")
+        );
+        assert!(read_page(WORKER, "claude-login", None).is_ok());
+        assert!(
+            begin(&json!({"plugin": WORKER, "page": "claude-login", "node": "provider"})).is_err()
+        );
+        assert!(publish_worker(&json!([]), &[]).unwrap());
+        assert!(read_page(WORKER, "claude-login", None).is_err());
+        forget(904);
+    }
+
+    fn abandon(call: u64) {
+        registry().lock().unwrap().calls.abandon(call);
     }
 }

@@ -211,11 +211,24 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
         .to_owned();
     let page = value["page"].as_str().map(str::to_owned);
     let item = value["item"].as_u64();
+    let choice = value["choice"].as_u64();
     let topic = value["context"]["topic"].as_str().map(str::to_owned);
+    // What a device types for a plugin: a secret a connect asks for, and a
+    // source's search; bounded, never kept or logged here.
+    let mut typed = serde_json::Map::new();
+    for (field, max) in [("secret", 4096), ("query", 200), ("cursor", 1024)] {
+        if let Some(text) = value["context"][field].as_str() {
+            ensure!(
+                text.chars().count() <= max && !text.chars().any(char::is_control),
+                "context.{field}: at most {max} characters, one line"
+            );
+            typed.insert(field.into(), json!(text));
+        }
+    }
     spawn_reply(shared, connection, move |shared| {
         let mut reply = json!({"type": "ui_action_result", "request": request});
         let outcome = (|| -> Result<Value> {
-            let mut context = json!({});
+            let mut context = Value::Object(typed);
             if let Some(topic) = &topic {
                 let visible = {
                     let hub = shared.hub.lock();
@@ -238,6 +251,9 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
             if let Some(item) = item {
                 params["item"] = json!(item);
             }
+            if let Some(choice) = choice {
+                params["choice"] = json!(choice);
+            }
             client(shared)?.call_timeout("ui_call", params, CALL_TIMEOUT)
         })();
         match outcome {
@@ -248,6 +264,13 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
                 }
                 if let Some(on) = followable(&result["on"]) {
                     reply["on"] = on;
+                }
+                // A `new_project` source's list: its items and where the next page starts.
+                if let Some(items) = result["items"].as_array() {
+                    reply["items"] = json!(items.iter().take(500).collect::<Vec<_>>());
+                }
+                if let Some(cursor) = result["cursor"].as_str() {
+                    reply["cursor"] = json!(cursor);
                 }
             }
             Err(error) => {

@@ -1,5 +1,6 @@
-//! Each person's own GitHub, as a provider (docs/protocol.md, "Providers").
-//! It connects with GitHub's device flow, keeps the token in this person's
+//! Each person's own GitHub, as a provider (docs/protocol.md, "Providers"):
+//! its Connections page and New project source are plugin UI
+//! (docs/dev/plugin-ui.md). It connects with GitHub's device flow, keeps the token in this person's
 //! state folder (`github/account.json`, 0600) and memory alone, lists their
 //! repositories for New project, and serves the host's git from that token on
 //! a socket in each of the person's folders the worker names, as the admin's
@@ -201,24 +202,33 @@ impl Shared {
         self.changed.store(true, Ordering::Release);
     }
 
-    /// The declaration the worker and the apps show.
-    fn provider(&self) -> Value {
-        let base = json!({
-            "id": ID, "name": "GitHub", "description": "Your GitHub account, for your projects",
-            "icon": {"symbol": "code"},
-            "offers": [{"kind": "project_source", "label": "Copy from GitHub"},
-                       {"kind": "git_host", "hosts": [self.host]}],
+    /// What the worker keeps: the git host served, and the settings each
+    /// person's copy of this plugin takes.
+    fn declaration(&self) -> Value {
+        let mut provider = json!({
+            "id": ID,
+            "offers": [{"kind": "git_host", "hosts": [self.host]}],
         });
-        let mut provider = base;
         if let Some(api) = &self.api {
             // A person's GitHub signs in through the admin's OAuth App.
             provider["inherit"] = json!({"client_id": api.client_id()});
         }
+        provider
+    }
+
+    /// The Connections page's `provider` node: status, and a code while
+    /// connecting.
+    fn node(&self) -> Value {
+        let mut node = json!({
+            "kind": "provider", "name": "GitHub",
+            "description": "Your GitHub account, for your projects",
+            "icon": {"symbol": "code"}, "origin": "own",
+        });
         if self.api.is_none() {
-            provider["state"] =
+            node["state"] =
                 json!({"status": "unavailable", "detail": "Set [plugins.github] client_id"});
-            provider["actions"] = json!([]);
-            return provider;
+            node["actions"] = json!([]);
+            return node;
         }
         let (status, detail) = self.status.lock().unwrap().clone();
         let login = self
@@ -228,36 +238,58 @@ impl Shared {
             .as_ref()
             .map(|stored| stored.login.clone());
         let (state, actions) = match status {
-            Status::NotConnected => (json!({"status": "not_connected"}), json!(["connect"])),
+            Status::NotConnected => (json!({"status": "not_connected"}), vec!["connect"]),
             Status::Connecting {
                 code,
                 url,
                 expires_ms,
             } => (
                 json!({"status": "connecting", "flow": {"kind": "device_code", "code": code, "url": url, "expires_ms": expires_ms}}),
-                json!(["cancel"]),
+                vec!["cancel"],
             ),
             Status::Connected => (
                 json!({"status": "connected", "account": login}),
-                json!(["disconnect"]),
+                vec!["disconnect"],
             ),
             Status::Error(text) if login.is_some() => (
                 json!({"status": "error", "detail": text}),
-                json!(["connect", "disconnect"]),
+                vec!["connect", "disconnect"],
             ),
-            Status::Error(text) => (
-                json!({"status": "error", "detail": text}),
-                json!(["connect"]),
-            ),
+            Status::Error(text) => (json!({"status": "error", "detail": text}), vec!["connect"]),
         };
-        provider["state"] = state;
+        node["state"] = state;
         if let Some(detail) = detail
-            && provider["state"].get("detail").is_none()
+            && node["state"].get("detail").is_none()
         {
-            provider["state"]["detail"] = json!(detail);
+            node["state"]["detail"] = json!(detail);
         }
-        provider["actions"] = actions;
-        provider
+        node["actions"] = actions
+            .into_iter()
+            .map(|action| json!({"id": action, "on": {"action": action}}))
+            .collect();
+        node
+    }
+
+    /// The contributions: the Connections entry, and while connected the
+    /// New project source.
+    fn contributions(&self) -> Value {
+        let mut contributions = vec![json!({
+            "id": ID, "slot": "connections", "label": "GitHub",
+            "icon": {"symbol": "code"}, "on": {"page": ID},
+        })];
+        if matches!(self.status.lock().unwrap().0, Status::Connected) {
+            contributions.push(json!({
+                "id": "github-source", "slot": "new_project", "label": "Copy from GitHub",
+                "icon": {"symbol": "code"}, "on": {"action": "list"},
+            }));
+        }
+        Value::Array(contributions)
+    }
+
+    /// The Connections page.
+    fn page(&self) -> Value {
+        json!({"page": ID, "title": "GitHub", "root": "provider",
+            "nodes": {"provider": self.node()}})
     }
 
     /// The token, refreshed first when it is about to expire.
@@ -452,7 +484,7 @@ fn handle(shared: &Arc<Shared>, action: &str, args: &Value) -> Result<Value> {
                 args["offer"]
                     .as_str()
                     .is_none_or(|offer| offer == "project_source"),
-                "provider_unsupported: GitHub lists repositories only"
+                "GitHub lists repositories only"
             );
             let api = shared
                 .api
@@ -632,7 +664,7 @@ fn run() -> Result<()> {
     }
     let client = Arc::new(Client::from_env("github")?);
     let heartbeat = Heartbeat::new("GitHub", Duration::from_secs(120));
-    client.subscribe(&[Topic::ProviderCalls, Topic::Machines])?;
+    client.subscribe(&[Topic::UiCalls, Topic::Machines])?;
     client.call("report_health", json!({"state": "running"}))?;
     // SAFETY: getuid has no failure mode.
     let my_uid = unsafe { libc::getuid() };
@@ -654,12 +686,17 @@ fn run() -> Result<()> {
         heartbeat.beat();
         anyhow::ensure!(!client.closed(), "Control connection closed");
         if shared.changed.swap(false, Ordering::AcqRel) {
-            let provider = shared.provider();
+            let provider = shared.declaration();
             let text = provider.to_string();
             if text != declared {
                 client.call("set_providers", json!({"providers": [provider]}))?;
                 declared = text;
             }
+            client.call(
+                "ui_set_contributions",
+                json!({"contributions": shared.contributions()}),
+            )?;
+            client.call("ui_set_page", shared.page())?;
             synced = Instant::now() - RESYNC;
         }
         if synced.elapsed() >= RESYNC {
@@ -668,19 +705,26 @@ fn run() -> Result<()> {
             git.sync(&client, connected);
         }
         match client.next_event(Duration::from_millis(500))? {
-            Some(Event::ProviderCall { call, provider }) if provider == ID => {
+            Some(Event::UiCall { call, plugin }) if plugin == ID => {
                 let (shared, client) = (shared.clone(), client.clone());
                 thread::Builder::new()
                     .name("github-call".into())
                     .spawn(move || {
-                        let taken = client.call("provider_take", json!({"call": call}));
+                        let taken = client.call("ui_take", json!({"call": call}));
                         let Ok(taken) = taken else { return };
                         let action = taken["action"].as_str().unwrap_or_default();
-                        let reply = match handle(&shared, action, &taken["args"]) {
+                        // A search comes as the caller's context; the rest as published.
+                        let mut args = taken["args"].clone();
+                        for field in ["query", "cursor"] {
+                            if let Some(value) = taken["context"][field].as_str() {
+                                args[field] = json!(value);
+                            }
+                        }
+                        let reply = match handle(&shared, action, &args) {
                             Ok(result) => json!({"call": call, "result": result}),
                             Err(error) => json!({"call": call, "error": format!("{error:#}")}),
                         };
-                        if let Err(error) = client.call("provider_reply", reply) {
+                        if let Err(error) = client.call("ui_reply", reply) {
                             eprintln!("muxscope-github: answer a call: {error:#}");
                         }
                     })
@@ -715,10 +759,14 @@ mod tests {
 
     #[test]
     fn the_declaration_follows_the_state_and_never_carries_the_token() {
-        let unconfigured = shared(false).provider();
+        let unconfigured = shared(false).node();
         assert_eq!(unconfigured["state"]["status"], "unavailable");
         let shared = shared(true);
-        assert_eq!(shared.provider()["actions"], json!(["connect"]));
+        assert_eq!(
+            shared.node()["actions"],
+            json!([{"id": "connect", "on": {"action": "connect"}}])
+        );
+        assert_eq!(shared.contributions().as_array().unwrap().len(), 1);
         shared.set(
             Status::Connecting {
                 code: "ABCD-1234".into(),
@@ -727,9 +775,9 @@ mod tests {
             },
             None,
         );
-        let connecting = shared.provider();
+        let connecting = shared.node();
         assert_eq!(connecting["state"]["flow"]["code"], "ABCD-1234");
-        assert_eq!(connecting["actions"], json!(["cancel"]));
+        assert_eq!(connecting["actions"][0]["id"], "cancel");
         *shared.stored.lock().unwrap() = Some(Stored {
             access_token: "SECRET-TOKEN".into(),
             refresh_token: None,
@@ -739,10 +787,17 @@ mod tests {
             connected_ms: 1,
         });
         shared.set(Status::Connected, None);
-        let connected = shared.provider();
-        assert_eq!(connected["state"]["account"], "octocat");
-        assert!(!connected.to_string().contains("SECRET-TOKEN"));
-        assert_eq!(connected["offers"][1]["hosts"], json!(["github.com"]));
+        let connected = shared.page();
+        assert_eq!(
+            connected["nodes"]["provider"]["state"]["account"],
+            "octocat"
+        );
+        assert_eq!(shared.contributions()[1]["slot"], "new_project");
+        let declared = shared.declaration();
+        for shown in [&connected, &declared, &shared.contributions()] {
+            assert!(!shown.to_string().contains("SECRET-TOKEN"));
+        }
+        assert_eq!(declared["offers"][0]["hosts"], json!(["github.com"]));
     }
 
     #[test]

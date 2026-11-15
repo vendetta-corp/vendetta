@@ -50,7 +50,7 @@ pub(super) fn request(
             planned => planned,
         };
         let (method, arguments) = planned?;
-        let timeout = if matches!(method, "people" | "shares" | "claude_login" | "providers") {
+        let timeout = if matches!(method, "people" | "shares" | "claude_login") {
             CALL_TIMEOUT
         } else {
             PEER_TIMEOUT
@@ -168,19 +168,6 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             "unshare" => ("unshare", json!({"id": text("id")?})),
             "leave" => ("leave_share", json!({"id": text("id")?})),
             _ => bail!("Unsupported shares action"),
-        }),
-        // Every device of this person: their own providers, connected here.
-        "providers" => Ok(match action {
-            "list" => ("providers", json!({})),
-            "call" => (
-                "provider_call",
-                json!({
-                    "provider": text("provider")?,
-                    "action": text("action")?,
-                    "args": args.get("args").cloned().unwrap_or(json!({})),
-                }),
-            ),
-            _ => bail!("Unsupported providers action"),
         }),
         "jobs" => match action {
             "list" => Ok(("jobs", json!({}))),

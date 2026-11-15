@@ -354,7 +354,7 @@ fn report(
             "epoch": state.epoch, "seq": state.seq, "rootRead": state.root_read, "device": state.device,
             "personalHub": f.personal_hub, "narration": f.narration, "narrationRewrite": f.narration_rewrite,
             "transcription": f.transcription, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
-            "admin": f.admin, "providersVersion": f.providers_version, "masterProject": f.master_project, "awaitingCopies": state.awaiting.len(),
+            "admin": f.admin, "masterProject": f.master_project, "awaitingCopies": state.awaiting.len(),
         }),
     );
     let (mut topics, mut removed) = (vec![], vec![]);

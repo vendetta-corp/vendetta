@@ -82,8 +82,6 @@ struct Shared {
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
     /// `[plugins.messaging.narration.rewrite]`, for each narrator.
     rewrite: Option<crate::narration::RewriteSettings>,
-    /// The worker's providers layer version, once it answered `providers`.
-    providers_version: std::sync::atomic::AtomicU32,
     directory: PathBuf,
     store: Store,
     control: PathBuf,
@@ -140,8 +138,6 @@ impl Shared {
             web_push_key: self.web_push_key.clone(),
             live_activities: self.live_activities,
             admin: self.admin.load(Ordering::Acquire),
-            providers: Some(self.providers_version.load(Ordering::Acquire))
-                .filter(|version| *version > 0),
             master_project: Some(self.master_project.clone()).filter(|project| !project.is_empty()),
         }
     }
@@ -216,7 +212,6 @@ pub(crate) fn start(
         hub,
         narrator: Mutex::new(narrator),
         rewrite: options.rewrite.clone(),
-        providers_version: std::sync::atomic::AtomicU32::new(0),
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
@@ -1494,7 +1489,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 ui::action(shared, connection, value)?;
                 Ok(None)
             }
-            "people" | "projects" | "shares" | "jobs" | "claude_login" | "providers" => {
+            "people" | "projects" | "shares" | "jobs" | "claude_login" => {
                 let request = value["request"]
                     .as_str()
                     .filter(|id| !id.is_empty() && id.len() <= 64)
@@ -3139,9 +3134,6 @@ fn projects(sessions: &Value) -> Vec<wire::Project> {
     projects
 }
 
-/// How often the worker's providers are read again for devices.
-const PROVIDERS_RECHECK: Duration = Duration::from_secs(2);
-
 /// Keeps the features devices see current: narration comes and goes with the
 /// speech service's offer, asked every [`crate::VOICE_RECHECK`], and
 /// transcription with the router's answer; any change reaches every device
@@ -3152,8 +3144,6 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
         .spawn(move || {
             let mut shown = serde_json::to_string(&shared.features()).unwrap_or_default();
             let mut checked = Instant::now();
-            let mut providers_shown = String::new();
-            let mut providers_checked = Instant::now() - Duration::from_secs(60);
             while !shared.stop.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_secs(1));
                 if checked.elapsed() >= crate::VOICE_RECHECK {
@@ -3175,26 +3165,6 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                         // A reading under way keeps the narrator it started with.
                         (None, true) => *narrator = None,
                         _ => {}
-                    }
-                }
-                // The person's providers, as the worker lists them: every few
-                // seconds, so a code shown, a connection made, or what the
-                // admin gives reaches every device as a `providers` event.
-                if providers_checked.elapsed() >= PROVIDERS_RECHECK {
-                    providers_checked = Instant::now();
-                    if let Ok(listed) = client(&shared).and_then(|worker| {
-                        worker.call_timeout("providers", json!({}), CALL_TIMEOUT)
-                    }) {
-                        let version = listed["version"].as_u64().unwrap_or(0) as u32;
-                        shared.providers_version.store(version, Ordering::Release);
-                        let text = listed.to_string();
-                        if text != providers_shown {
-                            providers_shown = text;
-                            let mut frame = listed;
-                            frame["type"] = json!("providers");
-                            shared.hub.lock().emit(frame);
-                            shared.hub.changed.notify_all();
-                        }
                     }
                 }
                 let features = shared.features();

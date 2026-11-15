@@ -1,5 +1,5 @@
-//! Calls a plugin answers on someone's behalf: provider calls
-//! (`provider_call`) and plugin UI actions (`ui_call`). The worker announces
+//! Calls a plugin answers on someone's behalf: plugin UI actions
+//! (`ui_call`) and plugin commands (`plugin_call`). The worker announces
 //! each by number, the owning plugin reads it once (`take`) and answers it
 //! (`reply`); one call per busy key at a time, never resent, and every call
 //! fails when its plugin's connection ends.
@@ -25,7 +25,7 @@ struct Call {
 pub struct Calls {
     calls: HashMap<u64, Call>,
     next: u64,
-    /// `provider` or `ui`: errors read `provider_busy`, `ui_timeout`, ….
+    /// What errors start with: `ui` reads `ui_busy`, `ui_timeout`, ….
     prefix: &'static str,
 }
 

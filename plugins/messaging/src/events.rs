@@ -163,8 +163,6 @@ impl Router {
                 | Event::ProxyTargets
                 | Event::ClaudeLogin
                 | Event::ExposeTargets
-                | Event::Providers
-                | Event::ProviderCall { .. }
                 | Event::Services
                 | Event::ServiceCall { .. }
                 | Event::ServiceCancelled { .. }

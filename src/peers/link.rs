@@ -36,7 +36,8 @@ fn changed_by(event: &Event) -> u8 {
     match event {
         Event::Agents => AGENTS | SHARES,
         Event::History => HISTORY | SHARES,
-        Event::Providers => PROVIDERS,
+        // A page of theirs changed: their providers' state may have.
+        Event::Ui { .. } => PROVIDERS,
         // Shares and people change what every listing may show; a resync,
         // or anything else, may have changed anything.
         _ => ALL,
@@ -370,7 +371,7 @@ fn linked(
                 Topic::Prompts,
                 Topic::Shares,
                 Topic::People,
-                Topic::Providers,
+                Topic::Ui,
             ],
         })?,
         REFRESH_CALL,

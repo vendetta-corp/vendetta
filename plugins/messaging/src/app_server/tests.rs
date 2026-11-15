@@ -483,9 +483,6 @@ fn serve_control(
                         json!([])
                     };
                     Some(Ok(json!({"services": served})))
-                } else if method == "providers" {
-                    // The providers poll: a worker without the layer, unless a test says.
-                    Some(Err("Unknown method".into()))
                 } else {
                     reply(connection, &method, &params)
                 };

@@ -679,14 +679,16 @@ fn serve(
                         &muxscope_protocol::state_directory(),
                         &crate::connections::machines(),
                     );
-                    hub.lock().unwrap().publish(&Event::Providers);
                     Ok(json!({}))
                 })(),
-                "providers" => Ok(crate::connections::list()),
                 "ui_set_contributions" => (|| -> Result<Value> {
                     let plugin = supervision
                         .plugin(peer_pid)
                         .context("ui_set_contributions is only available to supervised plugins")?;
+                    ensure!(
+                        plugin != crate::plugin_ui::WORKER,
+                        "ui_set_contributions: the name {plugin} is the worker's own"
+                    );
                     published_ui = true;
                     if crate::plugin_ui::set_contributions(
                         connection,
@@ -702,6 +704,10 @@ fn serve(
                     let plugin = supervision
                         .plugin(peer_pid)
                         .context("ui_set_page is only available to supervised plugins")?;
+                    ensure!(
+                        plugin != crate::plugin_ui::WORKER,
+                        "ui_set_page: the name {plugin} is the worker's own"
+                    );
                     published_ui = true;
                     if crate::plugin_ui::set_page(connection, &plugin, &params)? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
@@ -712,6 +718,10 @@ fn serve(
                     let plugin = supervision
                         .plugin(peer_pid)
                         .context("ui_remove_page is only available to supervised plugins")?;
+                    ensure!(
+                        plugin != crate::plugin_ui::WORKER,
+                        "ui_remove_page: the name {plugin} is the worker's own"
+                    );
                     let page = params["page"].as_str().unwrap_or_default();
                     if crate::plugin_ui::remove_page(connection, &plugin, page) {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
@@ -737,12 +747,12 @@ fn serve(
                     }
                     crate::plugin_ui::read_page(plugin, page, params["since"].as_u64())
                 }
-                // Any caller of this user's, as provider calls: the apps act
+                // Any caller of this user's, agents included: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
-                    let (call, plugin, answer) = crate::plugin_ui::begin(&params)?;
+                    let (call, plugin, answer, time) = crate::plugin_ui::begin(&params)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
-                    crate::plugin_ui::wait(call, &answer, crate::plugin_ui::CALL_TIME)
+                    crate::plugin_ui::wait(call, &answer, time)
                 })(),
                 // A supervised plugin prompts an agent in its own name: the
                 // chat shows the prompt as its, never as the owner's.
@@ -921,45 +931,6 @@ fn serve(
                             .context("schedule_remove names an id")?;
                         Ok(json!({"removed": crate::scheduling::plugin_remove(&plugin, id)?}))
                     }
-                })(),
-                // Any caller of this user's, agents included: the CLI and apps connect
-                // and disconnect through it.
-                "provider_call" => (|| -> Result<Value> {
-                    let provider = params["provider"].as_str().unwrap_or_default().to_owned();
-                    let action = params["action"].as_str().unwrap_or_default().to_owned();
-                    let (call, answer) =
-                        crate::connections::begin(&provider, &action, params["args"].clone())?;
-                    hub.lock().unwrap().publish(&Event::ProviderCall {
-                        call,
-                        provider: provider.clone(),
-                    });
-                    let time = if action == "list" {
-                        crate::connections::LIST_TIME
-                    } else {
-                        crate::connections::CALL_TIME
-                    };
-                    crate::connections::wait(call, &answer, time)
-                })(),
-                "provider_take" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("provider_take is only available to supervised plugins")?;
-                    crate::connections::take(connection, params["call"].as_u64().unwrap_or(0))
-                })(),
-                "provider_reply" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("provider_reply is only available to supervised plugins")?;
-                    let result = match params["error"].as_str() {
-                        Some(error) => Err(error.chars().take(400).collect()),
-                        None => Ok(params["result"].clone()),
-                    };
-                    crate::connections::reply(
-                        connection,
-                        params["call"].as_u64().unwrap_or(0),
-                        result,
-                    )?;
-                    Ok(json!({}))
                 })(),
                 "provider_targets" => (|| -> Result<Value> {
                     supervision
@@ -1172,7 +1143,6 @@ fn serve(
             &muxscope_protocol::state_directory(),
             &crate::connections::machines(),
         );
-        hub.publish(&Event::Providers);
     }
     if hub.actions.remove(&connection).is_some() {
         hub.publish(&Event::Actions);

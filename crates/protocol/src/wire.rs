@@ -90,11 +90,6 @@ pub enum Event {
     /// What is exposed changed; the plugin that exposes rereads
     /// `expose_targets`.
     ExposeTargets,
-    /// A provider appeared, went, or changed state; reread `providers`.
-    Providers,
-    /// A call waits for the plugin that owns `provider`, which reads it with
-    /// `provider_take` and answers with `provider_reply`.
-    ProviderCall { call: u64, provider: String },
     /// A plugin's contributions or pages changed; reread `ui_contributions`
     /// and each open `ui_page` of `plugin`.
     Ui { plugin: String },
@@ -148,8 +143,6 @@ impl Event {
             Self::ProxyTargets => Topic::Proxy,
             Self::ClaudeLogin => Topic::ClaudeLogin,
             Self::ExposeTargets => Topic::Expose,
-            Self::Providers => Topic::Providers,
-            Self::ProviderCall { .. } => Topic::ProviderCalls,
             Self::Ui { .. } => Topic::Ui,
             Self::UiCall { .. } | Self::UiWanted { .. } => Topic::UiCalls,
             Self::Services => Topic::Services,
@@ -185,8 +178,6 @@ pub enum Topic {
     Proxy,
     ClaudeLogin,
     Expose,
-    Providers,
-    ProviderCalls,
     Ui,
     UiCalls,
     Services,

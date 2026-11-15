@@ -32,6 +32,7 @@ const METHODS: &[&str] = &[
     "instance_update",
     "instance_share",
     "share_items",
+    "share_picker",
     "instance_share_item",
     "instance_reload",
     "instance_remove_plan",
@@ -163,6 +164,22 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_owner(control, name)?;
             require_admin(name)?;
             Ok(crate::shared_tools::listing())
+        }
+        // One person's picker (or the admin's container projects'): each
+        // skill and server with its state and switch, which the Claude
+        // proxy's plugin draws on the People screen.
+        "share_picker" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            let person = args["name"]
+                .as_str()
+                .context("share_picker names a person")?;
+            ensure!(
+                person == crate::shared_tools::MACHINES || crate::instances::valid_name(person),
+                "share_picker names a person or {}",
+                crate::shared_tools::MACHINES
+            );
+            Ok(crate::shared_tools::provider(person))
         }
         "instance_share_item" => {
             require_owner(control, name)?;
@@ -366,10 +383,6 @@ fn instances() -> Result<Value> {
         map.insert("endpoint_up".into(), json!(map["endpoint"] == "up"));
         map.insert("link".into(), json!(state));
         map.insert("projects".into(), projects);
-        // The admin's skills and MCP servers, each picked for them or not.
-        if let Some(providers) = map.get_mut("providers").and_then(Value::as_array_mut) {
-            providers.push(crate::shared_tools::provider(&name));
-        }
         // Their own providers, as their worker last said: status only.
         if let Some(link) = &link
             && let Some(providers) = map.get_mut("providers").and_then(Value::as_array_mut)
@@ -377,11 +390,7 @@ fn instances() -> Result<Value> {
             providers.extend(link.snapshot().providers);
         }
     }
-    // The admin's own container projects, picked like a person.
-    Ok(json!({
-        "instances": rows,
-        "machines_shared": crate::shared_tools::provider(crate::shared_tools::MACHINES),
-    }))
+    Ok(json!({"instances": rows}))
 }
 
 fn instance_add(args: &Value) -> Result<Value> {
