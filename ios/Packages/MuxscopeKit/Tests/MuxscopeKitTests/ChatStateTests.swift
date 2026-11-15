@@ -590,10 +590,12 @@ final class ChatStateTests: XCTestCase {
         ]))
         let progress = state.find("t1", id: "300")!
         XCTAssertEqual(progress.thinking, [1])
-        let rows = progress.displayed.filter { !$0.isStatus }
+        let turn = state.rows("t1", RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false, running: true))
+        let rows = turn.shown.filter { $0.id.hasPrefix("300~") }
         XCTAssertEqual(rows.map { $0.isThinking == true }, [false, true, false])
         XCTAssertEqual(rows.map(\.mayBeSpoken), [true, false, true])
-        XCTAssertEqual(progress.displayed.map(\.isStatus), [false, false, false, true])
+        XCTAssertEqual(rows.map(\.isStatus), [false, false, false])
+        XCTAssertEqual(turn.status?.id, "300")
         XCTAssertEqual(state.spokenText(rows[1]), "")
         XCTAssertFalse(state.spokenText(progress).contains("Weighing"))
         XCTAssertEqual(progress.preview, "Second reply")
@@ -602,8 +604,8 @@ final class ChatStateTests: XCTestCase {
             "responses": ["Only thinking"], "thinking": [0], "history": true,
         ]))!
         XCTAssertEqual(thought.preview, "Thinking…")
-        XCTAssertEqual(thought.displayed.first?.isThinking, true)
-        XCTAssertEqual(thought.displayed.first?.preview, "Thinking…")
+        XCTAssertEqual(drawn([thought], topic: "t1").shown.first?.isThinking, true)
+        XCTAssertEqual(drawn([thought], topic: "t1").shown.first?.preview, "Thinking…")
     }
 
     func testTurnThatOnlyThoughtReadsThinkingOnlyWhileRunning() {

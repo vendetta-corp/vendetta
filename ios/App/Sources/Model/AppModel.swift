@@ -544,6 +544,17 @@ final class AppModel {
 
     /// A chat's part of the state, which its views read so they redraw only
     /// when that chat changes.
+    /// What a chat draws of its messages, from the state as it is: a view
+    /// that calls it redraws with the chat's feed, not with every change.
+    func rows(_ topic: String?, _ options: RowsOptions) -> ChatRows {
+        chat.rows(topic, options)
+    }
+
+    /// How many rows a chat's messages from `index` on draw.
+    func rowCount(_ topic: String?, from index: Int, _ options: RowsOptions) -> Int {
+        chat.rowCount(topic, from: index, options)
+    }
+
     func feed(_ topic: String?) -> ChatFeed {
         let key = ChatState.key(topic)
         if let feed = feeds[key] { return feed }
@@ -602,9 +613,9 @@ final class AppModel {
     /// background, so opening one finds them ready.
     private func prerenderRecent(chats: Int = 8) {
         let recent = state.topics.values.sorted { state.activity($0) > state.activity($1) }.prefix(chats)
-        var messages = (state.messages[ChatState.rootKey] ?? []).suffix(ChatView.page)
-        for topic in recent { messages += (state.messages[topic.id] ?? []).suffix(ChatView.page) }
-        Prerender.soon(Array(messages))
+        var messages = chat.rows(nil, Prerender.options).shown
+        for topic in recent { messages += chat.rows(topic.id, Prerender.options).shown }
+        Prerender.soon(messages)
     }
 
     // MARK: Connection
@@ -865,7 +876,7 @@ final class AppModel {
             case .incoming(let message):
                 lastIncoming = message
                 // A finished turn's responses and reply, ready before the chat opens.
-                Prerender.soon(Array((state.messages[ChatState.key(message.topic)] ?? []).suffix(ChatView.page)))
+                Prerender.soon(chat.rows(message.topic, Prerender.options).shown)
                 voiceMode?.received(message)
                 if isViewing(message.topic) {
                     markRead(message.topic)

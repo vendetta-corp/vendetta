@@ -257,10 +257,18 @@ final class RenderedMarkdown: @unchecked Sendable {
 enum Prerender {
     private static let queue = DispatchQueue(label: "dev.gngeorgiev.muxscope.prerender", qos: .utility)
 
-    /// What the chat's rows render for these messages: Markdown, or linked plain text.
+    /// What a chat about to open shows of its newest messages, with thinking
+    /// and as this device shows tool calls.
+    static var options: RowsOptions {
+        RowsOptions(
+            rows: ChatView.page, showThinking: true,
+            showToolCalls: UserDefaults.standard.object(forKey: ChatView.toolCallsKey) as? Bool ?? true,
+            foldResponses: false)
+    }
+
+    /// What the chat's rows render for these shown messages: Markdown, or linked plain text.
     static func texts(_ messages: some Sequence<Message>) -> [(text: String, markdown: Bool)] {
-        let tools = UserDefaults.standard.object(forKey: ChatView.toolCallsKey) as? Bool ?? true
-        return messages.displayed(showThinking: true, showToolCalls: tools).compactMap { message in
+        messages.compactMap { message in
             guard !message.text.isEmpty else { return nil }
             switch message.format {
             case .markdown, .progress: return (message.text, true)
