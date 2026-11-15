@@ -34,6 +34,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   dropped when Claude refuses it (after Escape), by its command id; never sent again.
   A helper restart or a stale Mod is never activity: an unknown record keeps the
   last known state's time, and the next helper of the same root carries it.
+  A reloaded Mod takes up the idle main loop the one before it settled in the same
+  Claude process, kept in the session, unless a turn or any activity came since;
+  never at startup or a resume.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,
@@ -66,6 +69,9 @@ Claude Mod naming changes also run `python3 tests/claude_rename.py`, which check
 session started by hand is renamed before its first Muxscope prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
+They also run `python3 tests/claude_idle_reload.py`, which checks an idle session reads idle
+again, untouched, after its Mod is rewritten (also while its terminal shows the transcript),
+its binary is replaced, its helper exits with requests unanswered, and its worker restarts.
 Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
 [NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
 and the worker restarts (from an older build, given its release folder), after its helper is

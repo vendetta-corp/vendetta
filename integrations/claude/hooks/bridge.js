@@ -186,6 +186,12 @@ export class NativeBridge {
     this.tasks = new TaskSnapshots();
     this.socket = null;
     this.child = null;
+    // The Claude process this Mod runs in, as its helper names it: `pid:start`.
+    this.root = null;
+    // The main loop's last settled state as kept in the session, and whether
+    // this instance has looked for it yet.
+    this.loopSaved = null;
+    this.loopRestored = false;
     this.enabled = false;
     this.suspended = false;
     this.heartbeatBusy = false;
@@ -506,10 +512,44 @@ export class NativeBridge {
         await this.readUsage(api);
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
+      await this.restoreLoop(api);
       await this.publish(api);
+      await this.rememberLoop(api);
       await this.syncCommands(api);
     } catch { this.state = 'unknown'; }
     finally { this.heartbeatBusy = false; }
+  }
+  // Claude reloads a changed Mod only between turns, and a reloaded one starts
+  // knowing nothing: the main loop's settled state, idle or running, is kept in
+  // the session, so the next instance in the same Claude process takes it up
+  // without waiting for the prompt to be drawn, which it never is while the
+  // terminal shows another view. Never at startup or a resume: another process.
+  async rememberLoop(api) {
+    const state = this.shownState();
+    if ((state !== 'idle' && state !== 'running') || !this.session || !this.root) return;
+    const key = `${this.root}\n${this.session}\n${state}`;
+    if (key === this.loopSaved) return;
+    this.loopSaved = key;
+    try {
+      const turns = await api.session.turns();
+      const { version } = await api.loop.get();
+      await api.loop.set({ session: this.session, root: this.root, state, turns }, version);
+    } catch { this.loopSaved = null; }
+  }
+  // Once, as soon as this instance knows its session and process: what the one
+  // before it settled, unless anything has happened since.
+  async restoreLoop(api) {
+    if (this.loopRestored || !this.session || !this.root) return;
+    this.loopRestored = true;
+    const quiet = () => this.state === 'unknown' && this.activity === 0 && this.currentTurn === null &&
+      this.tools.size === 0 && !this.pending && !this.suspended;
+    if (!quiet()) return;
+    try {
+      const { value } = await api.loop.get();
+      if (!value || value.session !== this.session || value.root !== this.root || value.state !== 'idle') return;
+      if (await api.session.turns() !== value.turns || !quiet()) return;
+      this.state = 'idle';
+    } catch { /* Unknown stays unknown until the prompt is drawn. */ }
   }
   // The helper keeps the session's command list for Muxscope to read: sent to
   // each new helper or session, then again only when it changes. Reading it
@@ -553,6 +593,7 @@ export class NativeBridge {
           ready = true;
           line = '';
           this.socket = hello.control_socket;
+          this.root = `${hello.identity.pid}:${hello.identity.process_start}`;
           if (hello.named === true) this.named = bootstrapSession;
           await this.publish(api);
         }
