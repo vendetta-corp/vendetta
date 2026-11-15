@@ -22,7 +22,7 @@ read it and comment on it without a push or a forge. The `diff` plugin
 its count is changes with open comments. A chat's menu has **Changes** for that
 agent's. A change has three views:
 
-- **Branch vs base**: the whole branch against where it forked, its revisions, and how
+- **Branch vs main** (or its base): the whole branch against where it forked, its revisions, and how
   far the base has moved on since.
 - **Commits**: the branch's commits, newest first, with author, size, and age; each
   opens its own diff.

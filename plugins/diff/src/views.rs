@@ -183,6 +183,7 @@ pub enum View {
 /// The segmented control that moves between a change's views.
 pub fn segmented(
     selected: View,
+    base: &str,
     pages: [&str; 3],
     commits: usize,
     uncommitted: Option<usize>,
@@ -200,7 +201,7 @@ pub fn segmented(
         option
     };
     json!({"kind": "segmented", "label": "Views", "options": [
-        option(View::Branch, "Branch vs base", pages[0], None),
+        option(View::Branch, &format!("Branch vs {base}"), pages[0], None),
         option(View::Commits, "Commits", pages[1], Some(commits)),
         option(View::Uncommitted, "Uncommitted", pages[2], uncommitted),
     ]})
