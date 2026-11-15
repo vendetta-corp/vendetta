@@ -4,8 +4,9 @@ A change is an agent's committed work on one branch, shown in the apps so you ca
 read it and comment on it without a push or a forge. The `diff` plugin
 (`[plugins.diff]`) keeps them.
 
-- **Committed code only.** A change is the branch against its base, from the commit
-  where they forked. Uncommitted work is never shown.
+- **Committed code.** A change is the branch against its base, from the commit where
+  they forked. Its Uncommitted view shows what is not committed yet, apart: never part
+  of a revision or merged state.
 - **Revisions.** Each new tip is a revision: a new commit, a rebase, a squash, or an
   amend. Earlier revisions stay browsable, also after the branch is deleted.
 - **Merged.** A change says when it reached its base: merged or fast-forwarded,
@@ -19,14 +20,28 @@ read it and comment on it without a push or a forge. The `diff` plugin
 
 **Changes** in the sidebar lists every change, filtered by state, project, and agent;
 its count is changes with open comments. A chat's menu has **Changes** for that
-agent's. A change shows its revisions, commits, files, and diff: unified when
-narrow, side by side when wide. Lockfiles, generated files, binaries, and very large
-files start collapsed.
+agent's. A change has three views:
+
+- **Branch vs base**: the whole branch against where it forked, its revisions, and how
+  far the base has moved on since.
+- **Commits**: the branch's commits, newest first, with author, size, and age; each
+  opens its own diff.
+- **Uncommitted**: staged, unstaged, and untracked changes in the agent's work tree,
+  read when you open it and when the agent's turn ends. Machines' work trees are not on
+  this computer, so it shows them not.
+
+Diffs are unified when narrow and side by side when wide. A view shows its first 300
+files, and the first files' diffs; the rest load when you open them. Lockfiles,
+generated files, binaries, and very large files start collapsed.
 
 Select a line or a range in the diff, or use a file's comment button, and write a
 note. Send them together: they reach the agent as numbered marks, as marks on photos
-and videos do, and show as threads on the lines. A thread on code that a later
-revision changed shows as outdated.
+and videos do, and show as threads on the lines, in any view. A thread follows its
+line's content: when later code moves it, the thread moves with it; when the line
+changed, the thread shows as outdated. A comment on uncommitted work stays there until
+the agent commits: it then moves onto the change's next revision, on the line with the
+same content, or shows as outdated when that line changed before it was committed.
+From then on it shows in Branch vs base and on the commit that added its line.
 
 ## In the chooser
 
