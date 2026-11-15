@@ -1,4 +1,4 @@
-// Agents: project files, projects and launch options, the overview, history, launches, and each agent's actions.
+// Agents: project files, projects and launch options, their colours, history, launches, and each agent's actions.
 
 import { KIT } from "../../kit/constants";
 import * as chat from "../../kit/chatState";
@@ -10,8 +10,7 @@ import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
 import { count, selectable } from "../../kit/teams";
-import { parseOverview } from "../../kit/overview";
-import { recolored } from "../../kit/colors";
+import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
@@ -98,47 +97,40 @@ export class AgentsSlice {
     return this.launchOptionsPending;
   }
 
-  /** Rereads the overview; asked again while a read is out, it reads once more after it, and both callers wait for that. */
-  refreshOverview(this: AppStore): Promise<void> {
-    if (this.overviewRead) {
-      this.overviewStale = true;
-      return this.overviewRead;
+  /** Rereads the projects' colours; asked again while a read is out, it reads once more after it, and both callers wait for that. */
+  refreshColors(this: AppStore): Promise<void> {
+    if (this.colorsRead) {
+      this.colorsStale = true;
+      return this.colorsRead;
     }
-    this.overviewRead = (async () => {
+    this.colorsRead = (async () => {
       do {
-        this.overviewStale = false;
-        this.overviewAt = Date.now();
-        const outcome = await this.call("agents", "overview");
-        if (outcome.kind === "done") {
-          const overview = parseOverview(outcome.value);
-          if (overview) {
-            this.overview = overview;
-            const live = [...overview.attention, ...overview.running, ...overview.ready];
-            this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
-          }
-        }
+        this.colorsStale = false;
+        this.colorsAt = Date.now();
+        const outcome = await this.call("agents", "project_colors");
+        if (outcome.kind === "done") this.projectColors = parseColors(outcome.value);
         this.changed();
-      } while (this.overviewStale);
-      this.overviewRead = undefined;
+      } while (this.colorsStale);
+      this.colorsRead = undefined;
     })();
-    return this.overviewRead;
+    return this.colorsRead;
   }
 
-  /** The lists' project colours are the overview's: they read it at most once a minute. */
+  /** The lists' project colours, read at most once a minute. */
   readColors(this: AppStore): void {
-    if (this.link.kind !== "online" || this.overviewRead || Date.now() - this.overviewAt < 60_000) return;
-    void this.refreshOverview();
+    if (this.link.kind !== "online" || this.colorsRead || Date.now() - this.colorsAt < 60_000) return;
+    void this.refreshColors();
   }
 
-  /** Gives a project, live or not, another of the 12 colors, shown at once, then rereads the overview. */
+  /** Gives a project, live or not, another of the 12 colors, shown at once, then rereads the colours. */
   async setProjectColor(this: AppStore, project: string, color: number, person?: string): Promise<boolean> {
-    if (this.overview) {
-      this.overview = { ...this.overview, colors: recolored(this.overview.colors ?? [], project, color, person) };
+    if (this.projectColors) {
+      this.projectColors = recolored(this.projectColors, project, color, person);
       this.changed();
     }
     const outcome = await this.call("agents", "canvas_color", { project, color, ...(person ? { person } : {}) }, 20);
     if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The color may have changed.` : outcome.message, true);
-    await this.refreshOverview();
+    await this.refreshColors();
     return outcome.kind === "done";
   }
 
@@ -539,7 +531,6 @@ export class AgentsSlice {
     } else if (firstError) this.showToast(`Deleted ${deleted} of ${targets.length}; ${firstError}`, true);
     else this.showToast(`Deleted ${targets.length} chats`);
     this.refreshHistory();
-    if (this.overview) this.refreshOverview();
   }
 }
 

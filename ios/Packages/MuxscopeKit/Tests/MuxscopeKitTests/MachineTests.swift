@@ -69,13 +69,8 @@ final class MachineTests: XCTestCase {
             "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false, "pid": 0, "pane": "", "session": "",
             "machine": ["name": "groceries", "state": "running"],
         ]
-        let overview: JSON = [
-            "as_of_ms": 0, "attention": [], "running": [agent], "ready": [], "ended": [],
-            "projects": [], "schedules": ["available": true, "worker_running": true, "paused": 0, "next": [], "problems": []],
-            "tasks": ["available": false, "timezone": "UTC", "pending": 0, "items": []],
-        ]
-        let parsed = try XCTUnwrap(Overview.parse(overview))
-        XCTAssertEqual(parsed.wire.running[0].machine?.name, "groceries")
+        let parsed = try agent.decode(WireOverviewAgent.self)
+        XCTAssertEqual(parsed.machine?.name, "groceries")
     }
 
     func testARefusedRequestSaysWhyAndIsNeverUncertain() {

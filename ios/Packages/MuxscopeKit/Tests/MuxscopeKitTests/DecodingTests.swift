@@ -33,7 +33,7 @@ final class DecodingTests: XCTestCase {
         same(WireWelcome.self, value)
         same(WireFeatures.self, value)
         same(WireHistoryEntry.self, value)
-        same(WireOverview.self, value)
+        same(WireProjectColors.self, value)
         same([WireMessage].self, value)
         same([String: JSON].self, value)
         same([JSON].self, value)

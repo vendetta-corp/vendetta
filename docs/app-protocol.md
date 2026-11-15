@@ -1085,30 +1085,12 @@ person's agent; show the `message` where Delete was chosen. Typing `/delete` in 
 still asks there; apps never send it. Auto-delete removes a conversation the same way,
 with the same `topic_deleted` event.
 
-`overview` (the core's `overview`) replies with what the overview holds (the web client
-reads it for project colours; the Overview itself is the dashboard plugin's
-[page](#plugin-ui)): `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
-`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?,peek?,todo?,schedule?}`,
-`kept`, `ephemeral`, and `deletes_ms` as on a chat, `peek` a live agent's newest prompts, replies, and in-between text, oldest first,
-as `{owner,response,text,ts_ms}` with `text` one plain paragraph, `todo` `{done,total}` a live
-agent's todo list in its chat's newest turn (since the owner's last message), `schedule` the id of
-the schedule that started a live agent; its team comes from its chat (`manager`, `managers`)
-(questions and approvals the longest waiting first, the rest the newest first,
-`ended` those that exited in the last day, whose `id` `resume` takes);
-`projects` `{name,attention,running,ready,person?,shared_by?}`, `person` and `shared_by`
-on another person's project shared with the owner; `schedules`
-`{available,worker_running,paused,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
-`problem` `failed`, `uncertain`, or `recovery`, and `file` on a project file's schedule;
-`project_files` `{folder,project,state,trusted,error?,pending}`, the files waiting for trust
-(`state` `untrusted`), `invalid`, `missing`, or with `pending` `{kind,id}` items awaiting
-approval, when there are any; and `tasks`
-`{available,timezone,pending,items}` of `{id,title,project?,due_ms?,all_day,deadline,overdue}`,
-the unfinished tasks overdue, due, or starting today; and `colors`
-`[{project,person?,color}]`, every project colour kept, each live project's among them (a
-project gets one the first time it is seen), so lists colour projects with no live agent:
-`color` 0 to 11, hue `45 + 30 × color` degrees at the client's lightness for its theme. `canvas_color
+`project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
+every project colour kept, each live project's among them (a live project gets one the first
+time it is asked for), so lists colour projects with no live agent: `color` 0 to 11, hue
+`45 + 30 × color` degrees at the client's lightness for its theme. `canvas_color
 {project,color,person?}` (`person` for another person's shared project) gives a project another
-of the 12 and replies `{}`. Clients reread the overview on `topic` events, after their own
+of the 12 and replies `{}`. Clients reread the colours on `topic` events, after their own
 colour change, and every minute.
 
 With `[plugins.ntfy] app_links = true`, an alert's tap target is

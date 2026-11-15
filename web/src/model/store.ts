@@ -19,7 +19,6 @@ import {
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
 import { type LaunchOptions } from "../kit/launch";
 import { toggleFold } from "../kit/teams";
-import { type Overview } from "../kit/overview";
 import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
 import { type TaskList } from "../kit/tasks";
 import { type CommandList } from "../kit/commands";
@@ -300,13 +299,14 @@ export class AppStore {
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
-  overview?: Overview;
+  /** Every project colour the server keeps, as `project_colors` last said. */
+  projectColors?: Wire.ProjectColor[];
   /** Every project's muxscope.toml, as the server last listed or pushed them. */
   projectFiles?: ProjectFile[];
   /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */
   fileBusy: ReadonlySet<string> = new Set();
-  overviewRead?: Promise<void>;
-  overviewStale = false;
+  colorsRead?: Promise<void>;
+  colorsStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
   awaitingHistory = new Set<string>();
   /** Conversations resumed here, by key: they read as starting until the server shows them live. */
@@ -489,8 +489,8 @@ export class AppStore {
   leaving = new Set<string>();
   /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
   ended: { by: string; at: number }[] = [];
-  /** When the overview was last read, which the lists' project colours come from. */
-  overviewAt = 0;
+  /** When the projects' colours were last read. */
+  colorsAt = 0;
 
   constructor() {
     webPush.onOpen((topic) => {
@@ -817,7 +817,7 @@ export class AppStore {
     this.tasks = undefined;
     this.schedules = undefined;
     this.history = undefined;
-    this.overview = undefined;
+    this.projectColors = undefined;
     this.uiSlots = [];
     this.uiPages = new Map();
     this.projectFiles = undefined;
@@ -890,7 +890,7 @@ export class AppStore {
       // Home lists every container project, those without agents too.
       void this.refreshContainers();
       if (this.state.admin && this.instances) void this.refreshInstances();
-      this.overviewAt = 0;
+      this.colorsAt = 0;
       this.readColors();
       this.reopenUiPages();
     }

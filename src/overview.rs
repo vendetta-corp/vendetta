@@ -127,7 +127,6 @@ pub(crate) fn build(
         "running": running,
         "ready": ready,
         "ended": ended,
-        "projects": projects(&live),
         "schedules": schedules.map_or_else(
             || json!({"available":false,"worker_running":false,"paused":0,"next":[],"problems":[]}),
             |snapshot| schedule_summary(snapshot, now),
@@ -176,9 +175,19 @@ pub(crate) fn agent(entry: &Value) -> Value {
     agent
 }
 
-/// Each project with live agents and how many need the owner, run, or are
-/// ready; those needing the owner first, then the busiest.
-fn projects(live: &[Value]) -> Vec<Value> {
+/// Each project with live agents, those needing the owner first, then the
+/// busiest: the order new projects take their colours in.
+pub(crate) fn live_projects(agents: &Value) -> Vec<String> {
+    let live: Vec<Value> = agents["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(agent)
+        .collect();
+    projects(&live)
+}
+
+fn projects(live: &[Value]) -> Vec<String> {
     let mut counts: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
     for agent in live {
         let slot = match agent["state"].as_str().unwrap_or_default() {
@@ -194,9 +203,7 @@ fn projects(live: &[Value]) -> Vec<Value> {
     projects.sort_by(|(a, x), (b, y)| y[0].cmp(&x[0]).then(y[1].cmp(&x[1])).then(a.cmp(b)));
     projects
         .into_iter()
-        .map(|(name, [attention, running, ready])| {
-            json!({"name":name,"attention":attention,"running":running,"ready":ready})
-        })
+        .map(|(name, _)| name.to_owned())
         .collect()
 }
 
@@ -337,14 +344,8 @@ mod tests {
         assert_eq!(overview["ended"][1]["title"], "Old task");
         assert_eq!(overview["ended"][0]["project"], "delta");
         assert_eq!(overview["ended"][0]["title"], "1: agent");
-        let projects: Vec<_> = overview["projects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|project| project["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(projects, ["alpha", "gamma", "beta"]);
-        assert_eq!(overview["projects"][2]["ready"], 2);
+        assert_eq!(live_projects(&agents), ["alpha", "gamma", "beta"]);
+        assert!(overview.get("projects").is_none());
         assert_eq!(overview["schedules"]["available"], false);
         assert_eq!(overview["tasks"]["available"], false);
     }

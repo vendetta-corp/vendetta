@@ -1299,48 +1299,6 @@ export interface OverviewAgent {
 	schedule?: string;
 }
 
-export interface OverviewProject {
-	name: string;
-	attention: number;
-	running: number;
-	ready: number;
-	/**
-	 * Another person's project shared with the owner: their name, apart
-	 * from a project of the owner's own of the same name.
-	 */
-	person?: string;
-	/** That person's display name. */
-	shared_by?: string;
-}
-
-/** Why a schedule needs attention. */
-export type ScheduleProblem = "failed" | "uncertain" | "recovery";
-
-export interface OverviewSchedule {
-	id: string;
-	provider: string;
-	project: string;
-	/** The prompt's first line. */
-	prompt: string;
-	/** A personal hub reminder. */
-	reminder: boolean;
-	/** From a project's `muxscope.toml`: read-only but for pause and run now. */
-	file?: boolean;
-	next_ms?: number;
-	problem?: ScheduleProblem;
-	at_ms?: number;
-}
-
-export interface OverviewSchedules {
-	available: boolean;
-	worker_running: boolean;
-	/** Paused schedules, which never appear among the next runs. */
-	paused: number;
-	/** The soonest first. */
-	next: OverviewSchedule[];
-	problems: OverviewSchedule[];
-}
-
 export interface OverviewTask {
 	id: string;
 	title: string;
@@ -1349,16 +1307,6 @@ export interface OverviewTask {
 	all_day: boolean;
 	deadline: boolean;
 	overdue: boolean;
-}
-
-export interface OverviewTasks {
-	/** Off or unreadable: no items, never a partial list. */
-	available: boolean;
-	timezone: string;
-	/** Captures still waiting for the Master. */
-	pending: number;
-	/** Overdue, due, or starting by the end of today; overdue first. */
-	items: OverviewTask[];
 }
 
 /** A project's own colour, as `canvas_color` set it or the server gave it. */
@@ -1371,29 +1319,11 @@ export interface ProjectColor {
 }
 
 /**
- * The dashboard: agents by what they need, conversations that ended in the
- * last day, the next scheduled runs, and today's personal tasks.
+ * Every project colour the server keeps, each live project's among them,
+ * so lists colour projects with no live agent: what `project_colors` answers.
  */
-export interface Overview {
-	as_of_ms: number;
-	/** A question or an approval, the longest waiting first. */
-	attention: OverviewAgent[];
-	/** The most recent first. */
-	running: OverviewAgent[];
-	/** Waiting for a prompt, the most recent first. */
-	ready: OverviewAgent[];
-	/** Exited in the last day, the newest first. */
-	ended: OverviewAgent[];
-	projects: OverviewProject[];
-	schedules: OverviewSchedules;
-	tasks: OverviewTasks;
-	/** Project files waiting for trust or invalid. */
-	project_files?: ProjectFile[];
-	/**
-	 * Every project colour the server keeps, each live project's among
-	 * them, so lists colour projects with no live agent.
-	 */
-	colors?: ProjectColor[];
+export interface ProjectColors {
+	colors: ProjectColor[];
 }
 
 /**

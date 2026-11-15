@@ -742,7 +742,7 @@ export function Sidebar() {
   const phone = usePhone();
   const simple = useApp((s) => s.simple);
   const voiceOn = useApp((s) => s.state.transcription);
-  // Projects' colours are the overview's: read it once online, and again when a listed project has none yet.
+  // Projects' colours: read once online, and again when a listed project has none yet.
   const colors = useBoardColors();
   const uncolored = useApp((s) => Object.values(s.state.groups).filter((g) => !colors.has(groupTitle(g))).length);
   useEffect(() => {

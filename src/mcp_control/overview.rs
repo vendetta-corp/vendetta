@@ -55,10 +55,6 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         .map(|(_, list)| list);
     control.peek(lists);
     scheduled_by(&mut overview, &agents);
-    overview["colors"] = json!(
-        crate::project_colors::colors(&live_projects(&overview, &master), now.timestamp_millis())
-            .unwrap_or_default()
-    );
     overview["project_files"] = json!(crate::project_file::overview());
     Ok(overview)
 }
@@ -90,36 +86,23 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
     }
 }
 
-/// Each live project, the Master's first, which take their colours in this
-/// order.
-fn live_projects(overview: &Value, master: &str) -> Vec<String> {
-    let mut projects: Vec<String> = Vec::new();
-    if !master.is_empty() {
-        projects.push(master.to_owned());
-    }
-    for project in overview["projects"].as_array().into_iter().flatten() {
-        let Some(name) = project["name"].as_str() else {
-            continue;
-        };
-        // A person's shared project has a colour of its own.
-        let name = match project["person"].as_str() {
-            Some(person) => crate::project_colors::shared_project(person, name),
-            None => name.to_owned(),
-        };
-        if !projects.contains(&name) {
-            projects.push(name);
-        }
-    }
-    projects
-}
-
-/// Every kept project colour, as `overview` has them, without its scans:
-/// what a client draws its own lists in.
+/// Every kept project colour, what a client draws its lists in. A live
+/// project without one takes one first, the Master's before the rest.
 fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     empty(&arguments)?;
+    let agents = control.one_scan(OVERVIEW_SCAN, |this| this.call("list_agents", json!({})))?;
+    let master = crate::config::load_current()
+        .map(|config| config.master.project)
+        .unwrap_or_default();
+    let mut live: Vec<String> = Vec::new();
+    for project in std::iter::once(master).chain(crate::overview::live_projects(&agents)) {
+        if !project.is_empty() && !live.contains(&project) {
+            live.push(project);
+        }
+    }
     Ok(json!({
-        "colors": crate::project_colors::colors(&[], chrono::Utc::now().timestamp_millis())?
+        "colors": crate::project_colors::colors(&live, chrono::Utc::now().timestamp_millis())?
     }))
 }
 

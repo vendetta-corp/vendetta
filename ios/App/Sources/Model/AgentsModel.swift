@@ -28,15 +28,11 @@ extension AppModel {
         }
     }
 
-    /// The server's overview; a failure keeps the last one shown. Cards move
-    /// to their new lanes as one change, and those answered here settle.
-    func refreshOverview() async {
-        switch await request("agents", "overview") {
+    /// The projects' colours; a failure keeps the last ones shown.
+    func refreshColors() async {
+        switch await request("agents", "project_colors") {
         case .done(let value):
-            if let parsed = Overview.parse(value) {
-                if parsed != overview { withAnimation(.dashboardMove) { overview = parsed } }
-                settleAnswers()
-            }
+            if let read = try? value.decode(WireProjectColors.self), read != colors { colors = read }
         case .failed, .uncertain:
             break
         }

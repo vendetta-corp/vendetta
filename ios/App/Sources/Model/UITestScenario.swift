@@ -855,8 +855,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
-            case "overview":
-                value = overview()
+            case "project_colors":
+                value = ["colors": overview()["colors"]]
             case "project_files":
                 value = ["files": .array(Self.projectFiles)]
             case "trust_project", "approve_project_item", "start_declared":

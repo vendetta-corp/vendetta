@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
 import { machineDown, parseMachine } from "./models";
-import { parseOverview } from "./overview";
 import { parseHistory, shownEntry } from "./support";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
@@ -23,26 +22,13 @@ describe("project machines", () => {
     expect(machineDown(undefined)).toBe(false);
   });
 
-  test("chats, history, and overview agents carry the machine; local agents have none", () => {
+  test("chats and history carry the machine; local agents have none", () => {
     expect(engineTopic(topic({ machine: { name: "groceries", state: "running" } })).machine).toEqual({ name: "groceries", state: "running" });
     expect("machine" in engineTopic(topic())).toBe(false);
 
     const [inside, local] = parseHistory({ entries: [entry({ machine: { name: "groceries", state: "stopped" }, state: "exited" }), entry({ id: "h2" })] });
     expect(inside.machine).toEqual({ name: "groceries", state: "stopped" });
     expect("machine" in local).toBe(false);
-
-    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "fixer", provider: "claude", project: "groceries", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
-    const overview = parseOverview({
-      attention: [],
-      running: [agent({ machine: { name: "groceries", state: "running" } }), agent({ conversation_key: "k2" })],
-      ready: [],
-      ended: [agent({ state: "exited", machine: { name: "groceries", state: "lost" } as unknown as Wire.AgentMachine })],
-      projects: [],
-      schedules: [],
-      tasks: { available: false, items: [] },
-    });
-    expect(overview?.running.map((a) => a.machine)).toEqual([{ name: "groceries", state: "running" }, undefined]);
-    expect(overview?.ended[0].machine).toEqual({ name: "groceries", state: "unreachable" });
 
   });
 

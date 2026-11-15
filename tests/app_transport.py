@@ -238,7 +238,7 @@ def delete_history(client, env, root, binary):
         assert refused['message'] == "The agent isn't working on a turn. Nothing was interrupted.", refused
         assert Path(f'/proc/{pid}').exists(), 'the refused interrupt touched the agent'
         print('PASS interrupt refuses an agent that is not running, through the worker')
-        overview_colors(agents, chat)
+        project_colors(agents, chat)
         lead = teams(agents, client, seen, env, root, hooks, entry, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
@@ -580,32 +580,30 @@ def timers(client, seen, env, root, binary, chat):
     print('PASS a timer rings in place when it ends')
 
 
-def overview_colors(agents, chat):
-    """The overview lists the chat's agent and its project's colour, which it
-    gives a project the first time it sees it; any project takes another,
-    live or not. The board's own requests are not the app's."""
-    def overview():
-        reply = agents('overview')
+def project_colors(agents, chat):
+    """The live chat's project has a colour, given it the first time it is
+    asked for; any project takes another, live or not. The old overview and
+    board requests are not the app's."""
+    def colors():
+        reply = agents('project_colors')
         assert reply['type'] == 'agents_result' and reply['ok'], reply
-        return reply['value']
-    first = overview()
-    lists = [first[key] for key in ('attention', 'running', 'ready')]
-    found = next(item for items in lists for item in items if item.get('topic') == chat)
-    assert 'pane' not in found and 'process_key' not in found, found
-    kept = {entry['project']: entry['color'] for entry in first['colors']}
-    assert kept.get(found['project']) in range(12), first['colors']
-    recolored = (kept[found['project']] + 5) % 12
-    for project, color in [(found['project'], recolored), ('no-live-agent', 4)]:
-        assert agents('canvas_color', {'project': project, 'color': color})['ok']
-    kept = {entry['project']: entry['color'] for entry in overview()['colors']}
-    assert kept[found['project']] == recolored and kept['no-live-agent'] == 4, kept
+        return {entry['project']: entry['color'] for entry in reply['value']['colors']}
+    history = agents('history')
+    assert history['ok'], history
+    project = next(entry['project'] for entry in history['value']['entries'] if entry.get('topic') == chat)
+    kept = colors()
+    assert kept.get(project) in range(12), kept
+    recolored = (kept[project] + 5) % 12
+    for name, color in [(project, recolored), ('no-live-agent', 4)]:
+        assert agents('canvas_color', {'project': name, 'color': color})['ok']
+    kept = colors()
+    assert kept[project] == recolored and kept['no-live-agent'] == 4, kept
     refused = agents('canvas_color', {'project': 'no-live-agent', 'color': 12})
     assert not refused['ok'], refused
-    for gone in ('canvas', 'canvas_move', 'canvas_tidy', 'screens'):
+    for gone in ('overview', 'canvas', 'canvas_move', 'canvas_tidy', 'screens'):
         reply = agents(gone)
         assert reply['type'] == 'error' and reply['message'] == 'Unsupported agent action', reply
-    print('PASS the overview lists the chat\'s agent with its project\'s colour, and any project '
-          'keeps the colour it is given')
+    print('PASS a live project has its colour, and any project keeps the colour it is given')
 
 
 def stop_agent(agents, client, seen, chat, pid):

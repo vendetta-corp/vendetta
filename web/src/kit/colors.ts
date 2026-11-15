@@ -6,6 +6,14 @@ import type * as Wire from "./wire";
 
 export type ProjectColor = Wire.ProjectColor;
 
+/** `project_colors`' answer: the colours this client can draw, 0 to 11. */
+export function parseColors(value: unknown): ProjectColor[] {
+  const colors = (value as { colors?: unknown } | null)?.colors;
+  return (Array.isArray(colors) ? (colors as Partial<ProjectColor>[]) : []).filter(
+    (c): c is ProjectColor => typeof c?.project === "string" && Number.isInteger(c.color) && c.color! >= 0 && c.color! < 12 && (c.person === undefined || typeof c.person === "string"),
+  );
+}
+
 // MARK: Contrast
 
 function rgb(hex: string): [number, number, number] {

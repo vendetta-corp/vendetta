@@ -1426,7 +1426,7 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        await model.refreshOverview()
+        await model.refreshColors()
         let mux = try XCTUnwrap(model.projectColor("muxscope"))
         let lead = try XCTUnwrap(model.listing.topics["t-lead"])
         let team = try XCTUnwrap(model.managerColor(lead))
@@ -1462,12 +1462,12 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        await model.refreshOverview()
+        await model.refreshColors()
         let shop = try XCTUnwrap(model.projectColor("shop"))
         let other: UInt32 = shop == 7 ? 8 : 7
         let changed = await model.setProjectColor("shop", color: other)
         XCTAssertTrue(changed)
-        XCTAssertEqual(model.overview?.wire.color("shop"), other, "the overview read again says so")
+        XCTAssertEqual(model.colors?.color("shop"), other, "the colours read again say so")
         // Any project, one with no live agent too, and only one of the 12.
         _ = await model.setProjectColor("gone", color: 3)
         XCTAssertEqual(MockSocket.projectColors["gone"], 3)

@@ -903,14 +903,6 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
                 }
             }
         }
-        for project in theirs["projects"].as_array().cloned().unwrap_or_default() {
-            if let Some(list) = board["projects"].as_array_mut() {
-                list.push(
-                    json!({"name": link.machine.name, "attention": project["attention"],
-                    "running": project["running"], "ready": project["ready"]}),
-                );
-            }
-        }
     }
     crate::remote::sort_overview(&mut board);
     Ok(board)

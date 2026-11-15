@@ -305,7 +305,8 @@ final class AppModel {
     var tasksLoading = false
     var history: [HistoryEntry] = []
     var historyError: String?
-    var overview: Overview?
+    /// Every project colour the server keeps, as `project_colors` last said.
+    var colors: WireProjectColors?
     /// Needs-you cards answered in place, by card key, until the page moves
     /// them on or the answer turns out not taken.
     var answered: [String: DashboardAnswer] = [:]
@@ -323,7 +324,7 @@ final class AppModel {
     var uiFilters: [String: UiFilter] = [:]
     /// A new agent asked for by a page or a plugin's reply.
     var newAgentAsk: NewAgentAsk?
-    /// When the home list last read the overview for its project colours.
+    /// When the home list last read its project colours.
     @ObservationIgnored var colorsRead: Date?
     /// Every project's muxscope.toml, as the server last listed or pushed them.
     var projectFiles = ProjectFiles()
@@ -688,7 +689,7 @@ final class AppModel {
         replace(ChatState())
         tasks = nil
         schedules = nil
-        overview = nil
+        colors = nil
         answered = [:]
         answerErrors = [:]
         uiSlots = []

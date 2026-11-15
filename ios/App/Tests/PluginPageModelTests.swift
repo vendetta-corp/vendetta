@@ -26,7 +26,7 @@ extension AppModelTests {
         _ = await wait { model.isOnline && model.synced }
         model.openUiPage("dashboard", "overview")
         _ = await wait { model.uiPages[Self.overviewKey]?.data != nil }
-        await model.refreshOverview()
+        await model.refreshColors()
         XCTAssertNotNil(model.uiPages[Self.overviewKey]?.data)
         return model
     }
@@ -48,7 +48,7 @@ extension AppModelTests {
         let nav = model.uiSlot("nav")
         XCTAssertEqual(nav.map(\.label), ["Overview"])
         XCTAssertEqual(nav.first?.on, .page("overview"))
-        XCTAssertEqual(nav.first?.badge, model.overview?.wire.attention.count, "the agents needing the owner")
+        XCTAssertEqual(nav.first?.badge, MockSocket.uiOwner?.overview()["attention"].array?.count, "the agents needing the owner")
         XCTAssertGreaterThan(nav.first?.badge ?? 0, 0)
         XCTAssertEqual(model.uiHome?.name, "overview")
         model.simple = true

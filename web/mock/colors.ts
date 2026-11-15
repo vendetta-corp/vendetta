@@ -19,7 +19,7 @@ export function clearColors() {
   sharedColors = {};
 }
 
-/** Every kept colour, after giving each project seen its first: as the overview's `colors`. */
+/** Every kept colour, after giving each project seen its first: as `project_colors` answers. */
 export function colorList(projects: string[]): { project: string; person?: string; color: number }[] {
   for (const p of projects) {
     if (!p || colors[p] !== undefined) continue;

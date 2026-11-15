@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MANAGER_COLORS, PROJECT_COLORS, PROJECT_COLOR_NAMES, PROJECT_CONTRAST, PROJECT_TONES, colorsByProject, contrast, fnv1a32, hslHex, managerColor, managerIndex, projectColor, projectHue, recolored } from "./colors";
-import { parseOverview } from "./overview";
+import { MANAGER_COLORS, PROJECT_COLORS, PROJECT_COLOR_NAMES, PROJECT_CONTRAST, PROJECT_TONES, colorsByProject, contrast, fnv1a32, hslHex, managerColor, managerIndex, projectColor, parseColors, projectHue, recolored } from "./colors";
 
 // COLOR-DECISIONS.md's test vectors, which iOS checks too.
 describe("a manager's colour", () => {
@@ -30,20 +29,19 @@ describe("a manager's colour", () => {
 });
 
 describe("what the lists colour from", () => {
-  const overview = (colors: unknown) =>
-    parseOverview({ as_of_ms: 1, attention: [], running: [], ready: [], ended: [], projects: [], schedules: { available: false, worker_running: false, paused: 0, next: [], problems: [] }, tasks: { available: false, timezone: "", pending: 0, items: [] }, colors })!;
+  const read = (colors: unknown) => parseColors({ colors });
   test("every kept colour, a project with no live agent's too; a shared one's only with its share", () => {
-    const kept = overview([{ project: "atlas", color: 7 }, { project: "ended", color: 2 }, { project: "theirs", person: "ana", color: 9 }, { project: "bad", color: 12 }, { project: "half", color: 1.5 }, { color: 3 }]).colors;
+    const kept = read([{ project: "atlas", color: 7 }, { project: "ended", color: 2 }, { project: "theirs", person: "ana", color: 9 }, { project: "bad", color: 12 }, { project: "half", color: 1.5 }, { color: 3 }]);
     expect(colorsByProject(kept)).toEqual(new Map([["atlas", 7], ["ended", 2]]));
     expect(colorsByProject(undefined).size).toBe(0);
-    expect(colorsByProject(overview(undefined).colors).size).toBe(0);
+    expect(colorsByProject(read(undefined)).size).toBe(0);
     // With the shares that name its person, a shared project's colour is under the name the lists give it.
     const received = [{ id: "r1", project: "theirs", group: "g9", by: "Ana", person: "ana", state: "linked" as const }];
     expect(colorsByProject(kept, received).get("theirs · Ana")).toBe(9);
-    expect(colorsByProject(recolored(kept!, "theirs", 3, "ana"), received).get("theirs · Ana")).toBe(3);
+    expect(colorsByProject(recolored(kept, "theirs", 3, "ana"), received).get("theirs · Ana")).toBe(3);
   });
   test("a recolour shows at once, and the manager moves off it", () => {
-    const colors = overview([{ project: "atlas", color: 7 }]).colors!;
+    const colors = read([{ project: "atlas", color: 7 }]);
     const red = recolored(colors, "atlas", 4);
     expect(colorsByProject(red).get("atlas")).toBe(4);
     expect(colorsByProject(recolored(red, "ended", 11)).get("ended")).toBe(11);

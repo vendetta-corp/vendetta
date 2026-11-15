@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
 import { originLabel, parseRefusal } from "./models";
-import { parseOverview } from "./overview";
 import {
   allows,
   jobTitle,
@@ -312,25 +311,6 @@ describe("a share that ends", () => {
     expect(repeatsEnded("Up to date", [{ by: "Ana" }])).toBe(false);
   });
 });
-
-describe("overview agents", () => {
-  test("carry their share as chats do", () => {
-    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "Meal plan", provider: "claude", project: "recipes", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
-    const overview = parseOverview({
-      attention: [],
-      running: [agent({ shared: { by: "Ana", state: "linked" } as unknown as Wire.SharedFrom }), agent({ conversation_key: "k2" })],
-      ready: [],
-      ended: [agent({ state: "exited", shared: { state: "linked" } as unknown as Wire.SharedFrom })],
-      projects: [],
-      schedules: [],
-      tasks: { available: false, items: [] },
-    });
-    expect(overview?.running.map((a) => a.shared?.by)).toEqual(["Ana", undefined]);
-    expect("shared" in overview!.running[1]).toBe(false);
-    expect(overview?.ended[0].shared).toBeUndefined();
-  });
-});
-
 describe("plainJobFailure", () => {
   test("says what a failed create means, plainly", () => {
     expect(plainJobFailure("project_create", "== qa-badclone: clone ==\nfatal: repository 'http://muxscope-git/x.git/' not found")).toBe("That repository wasn't found, or you can't reach it.");

@@ -10,25 +10,14 @@ final class OverviewTests: XCTestCase {
         ]
     }
 
-    func overview(attention: [JSON], running: [JSON]) -> JSON {
-        [
-            "as_of_ms": 0, "attention": .array(attention), "running": .array(running), "ready": [], "ended": [],
-            "projects": [], "schedules": ["available": true, "worker_running": true, "paused": 0, "next": [], "problems": []],
-            "tasks": ["available": false, "timezone": "UTC", "pending": 0, "items": []],
-        ]
-    }
-
-    func testParsesTheServersOverview() throws {
-        XCTAssertNil(Overview.parse(["attention": []]))
-        let full = try XCTUnwrap(Overview.parse(overview(attention: [agent("question"), agent("approval")], running: [])))
-        XCTAssertEqual(full.wire.attention[1].state, .approval)
-        XCTAssertNil(full.wire.attention[0].peek)
-        let working: JSON = [
-            "id": "w", "title": "W", "provider": "codex", "project": "p", "state": "running", "detail": "",
-            "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false, "peek": [["owner": true, "response": false, "text": "Fix it", "ts_ms": 1]],
-        ]
-        let peeked = try XCTUnwrap(Overview.parse(overview(attention: [], running: [working])))
-        XCTAssertEqual(peeked.wire.running[0].peek, [WireOverviewMessage(owner: true, response: false, text: "Fix it", ts_ms: 1)])
+    func testReadsAnAgentCardsAgent() throws {
+        let asking = try agent("approval").decode(WireOverviewAgent.self)
+        XCTAssertEqual(asking.state, .approval)
+        XCTAssertNil(asking.peek)
+        guard case .object(var working) = agent("running") else { return XCTFail("an object") }
+        working["peek"] = [["owner": true, "response": false, "text": "Fix it", "ts_ms": 1]]
+        XCTAssertEqual(
+            try JSON.object(working).decode(WireOverviewAgent.self).peek, [WireOverviewMessage(owner: true, response: false, text: "Fix it", ts_ms: 1)])
     }
 
     func testReadsTimesBrieflyInTheGivenZone() throws {
