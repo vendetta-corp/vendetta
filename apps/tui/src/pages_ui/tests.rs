@@ -411,3 +411,145 @@ fn the_menu_offers_interrupt_only_while_it_runs_and_ended_ones_restore() {
             .any(|(action, _, on)| *action == Action::Prompt && !*on)
     );
 }
+
+#[test]
+fn marks_on_a_diff_are_picked_written_and_sent_to_its_agent_as_the_apps_send_them() {
+    let page = crate::plugin_page::tests::change();
+    let mut agents = agents();
+    agents["agents"][1]["conversation_key"] = json!("c:one");
+    agents["agents"][1]["title"] = json!("Login fixer");
+    agents["page"] = serde_json::to_value(&page).unwrap();
+    let (sender, results) = mpsc::sync_channel(8);
+    let (refresh, _requests) = mpsc::sync_channel(8);
+    let log: Log = Arc::default();
+    let mut screen = Screen::with(results, refresh, Worker::Log(log.clone(), agents), false);
+    screen.show("diff", "change-1");
+    let shown = Shown {
+        plugin: "diff".into(),
+        page: "change-1".into(),
+    };
+    sender
+        .send(Read {
+            page: Some((shown, Ok(Some(page)))),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    draw(&screen, 120, 50);
+    // m on a line starts a pick, Down takes the next line, m writes the note.
+    let view = screen.view.as_mut().unwrap();
+    view.focus = Some("h:0:0".into());
+    view.cursor = Some(1);
+    press(&mut screen, KeyCode::Char('m'));
+    assert!(screen.view.as_ref().unwrap().marking.is_some());
+    press(&mut screen, KeyCode::Down);
+    press(&mut screen, KeyCode::Char('m'));
+    let composer = screen.composer.as_ref().expect("the note opens");
+    assert_eq!(composer.place, "src/auth.rs · old 41 to new 41");
+    for character in "Read it from the config".chars() {
+        press(&mut screen, KeyCode::Char(character));
+    }
+    press(&mut screen, KeyCode::Enter);
+    assert!(screen.composer.is_none());
+    let drafts = &screen.view.as_ref().unwrap().drafts;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!((drafts[0].line, drafts[0].end_line), (Some(1), Some(2)));
+    let shown = draw(&screen, 120, 50);
+    assert!(
+        shown.contains("1 mark") && shown.contains("M send"),
+        "{shown}"
+    );
+    // M opens the marks; typing writes the message, Enter sends them.
+    press(&mut screen, KeyCode::Char('M'));
+    assert!(screen.sending.is_some());
+    assert!(draw(&screen, 120, 50).contains("Send 1 mark"));
+    for character in "Two things".chars() {
+        press(&mut screen, KeyCode::Char(character));
+    }
+    press(&mut screen, KeyCode::Enter);
+    let sent = wait(&log, "send_message");
+    assert_eq!(sent["id"], "a2");
+    let text = sent["text"].as_str().unwrap();
+    assert!(
+        text.starts_with(
+            "Two things\n\nMuxscope page marks: the owner marked 1 place on pages. Act on each numbered note.\n\n\
+             Mark 1 on \"change 1 r2 · src/auth.rs\", old 41 to new 41\n\
+             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  -     let n = 2;\n  + ?let n = 3;"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("- Note: \"Read it from the config\""),
+        "{text}"
+    );
+    for _ in 0..200 {
+        screen.poll();
+        if screen.sending.is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(screen.view.as_ref().unwrap().drafts.is_empty());
+    assert_eq!(
+        screen.status.as_ref().map(|(text, _)| text.as_str()),
+        Some("Sent 1 mark to Login fixer.")
+    );
+    // An edited draft emptied goes; Esc leaves a pick.
+    press(&mut screen, KeyCode::Char('m'));
+    press(&mut screen, KeyCode::Esc);
+    assert!(screen.view.as_ref().unwrap().marking.is_none());
+}
+
+#[test]
+fn a_page_opened_from_another_goes_back_to_it_as_it_was_left_on_esc() {
+    let (mut screen, sender, _log) = screen();
+    draw(&screen, 140, 30);
+    screen.settle();
+    let before = screen.focus();
+    assert!(matches!(
+        screen.follow("dashboard", On::Page("detail".into()), "", None),
+        Outcome::Stay
+    ));
+    assert_eq!(screen.shown.as_ref().unwrap().page, "detail");
+    sender
+        .send(Read {
+            page: Some((
+                Shown {
+                    plugin: "dashboard".into(),
+                    page: "detail".into(),
+                },
+                Ok(Some(crate::plugin_page::tests::change())),
+            )),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    assert!(draw(&screen, 140, 30).contains("Retry logins"));
+    assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Stay));
+    assert_eq!(screen.shown.as_ref().unwrap().page, "overview");
+    assert_eq!(screen.focus(), before, "the overview is as it was left");
+    assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Close));
+}
+
+#[test]
+fn a_chat_route_opens_the_agent_bound_to_that_chat() {
+    let mut agents = agents();
+    agents["agents"][1]["conversation_key"] = json!("c:one");
+    agents["agents"][1]["pane"] = json!("%one");
+    agents["agents"][1]["provider"] = json!("claude");
+    agents["services"] = json!({"services": [{"name": "messaging", "plugin": "messaging",
+        "methods": [{"name": "bound_topics", "callers": ["owner"]}]}]});
+    agents["bound"] = json!({"p:one": {"topics": [
+        {"platform": "app", "destination": {"channel": "app", "thread": "55"}}]}});
+    let worker = Worker::Log(Arc::default(), agents);
+    assert_eq!(
+        chat_agent(&worker, "55"),
+        Ok(Entry::Agent {
+            pid: 100,
+            provider: "claude".into(),
+            pane: "%one".into(),
+            exited: false
+        })
+    );
+    assert!(chat_agent(&worker, "56").is_err());
+}
