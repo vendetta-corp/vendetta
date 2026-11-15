@@ -214,6 +214,10 @@ and shown in place on its own.
 
 ## Phases
 
+Views (owner, 2026-11-15): Branch vs base, Commits and each commit, and Uncommitted,
+whose comments move onto the revision holding their line. `tests/diff_bench.py`
+measures the plugin on this repo and a synthetic large one.
+
 Built (web first): the worker and kit generics, the plugin, page marks in messaging,
 the web renderer, PR links, the turn-end check, the skill and manager text, and
 `muxscope diff`. Left: machine agents' commands over their link; iOS.

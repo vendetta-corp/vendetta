@@ -108,8 +108,10 @@ URL. Muxscope attaches it to the chat:
   send the new version in your final reply.
 - Page marks: the owner can mark lines and files of a change (see Changes). Their
   text comes first, then a block starting `Muxscope page marks:` with each
-  numbered mark: what it is on (the change, its revision, and the file), the lines'
-  side and number, the page and node it was on, the marked lines, and the note.
+  numbered mark: what it is on (the change, a commit, or `uncommitted` work, and the
+  file), the lines' side and number, the page and node it was on, the marked lines,
+  and the note. A mark on uncommitted work is about your work tree as it was: commit
+  the fix, and the comment follows its line onto your change.
   Act on each note with new commits on the same change, then run `muxscope diff
   addressed` for the ones you dealt with, and reply with the change's link.
 - A message from a page starts with `Sent from the Muxscope page "TITLE"
