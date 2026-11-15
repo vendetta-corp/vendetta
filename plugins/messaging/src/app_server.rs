@@ -38,10 +38,7 @@ const PING: Duration = Duration::from_secs(20);
 #[cfg(test)]
 const PING: Duration = Duration::from_millis(500);
 /// How long a peer may send nothing at all, not even a pong to the ping above.
-#[cfg(not(test))]
-const IDLE: Duration = Duration::from_secs(70);
-#[cfg(test)]
-const IDLE: Duration = Duration::from_secs(3);
+pub(crate) const IDLE: Duration = Duration::from_secs(70);
 #[cfg(not(test))]
 const REVALIDATE: Duration = Duration::from_secs(5);
 #[cfg(test)]
@@ -80,10 +77,13 @@ pub(crate) struct Options {
     pub master_project: String,
     /// `[master] kept`, the project kept for a Master that is off.
     pub kept_project: String,
+    /// How long a connection may send nothing, not even a pong: `IDLE`.
+    pub idle: Duration,
 }
 
 struct Shared {
     hub: Arc<Hub>,
+    idle: Duration,
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
@@ -217,6 +217,7 @@ pub(crate) fn start(
     );
     let shared = Arc::new(Shared {
         hub,
+        idle: options.idle,
         narrator: Mutex::new(narrator),
         rewrite: options.rewrite.clone(),
         directory: options.directory.clone(),
@@ -915,7 +916,7 @@ fn ending(result: &Result<()>) -> &'static str {
         return "closed";
     };
     if error.to_string() == "Idle app connection" {
-        return "no frame from the app for 70s";
+        return "no frame from the app, not even a pong, for the idle limit";
     }
     match error.downcast_ref::<tungstenite::Error>() {
         Some(tungstenite::Error::Io(io))
@@ -1024,7 +1025,7 @@ fn session(
                 return Err(error);
             }
         }
-        if last_frame.elapsed() > IDLE {
+        if last_frame.elapsed() > shared.idle {
             bail!("Idle app connection");
         }
         if last_ping.elapsed() > PING {

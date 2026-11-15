@@ -29,6 +29,11 @@ fn fixture() -> Fixture {
 
 /// `control` names a socket under the fixture directory.
 fn fixture_with(control: Option<&str>) -> Fixture {
+    fixture_idle(control, IDLE)
+}
+
+/// A connection closes after `idle` with nothing from its device.
+fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
@@ -56,6 +61,7 @@ fn fixture_with(control: Option<&str>) -> Fixture {
         rewrite: None,
         master_project: "master".into(),
         kept_project: String::new(),
+        idle,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
@@ -223,7 +229,8 @@ fn the_web_client_is_served_beside_the_endpoint() {
 
 #[test]
 fn a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes() {
-    let fixture = fixture();
+    let idle = Duration::from_secs(2);
+    let fixture = fixture_idle(None, idle);
     // Past the idle limit with nothing to say, but reading, so each ping gets its pong.
     let (mut quiet, _, _) = pair(&fixture);
     if let MaybeTlsStream::Plain(stream) = quiet.ws.get_ref() {
@@ -231,7 +238,7 @@ fn a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes() {
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
     }
-    let until = Instant::now() + IDLE + Duration::from_secs(1);
+    let until = Instant::now() + idle + Duration::from_secs(1);
     while Instant::now() < until {
         match quiet.ws.read() {
             Ok(Message::Close(_)) => panic!("a device answering pings was closed as idle"),
@@ -249,7 +256,7 @@ fn a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes() {
 
     // One that neither reads nor writes answers no ping: it goes once idle.
     let (mut silent, _, _) = pair(&fixture);
-    std::thread::sleep(IDLE + Duration::from_secs(1));
+    std::thread::sleep(idle + Duration::from_secs(1));
     let mut closed = false;
     for _ in 0..50 {
         match silent.ws.read() {
@@ -2212,7 +2219,7 @@ fn a_session_s_end_is_logged_as_a_fixed_phrase() {
     assert_eq!(ending(&Ok(())), "closed");
     assert_eq!(
         ending(&Err(anyhow::anyhow!("Idle app connection"))),
-        "no frame from the app for 70s"
+        "no frame from the app, not even a pong, for the idle limit"
     );
     assert_eq!(ending(&io(ErrorKind::WouldBlock)), "a write timed out");
     assert_eq!(
