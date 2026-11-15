@@ -291,8 +291,10 @@ for path in {paths!r}:
         owner.call('add_person_note', {'conversation_key': mine['conversation_key'],
                                        'text': 'Done @Ana', 'mentions': ['ana']})
 
+        heard = []
+
         def note_event():
-            frames = []
+            frames = heard
             while b'\n' in events.buffer or select.select([events.socket], [], [], .2)[0]:
                 if b'\n' not in events.buffer:
                     chunk = events.socket.recv(1 << 20)
@@ -304,7 +306,11 @@ for path in {paths!r}:
                 frames.append(json.loads(line))
             return any(f.get('type') == 'event' and f['event'].get('kind') == 'person_notes'
                        and f['event'].get('conversation_key') == shared_key for f in frames)
-        wait(note_event, 'georgi\'s note reaching ana\'s worker as an event', timeout=30)
+        try:
+            wait(note_event, 'georgi\'s note reaching ana\'s worker as an event', timeout=30)
+        except AssertionError:
+            print('ana heard', [f.get('event') for f in heard][-20:], 'want', shared_key)
+            raise
         listed = ana_app.call('person_notes', {'conversation_key': shared_key})['notes']
         assert [(n['from']['name'], n['text']) for n in listed] == [
             ('ana', 'Check the dough first @Georgi'), (ADMIN, 'Done @Ana')], listed

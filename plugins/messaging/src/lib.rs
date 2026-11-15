@@ -1237,7 +1237,7 @@ impl Runtime {
                             // Subscribe before the first full read so no change is missed.
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
                                 Topic::History, Topic::Deletions, Topic::Alerts, Topic::Live, Topic::Prompts,
-                                Topic::Shares, Topic::Notes])?;
+                                Topic::Shares, Topic::Notes, Topic::People])?;
                             let backend = Backend::Client(client.clone());
                             let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?
                                 .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);
