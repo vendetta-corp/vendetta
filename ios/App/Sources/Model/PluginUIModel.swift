@@ -251,9 +251,15 @@ extension AppModel {
     func pageMarks(_ plugin: String, _ page: String) -> PageMarkDrafts {
         let key = Self.uiKey(plugin, page)
         if let held = uiMarks[key] { return held }
-        let stored = UserDefaults.standard.data(forKey: PageMarks.key(plugin: plugin, page: page))
+        let stored = UserDefaults.standard.object(forKey: PageMarks.key(plugin: plugin, page: page)) as? Data
         let text = UserDefaults.standard.string(forKey: PageMarks.key(plugin: plugin, page: page) + ":text") ?? ""
         return PageMarkDrafts(marks: PageMarks.kept(stored), text: text)
+    }
+
+    /// Reads a page's kept drafts once, as its screen opens, so drawing its lines reads them from memory.
+    func loadPageMarks(_ plugin: String, _ page: String) {
+        let key = Self.uiKey(plugin, page)
+        if uiMarks[key] == nil { uiMarks[key] = pageMarks(plugin, page) }
     }
 
     func setPageMarks(_ plugin: String, _ page: String, _ drafts: PageMarkDrafts) {
@@ -270,15 +276,25 @@ extension AppModel {
         }
     }
 
-    /// Sends a page's drafts to its chat and opens the chat; they clear only
-    /// once Muxscope takes them, and stay to send again when it refuses.
+    /// Sends a page's drafts to its chat and opens the chat once Muxscope has
+    /// answered; they clear only once it takes them, and stay to send again when it refuses.
     func sendPageMarks(_ plugin: String, _ pageID: String, _ page: UiPage) {
+        let key = Self.uiKey(plugin, pageID)
         let drafts = pageMarks(plugin, pageID)
-        guard let topic = PageMarks.chat(page), PageMarks.problem(drafts.marks) == nil else { return }
+        // One send at a time from a page: a second tap while it goes does nothing.
+        guard !uiMarksSending.contains(key), let topic = PageMarks.chat(page), PageMarks.problem(drafts.marks) == nil else { return }
         let wire = PageMarks.wire(plugin: plugin, page: pageID, drafts.marks)
-        let shown = PageMarks.shown(page, wire)
+        let client = postPageMarks(wire, shown: PageMarks.shown(page, wire), text: drafts.text, topic: topic)
+        uiMarksSending.insert(key)
         Task {
-            let outcome = await send(pageMarks: wire, shown: shown, text: drafts.text, topic: topic)
+            let outcome = await outcome(of: client)
+            uiMarksSending.remove(key)
+            // Refused, the page stays with its drafts to send again; otherwise the chat opens.
+            if case .failed(let message) = outcome {
+                toast = Toast(text: message, isError: true)
+                return
+            }
+            push(.topic(topic))
             guard case .accepted = outcome else { return }
             // What went goes; anything drafted meanwhile stays.
             var now = pageMarks(plugin, pageID)
@@ -287,6 +303,5 @@ extension AppModel {
             if now.text == drafts.text { now.text = "" }
             setPageMarks(plugin, pageID, now)
         }
-        push(.topic(topic))
     }
 }

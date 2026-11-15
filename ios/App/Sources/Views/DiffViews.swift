@@ -219,27 +219,18 @@ final class DiffDocument {
     }
 }
 
-/// Whether a page draws as a document of code changes.
-enum UiDocumentKind {
-    static let kinds: Set<String> = ["segmented", "file_tree", "diff_file", "diff_hunk", "thread"]
-
-    static func applies(_ page: UiPage) -> Bool {
-        page.nodes.values.contains { kinds.contains($0["kind"].string ?? "") }
-    }
-}
-
 /// One thing the document draws in its lazy stack.
 private enum DocBlock: Identifiable, Hashable {
     case node(String)
     case title(String, String)
     case file(String)
-    case trailing
+    case lead(String)
 
     var id: String {
         switch self {
         case .node(let key), .file(let key): return key
         case .title(let key, _): return "title:\(key)"
-        case .trailing: return "trailing"
+        case .lead(let key): return "lead:\(key)"
         }
     }
 }
@@ -301,8 +292,8 @@ struct UiDocumentView: View {
                         case .title(_, let text):
                             Text(text).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
                                 .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 8)
-                        case .trailing:
-                            HeaderButtons(scope: scope)
+                        case .lead(let key):
+                            PhoneHeader(data: scope.page, header: scope.node(key), plugin: scope.plugin, page: scope.pageID)
                         case .node(let key):
                             DocNode(key: key, scope: scope, doc: doc) { file in
                                 doc.toggled[file] = true
@@ -327,7 +318,10 @@ struct UiDocumentView: View {
             for key in doc.loads.keys where !doc.waiting(key) { doc.loads[key] = nil }
             doc.dropGone(model: model)
         }
-        .onAppear { doc.dropGone(model: model) }
+        .onAppear {
+            model.loadPageMarks(scope.plugin, scope.pageID)
+            doc.dropGone(model: model)
+        }
     }
 
     /// What the document draws, in order: the root's children, with column
@@ -340,8 +334,8 @@ struct UiDocumentView: View {
             let node = scope.node(key)
             switch node["kind"].string {
             case "header", "usage":
-                // The header sits in the navigation bar; its buttons, on a phone, here.
-                if node["kind"] == "header", !wide, !scope.shown(node, "trailing").isEmpty { out.append(.trailing) }
+                // The header sits in the navigation bar; a phone's has no room for its subtitle and buttons: they lead the page.
+                if node["kind"] == "header", !wide { out.append(.lead(key)) }
             case "diff_file":
                 out.append(.file(key))
             case "stack" where node["axis"] != "row" && node["style"] != "strip":
@@ -355,29 +349,6 @@ struct UiDocumentView: View {
         }
         walk(scope.page.root)
         return out
-    }
-}
-
-/// The header's buttons on a phone, where the navigation bar has no room for them.
-private struct HeaderButtons: View {
-    var scope: UiScope
-
-    var body: some View {
-        if let header = scope.page.first("header") {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(scope.shown(header.node, "trailing"), id: \.self) { key in
-                        let node = scope.node(key)
-                        if node["kind"] == "button" {
-                            UiButton(node: node, key: key, plugin: scope.plugin, page: scope.pageID) { scope.setFilter(scope.filter.adding($0)) }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .scrollIndicators(.hidden)
-            .padding(.top, 10)
-        }
     }
 }
 
@@ -867,6 +838,7 @@ private struct Gutter: View {
         }
         .font(numberFont)
         .foregroundStyle(state.selected ? Quiet.ink : Quiet.faint)
+        .padding(.top, 2)
         .padding(.trailing, 6)
         .overlay(alignment: .leading) {
             if let pin = state.pin { NumberBadge(number: pin).scaleEffect(0.8).offset(x: -2) }
@@ -875,7 +847,7 @@ private struct Gutter: View {
             Button {
                 doc.pick(hunk, line.index, model: model)
             } label: {
-                digits.frame(maxHeight: .infinity).contentShape(Rectangle())
+                digits.frame(maxHeight: .infinity, alignment: .top).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Mark \(mark.label(line.index))\(state.pin.map { ", mark \($0)" } ?? "")")
@@ -1042,13 +1014,16 @@ private struct NoteComposer: View {
             let number = place.id.flatMap { id in drafts.firstIndex { $0.id == id } }.map { $0 + 1 } ?? drafts.count + 1
             let ok = !doc.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             HStack(alignment: .top, spacing: 10) {
-                NumberBadge(number: number, selected: true)
+                NumberBadge(number: number)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(mark.place(line: place.line, endLine: place.endLine) ?? "The whole file")
                         .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                     TextField("Note for the agent", text: $doc.note, axis: .vertical)
                         .lineLimit(1...6)
-                        .textFieldStyle(.roundedBorder)
+                        .font(Quiet.Fonts.rowSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
                         .focused($focused)
                         .accessibilityIdentifier("page-note-field")
                     HStack(spacing: 12) {
@@ -1122,7 +1097,7 @@ private struct MarksTray: View {
                                 doc.edit(draft.id, model: model)
                             } label: {
                                 HStack(alignment: .top, spacing: 10) {
-                                    NumberBadge(number: number + 1, selected: doc.editing?.id == draft.id)
+                                    NumberBadge(number: number + 1)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(doc.place(draft)).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1)
                                             .truncationMode(.head)

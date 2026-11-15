@@ -125,7 +125,6 @@ extension MockSocket {
             shown.append(.object(entry))
         }
         Self.pageMarkSends.append(frame)
-        FileHandle.standardError.write(Data("MOCK page_marks: \(frame["page_marks"].serialized())\n".utf8))
         let id = next()
         push(["type": "sent", "client_id": client, "id": .string(id)])
         let message: [String: JSON] = [

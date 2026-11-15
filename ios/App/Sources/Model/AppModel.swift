@@ -326,6 +326,8 @@ final class AppModel {
     /// The owner's marks drafted on each page and the words to send them with,
     /// by `plugin/page`, kept on this device until Muxscope takes them.
     var uiMarks: [String: PageMarkDrafts] = [:]
+    /// Pages whose marks are on their way, by `plugin/page`.
+    @ObservationIgnored var uiMarksSending: Set<String> = []
     /// A new agent asked for by a page or a plugin's reply.
     var newAgentAsk: NewAgentAsk?
     /// When the home list last read its project colours.
@@ -482,6 +484,9 @@ final class AppModel {
     @ObservationIgnored private var busyRefused: Set<String> = []
     /// Messages sent from pages, by client ID, waiting to hear whether Muxscope took them.
     @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
+    /// Sends whose outcome someone will ask for, and outcomes that came before they did.
+    @ObservationIgnored private var awaitedSends: Set<String> = []
+    @ObservationIgnored private var sendOutcomes: [String: SendOutcome] = [:]
     /// Narrations being read, by request: where each piece's audio goes.
     @ObservationIgnored private var narrations: [String: @MainActor (Data, TimeInterval?) -> Void] = [:]
 
@@ -1060,31 +1065,42 @@ final class AppModel {
         }
     }
 
-    /// Sends the owner's marks on a plugin page to its chat, with their words,
-    /// and waits until Muxscope takes or refuses them.
-    func send(pageMarks: [WirePageMark], shown: [WirePageMarkShown], text: String, topic: String) async -> SendOutcome {
+    /// Sends the owner's marks on a plugin page to its chat, with their words;
+    /// `outcome(of:)` with the client ID it returns hears whether Muxscope took them.
+    func postPageMarks(_ pageMarks: [WirePageMark], shown: [WirePageMarkShown], text: String, topic: String) -> String {
         let clientId = UUID().uuidString
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return await withCheckedContinuation { continuation in
-            sendWaiters[clientId] = continuation
-            change { $0.addOutgoing(clientId: clientId, topic: topic, text: words, pageMarks: shown) }
-            var frame: [String: JSON] = [
-                "type": "send", "client_id": .string(clientId), "topic": .string(topic), "page_marks": PageMarks.json(pageMarks),
-            ]
-            if !words.isEmpty { frame["text"] = .string(words) }
-            Haptics.send()
-            holdAwake(clientId)
-            sendOwned(.object(frame), clientId: clientId)
-            scheduleSave()
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: Self.sendTimeout)
-                self?.settleSend(clientId, .uncertain("Muxscope did not confirm the marks in time. Check the chat before sending again."))
-            }
+        change { $0.addOutgoing(clientId: clientId, topic: topic, text: words, pageMarks: shown) }
+        var frame: [String: JSON] = [
+            "type": "send", "client_id": .string(clientId), "topic": .string(topic), "page_marks": PageMarks.json(pageMarks),
+        ]
+        if !words.isEmpty { frame["text"] = .string(words) }
+        awaitedSends.insert(clientId)
+        Haptics.send()
+        holdAwake(clientId)
+        sendOwned(.object(frame), clientId: clientId)
+        scheduleSave()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.sendTimeout)
+            self?.settleSend(clientId, .uncertain("Muxscope did not confirm the marks in time. Check the chat before sending again."))
         }
+        return clientId
+    }
+
+    /// How a send `postPageMarks` made ended, once it has.
+    func outcome(of clientId: String) async -> SendOutcome {
+        if let done = sendOutcomes.removeValue(forKey: clientId) { return done }
+        return await withCheckedContinuation { sendWaiters[clientId] = $0 }
     }
 
     private func settleSend(_ clientId: String, _ outcome: SendOutcome) {
-        sendWaiters.removeValue(forKey: clientId)?.resume(returning: outcome)
+        if let waiter = sendWaiters.removeValue(forKey: clientId) {
+            awaitedSends.remove(clientId)
+            waiter.resume(returning: outcome)
+        } else if awaitedSends.remove(clientId) != nil {
+            // Answered before anyone waits: kept for `outcome(of:)`.
+            sendOutcomes[clientId] = outcome
+        }
     }
 
     /// Adds the message to its chat and sends it; false when there is nothing to send.
