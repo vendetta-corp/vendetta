@@ -4,9 +4,8 @@
 //! with the code, or outdated when the code under them changed.
 
 use crate::{
-    diff::{self, File},
-    pages::{self, Rendered, Thread},
-    store::{Change, Comment, CommentState},
+    store::Comment,
+    views::{Part, line_hash},
 };
 use std::collections::HashMap;
 
@@ -82,57 +81,100 @@ fn parse_mark(section: &str) -> Option<Sent> {
     })
 }
 
-/// The revision and file a node key names: `f:R:I` or `h:R:I:…`.
-pub fn node_place(node: &str) -> Option<(u32, usize)> {
-    let mut parts = node.split(':');
-    let kind = parts.next()?;
-    if kind != "f" && kind != "h" {
-        return None;
-    }
-    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+/// What a page id shows: a revision (latest when `None`), one commit (its
+/// short id), or the work tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shows {
+    Revision(Option<u32>),
+    Commit(String),
+    Work,
 }
 
-/// The change a page id names.
-pub fn page_change(page: &str) -> Option<&str> {
+/// The change a page id names, and what it shows.
+pub fn page_of(page: &str) -> Option<(String, Shows)> {
+    if let Some(rest) = page.strip_prefix("work-") {
+        return Some((rest.to_owned(), Shows::Work));
+    }
+    if let Some(rest) = page.strip_prefix("commit-") {
+        let (id, sha) = rest.split_once('-')?;
+        return Some((id.to_owned(), Shows::Commit(sha.to_owned())));
+    }
     let rest = page
         .strip_prefix("change-")
         .or_else(|| page.strip_prefix("file-"))?;
-    Some(rest.split('-').next().unwrap_or(rest))
+    let mut parts = rest.split('-');
+    let id = parts.next()?.to_owned();
+    let n = parts
+        .next()
+        .and_then(|n| n.strip_prefix('r'))
+        .and_then(|n| n.parse().ok());
+    Some((id, Shows::Revision(n)))
 }
 
-/// A sent mark as a comment: its file, and the side and number of the
-/// first line it marked.
-pub fn comment(
-    sent: &Sent,
-    message: &str,
-    sent_ms: i64,
-    rendered: &Rendered,
-    n: u32,
-    index: usize,
-) -> Option<Comment> {
-    let file = rendered.files.get(index)?;
-    let (side, line) = match sent.lines {
-        None => (None, None),
-        Some((first, _)) => {
-            let hunk = pages::hunk_nodes(n, index, file, "")
-                .into_iter()
-                .find(|(key, _)| *key == sent.node)?
-                .1;
-            let label = hunk["mark"]["labels"][first as usize].as_str()?.to_owned();
-            let (side, number) = label.split_once(' ')?;
-            (Some(side.to_owned()), Some(number.parse().ok()?))
-        }
-    };
-    Some(Comment {
-        message: message.to_owned(),
-        mark: sent.mark,
-        rev: n,
-        path: file.path.clone(),
-        side,
-        line,
-        state: CommentState::Open,
-        sent_ms,
+/// The change a page id names.
+pub fn page_change(page: &str) -> Option<String> {
+    page_of(page).map(|(id, _)| id)
+}
+
+/// The side, number, and content of a marked line: `-` lines are on the old side.
+pub fn marked_line(part: &Part, index: u32) -> Option<(String, u32, String)> {
+    let (op, text, old, new) = part.lines.get(index as usize)?;
+    Some(match op {
+        '-' => ("old".to_owned(), (*old)?, line_hash(text)),
+        _ => ("new".to_owned(), (*new)?, line_hash(text)),
     })
+}
+
+/// Where a comment sits among a file's hunk nodes: on the line with its
+/// content nearest its number; else, where the file's hunks are all here,
+/// outdated (`Err`); else on the file (`Ok(None)`).
+pub fn place(
+    comment: &Comment,
+    parts: &[&Part],
+    loaded: bool,
+) -> Result<Option<(String, u32)>, ()> {
+    let (Some(hash), Some(side)) = (&comment.line_hash, &comment.side) else {
+        return Ok(None);
+    };
+    let want = comment.line.unwrap_or(0);
+    let mut best: Option<(u32, String, u32)> = None;
+    for part in parts {
+        for (i, (op, text, old, new)) in part.lines.iter().enumerate() {
+            let number = match (side.as_str(), op) {
+                ("new", '+' | ' ') => *new,
+                ("old", '-' | ' ') => *old,
+                _ => None,
+            };
+            let Some(number) = number else { continue };
+            if line_hash(text) != *hash {
+                continue;
+            }
+            let distance = number.abs_diff(want);
+            if best.as_ref().is_none_or(|(d, _, _)| distance < *d) {
+                best = Some((distance, part.key.clone(), i as u32));
+            }
+        }
+    }
+    match best {
+        Some((_, key, line)) => Ok(Some((key, line))),
+        None if loaded => Err(()),
+        None => Ok(None),
+    }
+}
+
+/// An uncommitted comment carried onto a revision: on the new line with its
+/// content in the revision's diff of its file (`Some(line)`), else outdated.
+pub fn carry(comment: &Comment, parts: &[&Part]) -> Option<u32> {
+    let hash = comment.line_hash.as_ref()?;
+    let want = comment.line.unwrap_or(0);
+    parts
+        .iter()
+        .flat_map(|part| part.lines.iter())
+        .filter(|(op, text, _, new)| {
+            matches!(op, '+' | ' ') && new.is_some() && line_hash(text) == *hash
+        })
+        .filter_map(|(_, _, _, new)| *new)
+        .min_by_key(|number| number.abs_diff(want))
 }
 
 /// What the transcript says of each comment: the owner's note, by message
@@ -141,91 +183,6 @@ pub fn comment(
 pub struct Texts {
     pub notes: HashMap<(String, u32), String>,
     pub replies: HashMap<String, (String, i64)>,
-}
-
-/// Where `comment` sits on revision `n`, as a thread; none when it was made
-/// on a later one or its file is not in this one.
-pub fn thread(
-    change: &Change,
-    index: usize,
-    comment: &Comment,
-    n: u32,
-    rendered: &Rendered,
-    later: impl Fn(&str) -> Option<Vec<diff::Hunk>>,
-    texts: &Texts,
-) -> Option<Thread> {
-    if comment.rev > n {
-        return None;
-    }
-    let file_index = rendered
-        .files
-        .iter()
-        .position(|file| file.path == comment.path)?;
-    let file: &File = &rendered.files[file_index];
-    let state = |moved: bool| match comment.state {
-        CommentState::Addressed => "addressed",
-        CommentState::Open if moved => "open",
-        CommentState::Open => "open",
-    };
-    let (at, state, kicker) = if comment.rev == n {
-        let at = comment
-            .side
-            .as_deref()
-            .zip(comment.line)
-            .and_then(|(side, line)| pages::locate(n, file_index, file, side, line));
-        (at, state(false), format!("Mark {}", comment.mark))
-    } else {
-        let followed = match (comment.side.as_deref(), comment.line) {
-            (Some("new"), Some(line)) => later(&comment.path)
-                .and_then(|hunks| diff::follow(line, &hunks))
-                .map(|line| ("new", line)),
-            (Some("old"), Some(line)) => {
-                let same_base = change
-                    .revision(comment.rev)
-                    .zip(change.revision(n))
-                    .is_some_and(|(a, b)| a.merge_base == b.merge_base);
-                same_base.then_some(("old", line))
-            }
-            _ => later(&comment.path)
-                .filter(Vec::is_empty)
-                .map(|_| ("file", 0)),
-        };
-        match followed {
-            Some(("file", _)) => (
-                None,
-                state(true),
-                format!("Mark {} · from r{}", comment.mark, comment.rev),
-            ),
-            Some((side, line)) => (
-                pages::locate(n, file_index, file, side, line),
-                state(true),
-                format!("Mark {} · from r{}", comment.mark, comment.rev),
-            ),
-            None => (
-                None,
-                "outdated",
-                format!("Mark {} · on r{}, changed since", comment.mark, comment.rev),
-            ),
-        }
-    };
-    let note = texts
-        .notes
-        .get(&(comment.message.clone(), comment.mark))
-        .cloned()
-        .unwrap_or_else(|| "This note is no longer in the chat's recent history".into());
-    let mut items = vec![("owner".to_owned(), note, comment.sent_ms)];
-    if let Some((reply, at)) = texts.replies.get(&comment.message) {
-        items.push(("agent".to_owned(), reply.clone(), *at));
-    }
-    Some(Thread {
-        key: format!("{}:{}:{index}", change.id, comment.mark),
-        number: comment.mark,
-        file: file_index,
-        at,
-        state,
-        kicker,
-        items,
-    })
 }
 
 #[cfg(test)]
@@ -254,9 +211,108 @@ mod tests {
             }
         );
         assert_eq!(sent[1].lines, None);
-        assert_eq!(node_place(&sent[1].node), Some((2, 0)));
-        assert_eq!(page_change("change-ab-r2"), Some("ab"));
-        assert_eq!(page_change("file-ab-r2-3"), Some("ab"));
+        assert_eq!(
+            page_of("change-ab-r2"),
+            Some(("ab".into(), Shows::Revision(Some(2))))
+        );
+        assert_eq!(
+            page_of("change-ab"),
+            Some(("ab".into(), Shows::Revision(None)))
+        );
+        assert_eq!(
+            page_of("file-ab-r2-3"),
+            Some(("ab".into(), Shows::Revision(Some(2))))
+        );
+        assert_eq!(
+            page_of("commit-ab-0123456789ab"),
+            Some(("ab".into(), Shows::Commit("0123456789ab".into())))
+        );
+        assert_eq!(page_of("work-ab"), Some(("ab".into(), Shows::Work)));
+        assert_eq!(page_change("other"), None);
         assert!(parse("no block").is_empty());
+    }
+
+    fn comment(side: &str, line: u32, text: &str) -> Comment {
+        Comment {
+            message: "m".into(),
+            mark: 1,
+            rev: 0,
+            path: "a.rs".into(),
+            side: Some(side.into()),
+            line: Some(line),
+            state: crate::store::CommentState::Open,
+            sent_ms: 0,
+            line_hash: Some(line_hash(text)),
+            commit: None,
+            work: None,
+            outdated: false,
+        }
+    }
+
+    fn parts(lines: &[(char, &str)], start: u32) -> Vec<Part> {
+        let file = crate::diff::File {
+            path: "a.rs".into(),
+            old_path: None,
+            status: crate::diff::Status::Modified,
+            add: 0,
+            del: 0,
+            hunks: vec![crate::diff::Hunk {
+                header: String::new(),
+                old_start: start,
+                new_start: start,
+                lines: lines.iter().map(|(op, t)| (*op, (*t).to_owned())).collect(),
+            }],
+        };
+        crate::views::hunk_parts("a.rs", &file, "item")
+    }
+
+    #[test]
+    fn comments_sit_on_their_content_move_with_it_and_go_outdated_without_it() {
+        let made = parts(&[(' ', "fn a() {"), ('+', "let n = 3;"), (' ', "}")], 10);
+        let (side, number, hash) = marked_line(&made[0], 1).unwrap();
+        assert_eq!((side.as_str(), number), ("new", 11));
+        assert_eq!(hash, line_hash("let n = 3;"));
+        // Later code moved it down two lines: it follows its content.
+        let later = parts(
+            &[
+                (' ', "fn a() {"),
+                ('+', "// a"),
+                ('+', "// b"),
+                ('+', "let n = 3;"),
+                (' ', "}"),
+            ],
+            10,
+        );
+        let refs: Vec<&Part> = later.iter().collect();
+        let c = comment("new", 11, "let n = 3;");
+        assert_eq!(place(&c, &refs, true), Ok(Some((later[0].key.clone(), 3))));
+        assert_eq!(carry(&c, &refs), Some(13));
+        // Its line changed: outdated where the file is all here, on the file where it is not.
+        let changed = parts(&[(' ', "fn a() {"), ('+', "let n = 5;"), (' ', "}")], 10);
+        let refs: Vec<&Part> = changed.iter().collect();
+        assert_eq!(place(&c, &refs, true), Err(()));
+        assert_eq!(place(&c, &[], false), Ok(None));
+        assert_eq!(carry(&c, &refs), None);
+        // Of two copies, the nearer to where it was.
+        let twice = parts(
+            &[
+                ('+', "let n = 3;"),
+                (' ', "x"),
+                (' ', "y"),
+                ('+', "let n = 3;"),
+            ],
+            9,
+        );
+        let refs: Vec<&Part> = twice.iter().collect();
+        assert_eq!(
+            place(&comment("new", 12, "let n = 3;"), &refs, true),
+            Ok(Some((twice[0].key.clone(), 3)))
+        );
+        // A removed line is on the old side.
+        let removed = parts(&[('-', "gone();")], 4);
+        assert_eq!(
+            marked_line(&removed[0], 0).map(|(s, n, _)| (s, n)),
+            Some(("old".into(), 4))
+        );
     }
 }

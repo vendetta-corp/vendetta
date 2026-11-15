@@ -413,20 +413,8 @@ impl Mirror {
         Ok(())
     }
 
-    /// Whether any of `origin`'s branches holds `sha`: it can be linked.
-    pub fn on_remote(&self, sha: &str) -> bool {
-        self.git(&[
-            "for-each-ref",
-            "--count=1",
-            "--format=x",
-            "--contains",
-            sha,
-            "refs/remotes/origin/",
-        ])
-        .is_ok_and(|out| !out.trim().is_empty())
-    }
-
     /// The unified diff from `from` to `to`, renames found.
+    #[cfg(test)]
     pub fn diff(&self, from: &str, to: &str, path: Option<&str>) -> Result<String> {
         let mut args = vec![
             "diff",

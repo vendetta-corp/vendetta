@@ -16,15 +16,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod build;
+mod cache;
 mod cli;
 mod comments;
 mod diff;
 mod git;
 mod pages;
 mod store;
+mod views;
+mod watch;
 mod work;
 
-use pages::{Context as PageContext, Rendered, Who};
+use pages::{Context as PageContext, Who};
 use store::{Change, CommentState, State, Store};
 
 const CALL_TIME: Duration = Duration::from_secs(30);
@@ -32,12 +36,14 @@ const CALL_TIME: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_secs(2);
 /// How often every open change is read again, for its base.
 const RECHECK: Duration = Duration::from_secs(60);
+/// The same, while refs are watched: only for what a watch can miss.
+const RECHECK_WATCHED: Duration = Duration::from_secs(15 * 60);
+/// How long moved refs stay still before one fetch takes them all.
+const REFS_SETTLE: Duration = Duration::from_millis(300);
 /// The shortest time between two reads of agents and teams.
 const SETTLE: Duration = Duration::from_millis(500);
 /// Pages built on request the plugin keeps: the worker's most.
 const HELD: usize = 32;
-/// Revisions whose files stay read.
-const RENDERED: usize = 24;
 const HISTORY: usize = 60;
 /// How often an open change's pull request is looked up again.
 const PULLS: Duration = Duration::from_secs(600);
@@ -134,8 +140,18 @@ struct Plugin {
     store: Store,
     mirrors: HashMap<PathBuf, git::Mirror>,
     stamps: HashMap<PathBuf, u64>,
-    rendered: HashMap<(String, u32), Rc<Rendered>>,
-    rendered_order: VecDeque<(String, u32)>,
+    cache: cache::Cache,
+    /// What each built view holds, to read marks on it back.
+    index: HashMap<String, build::PageIndex>,
+    /// Files the owner opened on a page, whose hunks it now shows.
+    expanded: HashSet<(String, String)>,
+    /// How many commits a commits page shows.
+    more: HashMap<String, usize>,
+    /// Each change's work tree as last read.
+    snapshots: HashMap<String, Rc<work::Snapshot>>,
+    /// Work tree views to read again when next built: opened, or the agent's turn ended.
+    reread: HashSet<String>,
+    watch: watch::Watch,
     /// Pages built on request, the least recently wanted first.
     held: VecDeque<String>,
     context: PageContext,
@@ -184,6 +200,7 @@ impl Plugin {
     /// Whether any changed.
     fn refresh_repo(&mut self, common: &Path) -> Result<bool> {
         self.mirror(common)?.fetch(common)?;
+        self.cache.fetched();
         let now = now_ms();
         let ids: Vec<String> = self
             .store
@@ -193,16 +210,20 @@ impl Plugin {
             .map(|c| c.id.clone())
             .collect();
         let mut changed = false;
-        for id in &ids {
-            // What is on a remote moves with a fetch.
-            self.forget_rendered(id);
-        }
         for id in ids {
             let mirror = self.mirrors.get_mut(common).expect("opened above");
             let change = self.store.changes.get_mut(&id).expect("listed above");
+            let before = change.revisions.len();
             match change.refresh(mirror, now) {
                 Ok(moved) => changed |= moved,
                 Err(error) => eprintln!("muxscope-diff: change {id}: {error:#}"),
+            }
+            // A new revision: uncommitted comments whose line it holds move onto it.
+            if self.store.changes[&id].revisions.len() > before {
+                match self.carry(&id) {
+                    Ok(moved) => changed |= moved,
+                    Err(error) => eprintln!("muxscope-diff: carrying comments of {id}: {error:#}"),
+                }
             }
         }
         if changed {
@@ -251,54 +272,6 @@ impl Plugin {
             }
         }
         changed
-    }
-
-    /// The files of one revision, read once.
-    fn rendered(&mut self, id: &str, n: u32) -> Result<Rc<Rendered>> {
-        let key = (id.to_owned(), n);
-        if let Some(rendered) = self.rendered.get(&key) {
-            return Ok(rendered.clone());
-        }
-        let change = self
-            .store
-            .changes
-            .get(id)
-            .context("No such change")?
-            .clone();
-        let revision = change.revision(n).context("No such revision")?.clone();
-        let mirror = self.mirror(&change.repo.common)?;
-        let files = diff::parse(&mirror.diff(&revision.merge_base, &revision.tip, None)?);
-        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-        let generated = mirror.generated(&revision.tip, &paths);
-        let generated = files.iter().map(|f| generated.contains(&f.path)).collect();
-        let linked = if change.repo.remote.is_some() {
-            revision
-                .commits
-                .iter()
-                .map(|c| mirror.on_remote(&c.sha))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let rendered = Rc::new(Rendered {
-            files,
-            generated,
-            linked,
-        });
-        self.rendered.insert(key.clone(), rendered.clone());
-        self.rendered_order.push_back(key);
-        while self.rendered_order.len() > RENDERED {
-            if let Some(old) = self.rendered_order.pop_front() {
-                self.rendered.remove(&old);
-            }
-        }
-        Ok(rendered)
-    }
-
-    /// Forgets what was read of a change's revisions: links and remotes move.
-    fn forget_rendered(&mut self, id: &str) {
-        self.rendered.retain(|(change, _), _| change != id);
-        self.rendered_order.retain(|(change, _)| change != id);
     }
 
     /// Reads agents, ended conversations, and teams.
@@ -367,6 +340,19 @@ impl Plugin {
         self.context.people = people;
         self.context.managers = managers;
         for key in ended {
+            // Its open Uncommitted views read the work tree again.
+            let pages: Vec<String> = self
+                .held
+                .iter()
+                .filter(|page| {
+                    comments::page_of(page).is_some_and(|(id, shows)| {
+                        shows == comments::Shows::Work
+                            && self.store.changes.get(&id).is_some_and(|c| c.owner == key)
+                    })
+                })
+                .cloned()
+                .collect();
+            self.reread.extend(pages);
             if let Err(error) = self.turn_ended(&key) {
                 eprintln!("muxscope-diff: checking {key}'s branch: {error:#}");
             }
@@ -508,10 +494,7 @@ impl Plugin {
                 self.texts
                     .notes
                     .insert((message.clone(), mark.mark), mark.note.clone());
-                let Some(change_id) = comments::page_change(&mark.page).map(str::to_owned) else {
-                    continue;
-                };
-                let Some((n, index)) = comments::node_place(&mark.node) else {
+                let Some(change_id) = comments::page_change(&mark.page) else {
                     continue;
                 };
                 let known = self.store.changes.get(&change_id).is_some_and(|c| {
@@ -524,10 +507,7 @@ impl Plugin {
                 if !known {
                     continue;
                 }
-                let rendered = self.rendered(&change_id, n)?;
-                if let Some(comment) =
-                    comments::comment(&mark, &message, sent_ms, &rendered, n, index)
-                {
+                if let Some(comment) = self.comment_from(&mark, &message, sent_ms)? {
                     let change = self.store.changes.get_mut(&change_id).expect("found");
                     change.comments.push(comment);
                     change.active_ms = now_ms();
@@ -609,85 +589,23 @@ impl Plugin {
         changed
     }
 
-    /// The threads of a change on revision `n`.
-    fn threads(&mut self, change: &Change, n: u32, rendered: &Rendered) -> pages::Threads {
-        let tip = change.revision(n).map(|r| r.tip.clone());
-        let mut threads = Vec::new();
-        for (index, comment) in change.comments.iter().enumerate() {
-            let earlier = change.revision(comment.rev).map(|r| r.tip.clone());
-            let mirror = self.mirrors.get(&change.repo.common);
-            let later = |path: &str| -> Option<Vec<diff::Hunk>> {
-                let (from, to) = (earlier.as_ref()?, tip.as_ref()?);
-                let text = mirror?.diff(from, to, Some(path)).ok()?;
-                Some(
-                    diff::parse(&text)
-                        .into_iter()
-                        .next()
-                        .map(|f| f.hunks)
-                        .unwrap_or_default(),
-                )
-            };
-            if let Some(thread) =
-                comments::thread(change, index, comment, n, rendered, later, &self.texts)
-            {
-                threads.push(thread);
-            }
-        }
-        threads
-    }
-
     /// Builds one page.
     fn build(&mut self, page: &str) -> Result<Value> {
-        let wanted = pages::wanted(page).context("No such page")?;
         self.context.now_ms = now_ms();
-        Ok(match wanted {
-            pages::Wanted::Changes => pages::changes(&self.store.changes, &self.context),
-            pages::Wanted::Agent(hash) => {
-                let key = self.key_of(&hash).context("No such agent")?;
-                pages::agent(page, &key, &self.store.changes, &self.context)
-            }
-            pages::Wanted::Team(hash) => {
-                let key = self.key_of(&hash).context("No such team")?;
-                pages::team(page, &key, &self.store.changes, &self.context)
-            }
-            pages::Wanted::Change(id, n) => {
-                let change = self
-                    .store
-                    .changes
-                    .get(&id)
-                    .context("No such change")?
-                    .clone();
-                let n = match n {
-                    Some(n) => n,
-                    None => change.latest().context("It has no commits yet")?.n,
-                };
-                ensure!(change.revision(n).is_some(), "No such revision");
-                let rendered = self.rendered(&id, n)?;
-                let threads = self.threads(&change, n, &rendered);
-                let forge = change.repo.remote.as_deref().and_then(git::web_base);
-                pages::change(
-                    page,
-                    &change,
-                    n,
-                    &rendered,
-                    &threads,
-                    forge.as_deref(),
-                    &self.context,
-                )
-            }
-            pages::Wanted::File(id, n, index) => {
-                let change = self
-                    .store
-                    .changes
-                    .get(&id)
-                    .context("No such change")?
-                    .clone();
-                let rendered = self.rendered(&id, n)?;
-                let file = rendered.files.get(index).context("No such file")?.clone();
-                let threads = self.threads(&change, n, &rendered);
-                pages::file(page, &change, n, index, &file, &threads)
-            }
-        })
+        if let Some(wanted) = pages::wanted(page) {
+            return Ok(match wanted {
+                pages::Wanted::Changes => pages::changes(&self.store.changes, &self.context),
+                pages::Wanted::Agent(hash) => {
+                    let key = self.key_of(&hash).context("No such agent")?;
+                    pages::agent(page, &key, &self.store.changes, &self.context)
+                }
+                pages::Wanted::Team(hash) => {
+                    let key = self.key_of(&hash).context("No such team")?;
+                    pages::team(page, &key, &self.store.changes, &self.context)
+                }
+            });
+        }
+        self.build_view(page)?.context("No such page")
     }
 
     fn key_of(&self, hash: &str) -> Option<String> {
@@ -702,7 +620,11 @@ impl Plugin {
     /// A page built on request: published, the least recently wanted
     /// dropped when over the worker's bound.
     fn publish_wanted(&mut self, page: &str) -> Result<()> {
-        let built = self.build(page)?;
+        // Opened again: a view of the work tree reads it again.
+        self.reread.insert(page.to_owned());
+        let built = self.build(page);
+        self.reread.remove(page);
+        let built = built?;
         self.held.retain(|held| held != page);
         while self.held.len() >= HELD {
             if let Some(old) = self.held.pop_front() {
@@ -747,7 +669,8 @@ impl Plugin {
             self.client.call_timeout(
                 "ui_set_contributions",
                 json!({"contributions": pages::contributions(badge),
-                    "on_demand": ["change-", "file-", "agent-", "team-"]}),
+                    "on_demand": ["change-", "commits-", "commit-", "work-", "agent-", "team-"],
+                    "fresh": ["work-"]}),
                 CALL_TIME,
             )?;
             self.badge = Some(badge);
@@ -785,6 +708,11 @@ impl Plugin {
                     .as_str()
                     .context("Open it from a chat")?;
                 Ok(json!({"on": {"page": format!("agent-{}", pages::short(key))}}))
+            }
+            "load" | "more" => {
+                let page = taken["page"].as_str().context("A page's action")?;
+                self.load(page, &taken["args"], action == "more")?;
+                Ok(json!({}))
             }
             other => bail!("Unknown action {other}"),
         }
@@ -973,7 +901,9 @@ impl Plugin {
                 if let Ok(mirror) = self.mirror(&change.repo.common) {
                     let _ = mirror.unpin(&format!("{id}/"));
                 }
-                self.forget_rendered(&id);
+                self.index
+                    .retain(|page, _| comments::page_change(page).as_deref() != Some(id.as_str()));
+                self.snapshots.remove(&id);
                 self.save()?;
                 Ok(json!({"id": id, "forgotten": true}))
             }
@@ -1095,6 +1025,7 @@ impl Plugin {
             pr: None,
             comments: Vec::new(),
             active_ms: now,
+            checked: None,
         };
         change.refresh(self.mirror(&place.common)?, now)?;
         ensure!(
@@ -1107,6 +1038,7 @@ impl Plugin {
             .uncovered
             .remove(&self.store.changes[&id].owner);
         self.save()?;
+        self.watch.watch(&self.watched());
         Ok(self.summary(&self.store.changes[&id]))
     }
 }
@@ -1135,8 +1067,13 @@ fn run() -> Result<()> {
         store,
         mirrors: HashMap::new(),
         stamps: HashMap::new(),
-        rendered: HashMap::new(),
-        rendered_order: VecDeque::new(),
+        cache: cache::Cache::default(),
+        index: HashMap::new(),
+        expanded: HashSet::new(),
+        more: HashMap::new(),
+        snapshots: HashMap::new(),
+        reread: HashSet::new(),
+        watch: watch::Watch::new(),
         held: VecDeque::new(),
         context: PageContext::default(),
         live: HashMap::new(),
@@ -1155,6 +1092,7 @@ fn run() -> Result<()> {
         let _ = plugin.read_comments(key);
     }
     plugin.recheck();
+    plugin.watch.watch(&plugin.watched());
     plugin.publish()?;
     plugin
         .client
@@ -1169,7 +1107,15 @@ fn run() -> Result<()> {
         heartbeat.beat();
         ensure!(!plugin.client.closed(), "Control connection closed");
         let mut events = Vec::new();
-        if let Some(event) = plugin.client.next_event(Duration::from_millis(250))? {
+        // Idle, nothing wakes the loop but events and moved refs.
+        let wait = if !plugin.watch.works() {
+            Duration::from_millis(250)
+        } else if plugin.watch.pending() {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(2)
+        };
+        if let Some(event) = plugin.client.next_event(wait)? {
             events.push(event);
             events.extend(plugin.client.drain_events()?);
         }
@@ -1211,11 +1157,24 @@ fn run() -> Result<()> {
                 Err(error) => eprintln!("muxscope-diff: comments of {key}: {error:#}"),
             }
         }
-        if polled.elapsed() >= POLL {
+        // Moved refs, once a burst of moves settles: one fetch each.
+        for common in plugin.watch.settled(REFS_SETTLE) {
+            match plugin.refresh_repo(&common) {
+                Ok(moved) => dirty |= moved,
+                Err(error) => eprintln!("muxscope-diff: {}: {error:#}", common.display()),
+            }
+            plugin.watch.watch(&plugin.watched());
+        }
+        if !plugin.watch.works() && polled.elapsed() >= POLL {
             polled = Instant::now();
             dirty |= plugin.poll();
         }
-        if checked.elapsed() >= RECHECK {
+        let recheck = if plugin.watch.works() {
+            RECHECK_WATCHED
+        } else {
+            RECHECK
+        };
+        if checked.elapsed() >= recheck {
             checked = Instant::now();
             dirty |= plugin.recheck();
             dirty |= plugin.check_pulls(false);

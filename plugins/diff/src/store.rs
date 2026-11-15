@@ -99,6 +99,26 @@ pub struct Comment {
     pub line: Option<u32>,
     pub state: CommentState,
     pub sent_ms: i64,
+    /// The marked line's content, which places it on later code.
+    #[serde(default)]
+    pub line_hash: Option<String>,
+    /// Made on this commit's page (its full id).
+    #[serde(default)]
+    pub commit: Option<String>,
+    /// Made on the Uncommitted view: HEAD then, and the marked hunk. Its `rev`
+    /// stays 0 until a revision's diff holds its line.
+    #[serde(default)]
+    pub work: Option<WorkAnchor>,
+    /// Committed changed: the revision it moved to no longer had its line.
+    #[serde(default)]
+    pub outdated: bool,
+}
+
+/// Where an uncommitted comment was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkAnchor {
+    pub head: String,
+    pub hunk: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +157,10 @@ pub struct Change {
     /// When anything about it last moved.
     #[serde(default)]
     pub active_ms: i64,
+    /// The tip and base it was last checked merged at: unmoved, it is not
+    /// checked again.
+    #[serde(skip)]
+    pub checked: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,7 +228,8 @@ impl Change {
             let ids =
                 mirror.patch_ids(&commits.iter().map(|c| c.sha.clone()).collect::<Vec<_>>())?;
             let n = self.latest().map_or(1, |latest| latest.n + 1);
-            let stat = crate::diff::parse(&mirror.diff(&merge_base, &tip, None)?);
+            // Counts only: no patch is read here.
+            let stat = mirror.file_stats(&merge_base, &tip)?;
             mirror.pin(&format!("{}/r{n}", self.id), &tip)?;
             self.revisions.push(Revision {
                 n,
@@ -226,9 +251,14 @@ impl Change {
                 files: u32::try_from(stat.len()).unwrap_or(u32::MAX),
             });
         }
+        let pair = self
+            .latest()
+            .map(|latest| (latest.tip.clone(), base_tip.clone()));
         if self.state != State::Closed
+            && self.checked != pair
             && let Some(latest) = self.latest().cloned()
         {
+            self.checked = pair;
             let merged = merged(mirror, &latest, &base_tip)?;
             match merged {
                 Some((how, landed)) if how != "partial" => {
@@ -428,6 +458,7 @@ mod tests {
             pr: None,
             comments: Vec::new(),
             active_ms: 0,
+            checked: None,
         };
         Fixture {
             _temp: temp,

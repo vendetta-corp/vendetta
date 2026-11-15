@@ -2147,6 +2147,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "muxscope-protocol",
  "muxscope-ui-common",
  "serde",
